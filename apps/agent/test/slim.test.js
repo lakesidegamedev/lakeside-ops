@@ -496,7 +496,7 @@ test("cutover: nothing from before Keir went live is delivered, and a resolved t
   assert.equal(resolved, 0);
 });
 
-test("resolve_ticket: only after confirmation, a request to close, or 24 quiet hours after the last post", async () => {
+test("resolve_ticket: only after confirmation, a request to close, or 2 quiet hours after the last post", async () => {
   const f = fakeCtx();
   let sent = 0;
   let clock = Date.parse("2026-11-25T19:00:00Z");
@@ -512,7 +512,7 @@ test("resolve_ticket: only after confirmation, a request to close, or 24 quiet h
   // Two minutes after "it's live": refused (ticket 1902).
   const early = await f.tools.resolve_ticket.handler(close);
   assert.equal(early.resolved, false);
-  assert.match(early.note, /1440 minutes/);
+  assert.match(early.note, /120 minutes/);
   // A made-up confirmation is refused.
   assert.equal((await f.tools.resolve_ticket.handler({ ...close, player_confirmed: "works now, thanks" })).resolved, false);
   // The player writes something else after the post: answer first.
@@ -527,15 +527,18 @@ test("resolve_ticket: only after confirmation, a request to close, or 24 quiet h
   assert.equal(sent, 1);
 });
 
-test("resolve_ticket: 24 quiet hours, or the player asking to close", async () => {
+test("resolve_ticket: 2 quiet hours, or the player asking to close", async () => {
   const f = fakeCtx();
-  let clock = Date.parse("2026-11-26T19:01:00Z");
+  let clock = Date.parse("2026-11-25T21:01:00Z");
   f.ctx.now = () => clock;
   f.ctx.adapters.readTicket = async () => ({ status: "open" });
   f.ctx.adapters.resolve = async () => ({ delivered: true });
   f.ctx.adapters.historyRead = async () => ({ events: [{ at: "2026-11-25T14:00:00Z", text: "you can close this" }] });
   f.store.save(S.recordPost(f.store.load(7), { text: "It's live now.", kind: "update", delivered: true }, Date.parse("2026-11-25T19:00:00Z")));
-  assert.equal((await f.tools.resolve_ticket.handler({ message: "Closed.", basis: "x" })).resolved, true, "24 quiet hours passed");
+  assert.equal((await f.tools.resolve_ticket.handler({ message: "Closed.", basis: "x" })).resolved, true, "2 quiet hours passed");
+  clock = Date.parse("2026-11-25T20:30:00Z");
+  f.store.save(S.recordPost(f.store.load(7), { text: "One more note.", kind: "update", delivered: true }, Date.parse("2026-11-25T20:00:00Z")));
+  assert.equal((await f.tools.resolve_ticket.handler({ message: "Closed.", basis: "x" })).resolved, false, "only 30 minutes after the last post");
   const g = fakeCtx();
   g.ctx.now = () => Date.parse("2026-11-25T19:05:00Z");
   g.ctx.adapters.readTicket = async () => ({ status: "open" });
