@@ -54,6 +54,22 @@ function stopTyping(ticket) {
 }
 const clock = createResponseClock({ append: (line) => fs.appendFileSync(path.join(cfg.stateDir, "response-times.jsonl"), JSON.stringify(line) + "\n", { mode: 0o600 }) });
 
+/**
+ * An approved data repair or payment is applied by the coordinator, not by Keir (Keir has no write access).
+ * File it on the ops kanban at once so it never waits unseen (ticket 1921 sat 8 hours on an approved repair).
+ */
+async function fileApprovedRepair(ticket, approval, ans) {
+  const repair = approval.kind === "compensation" || (approval.kind === "decision" && approval.payload?.changeClass === "data");
+  if (!repair || ans.status === "declined") return;
+  await mcp.call("ops-knowledge", "kanban_add", {
+    product: "a-house-divided", area: "support", kind: "support", lane: "now", impact: "high", ticket: Number(ticket), ticket_role: "own",
+    alert_key: `keir-approved-repair:${approval.id}`, actor: "keir",
+    title: `Apply owner-approved ${approval.kind === "compensation" ? "payment" : "data repair"} for ticket ${ticket}`,
+    detail: `Owner answered ${approval.id}: ${ans.text}\n\nQuestion: ${approval.payload?.question || approval.summary}\n${approval.payload?.why ? `Why: ${approval.payload.why}\n` : ""}${(approval.payload?.options || []).map((o, i) => `${String.fromCharCode(65 + i)}) ${o.label}: ${o.detail || ""}`).join("\n")}\n\nKeir cannot write game data. The coordinator plans and applies it with heal-ops, then posts in the ticket.`,
+  }, true);
+  log(`ticket ${ticket}: filed approved repair ${approval.id} on the kanban`);
+}
+
 const rt = createRuntime({
   mode: "live", mcp, log: (m) => log(m),
   notifyOwner: async (req) => ownerDm.sendCard({ ...req, card: renderCard(req) }),
@@ -119,6 +135,7 @@ async function tick() {
         log(`ticket ${a.ticket}: owner ${a.clicked ? "clicked" : "answered"} ${a.approvalId}: ${ans.status}`);
         startTyping(a.ticket, intakeState.data.tickets[a.ticket]?.channelId);
         limited(() => rt.host.answer(a.ticket, a.approvalId, ans), { urgent: true }).catch((e) => log(`answer failed: ${e.message}`));
+        fileApprovedRepair(a.ticket, approval, ans).catch((e) => log(`repair handoff failed: ${e.message}`));
         if (!a.clicked) await ownerDm.acknowledge(a.messageId);
       }
       // Cards answered another way (the CLI, the ticket channel) stop being polled.
