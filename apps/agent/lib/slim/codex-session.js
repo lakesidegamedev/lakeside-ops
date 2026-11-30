@@ -15,7 +15,7 @@ const FEATURES_OFF = ["apps", "plugins", "browser_use", "browser_use_external", 
 
 const toml = (v) => JSON.stringify(String(v));
 
-function configToml({ model, effort, sandbox, compactTokens, instructions, url }) {
+function configToml({ model, effort, sandbox, compactTokens, instructions, url, helpOnly = false }) {
   return [
     `model = ${toml(model)}`,
     `model_reasoning_effort = ${toml(effort)}`,
@@ -28,6 +28,7 @@ function configToml({ model, effort, sandbox, compactTokens, instructions, url }
     "mcp_optional_startup_grace_ms = 0",
     "",
     "[features]",
+    ...(helpOnly ? ["shell_tool", "unified_exec", "shell_snapshot"] : []).map(f => `${f} = false`),
     ...FEATURES_OFF.map((f) => `${f} = false`),
     "",
     "[sandbox_workspace_write]",
@@ -73,9 +74,9 @@ function createCodexSessions({ stateDir, model, effort, compactTokens, codexBin,
    * Run one wake. sessionId null starts the session; otherwise it resumes.
    * Returns { sessionId, completion, result, usage, timedOut, transcript }.
    */
-  async function wake({ ticket, sessionId, cwd, sandbox = "read-only", instructions, prompt, url, completionUrl, timeoutMs, images = [], signal = new AbortController().signal }) {
+  async function wake({ ticket, sessionId, cwd, helpOnly = false, sandbox = "read-only", instructions, prompt, url, completionUrl, timeoutMs, images = [], signal = new AbortController().signal }) {
     const home = homeFor(ticket);
-    fs.writeFileSync(path.join(home, "config.toml"), configToml({ model, effort, sandbox, compactTokens, instructions, url }), { mode: 0o600 });
+    fs.writeFileSync(path.join(home, "config.toml"), configToml({ model, effort, sandbox, compactTokens, instructions, url, helpOnly }), { mode: 0o600 });
     const runDir = path.join(stateDir, "sessions", `ticket-${Number(ticket)}`, "wakes");
     fs.mkdirSync(runDir, { recursive: true, mode: 0o700 });
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
