@@ -29,10 +29,11 @@ function formatEvents(events) {
 /** Keir's Discord bot user, for @-mentions. */
 const KEIR_BOT_ID = process.env.KEIR_BOT_USER_ID || "1479984768194969663";
 
-/** An owner message meant for Keir: it names Keir or @-mentions Keir's bot. A bare question is not enough. */
+/** In a ticket, an owner question is for Keir unless it names another recipient. */
 function addressedToKeir(text) {
-  const t = String(text || "");
-  return /\bkeir\b|\bkeith\b/i.test(t) || new RegExp(`<@!?${KEIR_BOT_ID}>`).test(t);
+  const t = String(text || "").trim();
+  if (/\b(?:keir|keith)\b/i.test(t) || new RegExp(`<@!?${KEIR_BOT_ID}>`).test(t)) return true;
+  return t.endsWith("?") && !/<@!?\d+>/.test(t);
 }
 
 const TEAM_KINDS = new Set(["support_post", "staff_message", "status", "resolution", "fix", "finding", "heal_request", "reopen", "merge"]);
@@ -59,6 +60,9 @@ function wakePrompt({ ticket, state, events, now, first, intro, teamUpdates = []
   if (state.paused) parts.push(`The ticket is PAUSED by ${state.paused.by}. Do not post or change anything; finish.`);
   parts.push("New since you last finished:", formatEvents(events) || "- (nothing new; you were woken by a reminder)");
   parts.push("Ticket state:", S.render(state));
+  const ownerQuestion = [...events].reverse().find((event) => event.role === "owner" && addressedToKeir(event.text));
+  if (ownerQuestion) parts.push(`Answer this owner follow-up in the ticket: ${String(ownerQuestion.text).slice(0, 500)}`);
+
   if (events.some((e) => ["player", "owner", "staff", "participant"].includes(e.role))) parts.push("Investigate the reported outcome before replying. If the player says a fix did not help, identify what is still broken and check that exact outcome. Distinguish a deployed change from an outcome verified on this ticket. Send one grounded reply, and set a reminder for any concrete work you cannot finish in this wake.");
   parts.push("Do what the ticket needs now, keep the state current, and end with finish.");
   return parts.join("\n\n");
@@ -200,7 +204,7 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
         const tries = s2.ownerRetryFor === ask.at ? s2.ownerRetries || 0 : 0;
         if (tries < 2) {
           s2.ownerRetryFor = ask.at; s2.ownerRetries = tries + 1; store.save(s2);
-          setImmediate(() => deliver(n, [{ role: "system", at: new Date(now()).toISOString(), text: `The owner asked you directly (${ask.at}): "${String(ask.text).slice(0, 500)}". You have not answered. Answer the owner now with post_reply in this ticket, with the exact figures they asked for. Never record the answer only in ticket state; do not finish without posting.` }]));
+          setImmediate(() => deliver(n, [{ role: "system", at: new Date(now()).toISOString(), text: `The owner asked you directly (${ask.at}): "${String(ask.text).slice(0, 500)}". You have not answered. Answer the owner now with post_reply in this ticket, with the answer and any specific evidence they asked for. Never record the answer only in ticket state; do not finish without posting.` }]));
         } else log(`[keir-slim] ticket ${n}: owner question still unanswered after 2 retries`);
       }
     }
