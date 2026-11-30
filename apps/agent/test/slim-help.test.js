@@ -102,3 +102,11 @@ test("reads an unmentioned help question directly when guild discovery is unavai
   await watcher.tick();
   assert.deepEqual(received, ["how do you run for office"]);
 });
+test("player mail controls qualify while account and off-topic email stay private", async t => {
+  const f = fixture(t);
+  for (const q of ["is there a way to block people from emails", "how do I change my login email?", "how do I block people from emails in Gmail?", "how do I block players from emails and recover my password?"]) {
+    f.send("p", q);
+    await f.flush();
+  }
+  assert.deepEqual(f.posted, ["1"]);
+});
