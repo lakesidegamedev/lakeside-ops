@@ -35,7 +35,7 @@ async function discordApi(method, route, body) {
   return r.status === 204 ? null : r.json();
 }
 
-function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args, o) => run("gh", args, o), git = (args, o) => run("git", args, o) }) {
+function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args, o) => run("gh", args, o), git = (args, o) => run("git", args, o), ssh = (args, o) => run("ssh", args, o) }) {
   return {
     ...shared({ mcp }),
     async readTicket(n) {
@@ -47,6 +47,35 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
     async ticketImages(n) {
       const t = await mcp.call("support", "support_get", { kind: "ticket", number: Number(n) }, false);
       return t._images || [];
+    },
+    /** Read the Ask turns that preceded the draft for this exact ticket. */
+    async askTicketTrace(ticket) {
+      if (!cfg.askDbHost || !cfg.askDbPath) return { status: "unavailable" };
+      const number = Number(ticket);
+      if (!Number.isSafeInteger(number) || number <= 0) throw new Error("Invalid ticket number");
+      if (!/^[a-z0-9][a-z0-9.-]*$/i.test(cfg.askDbHost) || !/^\/[a-z0-9_./-]+$/i.test(cfg.askDbPath))
+        throw new Error("Invalid Ask trace configuration");
+      const input = `
+        WITH linked AS (
+          SELECT p.user_key, p.created, json_extract(p.payload,'$.convId') AS conversation,
+                 json_extract(p.payload,'$.surface') AS surface
+          FROM pending_actions p
+          WHERE p.state = 'done' AND json_extract(p.receipt,'$.kind') = 'ticket'
+            AND json_extract(p.receipt,'$.number') = ${number}
+          ORDER BY p.created DESC LIMIT 1
+        )
+        SELECT l.surface, substr(a.question,1,1500) AS question, substr(a.answer,1,3000) AS answer,
+               a.ts AS at, a.used_mcp AS usedLiveData, a.cached,
+               json_extract(a.validation,'$.issues') AS issues,
+               json_extract(a.evidence,'$.tools') AS reads
+        FROM linked l
+        JOIN asks a ON a.user_key = l.user_key AND a.conv_id = l.conversation AND a.ts < l.created
+        WHERE coalesce(a.model,'') != 'ask-action'
+        ORDER BY a.ts DESC LIMIT 4;`;
+      const raw = await ssh(["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", cfg.askDbHost,
+        `sudo -n sqlite3 -readonly -json ${cfg.askDbPath}`], { input, timeoutMs: 12000 });
+      const turns = raw.trim() ? JSON.parse(raw) : [];
+      return { status: turns.length ? "found" : "no_linked_turns", turns };
     },
     async githubGet(apiPath) {
       if (!/^repos\/[A-Za-z0-9._/?=&,-]+$/.test(apiPath)) throw new Error("GET paths under repos/ only");
@@ -267,6 +296,7 @@ function createReplayAdapters({ mcp, ticket, getCursor, history }) {
       return r;
     },
     githubGet: closed("GitHub"),
+    askTicketTrace: closed("Ask answer trace"),
     promotionStatus: closed("Promotion status"),
     ticketImages: async () => [],
     partyRoles: closed("Party roles"),

@@ -32,6 +32,8 @@ function slimConfig(env = process.env) {
       wakesPerDay: Number(env.KEIR_SLIM_WAKES_PER_DAY) || 40,
       minutesPerTicket: Number(env.KEIR_SLIM_MINUTES_PER_TICKET) || 300,
     },
+    askDbHost: env.KEIR_SLIM_ASK_DB_HOST || "",
+    askDbPath: env.KEIR_SLIM_ASK_DB_PATH || "",
     gameRepo: env.KEIR_SLIM_GAME_REPO || "",
     gameRepoSlug: env.KEIR_SLIM_GAME_REPO_SLUG || "lakesidegamedev/AHDGame",
     // The game's auto-promoter: development -> staging -> main on green.
