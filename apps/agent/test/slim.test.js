@@ -1018,3 +1018,45 @@ test("an owner question is always answered: up to two re-wakes, never for an asi
   assert.equal(g.sessions.calls.length, 1, "an owner aside needs no answer");
   f.toolServer.close(); g.toolServer.close();
 });
+
+test("openPr republishes a committed follow-up after the previous branch was deleted", async () => {
+  const { execFileSync } = require("node:child_process");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "slim-follow-up-"));
+  try {
+    const git = (...args) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
+    git("init", "-b", "development");
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.invalid");
+    git("commit", "--allow-empty", "-m", "base");
+    git("init", "--bare", "remote.git");
+    fs.appendFileSync(path.join(dir, ".git", "info", "exclude"), "\nremote.git/\n");
+    git("remote", "add", "origin", path.join(dir, "remote.git"));
+    git("push", "origin", "development");
+    git("switch", "-c", "keir/ticket-1927");
+    git("commit", "--allow-empty", "-m", "previous PR");
+    git("push", "-u", "origin", "keir/ticket-1927");
+    git("--git-dir=remote.git", "update-ref", "-d", "refs/heads/keir/ticket-1927");
+    fs.writeFileSync(path.join(dir, "follow-up.txt"), "approved follow-up\n");
+
+    const { createLiveAdapters } = require("../lib/slim/adapters");
+    let published = false;
+    const url = "https://example.invalid/pull/2";
+    const adapters = createLiveAdapters({
+      mcp: {}, cfg: { gameRepoSlug: "example/game" }, ticketCheckout: () => dir,
+      gh: async ([, action]) => {
+        if (action === "list") return JSON.stringify(published ? [{ url }] : []);
+        assert.equal(action, "create");
+        published = true;
+        return url;
+      },
+    });
+    const args = { ticket: 1927, title: "fix: follow up", body: "Implement the approved follow-up.", tests: "passed" };
+    assert.equal((await adapters.openPr(args)).url, url);
+    const head = git("rev-parse", "HEAD").toString();
+    assert.equal(git("--git-dir=remote.git", "rev-parse", "keir/ticket-1927").toString(), head);
+    assert.equal((await adapters.openPr(args)).url, url);
+    assert.equal(git("rev-parse", "HEAD").toString(), head);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

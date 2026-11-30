@@ -59,7 +59,7 @@ function wakePrompt({ ticket, state, events, now, first, intro, teamUpdates = []
   if (state.paused) parts.push(`The ticket is PAUSED by ${state.paused.by}. Do not post or change anything; finish.`);
   parts.push("New since you last finished:", formatEvents(events) || "- (nothing new; you were woken by a reminder)");
   parts.push("Ticket state:", S.render(state));
-  if (events.some((e) => ["player", "owner", "staff", "participant"].includes(e.role))) parts.push("Answer first, investigate after: they are waiting and can see you typing. As soon as one quick read gives you something true and useful, post it (with self-review), then keep investigating and post the rest when you have it. Never post a canned \"looking into it\".");
+  if (events.some((e) => ["player", "owner", "staff", "participant"].includes(e.role))) parts.push("Investigate the reported outcome before replying. If the player says a fix did not help, identify what is still broken and check that exact outcome. Distinguish a deployed change from an outcome verified on this ticket. Send one grounded reply, and set a reminder for any concrete work you cannot finish in this wake.");
   parts.push("Do what the ticket needs now, keep the state current, and end with finish.");
   return parts.join("\n\n");
 }
