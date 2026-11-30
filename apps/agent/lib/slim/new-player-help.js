@@ -7,6 +7,15 @@ const minute = 60000;
 const gameplay =
   /\b(?:game|player|party|parties|office|campaign|ballot|election|petition|committee|senat\w*|bill|law|politic\w*|state|turn|resource|mine|mining|build\w*|sectors?|corp\w*|business|charter|bank|character|candidate|run for|race|capacity|bargain\w*|delegates?|influence|legislat\w*|country|nation|shortage|energy|market|union|district|constituency|tutorial|getting started|what do i do)\b/i;
 
+function gameHelpQuestion(content) {
+  // Players call the in-game mailbox "emails". Recognize sender controls
+  // without admitting login email, account recovery, or external mail apps.
+  const text = /\b(?:gmail|outlook|yahoo|hotmail|icloud|protonmail)\b/i.test(content)
+    ? content
+    : content.replace(/\bblock(?:ing)? (?:people|someone|players?|characters?) from (?:sending (?:me )?)?(?:e-?mails?|messages)\b/gi, "block player messages");
+  return prefilter(text).action === "judge" && gameplay.test(text);
+}
+
 function createHelp({
   file,
   active,
@@ -88,8 +97,7 @@ function createHelp({
           now() - Date.parse(m.at) < 4 * minute;
         if (
           !permitted() ||
-          prefilter(m.content).action !== "judge" ||
-          !gameplay.test(m.content)
+          !gameHelpQuestion(m.content)
         )
           continue;
         for (const key of ["attempts", "replies"])
