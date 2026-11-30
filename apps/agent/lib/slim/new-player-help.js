@@ -145,4 +145,31 @@ function createHelp({
   }
   return { ingest, tick };
 }
-module.exports = { createHelp, HELP_CHANNEL };
+// This known channel has its own cursor. Guild-wide discovery has a separate
+// rate limit and its channel snapshots can lag a newly posted message.
+function createHelpWatcher({ recent, ingest, log, now = Date.now }) {
+  const started = now();
+  let cursor = 0n, busy = false, retryAt = 0;
+  async function tick() {
+    if (busy || now() < retryAt) return;
+    busy = true;
+    try {
+      const messages = await recent();
+      for (const m of messages.slice().reverse()) {
+        const id = BigInt(m.id);
+        if (id <= cursor) continue;
+        if (Date.parse(m.timestamp) >= started && !m.author?.bot && !m.webhook_id) {
+          ingest({ channelId: HELP_CHANNEL, channelName: "new-player-help", messageId: m.id,
+            authorId: m.author?.id, authorName: m.author?.global_name || m.author?.username,
+            content: m.content || "", at: m.timestamp });
+        }
+        cursor = id;
+      }
+    } catch (e) {
+      retryAt = now() + (e.retryMs || 30000);
+      log("new-player-help read: " + e.message);
+    } finally { busy = false; }
+  }
+  return { tick };
+}
+module.exports = { createHelp, createHelpWatcher, HELP_CHANNEL };
