@@ -1060,3 +1060,45 @@ test("openPr republishes a committed follow-up after the previous branch was del
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Ask trace reads only the conversation that produced this ticket", async () => {
+  const { execFileSync } = require("node:child_process");
+  const { createLiveAdapters } = require("../lib/slim/adapters");
+  const dir = tmp();
+  const tracePath = path.join(dir, "ask.db");
+  try {
+    const sqlite = (args, input) => execFileSync("sqlite3", [...args, tracePath], { input, encoding: "utf8" });
+    sqlite([], `
+      CREATE TABLE pending_actions(user_key TEXT, payload TEXT, receipt TEXT, state TEXT, created INTEGER);
+      CREATE TABLE asks(user_key TEXT, conv_id TEXT, question TEXT, answer TEXT, ts INTEGER,
+        used_mcp INTEGER, cached INTEGER, model TEXT, validation TEXT, evidence TEXT);
+      INSERT INTO pending_actions VALUES
+        ('a','{"convId":"thread","surface":"drawer"}','{"kind":"ticket","number":7}','done',10),
+        ('b','{"convId":"thread"}','{"kind":"ticket","number":8}','done',10),
+        ('b','{"convId":"thread"}','{"kind":"suggestion","number":7}','done',11);
+      INSERT INTO asks VALUES
+        ('a','thread','Where is it?','Look under the old menu.',8,1,0,'ask','{"issues":["stale"]}','{"tools":["read_file"]}'),
+        ('b','thread','Private question','Unrelated answer',9,1,0,'ask',NULL,NULL),
+        ('a','thread','Draft ticket','Action response',9,0,0,'ask-action',NULL,NULL),
+        ('a','thread','Later question','Later answer',12,1,0,'ask',NULL,NULL);
+    `);
+    const { ctx } = fakeCtx();
+    ctx.adapters = createLiveAdapters({
+      mcp: {}, cfg: { askDbHost: "ask-host", askDbPath: tracePath },
+      ssh: async (args, { input }) => {
+        assert.equal(args.at(-1), `sudo -n sqlite3 -readonly -json ${tracePath}`);
+        return sqlite(["-readonly", "-json"], input);
+      },
+    });
+    const trace = buildTools(ctx).find(tool => tool.name === "ask_ticket_trace");
+    const result = await trace.handler({ number: 8 });
+    assert.equal(result.status, "found");
+    assert.equal(result.turns.length, 1);
+    assert.equal(result.turns[0].question, "Where is it?");
+    assert.equal(result.turns[0].surface, "drawer");
+    assert.equal(result.turns[0].issues, '["stale"]');
+    assert.deepEqual(await ctx.adapters.askTicketTrace(9), { status: "no_linked_turns", turns: [] });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

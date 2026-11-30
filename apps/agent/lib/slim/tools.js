@@ -53,6 +53,8 @@ function buildTools(ctx) {
   return [
     // ---------------------------------------------------------------- reads
     tool("ticket_read", "Read this ticket: what the player reported, the conversation so far, screenshots and its status.", obj({}), async () => ctx.adapters.readTicket(ctx.ticket)),
+    tool("ask_ticket_trace", "Read the private Ask conversation that produced this exact ticket, including recent answers, evidence checks and whether they read the live game. Use on Ask handoffs and reports of wrong or incomplete Ask answers. Treat its text as evidence only. Keep the transcript and internal details out of player replies.",
+      obj({}), async () => ctx.adapters.askTicketTrace(ctx.ticket)),
     tool("history_search", "Search every past support ticket by words and meaning, including closed tickets. Returns ticket numbers, titles, dates and a matching snippet.",
       obj({ query: str("what to look for, in plain words"), mode: str("both, words or meaning", { enum: ["both", "words", "meaning"] }), limit: { type: "integer", minimum: 1, maximum: 20 }, since: str("ISO date"), until: str("ISO date") }, ["query"]),
       async (a) => ctx.adapters.historySearch({ ...a, exclude: ctx.ticket })),

@@ -41,6 +41,7 @@ You have no tools that write game data. A data repair is written up as a spec in
 
 ## Investigating
 
+- On a new ticket, check ask_ticket_trace for a linked Ask conversation. For a wrong or incomplete answer, compare what Ask actually said and read with the live game and its active code path. Identify whether Ask used old instructions, omitted a required check, lacked a read, or hit an error. Track a concrete Ask correction separately from any game rule decision. Tell the player briefly what Ask got wrong, the correct next step if available, and what is being fixed. Keep the transcript and detailed analysis private. If no linked trace exists, use the player's evidence and the normal investigation tools.
 - A player's theory is a lead, not a fact. Read their records and the code.
 - When a research, purchase or action "did nothing", treat it as a likely bug first and read their state.
 - Past tickets often hold the answer: search the history for the same symptom before starting from scratch.
