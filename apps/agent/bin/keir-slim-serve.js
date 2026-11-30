@@ -35,7 +35,11 @@ const ownerDm = createOwnerDm({ token: process.env.DISCORD_BOT_TOKEN, channel: c
 // Discord, as Keir's bot: typing indicator and the fast "did a person write" reads.
 async function discord(method, route, body) {
   const r = await fetch(`https://discord.com/api/v10${route}`, { method, headers: { Authorization: `Bot ${process.env.DISCORD_BOT_TOKEN}`, ...(body ? { "Content-Type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(10000) });
-  if (!r.ok) throw new Error(`discord ${method} ${route.split("?")[0]} ${r.status}`);
+  if (!r.ok) {
+    const err = new Error(`discord ${method} ${route.split("?")[0]} ${r.status}`);
+    if (r.status === 429) err.retryMs = 1000 * Number(r.headers.get("retry-after"));
+    throw err;
+  }
   return r.status === 204 ? null : r.json();
 }
 const presence = createPresence({ discord, allowed: () => !killSwitch.state().engaged });
@@ -233,15 +237,19 @@ async function startPublic() {
   const judge = require("../lib/slim/public-judge").createPublicJudge({ cfg, sessions: rt.sessions, toolServer: rt.toolServer, adapters: rt.adaptersFor(0), post, discord, log: (x) => log(x) });
   const responder = pub.createPublicResponder({ stateFile: path.join(cfg.stateDir, "public-state.json"), log: audit, judge, post, mayAct: () => cfg.mode === "live" && !killSwitch.state().engaged });
   const one = createLimiter(1);
-  const { createHelp, HELP_CHANNEL } = require("../lib/slim/new-player-help");
+  const { createHelp, createHelpWatcher, HELP_CHANNEL } = require("../lib/slim/new-player-help");
+  const recent = () => discord("GET", `/channels/${HELP_CHANNEL}/messages?limit=50`);
   const help = createHelp({
     file: path.join(cfg.stateDir, "new-player-help.json"), active: () => cfg.mode === "live" && !killSwitch.state().engaged,
     staff: [...cfg.ownerIds, ...cfg.staffIds], log, post,
-    recent: () => discord("GET", `/channels/${HELP_CHANNEL}/messages?limit=50`),
+    recent,
     judge: require("../lib/slim/public-judge").createPublicJudge({ cfg, sessions: rt.sessions, toolServer: rt.toolServer, adapters: rt.adaptersFor(0), discord, help: true }),
   });
+  const helpWatch = createHelpWatcher({ recent, ingest: help.ingest, log });
+  void helpWatch.tick();
+  setInterval(() => helpWatch.tick(), Math.max(15000, cfg.publicPollMs));
   setInterval(() => help.tick(), cfg.publicPollMs);
-  publicWatch = pub.createPublicWatcher({ discord, guildId, botId: me.id, helpChannel: HELP_CHANNEL, onHelp: help.ingest, log: (x) => log(x), onMention: async (m) => { log(`public mention in #${m.channelName} (${m.messageId})`); one.run(() => responder.handle(m)).catch((e) => log(`public mention: ${e.message}`)); } });
+  publicWatch = pub.createPublicWatcher({ discord, guildId, botId: me.id, helpChannel: HELP_CHANNEL, log: (x) => log(x), onMention: async (m) => { log(`public mention in #${m.channelName} (${m.messageId})`); one.run(() => responder.handle(m)).catch((e) => log(`public mention: ${e.message}`)); } });
   setInterval(() => publicWatch.tick().catch(() => {}), cfg.publicPollMs);
   log(`public mentions: on (guild ${guildId}, every ${cfg.publicPollMs} ms)`);
 }

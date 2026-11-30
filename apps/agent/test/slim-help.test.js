@@ -87,3 +87,18 @@ test("burst suppression, moderator pause and caps survive restart", async (t) =>
   await f.flush();
   assert.equal(f.posted.length, 5);
 });
+test("reads an unmentioned help question directly when guild discovery is unavailable", async () => {
+  const {createHelpWatcher} = require("../lib/slim/new-player-help");
+  const received = [];
+  let messages = [];
+  const watcher = createHelpWatcher({
+    recent: async () => messages,
+    ingest: (m) => received.push(m.content),
+    log: () => {},
+  });
+  await watcher.tick();
+  messages = [{id:"12", author:{id:"p"}, timestamp:new Date().toISOString(), content:"how do you run for office"}];
+  await watcher.tick();
+  await watcher.tick();
+  assert.deepEqual(received, ["how do you run for office"]);
+});

@@ -118,6 +118,7 @@ function createPublicWatcher({ discord, guildId, botId, names, onMention, helpCh
       if (!roles || Date.now() - rolesAt > refreshRolesMs) { roles = await discord("GET", `/guilds/${guildId}/roles`); rolesAt = Date.now(); }
       const channels = await discord("GET", `/guilds/${guildId}/channels`);
       for (const c of publicChannels(channels, roles, { guildId })) {
+        if (c.id === helpChannel && !onHelp) continue;
         if (!last.has(c.id)) { last.set(c.id, c.last); continue; }
         if (!c.last || c.last === last.get(c.id)) continue;
         const after = last.get(c.id) || c.last;
