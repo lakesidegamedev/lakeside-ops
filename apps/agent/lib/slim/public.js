@@ -107,7 +107,7 @@ function createPublicResponder({ stateFile, log, judge, post, mayAct, now = () =
  * Watches public channels with one guild channel listing per tick: only a channel whose newest message changed is
  * read. A channel seen for the first time starts from its newest message (no backlog).
  */
-function createPublicWatcher({ discord, guildId, botId, names, onMention, log = () => {}, refreshRolesMs = 600000 }) {
+function createPublicWatcher({ discord, guildId, botId, names, onMention, helpChannel, onHelp, log = () => {}, refreshRolesMs = 600000 }) {
   const last = new Map();
   let roles = null, rolesAt = 0, busy = false;
   async function tick() {
@@ -125,9 +125,10 @@ function createPublicWatcher({ discord, guildId, botId, names, onMention, log = 
         last.set(c.id, c.last);
         for (const m of [...(msgs || [])].sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1))) {
           if (m.author?.bot || m.webhook_id || m.author?.id === botId) continue;
-          if (!mentionsKeir(m, { botId, names })) continue;
+          const help = onHelp && c.id === helpChannel;
+          if (!help && !mentionsKeir(m, { botId, names })) continue;
           found++;
-          await onMention({ channelId: c.id, channelName: c.name, messageId: m.id, authorId: m.author?.id, authorName: m.author?.global_name || m.author?.username, content: m.content || "", at: m.timestamp });
+          await (help ? onHelp : onMention)({ channelId: c.id, channelName: c.name, messageId: m.id, authorId: m.author?.id, authorName: m.author?.global_name || m.author?.username, content: m.content || "", at: m.timestamp });
         }
       }
     } catch (e) { log(`[keir-slim] public watch: ${e.message}`); }

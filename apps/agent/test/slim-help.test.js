@@ -1,0 +1,42 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
+const {createHelp,HELP_CHANNEL}=require("../lib/slim/new-player-help");
+function fixture(t) {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"keir-help-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  let clock=1800000000000;
+  let id=1;
+  const messages=[],posted=[];
+  const opts={file:path.join(dir,"state"), now:()=>clock, active:()=>true, staff:["mod"],
+    recent:async()=>messages, post:async(m)=>posted.push(m.messageId), log:()=>{},
+    judge:async(m,reply)=>reply("verified answer")};
+  let help=createHelp(opts);
+  return {posted,opts,restart(){help=createHelp(opts)},send(author,content) {
+    const messageId=String(id++), at=new Date(clock).toISOString();
+    messages.push({id:messageId,author:{id:author},timestamp:at});
+    help.ingest({channelId:HELP_CHANNEL,authorId:author,messageId,content,at});
+  },async flush(){clock+=21000;await help.tick()},advance(ms){clock+=ms}};
+}
+test("archived gameplay question, off-topic chatter and human handoff",async t=>{
+  const f=fixture(t);
+  f.send("p","How do you grow sectors now?");await f.flush();
+  f.send("p","who built this game developer team?");f.send("helper","I can take this one.");await f.flush();
+  f.send("p","How do I bake bread?");await f.flush();
+  assert.equal(f.posted.length,1);
+});
+test("burst suppression, moderator pause and caps survive restart",async t=>{
+  const f=fixture(t),q="How do I enter an election?";
+  for(let i=0;i<5;i++) f.send("spam",q);
+  await f.flush();f.restart();f.send("spam",q);await f.flush();
+  f.send("mod","!keir-help pause");f.send("p",q);await f.flush();
+  assert.equal(f.posted.length,0);
+  f.send("mod","!keir-help resume");
+  for(let i=0;i<5;i++){f.send("p",q);await f.flush();f.advance(45000)}
+  assert.equal(f.posted.length,4);
+  f.restart();f.send("p2",q);await f.flush();
+  f.send("p3",q);await f.flush();assert.equal(f.posted.length,5);
+});
