@@ -23,6 +23,7 @@ const { createOwnerDm, parseAnswer } = require("../lib/slim/owner-dm");
 const S = require("../lib/slim/state");
 const { createFastWatch, createLimiter, createResponseClock } = require("../lib/slim/fastwatch");
 const { createPresence } = require("../lib/operator/presence");
+const { createFeedbackServer } = require("../lib/slim/feedback");
 
 const cfg = slimConfig();
 if (cfg.mode !== "live") { console.error(`keir-slim-serve: KEIR_SLIM_MODE is ${cfg.mode}; it only runs live. Nothing started.`); process.exit(2); }
@@ -192,6 +193,35 @@ const fast = createFastWatch({
 
 // Public channels: one decision at a time, never taking a ticket's slot.
 let publicWatch = null;
+// The Discord bot still uses the existing /api/summon/feedback route.
+function startFeedback() {
+  const releaseFile = process.env.KEIR_SLIM_RELEASES_FILE || "/opt/keir-slim/releases.jsonl";
+  const releaseHistory = fs.existsSync(releaseFile)
+    ? fs.readFileSync(releaseFile, "utf8").trim().split("\n").flatMap((line) => {
+      try { return [JSON.parse(line)]; } catch { return []; }
+    }).reverse()
+    : [];
+  let botIdentity;
+  const server = createFeedbackServer({
+    file: path.join(cfg.stateDir, "answer-feedback.json"),
+    discord,
+    identity: () => botIdentity ||= (async () => {
+      const me = await discord("GET", "/users/@me");
+      const guildId = cfg.guildId || (await discord("GET", "/users/@me/guilds"))?.[0]?.id;
+      return { botId: me.id, guildId };
+    })().catch((err) => { botIdentity = null; throw err; }),
+    describeAnswer: (ticket, messageId) => {
+      const post = rt.store.load(ticket).posts.find((entry) => entry.messageIds?.includes(messageId));
+      const release = post && releaseHistory.find((entry) => Date.parse(entry.at) <= Date.parse(post.at));
+      return post ? { source: "slim", release: release?.sha || null } : { source: "support", release: null };
+    },
+    staffIds: [...cfg.staffIds, ...cfg.ownerIds],
+    log,
+  });
+  server.on("error", (err) => log(`Discord feedback server: ${err.code || "listener error"}`));
+  server.listen(Number(process.env.KEIR_SLIM_FEEDBACK_PORT || 9763), "127.0.0.1", () => log("Discord feedback callback listening"));
+}
+
 async function startPublic() {
   if (!cfg.publicMentions) { log("public mentions: off"); return; }
   const pub = require("../lib/slim/public");
@@ -213,6 +243,7 @@ async function startPublic() {
   const dm = await ownerDm.check().catch((e) => ({ ok: false, reason: e.message }));
   log(`keir-slim live: model ${cfg.model}@${cfg.effort}, poll ${cfg.pollMs} ms, max ${cfg.maxConcurrentWakes} wakes, owner DM ${dm.ok ? "reachable" : `NOT reachable (${dm.reason})`}, kill switch ${killSwitch.state().engaged ? "ENGAGED" : "clear"}`);
   if (!dm.ok) { console.error("Approval cards cannot reach the owner; refusing to start."); process.exit(3); }
+  try { startFeedback(); } catch { log("Discord feedback server could not load its vote store"); }
   await tick();
   setInterval(tick, cfg.pollMs);
   startPublic().catch((e) => log(`public mentions failed to start: ${e.message}`));
