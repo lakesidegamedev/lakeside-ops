@@ -4,6 +4,7 @@
 // every write, and hide anything that happened after the replay point.
 
 const fs = require("node:fs");
+const { createHash } = require("node:crypto");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
 
@@ -234,6 +235,50 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       const r = await require("../operator/pageview").render(input);
       return { title: r.title, url: r.url, device: r.device, text: r.text, note: r.note };
     },
+    async requestStaffAction({ ticket, key, action, evidence, escalation = false }) {
+      const recipient = escalation ? cfg.staffEscalationUser : cfg.ownerIds[0];
+      if (!/^\d+$/.test(recipient)) throw new Error("The staff DM recipient is not configured.");
+      const source = await mcp.call("support", "support_get", { kind: "ticket", number: ticket }, false);
+      if (source?.number !== ticket) throw new Error("The support ticket could not be verified.");
+      if (/^(closed|resolved)$/i.test(source.status || "")) return { closed: true };
+      const ticketChannel = source.conversation?.channelId;
+      const link = /^\d+$/.test(cfg.guildId) && /^\d+$/.test(ticketChannel || "")
+        ? `https://discord.com/channels/${cfg.guildId}/${ticketChannel}` : null;
+      const dm = await discordApi("POST", "/users/@me/channels", { recipient_id: recipient });
+      if (dm?.type !== 1 || !/^\d+$/.test(dm.id) || !dm.recipients?.some((user) => user.id === recipient)) {
+        throw new Error("Discord did not confirm the intended staff DM.");
+      }
+      const nonce = createHash("sha256").update(`${recipient}:${ticket}:${key}`).digest("hex").slice(0, 24);
+      const heading = escalation ? `Staff action escalated for ticket #${ticket}` : `Staff action requested for ticket #${ticket}`;
+      const instruction = escalation
+        ? "This was sent to the owner first. No reply was received within two hours."
+        : "Reply directly to this DM to acknowledge. After two hours without a reply, Keir will send the request to the support delegate.";
+      const message = await discordApi("POST", `/channels/${dm.id}/messages`, {
+        content: [heading, link, action, evidence, instruction].filter(Boolean).join("\n"),
+        allowed_mentions: { parse: [] },
+        nonce,
+        enforce_nonce: true,
+      });
+      if (message?.channel_id !== dm.id) throw new Error("Discord did not confirm delivery in the staff DM.");
+      return { channelId: dm.id, messageId: message.id };
+    },
+    async staffActionReply({ channelId, messageId }) {
+      const ownerId = cfg.ownerIds[0];
+      if (!ownerId || !/^\d+$/.test(channelId) || !/^\d+$/.test(messageId)) {
+        throw new Error("The owner DM receipt could not be verified.");
+      }
+      let before = null;
+      for (let page = 0; page < 10; page++) {
+        const messages = await discordApi("GET", `/channels/${channelId}/messages?limit=100${before ? `&before=${before}` : ""}`);
+        const reply = messages.find((m) =>
+          m.author?.id === ownerId && m.message_reference?.message_id === messageId && BigInt(m.id) > BigInt(messageId));
+        if (reply) return { messageId: reply.id };
+        if (messages.length < 100) return null;
+        before = messages.reduce((oldest, m) => BigInt(m.id) < BigInt(oldest) ? m.id : oldest, messages[0].id);
+        if (BigInt(before) <= BigInt(messageId)) return null;
+      }
+      throw new Error("Could not verify the full owner DM reply history.");
+    },
     /** A summary for the moderators' channel. */
     async modPost({ text }) {
       if (!cfg.modChannel) throw new Error("The moderators' channel is not configured.");
@@ -301,6 +346,7 @@ function createReplayAdapters({ mcp, ticket, getCursor, history }) {
     ticketImages: async () => [],
     partyRoles: closed("Party roles"),
     modPost: async () => ({ posted: true, status: "captured" }),
+    requestStaffAction: async () => ({ channelId: "replay", messageId: "captured" }),
     deployStatus: closed("Deploy status"),
     siteRead: closed("The public site"),
     changedFiles: async () => [],

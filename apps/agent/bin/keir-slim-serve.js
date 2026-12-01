@@ -21,6 +21,7 @@ const { createKillSwitch } = require("../lib/operator/killswitch");
 const intake = require("../lib/slim/intake");
 const { createOwnerDm, parseAnswer } = require("../lib/slim/owner-dm");
 const S = require("../lib/slim/state");
+const { deliverStaffHandoff, escalateStaffHandoffs } = require("../lib/slim/staff-handoff");
 const { createFastWatch, createLimiter, createResponseClock } = require("../lib/slim/fastwatch");
 const { createPresence } = require("../lib/operator/presence");
 const { createFeedbackServer } = require("../lib/slim/feedback");
@@ -73,6 +74,14 @@ async function fileApprovedRepair(ticket, approval, ans) {
     detail: `Owner answered ${approval.id}: ${ans.text}\n\nQuestion: ${approval.payload?.question || approval.summary}\n${approval.payload?.why ? `Why: ${approval.payload.why}\n` : ""}${(approval.payload?.options || []).map((o, i) => `${String.fromCharCode(65 + i)}) ${o.label}: ${o.detail || ""}`).join("\n")}\n\nKeir cannot write game data. The coordinator plans and applies it with heal-ops, then posts in the ticket.`,
   }, true);
   log(`ticket ${ticket}: filed approved repair ${approval.id} on the kanban`);
+  if (!cfg.ownerIds.length || rt.store.load(ticket).paused) return;
+  killSwitch.assertClear("alerting staff to an approved repair");
+  await deliverStaffHandoff({
+    ticket: Number(ticket), key: approval.id, store: rt.store, adapters: rt.adaptersFor(ticket),
+    action: "Review the owner’s answer and the repair details on the linked ticket and ops kanban. Apply the authorized change and record the live verification.",
+    evidence: `Owner answer to “${String(approval.payload?.question || approval.summary).slice(0, 340)}”: ${String(ans.text).slice(0, 420)}`,
+  });
+  log(`ticket ${ticket}: delivered staff alert for ${approval.id}`);
 }
 
 const rt = createRuntime({
@@ -146,6 +155,11 @@ async function tick() {
       // Cards answered another way (the CLI, the ticket channel) stop being polled.
       for (const n of rt.store.list()) for (const x of rt.store.load(n).approvals) if (x.status !== "pending") ownerDm.closeCard(x.id);
     } catch (e) { beat.errors.push(`owner answers: ${e.message}`); }
+    await escalateStaffHandoffs({
+      store: rt.store, adaptersFor: rt.adaptersFor,
+      canSend: () => Boolean(cfg.staffEscalationUser) && !killSwitch.state().engaged,
+      onError: (ticket, error) => beat.errors.push(`ticket ${ticket} staff escalation: ${error.message}`),
+    });
     // 3 fixes going live: wake the ticket the moment its watched fix is on the game
     try {
       await require("../lib/slim/deploy").checkLiveWatches({ store: rt.store, repo: cfg.gameRepo, releasesFile: cfg.deployReleasesFile, deliver, log: (m) => log(m) });

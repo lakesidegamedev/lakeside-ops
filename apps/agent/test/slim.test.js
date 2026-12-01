@@ -137,6 +137,91 @@ test("tools: post_reply posts once rules pass and records it", async () => {
   await assert.rejects(tools.post_reply.handler({ text: "x", kind: "answer", basis: "" }), /basis/);
 });
 
+test("tools: staff handoffs require delivery and retry without duplicate alerts", async () => {
+  const { ctx, store, tools } = fakeCtx();
+  let attempts = 0;
+  ctx.adapters.requestStaffAction = async ({ ticket, key, action, evidence }) => {
+    assert.equal(ticket, 7);
+    assert.equal(key, "congress-ui");
+    assert.match(action, /signed-in/);
+    assert.match(evidence, /production/);
+    attempts++;
+    return attempts === 1 ? {} : { messageId: "10", channelId: "20" };
+  };
+  const request = { key: "congress-ui", action: "Check the signed-in filing UI.", evidence: "Fix is deployed to production." };
+  await assert.rejects(async () => tools.request_staff_action.handler(request), /delivery/);
+  assert.equal(store.load(7).staffHandoffs, undefined);
+  const sent = await tools.request_staff_action.handler(request);
+  assert.equal(sent.delivered, true);
+  assert.equal(store.load(7).staffHandoffs["congress-ui"].messageId, "10");
+  assert.equal((await tools.request_staff_action.handler(request)).alreadyDelivered, true);
+  assert.equal(attempts, 2);
+});
+
+test("staff escalation waits two hours, honors an owner reply, and retries failed delivery", async () => {
+  const { deliverStaffHandoff, escalateStaffHandoffs } = require("../lib/slim/staff-handoff");
+  const store = S.createFileStore(tmp());
+  const sent = [];
+  let now = Date.parse("2026-12-01T10:00:00Z");
+  let replyChecks = 0;
+  let fail = true;
+  const adaptersFor = (ticket) => ({
+    staffActionReply: async () => {
+      replyChecks++;
+      return ticket === 8 ? { messageId: "owner-reply" } : null;
+    },
+    requestStaffAction: async (request) => {
+      sent.push(request);
+      if (request.escalation && fail) throw new Error("DM unavailable");
+      return { channelId: "staff", messageId: request.escalation ? "delegate" : "owner" };
+    },
+  });
+  const errors = [];
+  const poll = () => escalateStaffHandoffs({ store, adaptersFor, canSend: () => true, now: () => now, onError: (ticket, error) => errors.push([ticket, error.message]) });
+  for (const ticket of [7, 8, 9]) {
+    await deliverStaffHandoff({ ticket, key: "check", action: "Check the page.", evidence: "Fix is live.", store, adapters: adaptersFor(ticket), now: () => now });
+  }
+  store.save({ ...store.load(9), closed: true });
+  now += 2 * 60 * 60 * 1000 - 1;
+  await poll();
+  assert.equal(replyChecks, 0);
+  now++;
+  await poll();
+  assert.deepEqual(errors, [[7, "DM unavailable"]]);
+  assert.equal(store.load(7).staffHandoffs.check.escalation, undefined);
+  assert.equal(store.load(8).staffHandoffs.check.acknowledgment.messageId, "owner-reply");
+  fail = false;
+  await poll();
+  await poll();
+  assert.equal(store.load(7).staffHandoffs.check.escalation.messageId, "delegate");
+  assert.deepEqual(sent.filter((request) => request.escalation).map((request) => request.ticket), [7, 7]);
+});
+
+test("live staff handoff DMs the configured recipient and rejects a different channel", async (t) => {
+  const { createLiveAdapters } = require("../lib/slim/adapters");
+  const calls = [];
+  let dm = { id: "20", type: 1, recipients: [{ id: "30" }] };
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const route = new URL(url).pathname.replace("/api/v10", "");
+    calls.push({ route, body: JSON.parse(options.body) });
+    return new Response(JSON.stringify(route === "/users/@me/channels" ? dm : { channel_id: "20", id: "40" }));
+  });
+  const a = createLiveAdapters({
+    mcp: { call: async () => ({ number: 7, status: "open", conversation: { channelId: "50" } }) },
+    cfg: { ownerIds: ["30"], staffEscalationUser: "31", guildId: "60" },
+  });
+  const request = { ticket: 7, key: "congress-ui", action: "Check the filing UI.", evidence: "Fix is live." };
+  assert.deepEqual(await a.requestStaffAction(request), { channelId: "20", messageId: "40" });
+  assert.deepEqual(calls[0], { route: "/users/@me/channels", body: { recipient_id: "30" } });
+  assert.equal(calls[1].route, "/channels/20/messages");
+  assert.match(calls[1].body.content, /discord.com\/channels\/60\/50/);
+  assert.deepEqual(calls[1].body.allowed_mentions, { parse: [] });
+  assert.equal(calls[1].body.enforce_nonce, true);
+  dm = { ...dm, recipients: [{ id: "31" }] };
+  await assert.rejects(a.requestStaffAction(request), /intended staff DM/);
+  assert.equal(calls.length, 3);
+});
+
 test("tools: edit_reply and delete_reply change Keir's own posts in place", async () => {
   const edits = [], deletes = [];
   const { tools, store, ctx } = fakeCtx();
