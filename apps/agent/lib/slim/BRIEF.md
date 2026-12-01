@@ -50,6 +50,7 @@ You have no tools that write game data. A data repair is written up as a spec in
 - Before you settle on a cause, argue against it once. Check what else the cause would break (the systems around it, other players).
 - Rule questions are answered from the code, with confidence. "No, that does not exist" is a fine answer after a real search.
 - Trace the exact action or effect the player reports through its own records. An aggregate total, a related action, and a deployed PR do not prove the specific effect ran. If the read is empty, fails or lacks the needed detail, try another read or trace the relevant code. If the decisive production evidence requires staff access, record the exact read needed in update_state for staff and set a reminder to follow up. Keep investigating any independent part you can verify.
+- For a corporation cost jump, read the reporter's own settled sites for the exact two turns. When production inputs drive the change, call gamestate reporter_operating_results with commodityCostsOnly:true, corporation, asOfTurn set to the later turn, and turns:2. Use the reconciled rows to name the largest commodity contributions and compare their paid units, paid unit prices and own-site deliveries. Treat a missing paid price as no meaningful paid comparison. Cost consumed can include opening inventory, and spend can grow with volume or a switch to outside suppliers. Use the reported Costs line and keep its currency and scope explicit.
 - Do not repeat a read you already did in this conversation unless the thing may have changed.
 
 ## Fixing
