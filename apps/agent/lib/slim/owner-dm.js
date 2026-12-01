@@ -6,10 +6,13 @@
 // card with a letter or yes or no. A typed answer gets a check mark reaction.
 
 const fs = require("node:fs");
+const { createHash } = require("node:crypto");
 const path = require("node:path");
 
 const API = "https://discord.com/api/v10";
 const { verdictFrom, optionLabel } = require("./ownercopy");
+const DISCORD_EPOCH = 1420070400000n;
+const DECISION_REPLY_WINDOW_MS = 2 * 60 * 60 * 1000;
 const ID = /\b((?:decision|promote|compensation)-[0-9a-f]{10})\b/i;
 
 /** Turn an owner reply into { status, text } for an approval of `kind`. */
@@ -26,9 +29,10 @@ function parseAnswer(content, approval) {
   return { status: "answered", text: t };
 }
 
-function createOwnerDm({ token, channel, ownerIds, stateFile, fetchImpl = fetch }) {
+function createOwnerDm({ token, channel, ownerIds, delegateId, stateFile, fetchImpl = fetch, now = Date.now }) {
   const headers = { Authorization: `Bot ${token}`, "Content-Type": "application/json" };
   let data = { cards: {}, after: null };
+  let repliesCurrent = false;
   try { data = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { /* fresh */ }
   const save = () => { fs.mkdirSync(path.dirname(stateFile), { recursive: true, mode: 0o700 }); fs.writeFileSync(stateFile, JSON.stringify(data), { mode: 0o600 }); };
   const ready = Boolean(token && channel);
@@ -50,7 +54,7 @@ function createOwnerDm({ token, channel, ownerIds, stateFile, fetchImpl = fetch 
   async function sendCard({ ticket, kind, id, card }) {
     if (!ready) return { sent: false, reason: "owner DM channel or bot token not configured" };
     const m = await api("POST", `/channels/${channel}/messages`, { content: card.content.slice(0, 1990), embeds: card.embeds, components: card.components, allowed_mentions: { parse: [] } });
-    data.cards[m.id] = { ticket, kind, id, content: m.content, open: true };
+    data.cards[m.id] = { ticket, kind, id, content: m.content, open: true, sentAt: now() };
     save();
     return { sent: true, messageId: m.id };
   }
@@ -61,6 +65,7 @@ function createOwnerDm({ token, channel, ownerIds, stateFile, fetchImpl = fetch 
    * approvalOf(ticket, id) returns the stored approval (for option labels).
    */
   async function answers(approvalOf = () => null) {
+    repliesCurrent = false;
     if (!ready) return [];
     const out = [];
     // 1 clicked buttons: the verdict line appended to the card's text
@@ -89,6 +94,7 @@ function createOwnerDm({ token, channel, ownerIds, stateFile, fetchImpl = fetch 
       const card = ref || (named && Object.values(data.cards).find((c) => c.id.toLowerCase() === named[1].toLowerCase()));
       if (card && card.open !== false) { card.open = false; out.push({ ticket: card.ticket, approvalId: card.id, content: m.content || "", messageId: m.id }); }
     }
+    repliesCurrent = msgs.length < 50;
     save();
     return out;
   }
@@ -99,11 +105,50 @@ function createOwnerDm({ token, channel, ownerIds, stateFile, fetchImpl = fetch 
     save();
   }
 
+  async function escalatePendingDecisions({ approvalOf, activeTicket, canSend }) {
+    if (!ready || !repliesCurrent || !/^\d+$/.test(delegateId || "") || ownerIds.includes(delegateId) || !canSend()) return;
+    for (const [messageId, card] of Object.entries(data.cards)) {
+      if (!card.open || card.kind !== "decision" || card.escalatedAt) continue;
+      const sentAt = card.sentAt ?? (/^\d+$/.test(messageId) ? Number((BigInt(messageId) >> 22n) + DISCORD_EPOCH) : Infinity);
+      if (now() - sentAt < DECISION_REPLY_WINDOW_MS) continue;
+      const ticketLink = activeTicket(card.ticket);
+      const approval = approvalOf(card.ticket, card.id);
+      if (!ticketLink || approval?.status !== "pending") continue;
+
+      // If the original message cannot be checked, defer instead of inferring silence.
+      const ownerMessage = await api("GET", `/channels/${channel}/messages/${messageId}`);
+      const verdict = verdictFrom(ownerMessage.content, card.content, approval);
+      if (verdict && ownerIds.includes(String(verdict.actor))) continue;
+
+      const dm = await api("POST", "/users/@me/channels", { recipient_id: delegateId });
+      if (dm?.type !== 1 || !/^\d+$/.test(dm.id) || !dm.recipients?.some((user) => user.id === delegateId)) {
+        throw new Error("Discord did not confirm the intended support delegate DM.");
+      }
+      if (!card.open || approvalOf(card.ticket, card.id)?.status !== "pending" || !activeTicket(card.ticket) || !canSend()) continue;
+      const question = approval.payload?.question || approval.summary;
+      const options = (approval.payload?.options || []).map((option) => optionLabel(option)).filter(Boolean);
+      const text = [
+        `Pending decision for ticket #${card.ticket}`,
+        ticketLink, String(question).slice(0, 500),
+        ...options.map((label, index) => `${String.fromCharCode(65 + index)}) ${String(label).slice(0, 160)}`),
+        "The owner decision card has gone unanswered for two hours.",
+      ].join("\n");
+      const nonce = createHash("sha256").update(`${delegateId}:${card.id}`).digest("hex").slice(0, 24);
+      const sent = await api("POST", `/channels/${dm.id}/messages`, {
+        content: text, allowed_mentions: { parse: [] }, nonce, enforce_nonce: true,
+      });
+      if (sent?.channel_id !== dm.id || !sent.id) throw new Error("Support delegate DM delivery was not confirmed.");
+      card.escalatedAt = now();
+      card.escalationMessageId = sent.id;
+      save();
+    }
+  }
+
   async function acknowledge(messageId) {
     await api("PUT", `/channels/${channel}/messages/${messageId}/reactions/${encodeURIComponent("✅")}/@me`).catch(() => {});
   }
 
-  return { ready, check, sendCard, answers, acknowledge, closeCard, parseAnswer };
+  return { ready, check, sendCard, answers, escalatePendingDecisions, acknowledge, closeCard, parseAnswer };
 }
 
 module.exports = { createOwnerDm, parseAnswer };

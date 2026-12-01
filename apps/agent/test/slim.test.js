@@ -437,6 +437,55 @@ test("owner DM: a clicked card is read back once; typed letters still work", asy
   assert.deepEqual(await dm.answers(approvalOf), [], "read once");
 });
 
+test("owner DM: only open unanswered decisions reach the delegate after two hours", async () => {
+  const { createOwnerDm } = require("../lib/slim/owner-dm");
+  const inbox = new Map();
+  const delegateMessages = [];
+  let nextId = 500;
+  let now = Date.parse("2026-12-01T10:00:00Z");
+  let ownerMessages = [];
+  const fetchImpl = async (url, opts) => {
+    const route = new URL(url).pathname.replace("/api/v10", "");
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    const ok = (value) => ({ ok: true, status: 200, json: async () => value });
+    if (opts.method === "GET" && route === "/channels/owner/messages") return ok(ownerMessages);
+    if (opts.method === "GET") return ok(inbox.get(route.split("/").at(-1)));
+    if (route === "/users/@me/channels") {
+      assert.deepEqual(body, { recipient_id: "20" });
+      return ok({ id: "30", type: 1, recipients: [{ id: "20" }] });
+    }
+    if (route === "/channels/30/messages") {
+      delegateMessages.push(body);
+      return ok({ id: "40", channel_id: "30" });
+    }
+    const message = { id: String(nextId++), content: body.content };
+    inbox.set(message.id, message);
+    return ok(message);
+  };
+  const dm = createOwnerDm({ token: "t", channel: "owner", ownerIds: ["10"], delegateId: "20", stateFile: path.join(tmp(), "dm.json"), fetchImpl, now: () => now });
+  for (const [ticket, kind] of [[7, "decision"], [8, "decision"], [9, "promote"], [10, "decision"]]) {
+    await dm.sendCard({ ticket, kind, id: `card-${ticket}`, card: { content: `Card for ${ticket}` } });
+  }
+  const opts = {
+    approvalOf: () => ({ status: "pending", summary: "Which rule should apply?" }),
+    activeTicket: (ticket) => ticket === 10 ? null : `https://example.invalid/tickets/${ticket}`,
+    canSend: () => true,
+  };
+  await dm.answers(opts.approvalOf);
+  now += 2 * 60 * 60 * 1000 - 1;
+  ownerMessages = [{ id: "800", author: { id: "10" }, content: "B", message_reference: { message_id: "501" } }];
+  assert.equal((await dm.answers(opts.approvalOf))[0].ticket, 8);
+  await dm.escalatePendingDecisions(opts);
+  assert.equal(delegateMessages.length, 0);
+  now++;
+  await dm.escalatePendingDecisions(opts);
+  await dm.escalatePendingDecisions(opts);
+  assert.equal(delegateMessages.length, 1);
+  assert.match(delegateMessages[0].content, /Pending decision for ticket #7/);
+  assert.match(delegateMessages[0].content, /Which rule should apply/);
+  assert.equal(delegateMessages[0].components, undefined);
+});
+
 test("host: messages in flight when the process stopped are delivered after a restart", async () => {
   const f = hostFixture();
   fs.writeFileSync(path.join(f.dir, "pending", "inflight-5.json"), JSON.stringify([{ role: "player", at: "2026-11-25T10:00:00Z", text: "lost in a restart" }]));

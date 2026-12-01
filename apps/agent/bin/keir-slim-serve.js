@@ -31,7 +31,7 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 const killSwitch = createKillSwitch({ file: cfg.killSwitchFile });
 const mcp = createSlimMcp({ configFile: cfg.mcpConfig, readToken: readAgentToken(cfg.agentEnvFile), gate: (what) => killSwitch.assertClear(what) });
-const ownerDm = createOwnerDm({ token: process.env.DISCORD_BOT_TOKEN, channel: cfg.ownerDmChannel, ownerIds: cfg.ownerIds, stateFile: path.join(cfg.stateDir, "owner-dm.json") });
+const ownerDm = createOwnerDm({ token: process.env.DISCORD_BOT_TOKEN, channel: cfg.ownerDmChannel, ownerIds: cfg.ownerIds, delegateId: cfg.decisionDelegateId, stateFile: path.join(cfg.stateDir, "owner-dm.json") });
 // Discord, as Keir's bot: typing indicator and the fast "did a person write" reads.
 async function discord(method, route, body) {
   const r = await fetch(`https://discord.com/api/v10${route}`, { method, headers: { Authorization: `Bot ${process.env.DISCORD_BOT_TOKEN}`, ...(body ? { "Content-Type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(10000) });
@@ -145,6 +145,17 @@ async function tick() {
       }
       // Cards answered another way (the CLI, the ticket channel) stop being polled.
       for (const n of rt.store.list()) for (const x of rt.store.load(n).approvals) if (x.status !== "pending") ownerDm.closeCard(x.id);
+      await ownerDm.escalatePendingDecisions({
+        approvalOf,
+        canSend: () => !killSwitch.state().engaged,
+        activeTicket: (ticket) => {
+          const entry = intakeState.data.tickets[ticket];
+          const state = rt.store.load(ticket);
+          return entry?.open && entry.channelId && cfg.guildId && !state.closed && !state.paused
+            ? `https://discord.com/channels/${cfg.guildId}/${entry.channelId}`
+            : null;
+        },
+      });
     } catch (e) { beat.errors.push(`owner answers: ${e.message}`); }
     // 3 fixes going live: wake the ticket the moment its watched fix is on the game
     try {
