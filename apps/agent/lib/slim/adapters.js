@@ -181,12 +181,18 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       out.note = out.held ? "The promotion is held; the owner can release it with request_promote." : "Auto-promote will ship this by itself once the required checks are green. Track it with promotion_status and a reminder; do not ask the owner.";
       return out;
     },
-    /** Files this ticket's checkout changes against development. */
+    /** Files the ticket changed and whose contents still differ from development. */
     async changedFiles(ticket) {
       const cwd = ticketCheckout(ticket);
-      const diff = await git(["-C", cwd, "diff", "--name-only", "origin/development"]);
-      const untracked = await git(["-C", cwd, "ls-files", "--others", "--exclude-standard"]);
-      return [...new Set([...diff.split("\n"), ...untracked.split("\n")].map((f) => f.trim()).filter((f) => f && f !== "node_modules"))];
+      const base = (await git(["-C", cwd, "merge-base", "HEAD", "origin/development"])).trim();
+      const names = (output) => output.split("\0").filter((file) => file && file !== "node_modules");
+      const [branchDiff, developmentDiff, untracked] = await Promise.all([
+        git(["-C", cwd, "diff", "--name-only", "-z", base]),
+        git(["-C", cwd, "diff", "--name-only", "-z", "origin/development"]),
+        git(["-C", cwd, "ls-files", "-z", "--others", "--exclude-standard"]),
+      ]);
+      const pending = new Set(names(developmentDiff));
+      return [...new Set([...names(branchDiff).filter((file) => pending.has(file)), ...names(untracked)])];
     },
     /**
      * Open or merged pull requests from the last 48 hours that may already fix this: { strong, related }.
