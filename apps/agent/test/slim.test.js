@@ -647,6 +647,37 @@ test("host: ticket screenshots are attached to the session once; a load failure 
   toolServer.close();
 });
 
+test("PR duplicate checks ignore changes made only on the newer development base", async (t) => {
+  const { execFileSync } = require("node:child_process");
+  const { createLiveAdapters } = require("../lib/slim/adapters");
+  const cwd = tmp();
+  t.after(() => fs.rmSync(cwd, { force: true, recursive: true }));
+  const git = (...args) => execFileSync("git", args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
+  const put = (file, value) => fs.writeFileSync(path.join(cwd, file), value);
+  const commit = (title) => {
+    git("add", ".");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", title);
+  };
+  git("init", "-b", "ticket");
+  put("funding.ts", "old funding");
+  put("already-shipped.ts", "old fix");
+  put("crises.ts", "old crises");
+  commit("baseline");
+  git("switch", "-c", "development");
+  put("funding.ts", "new development-only funding");
+  put("already-shipped.ts", "shipped fix");
+  commit("development changes");
+  git("update-ref", "refs/remotes/origin/development", "HEAD");
+  git("switch", "ticket");
+  put("already-shipped.ts", "shipped fix");
+  commit("equivalent ticket commit");
+  put("crises.ts", "current ticket patch");
+  put("new-test.ts", "untracked ticket test");
+
+  const a = createLiveAdapters({ ticketCheckout: () => cwd });
+  assert.deepEqual((await a.changedFiles(7)).sort(), ["crises.ts", "new-test.ts"]);
+});
+
 test("open_pr stops when an open or merged fix from the last 48 hours exists", async () => {
   const f = fakeCtx();
   let opened = 0;
