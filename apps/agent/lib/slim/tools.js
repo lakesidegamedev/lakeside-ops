@@ -132,7 +132,7 @@ function buildTools(ctx) {
         next: obj({ step: str("next step"), waits_on: str("what it waits on") }, ["step"]),
       }),
       async (a) => { const blocked = writesStopped(); if (blocked) throw new Error(blocked); save(S.applyUpdate(st(), a, ctx.now())); return { ok: true, state: S.render(st()) }; }),
-    tool("request_staff_action", "Deliver a private operations alert when a ticket needs a staff-only check or an already approved data repair. Give the exact action and evidence. Use the same key on every follow-up for this action (use the approval ID for an approved repair). A delivered alert is a request. Staff acceptance or live evidence is needed before reporting progress or completion.",
+    tool("request_staff_action", "Send a DM to the configured staff recipient when a ticket needs a staff-only check or an already approved data repair. Give the exact action and evidence. Use the same key on every follow-up for this action (use the approval ID for an approved repair). A delivered alert is a request. Staff acceptance or live evidence is needed before reporting progress or completion.",
       obj({ key: str("stable slug for this action", { pattern: "^[a-z0-9][a-z0-9-]{0,59}$" }), action: str("specific staff action", { minLength: 1, maxLength: 700 }), evidence: str("verified facts and what remains", { minLength: 1, maxLength: 900 }) }, ["key", "action", "evidence"]),
       async (request) => {
         const blocked = writesStopped(); if (blocked) throw new Error(blocked);

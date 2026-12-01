@@ -158,6 +158,31 @@ test("tools: staff handoffs require delivery and retry without duplicate alerts"
   assert.equal(attempts, 2);
 });
 
+test("live staff handoff DMs the configured recipient and rejects a different channel", async (t) => {
+  const { createLiveAdapters } = require("../lib/slim/adapters");
+  const calls = [];
+  let dm = { id: "20", type: 1, recipients: [{ id: "30" }] };
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const route = new URL(url).pathname.replace("/api/v10", "");
+    calls.push({ route, body: JSON.parse(options.body) });
+    return new Response(JSON.stringify(route === "/users/@me/channels" ? dm : { channel_id: "20", id: "40" }));
+  });
+  const a = createLiveAdapters({
+    mcp: { call: async () => ({ number: 7, status: "open", conversation: { channelId: "50" } }) },
+    cfg: { staffDmUser: "30", guildId: "60" },
+  });
+  const request = { ticket: 7, key: "congress-ui", action: "Check the filing UI.", evidence: "Fix is live." };
+  assert.deepEqual(await a.requestStaffAction(request), { channelId: "20", messageId: "40" });
+  assert.deepEqual(calls[0], { route: "/users/@me/channels", body: { recipient_id: "30" } });
+  assert.equal(calls[1].route, "/channels/20/messages");
+  assert.match(calls[1].body.content, /discord.com\/channels\/60\/50/);
+  assert.deepEqual(calls[1].body.allowed_mentions, { parse: [] });
+  assert.equal(calls[1].body.enforce_nonce, true);
+  dm = { ...dm, recipients: [{ id: "31" }] };
+  await assert.rejects(a.requestStaffAction(request), /intended staff DM/);
+  assert.equal(calls.length, 3);
+});
+
 test("tools: edit_reply and delete_reply change Keir's own posts in place", async () => {
   const edits = [], deletes = [];
   const { tools, store, ctx } = fakeCtx();
