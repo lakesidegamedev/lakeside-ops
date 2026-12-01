@@ -4,6 +4,7 @@
 // capture effects instead of performing them.
 
 const S = require("./state");
+const { deliverStaffHandoff } = require("./staff-handoff");
 const rules = require("./rules");
 const ownercopy = require("./ownercopy");
 
@@ -31,17 +32,6 @@ function checkPublicText(text, names = []) {
   }
   for (const n of names.filter((x) => x && x.length > 2)) if (new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(String(text))) problems.push(`player name: ${n}`);
   return problems;
-}
-
-async function deliverStaffHandoff({ ticket, key, action, evidence, store, adapters, now = Date.now }) {
-  const handoffs = store.load(ticket).staffHandoffs || {};
-  if (Object.hasOwn(handoffs, key)) return { delivered: true, alreadyDelivered: true, ...handoffs[key] };
-  const sent = await adapters.requestStaffAction({ ticket, key, action, evidence });
-  if (!sent?.messageId || !sent.channelId) throw new Error("Staff alert delivery was not confirmed.");
-  const state = store.load(ticket);
-  state.staffHandoffs = { ...state.staffHandoffs, [key]: { ...sent, at: new Date(now()).toISOString() } };
-  store.save(state);
-  return { delivered: true, ...state.staffHandoffs[key] };
 }
 
 function buildTools(ctx) {
@@ -132,7 +122,7 @@ function buildTools(ctx) {
         next: obj({ step: str("next step"), waits_on: str("what it waits on") }, ["step"]),
       }),
       async (a) => { const blocked = writesStopped(); if (blocked) throw new Error(blocked); save(S.applyUpdate(st(), a, ctx.now())); return { ok: true, state: S.render(st()) }; }),
-    tool("request_staff_action", "Send a DM to the configured staff recipient when a ticket needs a staff-only check or an already approved data repair. Give the exact action and evidence. Use the same key on every follow-up for this action (use the approval ID for an approved repair). A delivered alert is a request. Staff acceptance or live evidence is needed before reporting progress or completion.",
+    tool("request_staff_action", "Send the owner a DM when a ticket needs a staff-only check or an already approved data repair. Give the exact action and evidence. Use the same key on every follow-up for this action (use the approval ID for an approved repair). A delivered alert is a request. Staff acceptance or live evidence is needed before reporting progress or completion.",
       obj({ key: str("stable slug for this action", { pattern: "^[a-z0-9][a-z0-9-]{0,59}$" }), action: str("specific staff action", { minLength: 1, maxLength: 700 }), evidence: str("verified facts and what remains", { minLength: 1, maxLength: 900 }) }, ["key", "action", "evidence"]),
       async (request) => {
         const blocked = writesStopped(); if (blocked) throw new Error(blocked);
@@ -404,4 +394,4 @@ function buildTools(ctx) {
   }
 }
 
-module.exports = { buildTools, deliverStaffHandoff, checkPublicText, GAME_SERVERS, WRITE_LIKE };
+module.exports = { buildTools, checkPublicText, GAME_SERVERS, WRITE_LIKE };

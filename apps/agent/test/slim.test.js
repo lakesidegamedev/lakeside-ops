@@ -158,6 +158,45 @@ test("tools: staff handoffs require delivery and retry without duplicate alerts"
   assert.equal(attempts, 2);
 });
 
+test("staff escalation waits two hours, honors an owner reply, and retries failed delivery", async () => {
+  const { deliverStaffHandoff, escalateStaffHandoffs } = require("../lib/slim/staff-handoff");
+  const store = S.createFileStore(tmp());
+  const sent = [];
+  let now = Date.parse("2026-12-01T10:00:00Z");
+  let replyChecks = 0;
+  let fail = true;
+  const adaptersFor = (ticket) => ({
+    staffActionReply: async () => {
+      replyChecks++;
+      return ticket === 8 ? { messageId: "owner-reply" } : null;
+    },
+    requestStaffAction: async (request) => {
+      sent.push(request);
+      if (request.escalation && fail) throw new Error("DM unavailable");
+      return { channelId: "staff", messageId: request.escalation ? "delegate" : "owner" };
+    },
+  });
+  const errors = [];
+  const poll = () => escalateStaffHandoffs({ store, adaptersFor, canSend: () => true, now: () => now, onError: (ticket, error) => errors.push([ticket, error.message]) });
+  for (const ticket of [7, 8, 9]) {
+    await deliverStaffHandoff({ ticket, key: "check", action: "Check the page.", evidence: "Fix is live.", store, adapters: adaptersFor(ticket), now: () => now });
+  }
+  store.save({ ...store.load(9), closed: true });
+  now += 2 * 60 * 60 * 1000 - 1;
+  await poll();
+  assert.equal(replyChecks, 0);
+  now++;
+  await poll();
+  assert.deepEqual(errors, [[7, "DM unavailable"]]);
+  assert.equal(store.load(7).staffHandoffs.check.escalation, undefined);
+  assert.equal(store.load(8).staffHandoffs.check.acknowledgment.messageId, "owner-reply");
+  fail = false;
+  await poll();
+  await poll();
+  assert.equal(store.load(7).staffHandoffs.check.escalation.messageId, "delegate");
+  assert.deepEqual(sent.filter((request) => request.escalation).map((request) => request.ticket), [7, 7]);
+});
+
 test("live staff handoff DMs the configured recipient and rejects a different channel", async (t) => {
   const { createLiveAdapters } = require("../lib/slim/adapters");
   const calls = [];
@@ -169,7 +208,7 @@ test("live staff handoff DMs the configured recipient and rejects a different ch
   });
   const a = createLiveAdapters({
     mcp: { call: async () => ({ number: 7, status: "open", conversation: { channelId: "50" } }) },
-    cfg: { staffDmUser: "30", guildId: "60" },
+    cfg: { ownerIds: ["30"], staffEscalationUser: "31", guildId: "60" },
   });
   const request = { ticket: 7, key: "congress-ui", action: "Check the filing UI.", evidence: "Fix is live." };
   assert.deepEqual(await a.requestStaffAction(request), { channelId: "20", messageId: "40" });
