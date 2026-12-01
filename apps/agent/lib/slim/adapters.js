@@ -4,6 +4,7 @@
 // every write, and hide anything that happened after the replay point.
 
 const fs = require("node:fs");
+const { createHash } = require("node:crypto");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
 
@@ -234,6 +235,25 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       const r = await require("../operator/pageview").render(input);
       return { title: r.title, url: r.url, device: r.device, text: r.text, note: r.note };
     },
+    async requestStaffAction({ ticket, key, action, evidence }) {
+      if (!/^\d+$/.test(cfg.staffChannel)) throw new Error("The private staff channel is not configured.");
+      const role = /^\d+$/.test(cfg.staffRole) ? cfg.staffRole : null;
+      const source = await mcp.call("support", "support_get", { kind: "ticket", number: ticket }, false);
+      if (source?.number !== ticket || /^(closed|resolved)$/i.test(source.status || "")) {
+        throw new Error("A staff action needs an open support ticket.");
+      }
+      const ticketChannel = source.conversation?.channelId;
+      const link = /^\d+$/.test(cfg.guildId) && /^\d+$/.test(ticketChannel || "")
+        ? `https://discord.com/channels/${cfg.guildId}/${ticketChannel}` : null;
+      const nonce = createHash("sha256").update(`${ticket}:${key}`).digest("hex").slice(0, 24);
+      const message = await discordApi("POST", `/channels/${cfg.staffChannel}/messages`, {
+        content: [`${role ? `<@&${role}> ` : ""}Staff action requested for ticket #${ticket}`, link, action, evidence].filter(Boolean).join("\n"),
+        allowed_mentions: { parse: [], roles: role ? [role] : [] },
+        nonce,
+        enforce_nonce: true,
+      });
+      return { channelId: message?.channel_id, messageId: message?.id };
+    },
     /** A summary for the moderators' channel. */
     async modPost({ text }) {
       if (!cfg.modChannel) throw new Error("The moderators' channel is not configured.");
@@ -301,6 +321,7 @@ function createReplayAdapters({ mcp, ticket, getCursor, history }) {
     ticketImages: async () => [],
     partyRoles: closed("Party roles"),
     modPost: async () => ({ posted: true, status: "captured" }),
+    requestStaffAction: async () => ({ channelId: "replay", messageId: "captured" }),
     deployStatus: closed("Deploy status"),
     siteRead: closed("The public site"),
     changedFiles: async () => [],

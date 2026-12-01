@@ -137,6 +137,27 @@ test("tools: post_reply posts once rules pass and records it", async () => {
   await assert.rejects(tools.post_reply.handler({ text: "x", kind: "answer", basis: "" }), /basis/);
 });
 
+test("tools: staff handoffs require delivery and retry without duplicate alerts", async () => {
+  const { ctx, store, tools } = fakeCtx();
+  let attempts = 0;
+  ctx.adapters.requestStaffAction = async ({ ticket, key, action, evidence }) => {
+    assert.equal(ticket, 7);
+    assert.equal(key, "congress-ui");
+    assert.match(action, /signed-in/);
+    assert.match(evidence, /production/);
+    attempts++;
+    return attempts === 1 ? {} : { messageId: "10", channelId: "20" };
+  };
+  const request = { key: "congress-ui", action: "Check the signed-in filing UI.", evidence: "Fix is deployed to production." };
+  await assert.rejects(async () => tools.request_staff_action.handler(request), /delivery/);
+  assert.equal(store.load(7).staffHandoffs, undefined);
+  const sent = await tools.request_staff_action.handler(request);
+  assert.equal(sent.delivered, true);
+  assert.equal(store.load(7).staffHandoffs["congress-ui"].messageId, "10");
+  assert.equal((await tools.request_staff_action.handler(request)).alreadyDelivered, true);
+  assert.equal(attempts, 2);
+});
+
 test("tools: edit_reply and delete_reply change Keir's own posts in place", async () => {
   const edits = [], deletes = [];
   const { tools, store, ctx } = fakeCtx();

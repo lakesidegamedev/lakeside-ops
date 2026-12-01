@@ -33,6 +33,17 @@ function checkPublicText(text, names = []) {
   return problems;
 }
 
+async function deliverStaffHandoff({ ticket, key, action, evidence, store, adapters, now = Date.now }) {
+  const handoffs = store.load(ticket).staffHandoffs || {};
+  if (Object.hasOwn(handoffs, key)) return { delivered: true, alreadyDelivered: true, ...handoffs[key] };
+  const sent = await adapters.requestStaffAction({ ticket, key, action, evidence });
+  if (!sent?.messageId || !sent.channelId) throw new Error("Staff alert delivery was not confirmed.");
+  const state = store.load(ticket);
+  state.staffHandoffs = { ...state.staffHandoffs, [key]: { ...sent, at: new Date(now()).toISOString() } };
+  store.save(state);
+  return { delivered: true, ...state.staffHandoffs[key] };
+}
+
 function buildTools(ctx) {
   const comparisonReads = [];
   const st = () => ctx.store.load(ctx.ticket);
@@ -121,6 +132,14 @@ function buildTools(ctx) {
         next: obj({ step: str("next step"), waits_on: str("what it waits on") }, ["step"]),
       }),
       async (a) => { const blocked = writesStopped(); if (blocked) throw new Error(blocked); save(S.applyUpdate(st(), a, ctx.now())); return { ok: true, state: S.render(st()) }; }),
+    tool("request_staff_action", "Deliver a private operations alert when a ticket needs a staff-only check or an already approved data repair. Give the exact action and evidence. Use the same key on every follow-up for this action (use the approval ID for an approved repair). A delivered alert is a request. Staff acceptance or live evidence is needed before reporting progress or completion.",
+      obj({ key: str("stable slug for this action", { pattern: "^[a-z0-9][a-z0-9-]{0,59}$" }), action: str("specific staff action", { minLength: 1, maxLength: 700 }), evidence: str("verified facts and what remains", { minLength: 1, maxLength: 900 }) }, ["key", "action", "evidence"]),
+      async (request) => {
+        const blocked = writesStopped(); if (blocked) throw new Error(blocked);
+        const result = await deliverStaffHandoff({ ...request, ticket: ctx.ticket, store: ctx.store, adapters: ctx.adapters, now: ctx.now });
+        if (!result.alreadyDelivered) capture("staff_handoff", { key: request.key, ...result });
+        return result;
+      }),
     tool("record_receipt", "Record proof behind an outcome claim. fix_live: the fix is live in the game AND you read this player's own data after it (say which read and what it showed). paid: a payment record exists (the ledger entry).",
       obj({ kind: str("fix_live or paid", { enum: ["fix_live", "paid"] }), what: str("what was fixed or paid"), pr: str("pull request url, for a fix"), verified_read: str("the read of the player's own data after the fix, and what it showed"), amount: str("amount with currency, for a payment"), ledger_ref: str("the ledger entry, for a payment") }, ["kind", "what"]),
       async (a) => {
@@ -385,4 +404,4 @@ function buildTools(ctx) {
   }
 }
 
-module.exports = { buildTools, checkPublicText, GAME_SERVERS, WRITE_LIKE };
+module.exports = { buildTools, deliverStaffHandoff, checkPublicText, GAME_SERVERS, WRITE_LIKE };
