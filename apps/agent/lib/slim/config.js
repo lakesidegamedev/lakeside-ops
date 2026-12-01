@@ -47,6 +47,7 @@ function slimConfig(env = process.env) {
     ownerHandles: list(env.KEIR_SLIM_OWNER_HANDLES),
     // The owner's direct-message channel with Keir's bot: approval cards go here.
     ownerDmChannel: env.KEIR_SLIM_OWNER_DM_CHANNEL || "",
+    decisionDelegateId: env.KEIR_SLIM_DECISION_DELEGATE_ID || "",
     // The moderators' channel: short neutral summaries from moderation tickets, nothing else.
     modChannel: env.KEIR_SLIM_MOD_CHANNEL || "",
     pollMs: Math.max(5000, Number(env.KEIR_SLIM_POLL_MS) || 20000),
