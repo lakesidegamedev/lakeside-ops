@@ -34,6 +34,7 @@ function checkPublicText(text, names = []) {
 }
 
 function buildTools(ctx) {
+  const comparisonReads = [];
   const st = () => ctx.store.load(ctx.ticket);
   const save = (s) => ctx.store.save(s);
   const capture = (kind, payload) => {
@@ -68,7 +69,28 @@ function buildTools(ctx) {
       obj({ server: str("server", { enum: GAME_SERVERS }), tool: str("tool name"), args: { type: "object", description: "the tool's arguments" } }, ["server", "tool"]),
       async ({ server, tool: name, args }) => {
         if (WRITE_LIKE.test(name)) throw new Error(`${name} is not a read`);
-        return ctx.adapters.mcpCall(server, name, args || {});
+        const disputedAt = st().dispute?.at;
+        const result = await ctx.adapters.mcpCall(server, name, args || {});
+        if (disputedAt && result && !result.isError && !result.error) {
+          const content = typeof result === "string" ? result : JSON.stringify(result);
+          comparisonReads.push({ disputedAt, tool: name, content: content.slice(0, 100000) });
+          if (comparisonReads.length > 12) comparisonReads.shift();
+        }
+        return result;
+      }),
+    tool("review_disputed_diagnosis", "Compare two exact excerpts from successful game_read results after the challenge. Use the affected action receipt and the independent record that tests the proposed cause for the same scope and time. Include any earlier loss still open.",
+      obj({ action: str("exact excerpt showing the affected action"), comparison: str("different excerpt showing the independent comparison"), finding: str("explain how the scope and time match, the result, and any outstanding impact") }, ["action", "comparison", "finding"]),
+      async ({ action, comparison, finding }) => {
+        const s = st();
+        if (!s.dispute) return { recorded: false, note: "No disputed diagnosis is pending." };
+        const excerpts = [action, comparison].map(x => String(x || "").trim());
+        const sources = excerpts.map(x => x.length >= 12 && comparisonReads.find(r => r.disputedAt === s.dispute.at && r.content.includes(x)));
+        if (!sources.every(Boolean) || excerpts.some((x, i) => excerpts[1-i].includes(x)) || !String(finding || "").trim()) {
+          return { recorded: false, note: "Read the actual case and the independent comparison. Supply distinct verbatim excerpts from those results. Keep investigating privately if either record is missing." };
+        }
+        s.dispute.review = { finding: finding.slice(0, 800), sources: sources.map((r, i) => ({ tool: r.tool, excerpt: excerpts[i].slice(0, 400) })) };
+        save(s);
+        return { recorded: true };
       }),
     tool("code_search", "Search the game's code, engineering docs and player wiki by meaning. Returns matching chunks with paths.",
       obj({ question: str("what you want to know"), source: str("dev (development) or prod (live)", { enum: ["dev", "prod"] }), topK: { type: "integer", minimum: 1, maximum: 12 } }, ["question"]),

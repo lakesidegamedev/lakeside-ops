@@ -1102,3 +1102,20 @@ test("Ask trace reads only the conversation that produced this ticket", async ()
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("contested ad fill needs a receipt and market evidence before another public answer", async () => {
+  const { ctx, store, tools, posted } = fakeCtx();
+  let s = S.recordPost(store.load(7), { text: "The airtime ran out.", kind: "answer", delivered: true }, Date.now()-20000);
+  s = S.recordHuman(s, { role: "player", at: Date.now()-10000, text: "wait advertising is in surplus" });
+  store.save(s);
+  const post = () => tools.post_reply.handler({ kind: "answer", text: "Your national order missed available airtime.", basis: "prior notes" });
+  assert.equal((await post()).posted, false);
+  const proof = { action: "turn 330 national order filled zero", comparison: "turn 330 eligible outlets had unsold airtime", finding: "Same nationwide market and turn. The earlier opportunity was lost." };
+  assert.equal((await tools.review_disputed_diagnosis.handler(proof)).recorded, false);
+  ctx.adapters.mcpCall = async () => [proof.action, proof.comparison];
+  await tools.game_read.handler({ server: "gamestate", tool: "trace_order" });
+  assert.equal((await tools.review_disputed_diagnosis.handler(proof)).recorded, true);
+  assert.equal((await post()).posted, true);
+  assert.equal((await post()).posted, false);
+  assert.equal(posted.length, 1);
+});
