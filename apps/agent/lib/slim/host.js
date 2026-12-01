@@ -200,7 +200,7 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
       if (newest && (!s2.ownerAsk || Date.parse(newest.at) > Date.parse(s2.ownerAsk.at))) s2.ownerAsk = { at: newest.at, text: String(newest.text).slice(0, 500) };
       const ask = s2.ownerAsk && Date.parse(s2.ownerAsk.at) > lastPost ? s2.ownerAsk : null;
       if (!ask && s2.ownerAsk) { s2.ownerAsk = null; store.save(s2); }
-      if (ask && !s2.closed && !s2.paused) {
+      if (ask && !s2.closed && !s2.paused && !(s2.dispute && !s2.dispute.review)) {
         const tries = s2.ownerRetryFor === ask.at ? s2.ownerRetries || 0 : 0;
         if (tries < 2) {
           s2.ownerRetryFor = ask.at; s2.ownerRetries = tries + 1; store.save(s2);
@@ -212,7 +212,7 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
     const after = store.load(n);
     const lastPostAt = Math.max(0, ...after.posts.filter((p) => p.delivered !== false).map((p) => Date.parse(p.at)));
     const unanswered = after.lastHumanAt && Date.parse(after.lastHumanAt) > lastPostAt && !after.closed && !after.paused;
-    if (unanswered && ctx.ruleHits.length) {
+    if (unanswered && ctx.ruleHits.length && !(after.dispute && !after.dispute.review)) {
       const tries = after.retryFor === after.lastHumanAt ? after.retries || 0 : 0;
       if (tries < 2 && (!after.reminder || (after.reminder.minutes || 99) > 5)) {
         after.retryFor = after.lastHumanAt; after.retries = tries + 1;

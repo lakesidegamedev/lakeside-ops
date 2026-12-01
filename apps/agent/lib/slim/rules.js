@@ -66,6 +66,13 @@ function checkPost(text, ctx = {}) {
 
   if (ctx.killed) add("paused", "kill switch", "Everything is stopped. Do not post; finish and wait.");
   if (state.paused || ctx.paused) add("paused", "ticket paused", "This ticket is paused. Do not post; finish and wait.");
+  const withdrawal = "I withdraw my earlier explanation. I haven’t verified what caused this on your turn.";
+  const postsAfterChallenge = state.dispute ? (state.posts || []).filter(p => p.delivered !== false && Date.parse(p.at) >= Date.parse(state.dispute.at)) : [];
+  const withdrawing = ctx.kind === "answer" && t.trim() === withdrawal && !postsAfterChallenge.some(p => p.text === withdrawal);
+  if (state.dispute && !state.dispute.review && !withdrawing)
+    add("disputed_diagnosis", state.dispute.text, "The player challenged the diagnosis. Work privately. Compare their actual transaction with the independent record for that turn and eligible region using review_disputed_diagnosis before replying or resolving. If you need to retract an unsupported explanation now, send this exact answer once: " + withdrawal);
+  if (state.dispute?.review && ctx.kind !== "resolution" && !ctx.editing && postsAfterChallenge.some(p => p.text !== withdrawal && Date.parse(p.at) >= Date.parse(state.lastHumanAt) && !(state.receipts?.fixLive || []).some(r => Date.parse(r.at) > Date.parse(p.at))))
+    add("spam_cap", "dispute already answered", "Keep further investigation private until someone writes or the ticket is ready to resolve.");
   if (!t.trim()) add("empty", "", "Write the message.");
 
   for (const [key, rule, fix] of [

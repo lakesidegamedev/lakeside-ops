@@ -128,11 +128,18 @@ function recordPost(state, post, now = Date.now()) {
   return s;
 }
 
-function recordHuman(state, { role, at }) {
+function recordHuman(state, { role, at, text }) {
   const s = structuredClone(state);
   const when = new Date(at || Date.now()).toISOString();
   if (["player", "staff", "owner", "participant"].includes(role)) s.lastHumanAt = when;
   if (role === "player") s.lastPlayerAt = when;
+  // A contradicting observation can come from the reporter or someone testing alongside them.
+  const challenge = /\b(?:that(?:'s| is) (?:wrong|incorrect|not (?:right|what|true))|still (?:broken|doesn.t work|isn.t working)|but (?:the|my) .{0,55}(?:says|shows)|(?:in|shows? (?:a )?) surplus|(?:don.t|cannot|can.t) see my demand|contradicts? (?:that|this|your))\b/i;
+  if (["player", "participant", "staff", "owner"].includes(role) && challenge.test(text || "") &&
+      s.posts.some(p => p.delivered !== false && p.kind !== "question") &&
+      (!s.dispute || Date.parse(when) > Date.parse(s.dispute.at))) {
+    s.dispute = { at: when, text: short(text, 500) };
+  }
   return s;
 }
 
@@ -146,6 +153,7 @@ function postsSinceHuman(state) {
 function render(state) {
   const lines = [`Ticket ${state.ticket}${state.closed ? " (closed)" : ""}${state.paused ? ` PAUSED by ${state.paused.by}: ${state.paused.reason || "no reason given"}` : ""}`];
   const section = (title, rows) => { if (rows.length) lines.push(`${title}:`, ...rows.map((r) => `- ${r}`)); };
+  if (state.dispute && !state.dispute.review) lines.push("Disputed diagnosis, needs a fresh comparison: " + state.dispute.text);
   section("Established", state.established.map((e) => `${e.fact}${e.source ? ` (from ${e.source})` : ""}`));
   section("Ruled out", state.ruledOut.map((r) => `${r.idea}${r.why ? `: ${r.why}` : ""}`));
   section("Promises", state.promises.filter((p) => p.status === "open").map((p) => `${p.text}${p.due ? ` (due ${p.due})` : ""} [${p.id}]`));
