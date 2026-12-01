@@ -65,7 +65,7 @@ function buildTools(ctx) {
     tool("game_tools", `List the read-only game data and production error tools on a server (${GAME_SERVERS.join(", ")}) with their arguments.`,
       obj({ server: str("server", { enum: GAME_SERVERS }) }, ["server"]),
       async ({ server }) => (await ctx.adapters.mcpList(server)).filter((t) => !WRITE_LIKE.test(t.name)).map((t) => ({ name: t.name, description: String(t.description || "").slice(0, 400), args: t.inputSchema?.properties ? Object.keys(t.inputSchema.properties) : [] }))),
-    tool("game_read", "Call one read-only game data or production error tool (sentry: errors players hit, by time or reference). Use game_tools first to see names and arguments. On a commodity cost question, use reporter_operating_results with commodityCostsOnly, the reporter’s corporation and exact turns to compare consumed costs, paid prices and quantities.",
+    tool("game_read", "Call one read-only game data or production error tool (sentry: errors players hit, by time or reference). Use game_tools first to see names and arguments. On a commodity cost question, use reporter_operating_results with commodityCostsOnly, the reporter’s corporation and exact turns to compare consumed costs, paid prices, quantities and delivery blockers. Explain what changed and check which response the player can actually take.",
       obj({ server: str("server", { enum: GAME_SERVERS }), tool: str("tool name"), args: { type: "object", description: "the tool's arguments" } }, ["server", "tool"]),
       async ({ server, tool: name, args }) => {
         if (WRITE_LIKE.test(name)) throw new Error(`${name} is not a read`);
