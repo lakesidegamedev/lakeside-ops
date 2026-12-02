@@ -72,7 +72,7 @@ function createMentionPoster({ discord, assertLive }) {
     assertLive();
     const { text, chart } = typeof reply === "string" ? { text: reply } : reply;
     const route = `/channels/${m.channelId}/messages`;
-    const progressNonce = { "review-start": "rs", "review-check": "rc", "review-ci": "ri", "rollout-result": "rr" }[phase];
+    const progressNonce = { "review-start": "rs", "review-check": "rc", "review-ci": "ri", "rollout-result": "rr", "patch-start": "ps", "patch-check": "pc" }[phase];
     const payload = {
       content: text.slice(0, 1900), nonce: progressNonce ? `${progressNonce}${m.messageId}` : m.messageId, enforce_nonce: true,
       message_reference: { message_id: m.messageId, fail_if_not_exists: false },

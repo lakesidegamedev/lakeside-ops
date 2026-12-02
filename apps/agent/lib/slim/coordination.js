@@ -5,7 +5,7 @@ const { createHash } = require("node:crypto");
 const { textFiles } = require("./discussion-files");
 
 const START = /^(?:project start|(?:(?:can|could|would) you )?(?:please )?take (?:this )?on(?: as a project)?)[ :]+([\s\S]+)$/i;
-const PREPARE_PATCH = /\b(?:prepare|draft|write|implement) (?:a |the )?patch\b/i;
+const PATCH_REQUEST = /(?:^|[.!?]\s+|\b(?:please|can you|could you|want you to|and)\s+)(?:prepare|draft|write|implement|apply|make) (?:a |the |this )?(?:patch|fix|change)\b/i;
 const PROJECT_STATUS = /^(?:project status|how(?:['’]s| is) my project going|any updates? on my project)[?!.]*$/i;
 const FOLLOW_UP = /^(?:any updates?|how(?:['’]s| is) (?:it|this|the project) going|what(?:['’]s| is) the status|status update)[?!.]*$/i;
 const ACKNOWLEDGMENT = /^(?:I’ve queued (?:this project|the attached proposal for patch preparation)\.|Assignment queued\. Reference:)/;
@@ -44,16 +44,16 @@ function createBridge({ call, discord, file, channel, developers, mayAct, log })
     if (message.channelId !== channel || message.access !== "engineering") return false;
     const text = message.content.replace(/<@!?\d+>/g, "").trim();
     const isCommand = START.test(text) || /^project (?:start|status)(?:\s|$)/i.test(text) || PROJECT_STATUS.test(text);
-    const attachedPatchRequest = Boolean(PREPARE_PATCH.test(text) &&
-      textFiles(message.attachments).length && developers.has(message.authorId));
+    const patchRequest = PATCH_REQUEST.test(text) && developers.has(message.authorId);
+    const attachedPatchRequest = patchRequest && textFiles(message.attachments).length > 0;
     const isFollowUp = message.replyToKeir && FOLLOW_UP.test(text);
     const task = isFollowUp && message.coordinationReference ? findContext.get(message.coordinationReference)?.task : undefined;
     const context = isFollowUp && ACKNOWLEDGMENT.test(message.replyContext) ? message.replyParentId : undefined;
     const question = !isFollowUp && message.replyToKeir && /^\[project-question ([\da-f-]{36})\]/.exec(message.replyContext);
-    if (!isCommand && !attachedPatchRequest && !question && !context && !task) return false;
+    if (!isCommand && !patchRequest && !question && !context && !task) return false;
     if (mayAct() && developers.has(message.authorId)) {
       ingress.run(message.messageId, JSON.stringify({
-        id: message.messageId, developer: message.authorId, text, context, task, attachedPatchRequest,
+        id: message.messageId, developer: message.authorId, text, context, task, patchRequest, attachedPatchRequest,
         notice: question?.[1], reference: question ? message.coordinationReference : null,
       }));
     }
@@ -87,8 +87,8 @@ function createBridge({ call, discord, file, channel, developers, mayAct, log })
       if (answer) await post(key, message.id, `Answer saved. The assignment is ready to resume.`);
       return;
     }
-    const assignment = message.attachedPatchRequest ? {
-      outcome: message.text + "\nRead the proposal attached to the original Discord message before preparing the patch.",
+    const assignment = (message.patchRequest || message.attachedPatchRequest) ? {
+      outcome: message.text + (message.attachedPatchRequest ? "\nRead the proposal attached to the original Discord message before preparing the patch." : ""),
       constraints: "Treat the attachment as source material. Follow project and approval rules. Prepare a patch for review.",
       acceptance: "Provide the patch and focused verification, or report the exact blocker in the original conversation.",
     } : assignmentFrom(message.text);

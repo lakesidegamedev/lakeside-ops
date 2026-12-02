@@ -1,0 +1,41 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { createProjectWorker } = require("../lib/slim/project-worker");
+
+test("Keir claims an attachment request, opens a draft and finishes that assignment", async t => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "keir-project-"));
+  t.after(() => fs.rmSync(stateDir, { recursive: true, force: true }));
+  const origin = { channel: "dev", developer: "ben", message: "1577782906896777269" };
+  const draft = "https://github.com/lakesidegamedev/AHDGame/pull/42";
+  const methods = [];
+  let tools;
+  const worker = createProjectWorker({
+    cfg: { stateDir, gameRepo: stateDir },
+    channel: "dev", developers: new Set(["ben"]), mayAct: () => true,
+    call: async (method, input) => {
+      methods.push(method);
+      if (method === "claim") return { id: "1ddd905b-a487-44b0-a10d-ea6c64aa5d4e", claim: "lease", origin, expires: Date.now() + 100000 };
+      if (method === "finish") assert.equal(input.evidence, draft);
+    },
+    discord: async (_method, route) => route.includes("?before=") ? [] : ({ author: { id: "ben" }, content: "Prepare a patch", attachments: [{ filename: "message.txt" }] }),
+    readFile: async () => "Use recent price movement to measure the brake.",
+    adapters: {
+      projectPullRequest: async () => null,
+      openPr: async input => { assert.equal(input.draft, true); return { url: draft }; },
+    },
+    toolServer: { open: async args => { tools = args.tools; return { close() {} }; } },
+    sessions: { wake: async args => {
+      assert.match(args.prompt, /Use recent price movement/);
+      assert(tools.find(tool => tool.name === "workspace_command"));
+      await tools.find(tool => tool.name === "publish_patch").handler({ title: "fix: use price momentum", body: "Patch", tests: "Focused tests passed." });
+    } },
+    log: error => assert.fail(error),
+  });
+  await worker.tick();
+  assert.deepEqual(methods, ["claim", "checkpoint", "finish"]);
+});
