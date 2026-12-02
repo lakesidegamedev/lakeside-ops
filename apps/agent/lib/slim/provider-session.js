@@ -94,7 +94,7 @@ function createProviderSessions({ stateDir, provider, model, effort, repo, spawn
   const { spawnBounded } = runtime("providers");
   const { untilAcceptedFinish } = runtime("completion");
 
-  async function wake({ ticket, sessionId, instructions, prompt, url, completionUrl, timeoutMs, signal = new AbortController().signal }) {
+  async function wake({ ticket, sessionId, instructions, prompt, url, completionUrl, toolCatalog, timeoutMs, signal = new AbortController().signal }) {
     const persistent = ticket > 0;
     const base = path.join(stateDir, "sessions", `ticket-${Number(ticket)}`, provider);
     const key = `${provider}:`;
@@ -106,7 +106,10 @@ function createProviderSessions({ stateDir, provider, model, effort, repo, spawn
     try {
       fs.mkdirSync(path.join(profile, "work"), { recursive: true, mode: 0o700 });
       configureProfile(profile, provider, url, host);
-      const task = `${instructions}\n\nUse the Keir MCP tools for every action. Use workspace_command when it is offered to inspect the checkout or run focused checks. Use ticket_screenshot when it is offered to see images.\n\n${prompt}`;
+      const tools = provider === "agy" && toolCatalog?.length
+        ? `\n\nCall Keir’s MCP tools with the exact argument names below. These are the active tools for this request.\n${JSON.stringify(toolCatalog)}`
+        : "";
+      const task = `${instructions}\n\nUse the Keir MCP tools for every action. Use workspace_command when it is offered to inspect the checkout or run focused checks. Use ticket_screenshot when it is offered to see images.${tools}\n\n${prompt}`;
       const binary = host.bin(provider);
       const run = (id, sig) => {
         let input = task;

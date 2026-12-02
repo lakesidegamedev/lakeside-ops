@@ -186,7 +186,7 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
           prompt: JSON.stringify({ number, head, title: pr.title, request: message.content.slice(0, 1800), description: String(pr.body || "").slice(0, 5500),
             files: files.map((f) => ({ name: f.filename, status: f.status })), requiredBlocked: blocked,
             checks: [...latest.values()].map(({ name, status, conclusion }) => ({ name, status, conclusion })) }),
-          url: endpoint.url, completionUrl: endpoint.completionUrl,
+          url: endpoint.url, completionUrl: endpoint.completionUrl, toolCatalog: endpoint.toolCatalog,
         });
         timedOut = Boolean(result?.timedOut);
       } finally { endpoint.close(); }

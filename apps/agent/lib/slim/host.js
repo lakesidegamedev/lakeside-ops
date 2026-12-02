@@ -236,6 +236,7 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
         images,
         url: endpoint.url,
         completionUrl: endpoint.completionUrl,
+        toolCatalog: endpoint.toolCatalog,
         timeoutMs: cfg.wakeTimeoutMs,
       });
     } catch (e) {
