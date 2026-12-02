@@ -27,7 +27,7 @@ function referencedPr(message) {
 function wantsReleaseStatus(message) {
   const hasPr = prNumber(message.content) || referencedPr(message);
   const release = /\b(?:rollout|deployment|deployed|go live|is it live|merged|enable|switch|toggle|turn on)\b/i;
-  const followup = message.replyToKeir && message.developmentChannel && message.replyParentId;
+  const followup = message.replyToKeir && message.developmentChannel;
   if (followup && release.test(message.replyContext || "")) return true;
   if (!hasPr) return false;
   const linkOnly = LINK.test(message.content) && !String(message.content).replace(LINK, "").replace(/\bthis one\b/gi, "").replace(/[<>\s]/g, "");
