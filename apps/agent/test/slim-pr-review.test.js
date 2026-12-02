@@ -83,11 +83,17 @@ test("Ben can continue one live review from a reply in gameplay-advisors", async
   const release = Promise.withResolvers();
   let tools;
   let wakes = 0;
+  let time = 0;
+  let verified = false;
   const reviewer = createPrReviewer({
     cfg: { gameRepoSlug: "lakesidegamedev/AHDGame", stateDir: dir },
     assertLive: () => {},
     adapters: {
-      githubGet: async (url) => url.includes("/check-runs?") ? { check_runs: [] } : { state: "open", head: { sha: head } },
+      githubGet: async (url) => url.includes("/check-runs?") ? { check_runs: [
+        { id: 8, name: "custom-rules", status: "completed", conclusion: "success" },
+        { id: 9, name: "dependency-review", status: "completed", conclusion: "success" },
+        { id: 10, name: "verify", status: verified ? "completed" : "in_progress", conclusion: verified ? "success" : null },
+      ] } : { state: "open", head: { sha: head } },
       githubPages: async (url) => url.includes("/reviews?") ? receipts : [{ filename: "src/index.ts", patch: "+throw Error()" }],
       githubReview: async ({ body }) => {
         const receipt = { user: { login: "keir-bot" }, commit_id: head, body, html_url: "https://github.com/lakesidegamedev/AHDGame/pull/7929#pullrequestreview-2" };
@@ -109,17 +115,18 @@ test("Ben can continue one live review from a reply in gameplay-advisors", async
     answerGameplay: () => assert.fail("Ben asked for a PR review"),
     reviewPullRequest: reviewer,
   });
-  const responder = createPublicResponder({
+  const opts = {
     stateFile: join(dir, "public.json"), post: async (message, text, phase) => {
       posts.push({ id: message.messageId, text, phase });
       if (message.messageId === "2" && phase === "review-start") joined.resolve();
     },
-    log: () => {}, mayAct: () => true, staffReply: reply,
-  });
+    log: () => {}, mayAct: () => true, now: () => time, staffReply: reply,
+  };
+  let responder = createPublicResponder(opts);
   const route = createMentionRouter({
     guildId: "guild", botId: "bot", staffIds: [],
     guild: { roles: [{ id: "junior", name: "Junior Developer" }] },
-    onMention: responder.acceptStaff,
+    onMention: (message) => responder.acceptStaff(message),
   });
   const event = {
     guild_id: "guild", channel_id: "advisors", author: { id: "ben" }, member: { roles: ["junior"] },
@@ -143,10 +150,17 @@ test("Ben can continue one live review from a reply in gameplay-advisors", async
     await Promise.all([first, second]);
     assert.equal(wakes, 1);
     assert.deepEqual(posts.slice(2).map(({ id, text, phase }) => [id, text.includes("#pullrequestreview-2"), phase]).sort(),
+      [["1", true, "review-ci"], ["2", true, "review-ci"]]);
+    assert.match(posts[2].text, /waiting on verify/);
+    responder = createPublicResponder(opts);
+    time = 61000;
+    verified = true;
+    await responder.retryStaff();
+    assert.deepEqual(posts.slice(4).map(({ id, text, phase }) => [id, text.includes("passed all required checks"), phase]).sort(),
       [["1", true, undefined], ["2", true, undefined]]);
     await route("MESSAGE_CREATE", { ...event, id: "3" });
-    assert.equal(posts.length, 5);
-    assert.match(posts[4].text, /pullrequestreview-2/);
+    assert.equal(posts.length, 7);
+    assert.match(posts[6].text, /pullrequestreview-2/);
     assert.equal(wakes, 1);
   } finally { release.resolve(); rmSync(dir, { recursive: true, force: true }); }
 });
@@ -164,6 +178,7 @@ test("a request to get this PR ready to merge follows Keir’s quoted conversati
       cfg: { gameRepoSlug: "lakesidegamedev/AHDGame" },
       adapters: {
         githubGet: async (route) => {
+          if (route.includes("/check-runs?")) return { check_runs: [{ name: "custom-rules", status: "completed", conclusion: "failure" }] };
           assert.equal(route, "repos/lakesidegamedev/AHDGame/pulls/7929");
           return { state: "open", head: { sha: head } };
         },
@@ -186,6 +201,6 @@ test("a request to get this PR ready to merge follows Keir’s quoted conversati
       message_reference: { channel_id: "advisors", message_id: first } },
     content: "Yes you can advance and approve econ changes here. We are trying to get this PR ready to merge",
   });
-  assert.match(result, /Staging is blocked by a required check/);
+  assert.match(result, /blocked by custom-rules/);
   assert.match(result, /pullrequestreview-3/);
 });
