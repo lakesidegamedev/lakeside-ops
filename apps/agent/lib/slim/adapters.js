@@ -174,8 +174,19 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       const sent = notifyOwner ? await notifyOwner({ ticket, kind, id, payload }) : { sent: false, reason: "no owner channel configured" };
       return { recorded: true, ...sent };
     },
-    async openPr({ ticket, title, body, tests }) {
-      const cwd = ticketCheckout(ticket);
+    repoMeta(repo = "AHDGame") {
+      const target = cfg?.codingRepos?.[repo] || (repo === "AHDGame" ? { path: cfg?.gameRepo, slug: cfg?.gameRepoSlug, base: "development" } : null);
+      if (!target) throw new Error(`Unsupported coding repository: ${repo}`);
+      return { name: repo, path: target.path, slug: target.slug, base: target.base || "main" };
+    },
+    prepareWorktree({ ticket, repo = "AHDGame" }) {
+      const meta = this.repoMeta(repo);
+      const cwd = ticketCheckout(ticket, meta.name);
+      return { repo: meta.name, slug: meta.slug, base: meta.base, path: cwd };
+    },
+    async openPr({ ticket, repo = "AHDGame", title, body, tests }) {
+      const meta = this.repoMeta(repo);
+      const cwd = ticketCheckout(ticket, meta.name);
       const branch = `keir/ticket-${Number(ticket)}`;
       // Host Git must not execute hooks from a model-writable worktree.
       const checkoutGit = args => git(["-C", cwd, ...(cfg.provider && cfg.provider !== "codex" ? ["-c", "core.hooksPath=/dev/null"] : []), ...args]);
@@ -185,14 +196,41 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       const staged = (await checkoutGit(["diff", "--cached", "--name-only"])).split("\n").filter(Boolean);
       if (staged.some((f) => f === "node_modules" || f.startsWith("node_modules/"))) throw new Error("node_modules must not be committed.");
       if (staged.length) await checkoutGit(["commit", "-m", `${title}\n\n${body}\n\nTests: ${tests}`]);
-      const changes = await checkoutGit(["diff", "--name-only", "origin/development...HEAD"]);
-      if (!changes.trim()) throw new Error("Nothing to publish: the branch has no changes against development.");
+      const changes = await checkoutGit(["diff", "--name-only", `origin/${meta.base}...HEAD`]);
+      if (!changes.trim()) throw new Error(`Nothing to publish: the branch has no changes against ${meta.base}.`);
       // A normal push recreates deleted branches and refuses to overwrite divergent remote work.
       await checkoutGit(["push", "-u", "origin", branch]);
-      const existing = JSON.parse(await gh(["pr", "list", "-R", cfg.gameRepoSlug, "--base", "development", "--head", branch, "--state", "open", "--limit", "1", "--json", "url"], { cwd }));
-      if (existing.length) return { opened: true, url: existing[0].url };
-      const url = (await gh(["pr", "create", "-R", cfg.gameRepoSlug, "--base", "development", "--head", branch, "--title", title, "--body", `${body}\n\nTests: ${tests}`], { cwd })).trim().split("\n").pop();
-      return { opened: true, url };
+      const existing = JSON.parse(await gh(["pr", "list", "-R", meta.slug, "--base", meta.base, "--head", branch, "--state", "open", "--limit", "1", "--json", "url"], { cwd }));
+      if (existing.length) return { opened: true, repo: meta.name, url: existing[0].url };
+      const url = (await gh(["pr", "create", "-R", meta.slug, "--base", meta.base, "--head", branch, "--title", title, "--body", `${body}\n\nTests: ${tests}`], { cwd })).trim().split("\n").pop();
+      return { opened: true, repo: meta.name, url };
+    },
+    async executeApprovedHeal({ tool, args, requestedBy }) {
+      return mcp.call("heal-ops", tool, {
+        ...args,
+        operator: "keir",
+        requestedBy: requestedBy || "owner",
+        confirmAdminApply: true,
+        confirmProd: true,
+      }, true);
+    },
+    async executeApprovedPromote({ pr }) {
+      const R = cfg.gameRepoSlug;
+      const status = await this.promotionStatus({ pr });
+      const actions = [];
+      if (cfg.autoPromoteOffFile && fs.existsSync(cfg.autoPromoteOffFile)) {
+        fs.unlinkSync(cfg.autoPromoteOffFile);
+        actions.push("removed auto-promote off switch");
+      }
+      for (const p of status.promotePrs || []) {
+        if ((p.reasons || []).includes("labelled hold")) {
+          await gh(["pr", "edit", String(p.number), "-R", R, "--remove-label", "hold"], { timeoutMs: 30000 });
+          actions.push(`removed hold label from #${p.number}`);
+        }
+      }
+      await run("systemctl", ["start", "--no-block", cfg.autoPromoteService || "ahd-auto-promote.service"], { timeoutMs: 15000 });
+      actions.push(`triggered ${cfg.autoPromoteService || "ahd-auto-promote.service"}`);
+      return { triggered: true, pr: status.pr, actions };
     },
     /**
      * Where a merged game fix is on its way to players, and whether the
@@ -245,17 +283,18 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       out.note = out.held ? "The promotion is held; the owner can release it with request_promote." : "Auto-promote will ship this by itself once the required checks are green. Track it with promotion_status and a reminder; do not ask the owner.";
       return out;
     },
-    /** Files the ticket changed and whose contents still differ from development. */
-    async changedFiles(ticket) {
-      const cwd = ticketCheckout(ticket);
-      const base = (await git(["-C", cwd, "merge-base", "HEAD", "origin/development"])).trim();
+    /** Files the ticket changed and whose contents still differ from base. */
+    async changedFiles(ticket, repo = "AHDGame") {
+      const meta = this.repoMeta(repo);
+      const cwd = ticketCheckout(ticket, meta.name);
+      const base = (await git(["-C", cwd, "merge-base", "HEAD", `origin/${meta.base}`])).trim();
       const names = (output) => output.split("\0").filter((file) => file && file !== "node_modules");
-      const [branchDiff, developmentDiff, untracked] = await Promise.all([
+      const [branchDiff, baseDiff, untracked] = await Promise.all([
         git(["-C", cwd, "diff", "--name-only", "-z", base]),
-        git(["-C", cwd, "diff", "--name-only", "-z", "origin/development"]),
+        git(["-C", cwd, "diff", "--name-only", "-z", `origin/${meta.base}`]),
         git(["-C", cwd, "ls-files", "-z", "--others", "--exclude-standard"]),
       ]);
-      const pending = new Set(names(developmentDiff));
+      const pending = new Set(names(baseDiff));
       return [...new Set([...names(branchDiff).filter((file) => pending.has(file)), ...names(untracked)])];
     },
     /**
@@ -264,8 +303,8 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
      * PRs' code files at least 0.4; tests and notes ignored). related: shares any code file.
      * Release promotions (from development or staging) are not fixes and are skipped.
      */
-    async duplicatePrs({ ticket, files, now = Date.now() }) {
-      const R = cfg.gameRepoSlug;
+    async duplicatePrs({ ticket, repo = "AHDGame", files, now = Date.now() }) {
+      const R = this.repoMeta(repo).slug;
       const since = now - 48 * 3600000;
       const code = (list) => list.filter((f) => !/(?:\.test\.|\.spec\.|(?:^|\/)__tests__\/|\.md$|^content\/changelog\/)/.test(f));
       const mine = code(files || []);

@@ -14,6 +14,9 @@ const WRITE_LIKE = /(?:^|_)(?:patch|apply|write|set|update|delete|send|create|ru
 const KANBAN_READS = ["kanban_brief", "kanban_list", "kanban_get"];
 const CODE_READS = ["code_search", "code_exact", "code_read"];
 const KNOWLEDGE_READS = ["knowledge_query", "knowledge_get", "knowledge_related"];
+const HEAL_PLAN_TOOLS = ["heal_list", "heal_status", "heal_detect", "heal_plan", "heal_adhoc_plan", "heal_compensate_plan", "heal_verify", "heal_history", "heal_collections", "heal_count", "heal_query"];
+const HEAL_APPLY_TOOLS = ["heal_apply", "heal_adhoc_apply", "heal_compensate_apply"];
+const CODING_REPOS = ["AHDGame", "ask-site", "AHDClient", "ahd-docs"];
 
 const obj = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 const str = (description, extra = {}) => ({ type: "string", description, ...extra });
@@ -313,22 +316,69 @@ function buildTools(ctx) {
         if (problems.length) return { requested: false, problems, note: "The owner reads this card: plain words, no ids or code terms. Fix the copy and ask again." };
         return approval("compensation", { summary: `Pay ${a.amount} to ${a.recipient}`, why: a.evidence, ...a });
       }),
-    tool("open_pr", "Open a pull request to development from this ticket's checkout, with the fix you built and tested there. It first checks GitHub for an open or merged pull request from the last 48 hours on the same files or this ticket, and stops if one exists. The text is public: no player names, ids or internal details.",
-      obj({ title: str("conventional commit style title"), body: str("what changes and why, and the tests run"), tests: str("the focused tests you ran and their result"), related_checked: str("after a first refusal listed related pull requests: why none of them already fixes this") }, ["title", "body", "tests"]),
+    tool("open_pr", "Open a pull request from this ticket's checkout (AHDGame -> development, or ask-site/AHDClient/ahd-docs -> default branch), with the fix you built and tested there. It first checks GitHub for an open or merged pull request from the last 48 hours on the same files or this ticket, and stops if one exists. The text is public: no player names, ids or internal details.",
+      obj({ repo: str("target repository (default AHDGame)", { enum: CODING_REPOS }), title: str("conventional commit style title"), body: str("what changes and why, and the tests run"), tests: str("the focused tests you ran and their result"), related_checked: str("after a first refusal listed related pull requests: why none of them already fixes this") }, ["title", "body", "tests"]),
       async (a) => {
         const blocked = writesStopped(); if (blocked) throw new Error(blocked);
+        const repo = a.repo || "AHDGame";
         const problems = checkPublicText(`${a.title}\n${a.body}`, ctx.playerNames());
         if (problems.length) return { opened: false, problems, note: "The pull request text is public. Remove these and try again." };
         // Someone may already have fixed it: an open or merged PR from the last 48 hours on the same files or this ticket.
         let found;
-        try { found = await ctx.adapters.duplicatePrs({ ticket: ctx.ticket, files: await ctx.adapters.changedFiles(ctx.ticket), now: ctx.now() }); }
+        try { found = await ctx.adapters.duplicatePrs({ ticket: ctx.ticket, repo, files: await ctx.adapters.changedFiles(ctx.ticket, repo), now: ctx.now() }); }
         catch (e) { return { opened: false, note: `Could not check for an existing fix (${e.message}). Do not open a second one on a guess: set a reminder and try again.` }; }
         if (found.strong?.length) return { opened: false, duplicates: found.strong, note: "A fix for this already exists. Do not open another: track that one to players with promotion_status, record it in ticket state, and tell the player only what it changes for them." };
         if (found.related?.length && !String(a.related_checked || "").trim()) return { opened: false, related: found.related, note: "Recent pull requests change some of the same code. Read them. If one already fixes this, do not open another. If not, call open_pr again with related_checked saying why your fix is different." };
-        const result = await ctx.adapters.openPr({ ticket: ctx.ticket, ...a });
+        const result = await ctx.adapters.openPr({ ticket: ctx.ticket, ...a, repo });
         if (result?.url) save(S.applyUpdate(st(), { prs: [{ url: result.url, state: "open", what: a.title }] }, ctx.now()));
-        capture("open_pr", { title: a.title, body: a.body, tests: a.tests, result });
+        capture("open_pr", { repo, title: a.title, body: a.body, tests: a.tests, result });
         return result;
+      }),
+    tool("prepare_repo_worktree", "Create or return this ticket's isolated git worktree for an allowlisted repository (AHDGame, ask-site, AHDClient, ahd-docs) before editing and calling open_pr.",
+      obj({ repo: str("repository name", { enum: CODING_REPOS }) }, ["repo"]),
+      async ({ repo }) => {
+        const blocked = writesStopped(); if (blocked) throw new Error(blocked);
+        return ctx.adapters.prepareWorktree({ ticket: ctx.ticket, repo });
+      }),
+    tool("heal_ops_plan", "Run a read-only or dry-run heal-ops tool (detect, plan, compensate_plan, adhoc_plan, verify, history, query) to inspect or compute a token before executing an owner-approved repair.",
+      obj({ tool: str("read-only or dry-run heal-ops tool", { enum: HEAL_PLAN_TOOLS }), args: { type: "object", description: "arguments for the heal-ops tool" } }, ["tool"]),
+      async ({ tool: name, args }) => ctx.adapters.mcpCall("heal-ops", name, args || {})),
+    tool("execute_approved_heal", "Execute a heal-ops writer (heal_apply, heal_adhoc_apply, heal_compensate_apply) ONLY after the owner has approved the matching compensation or data-repair approval card on this ticket. Run heal_ops_plan first to get the plan token, then verify and record_receipt.",
+      obj({ approval_id: str("the approved compensation or data-repair approval id on this ticket"), tool: str("heal-ops apply tool", { enum: HEAL_APPLY_TOOLS }), args: { type: "object", description: "the apply tool arguments including the plan token" } }, ["approval_id", "tool", "args"]),
+      async ({ approval_id, tool: name, args }) => {
+        const blocked = writesStopped(); if (blocked) throw new Error(blocked);
+        const s = st();
+        const ap = (s.approvals || []).find((x) => x.id === approval_id);
+        if (!ap) throw new Error(`No approval ${approval_id} exists on this ticket.`);
+        const isDataDecision = ap.kind === "decision" && ap.payload?.changeClass === "data" && ap.status === "answered" && !/^declin/i.test(String(ap.answer || ""));
+        if (!((ap.kind === "compensation" && ap.status === "approved") || isDataDecision)) {
+          throw new Error(`Approval ${approval_id} (${ap.kind}, status=${ap.status}) does not authorize a heal-ops write.`);
+        }
+        if (ap.executedAt) throw new Error(`Approval ${approval_id} was already executed at ${ap.executedAt}.`);
+        const result = await ctx.adapters.executeApprovedHeal({ ticket: ctx.ticket, approvalId: approval_id, tool: name, args: args || {}, requestedBy: ap.answerBy || "owner" });
+        ap.executedAt = new Date(ctx.now()).toISOString();
+        ap.executionTool = name;
+        save(s);
+        capture("execute_approved_heal", { approvalId: approval_id, tool: name, result });
+        return { executed: true, approvalId: approval_id, tool: name, result };
+      }),
+    tool("execute_approved_promote", "Release a held promotion and trigger ahd-auto-promote ONLY after the owner has approved the matching request_promote approval card on this ticket.",
+      obj({ approval_id: str("the approved promote approval id on this ticket"), pr: str("the merged pull request url or number") }, ["approval_id", "pr"]),
+      async ({ approval_id, pr }) => {
+        const blocked = writesStopped(); if (blocked) throw new Error(blocked);
+        const s = st();
+        const ap = (s.approvals || []).find((x) => x.id === approval_id);
+        if (!ap) throw new Error(`No approval ${approval_id} exists on this ticket.`);
+        if (ap.kind !== "promote" || ap.status !== "approved") {
+          throw new Error(`Approval ${approval_id} (${ap.kind}, status=${ap.status}) does not authorize promotion.`);
+        }
+        if (ap.executedAt) throw new Error(`Approval ${approval_id} was already executed at ${ap.executedAt}.`);
+        const result = await ctx.adapters.executeApprovedPromote({ ticket: ctx.ticket, approvalId: approval_id, pr });
+        ap.executedAt = new Date(ctx.now()).toISOString();
+        ap.executionTool = "execute_approved_promote";
+        save(s);
+        capture("execute_approved_promote", { approvalId: approval_id, pr, result });
+        return { executed: true, approvalId: approval_id, result };
       }),
     tool("merge_to_development", "Merge this ticket's pull request into development once its required checks are green. Refused otherwise.",
       obj({ pr: str("the pull request url") }, ["pr"]),

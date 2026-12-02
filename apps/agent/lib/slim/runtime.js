@@ -22,17 +22,22 @@ function createMcpClient(cfg) {
   return createSlimMcp({ configFile: cfg.mcpConfig, readToken: readAgentToken(cfg.agentEnvFile), gate: (what) => { if (cfg.mode !== "live") throw new Error(`${what} is refused outside live mode`); killSwitch.assertClear(what); } });
 }
 
-/** One game checkout per ticket, on development. Code is written only here. */
+/** One checkout per ticket per allowlisted repo. Code is written only here. */
 function liveCheckout(cfg) {
-  return (ticket) => {
-    const dir = path.join(cfg.worktreeRoot, `keir-slim-ticket-${Number(ticket)}`);
+  return (ticket, repoName = "AHDGame") => {
+    const target = cfg.codingRepos?.[repoName] || (repoName === "AHDGame" ? { path: cfg.gameRepo, base: "development" } : null);
+    if (!target) throw new Error(`Unknown coding repository: ${repoName}`);
+    const dir = repoName === "AHDGame"
+      ? path.join(cfg.worktreeRoot, `keir-slim-ticket-${Number(ticket)}`)
+      : path.join(cfg.worktreeRoot, `keir-slim-ticket-${Number(ticket)}-${repoName}`);
     if (!fs.existsSync(path.join(dir, ".git"))) {
-      if (!cfg.gameRepo) throw new Error("KEIR_SLIM_GAME_REPO is not set");
+      if (!target.path) throw new Error(`${repoName} repository path is not configured`);
       fs.mkdirSync(cfg.worktreeRoot, { recursive: true });
-      execFileSync("git", ["-C", cfg.gameRepo, "fetch", "-q", "origin", "development"]);
-      execFileSync("git", ["-C", cfg.gameRepo, "worktree", "add", "-B", `keir/ticket-${Number(ticket)}`, dir, "origin/development"], { stdio: "ignore" });
-      // The sandbox has no network: share the main checkout's installed dependencies.
-      const modules = path.join(cfg.gameRepo, "node_modules");
+      const base = target.base || "main";
+      execFileSync("git", ["-C", target.path, "fetch", "-q", "origin", base]);
+      execFileSync("git", ["-C", target.path, "worktree", "add", "-B", `keir/ticket-${Number(ticket)}`, dir, `origin/${base}`], { stdio: "ignore" });
+      // The sandbox has no network: share the main checkout's installed dependencies when present.
+      const modules = path.join(target.path, "node_modules");
       if (fs.existsSync(modules) && !fs.existsSync(path.join(dir, "node_modules"))) fs.symlinkSync(modules, path.join(dir, "node_modules"));
     }
     return dir;

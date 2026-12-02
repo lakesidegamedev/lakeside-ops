@@ -42,6 +42,13 @@ function slimConfig(env = process.env) {
     askDbPath: env.KEIR_SLIM_ASK_DB_PATH || "",
     gameRepo: env.KEIR_SLIM_GAME_REPO || "",
     gameRepoSlug: env.KEIR_SLIM_GAME_REPO_SLUG || "lakesidegamedev/AHDGame",
+    codingRepos: {
+      AHDGame: { path: env.KEIR_SLIM_GAME_REPO || "", slug: env.KEIR_SLIM_GAME_REPO_SLUG || "lakesidegamedev/AHDGame", base: "development" },
+      "ask-site": { path: env.KEIR_SLIM_ASK_REPO || "/root/projects/ask-site", slug: env.KEIR_SLIM_ASK_REPO_SLUG || "lakesidegamedev/ask", base: "main" },
+      AHDClient: { path: env.KEIR_SLIM_CLIENT_REPO || "/root/projects/AHDClient", slug: env.KEIR_SLIM_CLIENT_REPO_SLUG || "lakesidegamedev/AHDClient", base: "main" },
+      "ahd-docs": { path: env.KEIR_SLIM_DOCS_REPO || "/root/projects/ahd-docs", slug: env.KEIR_SLIM_DOCS_REPO_SLUG || "lakesidegamedev/ahd-docs", base: "master" },
+    },
+    autoPromoteService: env.KEIR_SLIM_AUTO_PROMOTE_SERVICE || "ahd-auto-promote.service",
     githubReviewerEnvFile: env.KEIR_SLIM_GITHUB_REVIEWER_ENV_FILE || "/etc/keir-github.env",
     developmentChannel: env.KEIR_SLIM_DEV_BOT_CHANNEL || "",
     // The game's auto-promoter: development -> staging -> main on green.
