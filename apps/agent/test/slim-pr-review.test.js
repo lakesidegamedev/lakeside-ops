@@ -204,3 +204,30 @@ test("a request to get this PR ready to merge follows Keir’s quoted conversati
   assert.match(result, /blocked by custom-rules/);
   assert.match(result, /pullrequestreview-3/);
 });
+
+test("repair a missing conflict disclosure only on Keir’s own PR, then wait for the rerun", async () => {
+  const head = "d".repeat(40);
+  const review = "https://github.com/lakesidegamedev/AHDGame/pull/7929#pullrequestreview-4";
+  let author = "ben";
+  const repairs = [];
+  const posts = [];
+  const run = createPrReviewer({
+    cfg: { gameRepoSlug: "lakesidegamedev/AHDGame" },
+    assertLive: () => {},
+    adapters: {
+      githubGet: async (route) => route.includes("/check-runs?") ? {
+        check_runs: [{ id: 21, name: "custom-rules", status: "completed", conclusion: "failure" }],
+      } : { state: "open", head: { sha: head }, user: { login: author }, body: "Implementation details" },
+      githubPages: async () => [{ user: { login: "keir-bot" }, commit_id: head,
+        body: `Missing contributor disclosure.\n\n<!-- keir-review:${head} -->`, html_url: review }],
+      githubJobFailure: async () => '##[error]The PR description is missing its "Conflict of interest" section.',
+      repairOwnDisclosure: async (target) => { repairs.push(target); return true; },
+    },
+  });
+  assert.match(await run(request, () => assert.fail("Keir cannot declare a human author’s conflict")), /Conflict of interest/);
+  assert.equal(repairs.length, 0);
+  author = "keir-bot";
+  await assert.rejects(run(request, async (phase, text) => posts.push({ phase, text })), /Waiting on required GitHub checks/);
+  assert.deepEqual(repairs, [{ repository: "lakesidegamedev/AHDGame", number: 7929, head, job: 21 }]);
+  assert.match(posts[0].text, /added my conflict-of-interest disclosure/);
+});

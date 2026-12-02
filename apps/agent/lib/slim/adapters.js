@@ -38,11 +38,11 @@ async function discordApi(method, route, body) {
 
 function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args, o) => run("gh", args, o), git = (args, o) => run("git", args, o), ssh = (args, o) => run("ssh", args, o) }) {
   async function keirGitHubOptions() {
-      const token = fs.readFileSync(cfg.githubReviewerEnvFile, "utf8").match(/^KEIR_GITHUB_TOKEN=(.+)$/m)?.[1]?.trim();
-      if (!token) throw new Error("Keir's GitHub reviewer credential is unavailable.");
-      const options = { timeoutMs: 30000, env: { GH_TOKEN: token } };
-      const login = JSON.parse(await gh(["api", "user"], options)).login;
-      if (login !== "keir-bot") throw new Error("GitHub reviewer identity is not Keir.");
+    const token = fs.readFileSync(cfg.githubReviewerEnvFile, "utf8").match(/^KEIR_GITHUB_TOKEN=(.+)$/m)?.[1]?.trim();
+    if (!token) throw new Error("Keir's GitHub reviewer credential is unavailable.");
+    const options = { timeoutMs: 30000, env: { GH_TOKEN: token } };
+    const login = JSON.parse(await gh(["api", "user"], options)).login;
+    if (login !== "keir-bot") throw new Error("GitHub reviewer identity is not Keir.");
     return options;
   }
   return {
