@@ -17,12 +17,14 @@ function createStaffReply({ ticketForChannel, readTicket, readCard, findCards, r
     const knownTicket = ticketForChannel(channelId) || (parentId && ticketForChannel(parentId));
     const channelTicket = Number(/^ticket-.+-(\d+)$/.exec(channelName || "")?.[1] || 0);
     const here = knownTicket || channelTicket;
-    const pull = /https:\/\/github\.com\/lakesidegamedev\/([\w.-]+)\/pull\/(\d+)\b/i.exec(content);
+    const pull = /https:\/\/github\.com\/lakesidegamedev\/([a-z0-9_][\w.-]*)\/pull\/(\d+)\b/i.exec(content);
     const cardId = Number(/\b(?:work (?:card|item)|kanban(?: card)?|card)\s*#?(\d{3,8})\b/i.exec(content)?.[1] ||
       /https:\/\/ops\.lakesidegames\.net\/kanban\?(?:[^\s]*&)?(?:item|id)=(\d+)\b/i.exec(content)?.[1] || 0);
     const mentionedChannel = /<#(\d+)>/.exec(content)?.[1];
     const barePull = /\bPR\s*#(\d+)\b/i.exec(content)?.[1];
-    const requested = (mentionedChannel && ticketForChannel(mentionedChannel)) || (barePull ? 0 : Number(/\b(?:ticket|case)\s*#?(\d{3,6})\b|(?:^|\s)#(\d{3,5})\b/i.exec(content)?.slice(1).find(Boolean) || 0));
+    const namedTicket = /\b(?:ticket|case)\s*#?(\d{3,6})\b/i.exec(content)?.[1];
+    const shorthandTicket = !barePull && /(?:^|\s)#(\d{3,5})\b/.exec(content)?.[1];
+    const requested = (mentionedChannel && ticketForChannel(mentionedChannel)) || Number(namedTicket || shorthandTicket || 0);
     const card = cardId ? await readCard(cardId) : null;
     const cardTickets = (card?.tickets || []).map((t) => Number(t.number ?? t.ticket_number ?? t.ticket ?? t)).filter(Boolean);
     const ticket = here || requested || (cardTickets.length === 1 ? cardTickets[0] : 0);
@@ -35,6 +37,7 @@ function createStaffReply({ ticketForChannel, readTicket, readCard, findCards, r
       const [, repo, number] = pull;
       const link = `https://github.com/lakesidegamedev/${repo}/pull/${number}`;
       const [pr, cards] = await Promise.all([readPull?.(repo, number), findCards()]);
+      if (message.publicChannel && pr?.base?.repo?.private !== false) return "Send this in a staff channel so I can check the pull request there.";
       const prCard = cards.find((c) => (c.pull_requests || []).some((p) => (p.url || p) === link));
       const agent = activeAgent(prCard);
       if (agent) return `The work board lists ${agent} on PR #${number}.`;
@@ -51,8 +54,8 @@ function createStaffReply({ ticketForChannel, readTicket, readCard, findCards, r
         return "I’m here. Which ticket or work card should I check?";
       }
       const owners = [...new Set(cards.filter((item) =>
-          (item.tickets || []).some((t) => Number(t.number ?? t.ticket_number ?? t.ticket ?? t) === ticket)
-        ).map(activeAgent).filter(Boolean))];
+        (item.tickets || []).some((t) => Number(t.number ?? t.ticket_number ?? t.ticket ?? t) === ticket)
+      ).map(activeAgent).filter(Boolean))];
       if (owners.some((owner) => owner !== "Keir")) return `The work board lists ${owners.join(" and ")} on ticket #${ticket}.`;
       const result = await enqueue(ticket, {
         role: ownerIds.includes(authorId) ? "owner" : "staff",

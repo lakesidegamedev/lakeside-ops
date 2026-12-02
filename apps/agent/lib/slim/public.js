@@ -170,7 +170,7 @@ function createMentionRouter({ guildId, botId, staffIds, helpChannel, onMention,
         (data.member?.roles || []).some((id) => STAFF_ROLES.has(roles.get(id)?.name)));
       if (!staff && (!publicEnabled || data.channel_id === helpChannel ||
           !visible.has(data.channel_id) || !mentionsKeir(data, { botId }))) return;
-      return onMention({ staff, channelId: data.channel_id, parentId: channels.get(data.channel_id)?.parent_id, channelName: channels.get(data.channel_id)?.name || "Discord",
+      return onMention({ staff, publicChannel: visible.has(data.channel_id), channelId: data.channel_id, parentId: channels.get(data.channel_id)?.parent_id, channelName: channels.get(data.channel_id)?.name || "Discord",
         messageId: data.id, authorId: data.author.id, authorName: data.author.global_name || data.author.username,
         content: data.content || "", at: data.timestamp });
     }
