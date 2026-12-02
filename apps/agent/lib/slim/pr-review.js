@@ -5,7 +5,7 @@ const { DEFAULT_WAKE_TIMEOUT_MS } = require("./config");
 
 const REVIEW_REQUEST = /\b(?:review|staging|merg(?:e|ing)|ready (?:for|to)|fix(?:es)? first|failed checks?)\b/i;
 const PR_REFERENCE = /\b(?:pr|pull request)\b/i;
-const LINK = /https:\/\/github\.com\/lakesidegamedev\/AHDGame\/pull\/(\d{1,8})(?!\d)/i;
+const LINK = /(?:https:\/\/)?github\.com\/lakesidegamedev\/AHDGame\/pull\/(\d{1,8})(?!\d)/i;
 const SHORT = /\b(?:PR|pull request)\s*#?(\d{1,8})(?!\d)/i;
 const VERDICTS = ["looks good", "needs changes", "blocking issue"];
 const LEGACY_VERDICT = /^Verdict: (looks good|needs changes|blocking issue)\.?$/im;
@@ -24,8 +24,21 @@ function referencedPr(message) {
   return prNumber(context) || (message.replyToKeir && Number(/(?:^|\s)#(\d{1,8})\b/.exec(context)?.[1])) || 0;
 }
 
+function wantsReleaseStatus(message) {
+  const hasPr = prNumber(message.content) || referencedPr(message);
+  if (!hasPr) return false;
+  const release = /\b(?:rollout|deployment|deployed|go live|is it live|merged|enable|switch|toggle|turn on)\b/i.test(message.content);
+  const linkOnly = LINK.test(message.content) && !String(message.content).replace(LINK, "").replace(/[<>\s]/g, "");
+  return release || Boolean(linkOnly && (message.developmentChannel || message.replyToKeir));
+}
+
+function rolloutNotes(body) {
+  const section = /\*\*Recommended rollout[^\n]*\*\*[^\n]*\n+((?:\s*[12]\. [^\n]+\n?){1,2})/i.exec(body || "")?.[1];
+  return section ? section.trim().slice(0, 850) : "";
+}
+
 function wantsReview(message) {
-  return REVIEW_REQUEST.test(message.content) && Boolean(message.developmentChannel || PR_REFERENCE.test(message.content) || prNumber(message.content) || referencedPr(message) ||
+  return wantsReleaseStatus(message) || REVIEW_REQUEST.test(message.content) && Boolean(message.developmentChannel || PR_REFERENCE.test(message.content) || prNumber(message.content) || referencedPr(message) ||
     /\b(?:continue|resume|finish)\s+(?:with\s+)?(?:the\s+)?review\b/i.test(message.content));
 }
 
@@ -141,6 +154,17 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
     const head = pr.head?.sha;
     if (!/^[a-f0-9]{40}$/.test(head || "")) throw new Error("GitHub did not return the pull request revision.");
     const label = `AHDGame #${number}`;
+    if (wantsReleaseStatus(message) && (pr.merged || pr.merged_at)) {
+      const release = await adapters.promotionStatus({ pr: pr.html_url || number });
+      const stage = release.live ? "is live on the web and turn worker"
+        : release.inMain ? "is on main and is waiting for the web and turn worker deploy"
+          : release.inStaging ? "is in staging and is waiting for production promotion and deploy"
+            : release.inDevelopment ? "is merged into development and is waiting for promotion and deploy"
+              : `is merged into ${pr.base?.ref || "its target branch"}; production deployment is still unverified`;
+      const rollout = rolloutNotes(pr.body);
+      const instructions = rollout ? `\n\n${release.live ? "The PR’s rollout steps are" : "Once that deployment is verified, follow the PR’s rollout steps"}\n\n${rollout}` : "";
+      return `${label} ${stage}.${instructions}\n\n${pr.html_url || `https://github.com/${repository}/pull/${number}`}`;
+    }
     if (pr.state !== "open") return `${label} is ${pr.merged_at ? "merged" : "closed"}.`;
     const reviews = () => adapters.githubPages(`${pulls}/${number}/reviews?per_page=100`);
     const key = `${number}:${head}`;
