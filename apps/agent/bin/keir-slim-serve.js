@@ -37,6 +37,7 @@ async function discord(method, route, body) {
   const r = await fetch(`https://discord.com/api/v10${route}`, { method, headers: { Authorization: `Bot ${process.env.DISCORD_BOT_TOKEN}`, ...(body ? { "Content-Type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(10000) });
   if (!r.ok) {
     const err = new Error(`discord ${method} ${route.split("?")[0]} ${r.status}`);
+    err.status = r.status;
     if (r.status === 429) err.retryMs = 1000 * Number(r.headers.get("retry-after"));
     throw err;
   }
@@ -108,7 +109,9 @@ async function tick() {
   try {
     // 1 intake
     try {
-      const items = await intake.poll({ mcp, cfg, state: intakeState, first });
+      const items = await intake.poll({ mcp, cfg, state: intakeState, first,
+        staffSourced: (n, e) => rt.store.load(n).staffSourceTimes?.includes(`${e.authorId}:${Date.parse(e.at)}`),
+      });
       first = false;
       for (const it of items) {
         if (it.names?.length) rt.host.setPlayerNames(it.ticket, it.names);
@@ -207,7 +210,6 @@ const fast = createFastWatch({
 });
 
 // Public channels: one decision at a time, never taking a ticket's slot.
-let publicWatch = null;
 // The Discord bot still uses the existing /api/summon/feedback route.
 function startFeedback() {
   const releaseFile = process.env.KEIR_SLIM_RELEASES_FILE || "/opt/keir-slim/releases.jsonl";
@@ -238,31 +240,82 @@ function startFeedback() {
 }
 
 async function startPublic() {
-  if (!cfg.publicMentions) { log("public mentions: off"); return; }
   const pub = require("../lib/slim/public");
   const guildId = cfg.guildId || (await discord("GET", "/users/@me/guilds"))?.[0]?.id;
   const me = await discord("GET", "/users/@me");
-  if (!guildId || !me?.id) { log("public mentions: no guild or bot id; off"); return; }
+  if (!guildId || !me?.id) throw new Error("Discord mentions unavailable: no guild or bot id");
   const audit = pub.createPublicLog(path.join(cfg.stateDir, "public-mentions.jsonl"));
-  const post = (m, text) => { killSwitch.assertClear("A public reply"); return discord("POST", `/channels/${m.channelId}/messages`, { content: text.slice(0, 1900), message_reference: { message_id: m.messageId, fail_if_not_exists: false }, allowed_mentions: { parse: [], replied_user: true } }); };
-  const judge = require("../lib/slim/public-judge").createPublicJudge({ cfg, sessions: rt.sessions, toolServer: rt.toolServer, adapters: rt.adaptersFor(0), post, discord, log: (x) => log(x) });
-  const responder = pub.createPublicResponder({ stateFile: path.join(cfg.stateDir, "public-state.json"), log: audit, judge, post, mayAct: () => cfg.mode === "live" && !killSwitch.state().engaged });
+  const post = (m, text) => {
+    killSwitch.assertClear("A mention reply");
+    return discord("POST", `/channels/${m.channelId}/messages`, {
+      content: text.slice(0, 1900), nonce: m.messageId, enforce_nonce: true,
+      message_reference: { message_id: m.messageId, fail_if_not_exists: false },
+      allowed_mentions: { parse: [], replied_user: true },
+    });
+  };
+  const makeJudge = (options) => require("../lib/slim/public-judge").createPublicJudge({
+    cfg, sessions: rt.sessions, toolServer: rt.toolServer, adapters: rt.adaptersFor(0), discord, log, ...options,
+  });
+  const judge = makeJudge({ post });
+  const staffJudge = makeJudge({ post: async () => {}, staff: true });
+  const staffReply = require("../lib/slim/staff-mentions").createStaffReply({
+    ownerIds: cfg.ownerIds,
+    ticketForChannel: (id) => Number(Object.entries(intakeState.data.tickets).find(([, v]) => v.channelId === id)?.[0] || 0),
+    readTicket: (number) => mcp.call("support", "support_get", { kind: "ticket", number }, false).catch(() => null),
+    readCard: (id) => mcp.call("ops-knowledge", "kanban_get", { id }, false).catch(() => null),
+    readPull: (repo, number) => rt.adaptersFor(0).githubGet(`repos/lakesidegamedev/${repo}/pulls/${number}`).catch(() => null),
+    findCards: () => mcp.call("ops-knowledge", "kanban_list", { lane: "now", limit: 100 }, false).then((r) => r.items || []).catch(() => []),
+    enqueue: (n, e, record) => {
+      if (String(record.category).toLowerCase() === "investigation") return "investigation";
+      let state = rt.store.load(n);
+      if (state.paused) return "paused";
+      if (["closed", "resolved", "merged"].includes(record.status)) return "closed";
+      if (state.closed) { state.closed = false; rt.store.save(state); }
+      rt.host.enqueue(n, e);
+      tickSoon();
+      return "queued";
+    },
+    readAnswer: async (m) => {
+      if (pub.prefilter(m.content).action !== "judge") return null;
+      return (await staffJudge(m).catch(() => null))?.text || null;
+    },
+  });
+  const responder = pub.createPublicResponder({
+    stateFile: path.join(cfg.stateDir, "public-state.json"), log: audit, judge, post, staffReply,
+    mayAct: () => cfg.mode === "live" && !killSwitch.state().engaged,
+  });
   const one = createLimiter(1);
   const { createHelp, createHelpWatcher, HELP_CHANNEL } = require("../lib/slim/new-player-help");
-  const recent = () => discord("GET", `/channels/${HELP_CHANNEL}/messages?limit=50`);
-  const help = createHelp({
-    file: path.join(cfg.stateDir, "new-player-help.json"), active: () => cfg.mode === "live" && !killSwitch.state().engaged,
-    staff: [...cfg.ownerIds, ...cfg.staffIds], log, post,
-    recent,
-    judge: require("../lib/slim/public-judge").createPublicJudge({ cfg, sessions: rt.sessions, toolServer: rt.toolServer, adapters: rt.adaptersFor(0), discord, help: true }),
+  if (cfg.publicMentions) {
+    const recent = () => discord("GET", `/channels/${HELP_CHANNEL}/messages?limit=50`);
+    const help = createHelp({
+      file: path.join(cfg.stateDir, "new-player-help.json"), active: () => cfg.mode === "live" && !killSwitch.state().engaged,
+      staff: [...cfg.ownerIds, ...cfg.staffIds], log, post, recent, judge: makeJudge({ help: true }),
+    });
+    const helpWatch = createHelpWatcher({ recent, ingest: help.ingest, log });
+    void helpWatch.tick();
+    setInterval(() => helpWatch.tick(), Math.max(15000, cfg.publicPollMs));
+    setInterval(() => help.tick(), cfg.publicPollMs);
+  }
+  const [roles, channels, application] = await Promise.all([
+    discord("GET", `/guilds/${guildId}/roles`).catch(() => []),
+    discord("GET", `/guilds/${guildId}/channels`).catch(() => []),
+    discord("GET", "/applications/@me").catch(() => null),
+  ]);
+  const onEvent = pub.createMentionRouter({
+    guildId, botId: me.id, staffIds: [...cfg.ownerIds, ...cfg.staffIds], helpChannel: HELP_CHANNEL,
+    publicEnabled: cfg.publicMentions, guild: { roles, channels },
+    onMention: (m) => {
+      const handled = m.staff ? responder.acceptStaff(m) : one.run(() => responder.handle(m));
+      handled.catch((e) => log(`Discord mention ${m.messageId}: ${e.message}`));
+    },
   });
-  const helpWatch = createHelpWatcher({ recent, ingest: help.ingest, log });
-  void helpWatch.tick();
-  setInterval(() => helpWatch.tick(), Math.max(15000, cfg.publicPollMs));
-  setInterval(() => help.tick(), cfg.publicPollMs);
-  publicWatch = pub.createPublicWatcher({ discord, guildId, botId: me.id, helpChannel: HELP_CHANNEL, log: (x) => log(x), onMention: async (m) => { log(`public mention in #${m.channelName} (${m.messageId})`); one.run(() => responder.handle(m)).catch((e) => log(`public mention: ${e.message}`)); } });
-  setInterval(() => publicWatch.tick().catch(() => {}), cfg.publicPollMs);
-  log(`public mentions: on (guild ${guildId}, every ${cfg.publicPollMs} ms)`);
+  require("../lib/slim/discord-events").startDiscordEvents({
+    token: process.env.DISCORD_BOT_TOKEN, stateFile: path.join(cfg.stateDir, "discord-event-session.json"),
+    onEvent, log, messageContent: cfg.publicMentions && Boolean(application?.flags & ((1 << 18) | (1 << 19))),
+  });
+  setInterval(() => responder.retryStaff().catch((e) => log(`Staff replies: ${e.message}`)), 15000);
+  log(`Discord mentions: staff on, public ${cfg.publicMentions ? "on" : "off"} (guild ${guildId})`);
 }
 
 (async () => {
@@ -273,7 +326,13 @@ async function startPublic() {
   try { startFeedback(); } catch { log("Discord feedback server could not load its vote store"); }
   await tick();
   setInterval(tick, cfg.pollMs);
-  startPublic().catch((e) => log(`public mentions failed to start: ${e.message}`));
+  function startMentions() {
+    startPublic().catch((e) => {
+      log(`Discord mentions failed to start: ${e.message}`);
+      setTimeout(startMentions, Math.max(30000, e.retryMs || 0));
+    });
+  }
+  startMentions();
   setInterval(() => fast.tick().catch((e) => log(`fast watch: ${e.message}`)), cfg.fastPollMs);
   // New tickets: a cheap list read every 8 seconds; one appearing runs intake at once.
   setInterval(() => intake.newTickets({ mcp, state: intakeState }).then(async (ns) => {

@@ -26,7 +26,7 @@ function roleFor(e, cfg) {
 function eventFor(e, cfg) {
   const role = roleFor(e, cfg);
   if (!role) return null;
-  return { role, name: String(e.who || "").replace(/^(player|staff|other person)\s*/, "") || null, at: new Date(e.at).toISOString(), text: e.text, id: e.id };
+  return { role, name: String(e.who || "").replace(/^(player|staff|other person)\s*/, "") || null, at: new Date(e.at).toISOString(), text: e.text, id: e.id, authorId: e.authorId || null };
 }
 
 function createIntakeState(file) {
@@ -50,7 +50,7 @@ async function readAll(mcp, n) {
  * One poll. Returns [{ ticket, events, intro?, takeover?, names }] to deliver.
  * `started` marks the intake's first poll: tickets seen then are taken over.
  */
-async function poll({ mcp, cfg, state, first, now = Date.now() }) {
+async function poll({ mcp, cfg, state, first, now = Date.now(), staffSourced = () => false }) {
   // Nothing that happened before Keir went live is ever delivered or acted on.
   state.data.liveSince ||= new Date(now).toISOString();
   const live = Date.parse(state.data.liveSince);
@@ -72,7 +72,7 @@ async function poll({ mcp, cfg, state, first, now = Date.now() }) {
     if (!channelId) { try { channelId = (await mcp.call("support", "support_get", { kind: "ticket", number: n }, false))?.conversation?.channelId || null; } catch { /* retried next poll */ } }
     if (!known) {
       const ids = h.events.map((e) => e.id).filter(Boolean);
-      const humans = h.events.map((e) => eventFor(e, cfg)).filter(Boolean);
+      const humans = h.events.filter((e) => !staffSourced(n, e)).map((e) => eventFor(e, cfg)).filter(Boolean);
       if (first) {
         state.data.tickets[n] = { seen: ids, open: true, since: new Date().toISOString(), channelId };
         const last = humans[humans.length - 1];
@@ -101,7 +101,7 @@ async function poll({ mcp, cfg, state, first, now = Date.now() }) {
     if (!fresh.length) continue;
     known.seen.push(...fresh.map((e) => e.id));
     if (known.seen.length > 5000) known.seen = known.seen.slice(-5000);
-    const events = fresh.filter((e) => Date.parse(e.at) >= live).map((e) => eventFor(e, cfg)).filter(Boolean);
+    const events = fresh.filter((e) => Date.parse(e.at) >= live && !staffSourced(n, e)).map((e) => eventFor(e, cfg)).filter(Boolean);
     if (events.length) out.push({ ticket: n, names, category: h.category || null, events });
   }
   state.save();

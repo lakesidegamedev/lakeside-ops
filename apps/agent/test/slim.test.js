@@ -1199,3 +1199,111 @@ test("contested ad fill needs a receipt and market evidence before another publi
   assert.equal((await post()).posted, false);
   assert.equal(posted.length, 1);
 });
+
+test("staff: a direct ping gets a reply even when public rules would skip it", async () => {
+  const { createPublicResponder } = require("../lib/slim/public");
+  const posts = [];
+  const r = createPublicResponder({
+    stateFile: path.join(tmp(), "staff.json"),
+    log: () => {},
+    mayAct: () => true,
+    post: async (_message, text) => posts.push(text),
+    judge: async () => { throw new Error("public judge must be bypassed"); },
+    staffReply: async () => "I queued ticket #1938 for review.",
+  });
+  const ping = { staff: true, messageId: "123", channelId: "dev", content: "<@1234> pickup #1938" };
+  await r.handle(ping);
+  await r.handle(ping);
+  assert.deepEqual(posts, ["I queued ticket #1938 for review."]);
+});
+
+test("staff: Discord role pings route from private channels and threads", () => {
+  const { createMentionRouter } = require("../lib/slim/public");
+  const hits = [];
+  const route = createMentionRouter({ guildId: "guild", botId: "keir", staffIds: [], publicEnabled: false, onMention: (m) => hits.push(m) });
+  route("GUILD_CREATE", { id: "guild", roles: [
+    { id: "dev", name: "Developer" }, { id: "junior", name: "Junior Developer" },
+    { id: "mod", name: "Server Moderator" }, { id: "head", name: "Head Moderator" },
+  ], channels: [{ id: "staff", name: "staff", type: 0 }] });
+  for (const role of ["dev", "junior", "mod", "head", "player"]) {
+    route("MESSAGE_CREATE", { id: role, guild_id: "guild", channel_id: "private-thread", author: { id: role },
+      member: { roles: [role] }, mentions: [{ id: "keir" }], content: "take a look" });
+  }
+  route("MESSAGE_CREATE", { id: "chat", guild_id: "guild", channel_id: "staff", author: { id: "alice" },
+    member: { roles: ["dev"] }, content: "I wonder what Keith thinks" });
+  route("MESSAGE_CREATE", { id: "outside", guild_id: "other", channel_id: "staff", author: { id: "alice" },
+    member: { roles: ["dev"] }, mentions: [{ id: "keir" }] });
+  assert.deepEqual(hits.map((m) => [m.messageId, m.staff]), [["dev", true], ["junior", true], ["mod", true], ["head", true]]);
+});
+
+test("staff: a failed Discord send retries after restart without redoing the work", async () => {
+  const { createPublicResponder } = require("../lib/slim/public");
+  const file = path.join(tmp(), "staff.json");
+  let time = 0, queued = 0;
+  const posts = [];
+  const opts = { stateFile: file, log: () => {}, mayAct: () => true, now: () => time,
+    staffReply: async () => { queued++; return "I queued ticket #1938 for review."; } };
+  const msg = { staff: true, messageId: "30", channelId: "a" };
+  const first = createPublicResponder({ ...opts, post: async () => { throw new Error("Discord 429"); } });
+  assert.equal((await first.handle(msg)).decision, "pending");
+  time = 31000;
+  const second = createPublicResponder({ ...opts, post: async (_message, content) => posts.push(content) });
+  await second.retryStaff();
+  await second.handle(msg);
+  assert.equal(queued, 1);
+  assert.deepEqual(posts, ["I queued ticket #1938 for review."]);
+});
+
+test("staff: identifies a recorded agent, queues uncovered tickets, and keeps private text in place", async () => {
+  const { createStaffReply } = require("../lib/slim/staff-mentions");
+  const queued = [];
+  const reply = createStaffReply({
+    ticketForChannel: (id) => id === "ticket" ? 1938 : 0,
+    readTicket: async (number) => ({ number, conversation: { channelId: "ticket" } }),
+    readCard: async (id) => ({ id, lane: "now", assigned_to: "codex:incident" }),
+    findCards: async () => [],
+    enqueue: async (ticket, event) => { queued.push({ ticket, event }); return "queued"; },
+  });
+  const base = { messageId: "1", authorId: "staff", authorName: "Staff", at: "2026-12-02T00:00:00Z" };
+  assert.match(await reply({ ...base, channelId: "private", content: "who owns card #255001?" }), /lists Codex/);
+  assert.match(await reply({ ...base, channelId: "ticket", content: "check the button" }), /queued ticket #1938/);
+  assert.match(await reply({ ...base, messageId: "2", channelId: "private", content: "private discussion, take #1938" }), /queued ticket #1938/);
+  assert.equal(queued[0].event.text, "check the button");
+  assert.doesNotMatch(queued[1].event.text, /private discussion/);
+});
+
+test("ticket queue: a persistent launch error retries just once and releases the slot", async () => {
+  const { createLimiter, createTicketQueue } = require("../lib/slim/fastwatch");
+  const calls = [];
+  const queue = createTicketQueue({ limiter: createLimiter(1), run: async (n) => { calls.push(n); throw new Error("launch unavailable"); } });
+  await queue.deliver(1938, [{ id: "staff" }]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, [1938, 1938]);
+  assert.deepEqual(queue.busy(), []);
+});
+
+test("Discord events: resumes with the last admitted message after restart", () => {
+  const { startDiscordEvents } = require("../lib/slim/discord-events");
+  const file = path.join(tmp(), "gateway.json");
+  let socket;
+  class FakeSocket extends EventTarget {
+    constructor() { super(); this.readyState = 1; this.sent = []; socket = this; }
+    send(s) { this.sent.push(JSON.parse(s)); }
+    close() { this.dispatchEvent(new Event("close")); }
+    deliver(payload) { this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(payload) })); }
+  }
+  const opts = { token: "fake", stateFile: file, messageContent: true, log: () => {}, Socket: FakeSocket,
+    onEvent: (t) => events.push(t) };
+  const events = [];
+  const stream = startDiscordEvents(opts);
+  socket.deliver({ op: 10, d: { heartbeat_interval: 30000 } });
+  assert.equal(socket.sent[0].op, 2);
+  socket.deliver({ op: 0, t: "READY", s: 8, d: { session_id: "session", resume_gateway_url: "wss://gateway.discord.gg" } });
+  socket.deliver({ op: 0, t: "MESSAGE_CREATE", s: 9, d: {} });
+  stream.close();
+  const resumed = startDiscordEvents(opts);
+  socket.deliver({ op: 10, d: { heartbeat_interval: 30000 } });
+  assert.deepEqual(socket.sent[0], { op: 6, d: { token: "fake", session_id: "session", seq: 9 } });
+  resumed.close();
+  assert.deepEqual(events, ["READY", "MESSAGE_CREATE"]);
+});
