@@ -18,6 +18,8 @@ function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord,
     let checked = false;
     let checkedGameData = false;
     let chart;
+    const chartReads = new Map();
+    let nextChartRead = 0;
     function evidence(value, gameData = false) {
       if (analysis) {
         let result = value;
@@ -29,7 +31,15 @@ function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord,
           (Array.isArray(result.hits) ? result.hits.some((hit) => hit.text?.trim()) :
             typeof result === "object" ? Object.keys(result).length : !/^(?:error|unavailable|unauthorized)\b/i.test(result)));
         checked ||= valid;
-        if (gameData && valid && typeof result === "object" && !Array.isArray(result?.metrics)) checkedGameData = true;
+        if (gameData && valid && typeof result === "object" && !Array.isArray(result?.metrics)) {
+          checkedGameData = true;
+          if (Array.isArray(result.rows) && result.rows.length > 0 && result.rows.length <= 1500) {
+            const chartReadId = ++nextChartRead;
+            chartReads.set(chartReadId, result.rows);
+            if (chartReads.size > 12) chartReads.delete(chartReads.keys().next().value);
+            return { ...result, chartReadId };
+          }
+        }
       }
       return value;
     }
@@ -37,8 +47,8 @@ function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord,
     const obj = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
     const chartTool = {
       name: "render_chart",
-      description: "Stage one PNG chart to attach to your Discord answer. Read the underlying public data first. Use source-backed values or a clearly explained calculation from them. Null marks a missing observation.",
-      input_schema: obj({ chart: obj({
+      description: "Stage one PNG chart to attach to your Discord answer. Read the underlying public data first. Use chartReadId to plot rows directly, or provide data for a calculation from the source. Null marks a missing observation.",
+      input_schema: obj({ chartReadId: { type: "integer" }, chart: obj({
         type: { type: "string", enum: ["line", "bar", "area", "scatter", "pie", "histogram", "heatmap"] },
         title: { type: "string" }, subtitle: { type: "string" }, source: { type: "string" },
         x: { type: "string" }, y: { type: "string" }, value: { type: "string" }, series: { type: "string" },
@@ -46,9 +56,15 @@ function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord,
         xType: { enum: ["quantitative", "temporal", "ordinal"] },
         orientation: { enum: ["horizontal", "vertical"] }, stacked: { type: "boolean" },
         data: { type: "array", items: { type: "object" }, minItems: 1, maxItems: 1500 },
-      }, ["type", "title", "source", "x", "data"]) }, ["chart"]),
-      handler: async ({ chart: input }) => {
+      }, ["type", "title", "source", "x"]) }, ["chart"]),
+      handler: async ({ chart: input, chartReadId }) => {
         if (!checkedGameData) throw new Error("Read the public game data for this chart first.");
+        if (chartReadId != null) {
+          const rows = chartReads.get(chartReadId);
+          if (!rows || input.data) throw new Error("Provide either an available chartReadId or chart data.");
+          const fields = [input.x, input.y, input.value, input.series].filter(Boolean);
+          input = { ...input, data: rows.map((row) => Object.fromEntries(fields.map((field) => [field, Object.hasOwn(row ?? {}, field) ? row[field] : null]))) };
+        }
         if (checkPublicText(JSON.stringify(input)).length) throw new Error("Keep private information out of the chart.");
         const rendered = await require("../charts").render(input);
         if (rendered.png.length > 512 * 1024) throw new Error("The chart is too large. Aggregate or simplify the data.");

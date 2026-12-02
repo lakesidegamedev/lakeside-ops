@@ -14,7 +14,7 @@ test("a staff gameplay reply attaches a chart from checked evidence and retries 
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const message = { staff: true, access: "engineering", messageId: "123", content: "Show me a chart of game demand.", channelId: "456" };
   const observations = [{ turn: 1, demand: null }, { turn: 2, demand: 100 }, { turn: 3, demand: 105 }];
-  const spec = { type: "line", title: "Game demand", source: "Recorded orders", x: "turn", y: "demand", data: observations };
+  const spec = { type: "line", title: "Game demand", source: "Recorded orders", x: "turn", y: "demand" };
   let handlers;
   let wakeCount = 0;
   let posts = 0;
@@ -29,8 +29,8 @@ test("a staff gameplay reply attaches a chart from checked evidence and retries 
     sessions: { wake: async () => {
       wakeCount++;
       await assert.rejects(handlers.render_chart({ chart: spec }), /Read the public game data/);
-      await handlers.game_read({ server: "gamestate", tool: "demand_series" });
-      assert.equal((await handlers.render_chart({ chart: spec })).staged, true);
+      const { chartReadId } = await handlers.game_read({ server: "gamestate", tool: "demand_series" });
+      assert.equal((await handlers.render_chart({ chart: spec, chartReadId })).staged, true);
       assert.equal((await handlers.answer({ text: "Demand rose from 100 to 105, with no record at turn 1.", basis: "Recorded orders" })).posted, true);
     } },
   });
