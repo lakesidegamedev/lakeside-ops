@@ -10,6 +10,7 @@
 // stops every outside effect in every mode.
 
 const path = require("node:path");
+const { defaults } = require("./provider-session");
 
 const MODES = new Set(["off", "replay", "live"]);
 const list = (s) => String(s || "").split(",").map((x) => x.trim()).filter(Boolean);
@@ -17,13 +18,16 @@ const list = (s) => String(s || "").split(",").map((x) => x.trim()).filter(Boole
 function slimConfig(env = process.env) {
   const mode = MODES.has(String(env.KEIR_SLIM_MODE || "").trim()) ? String(env.KEIR_SLIM_MODE).trim() : "off";
   const stateDir = env.KEIR_SLIM_STATE_DIR || "/var/lib/keir-slim";
+  const provider = env.KEIR_SLIM_PROVIDER || "codex";
+  if (provider !== "codex" && !Object.hasOwn(defaults, provider)) throw new Error(`Unknown KEIR_SLIM_PROVIDER: ${provider}`);
+  const route = defaults[provider] || { model: "gpt-6.2-sol", effort: "low" };
   return {
     mode,
+    provider,
     stateDir,
     killSwitchFile: env.KEIR_KILL_SWITCH_FILE || "/var/lib/keir-operator/kill-switch",
-    // Keep the model Keir uses today (codex Sol, low) unless told otherwise.
-    model: env.KEIR_SLIM_MODEL || "gpt-6.2-sol",
-    effort: env.KEIR_SLIM_EFFORT || "low",
+    model: env.KEIR_SLIM_MODEL || route.model,
+    effort: env.KEIR_SLIM_EFFORT ?? route.effort,
     codexBin: env.KEIR_SLIM_CODEX_BIN || "",
     autoCompactTokens: Number(env.KEIR_SLIM_COMPACT_TOKENS) || 160000,
     wakeTimeoutMs: Math.min(3600000, Number(env.KEIR_SLIM_WAKE_TIMEOUT_MS) || 20 * 60000),

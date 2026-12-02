@@ -320,7 +320,7 @@ async function startPublic() {
 (async () => {
   fs.mkdirSync(cfg.stateDir, { recursive: true, mode: 0o700 });
   const dm = await ownerDm.check().catch((e) => ({ ok: false, reason: e.message }));
-  log(`keir-slim live: model ${cfg.model}@${cfg.effort}, poll ${cfg.pollMs} ms, max ${cfg.maxConcurrentWakes} wakes, owner DM ${dm.ok ? "reachable" : `NOT reachable (${dm.reason})`}, kill switch ${killSwitch.state().engaged ? "ENGAGED" : "clear"}`);
+  log(`keir-slim live: model ${cfg.provider}:${cfg.model}${cfg.effort ? `@${cfg.effort}` : ""}, poll ${cfg.pollMs} ms, max ${cfg.maxConcurrentWakes} wakes, owner DM ${dm.ok ? "reachable" : `NOT reachable (${dm.reason})`}, kill switch ${killSwitch.state().engaged ? "ENGAGED" : "clear"}`);
   if (!dm.ok) { console.error("Approval cards cannot reach the owner; refusing to start."); process.exit(3); }
   try { startFeedback(); } catch { log("Discord feedback server could not load its vote store"); }
   await tick();

@@ -11,6 +11,29 @@ harness that routes subagents for any Lakeside work. This component now lives in
 Anything that touches the public game repository (`lakesidegamedev/AHDGame`) goes
 through pull requests Keir opens there.
 
+## Slim Keir model settings
+
+Set the route in the service environment. Remove old model and effort overrides
+to use the selected route's defaults.
+
+| `KEIR_SLIM_PROVIDER` | Default model | Default effort |
+|---|---|---|
+| `codex` | `gpt-6.2-sol` | `low` |
+| `agy` | `gemini-4-neon` | `medium` |
+| `opencode` | `opencode-go/deepseek-v4.1-flash` | Model default |
+
+`KEIR_SLIM_MODEL` and `KEIR_SLIM_EFFORT` override the defaults. The service
+account needs the provider CLI, Bubblewrap for external providers, and a
+working provider credential. Antigravity uses the CLI account's OAuth token.
+OpenCode Go reads `OPENCODE_GO_API_KEY` or the OpenCode Go entry in the service
+account's OpenCode auth file. The studio provider runner needs the
+`opencode-keir` entry point to apply host admission limits.
+
+After a provider change, the new session starts from the saved ticket state
+and can read its conversation in the ticket. Each provider's previous session
+ID is saved for switching back. External providers use the same Keir tools
+for support actions and a network-isolated command tool for ticket checkouts.
+
 ## What runs
 
 | Unit | Entry | Role |
