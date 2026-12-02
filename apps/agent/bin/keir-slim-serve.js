@@ -267,7 +267,6 @@ async function startPublic() {
       if (state.paused) return "paused";
       if (["closed", "resolved", "merged"].includes(record.status)) return "closed";
       if (state.closed) { state.closed = false; rt.store.save(state); }
-      if (!e.sourceAt && queue.busy().includes(n)) return "checking";
       rt.host.enqueue(n, e);
       tickSoon();
       return "queued";

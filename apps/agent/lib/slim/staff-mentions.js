@@ -31,7 +31,6 @@ function createStaffReply({ ticketForChannel, readTicket, enqueue, ownerIds = []
       }),
     }, record);
     if (result === "queued") return `I queued a progress check on ticket #${ticket}.`;
-    if (result === "checking") return `A progress check is already queued on ticket #${ticket}.`;
     if (result === "paused") return `Keir’s follow-up on ticket #${ticket} is paused.`;
     if (result === "closed") return `Ticket #${ticket} is closed.`;
     return `Ticket #${ticket} is a staff investigation. Check the ticket for its latest update.`;

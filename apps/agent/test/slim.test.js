@@ -1272,6 +1272,7 @@ test("staff: checks progress for the ticket and keeps internal work references o
   assert.equal(queued[0].event.text, "check the button");
   assert.doesNotMatch(queued[1].event.text, /private discussion/);
   assert.equal(queued.length, 2);
+  assert.ok(rulesHit("The work board shows an active review.").includes("leak_internal"));
   assert.match(wakePrompt({ ticket: 1938, state: S.emptyState(1938), events: [queued[1].event],
     now: Date.parse(base.at), first: false }), /If work is already underway, follow it through/);
 });

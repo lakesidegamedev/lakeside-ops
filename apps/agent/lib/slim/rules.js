@@ -19,6 +19,7 @@
 // one pass.
 
 const RX = {
+  workBoard: /\b(?:kanban|work board|work-board)\b/i,
   path: /(?:^|[\s("'`])((?:\/(?:root|opt|var|etc|srv|home|usr|tmp)\/[\w.@/-]+)|(?:[\w-]+\/)+[\w-]+\.(?:js|ts|tsx|rs|py|json|md|mjs|cjs|sh|toml|yml|yaml))/i,
   host: /\b(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]|[a-z0-9-]+\.(?:internal|local)\b|ops\.lakesidegames\.net|contabo|hetzner|railway)\b/i,
   repo: /\b(?:lakesidegamedev\/[\w.-]+|github\.com\/[\w.-]+\/[\w.-]+|AHDGame|a-house-divided\b(?=\/|\s+repo)|lakeside-ops)\b/i,
@@ -76,6 +77,7 @@ function checkPost(text, ctx = {}) {
   if (!t.trim()) add("empty", "", "Write the message.");
 
   for (const [key, rule, fix] of [
+    ["workBoard", "leak_internal", "Give the status of the ticket. Keep work tracking private."],
     ["path", "leak_internal", "Players never see file paths. Say what it means for them."],
     ["host", "leak_internal", "Players never see hosts or servers. Say what it means for them."],
     ["repo", "leak_internal", "Players never see repositories. Say what changed in the game."],
