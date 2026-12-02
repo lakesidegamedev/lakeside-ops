@@ -101,6 +101,15 @@ async function fileApprovedRepair(ticket, approval, ans, by) {
 
 const rt = createRuntime({
   mode: "live", mcp, log: (m) => log(m),
+  alert: async ({ ticket, reason }) => {
+    log(`[keir-slim] ticket ${ticket} paused: ${reason}`);
+    await mcp.call("ops-knowledge", "kanban_add", {
+      product: "a-house-divided", area: "support", kind: "support", lane: "now", impact: "high", ticket: Number(ticket), ticket_role: "own",
+      alert_key: `keir-budget-pause:${ticket}`, actor: "keir",
+      title: `Ticket ${ticket} paused by Keir budget limit`,
+      detail: `Keir paused ticket ${ticket}: ${reason}\n\nInspect the ticket session and resume or hand off to staff.`,
+    }, true).catch((e) => log(`budget pause alert failed for ticket ${ticket}: ${e.message}`));
+  },
   notifyOwner: async (req) => (await approvalTicketStatus(req.ticket)) === "active"
     ? ownerDm.sendCard({ ...req, card: renderCard(req) })
     : { sent: false, reason: "The support ticket could not be confirmed active." },
