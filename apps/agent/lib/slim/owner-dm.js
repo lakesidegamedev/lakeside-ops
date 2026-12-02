@@ -10,7 +10,7 @@ const { createHash } = require("node:crypto");
 const path = require("node:path");
 
 const API = "https://discord.com/api/v10";
-const { verdictFrom, optionLabel, renderCard, buttonId } = require("./ownercopy");
+const { verdictFrom, optionLabel, buttonId } = require("./ownercopy");
 const { accessFor } = require("./public");
 const DISCORD_EPOCH = 1420070400000n;
 const DECISION_REPLY_WINDOW_MS = 2 * 60 * 60 * 1000;
@@ -28,6 +28,38 @@ function parseAnswer(content, approval) {
   if (/^(?:no|decline[d]?|reject(?:ed)?|deny|denied|don't|do not)\b/i.test(t)) return { status: "declined", text: t };
   if (/^(?:yes|approve[d]?|ok(?:ay)?|go|do it|ship it|pay it|confirmed?)\b/i.test(t)) return { status: "approved", text: t };
   return { status: "answered", text: t };
+}
+
+function snowflakeTime(id) {
+  return /^\d{16,22}$/.test(id || "") ? Number((BigInt(id) >> 22n) + DISCORD_EPOCH) : null;
+}
+
+function waitLabel(milliseconds) {
+  const seconds = Math.max(0, Math.floor(milliseconds / 1000));
+  const parts = [[86400, "d"], [3600, "h"], [60, "m"], [1, "s"]]
+    .map(([unit, label], index, units) => [Math.floor(seconds % (units[index - 1]?.[0] || Infinity) / unit), label])
+    .filter(([value]) => value > 0);
+  return parts.slice(0, 2).map(([value, label]) => `${value}${label}`).join(" ") || "0s";
+}
+
+function outcomeFor(card, messageId) {
+  if (card.voidReason) return `**Void.** ${card.voidReason}`;
+  const vote = card.vote;
+  if (!vote) return "**Answered.**";
+  const label = card.test ? "Test response recorded" : vote.answer.status === "approved" ? "Approved" : vote.answer.status === "declined" ? "Declined" : "Answered";
+  const choice = vote.choice ? ` · **${vote.choice}**` : "";
+  const start = card.sentAt ?? snowflakeTime(messageId);
+  const when = vote.at ? ` · <t:${Math.floor(vote.at / 1000)}:f>` : "";
+  const waited = start != null && vote.at ? ` · Waited **${waitLabel(vote.at - start)}**` : "";
+  return `**${label}** by <@${vote.actor}>${choice}${when}${waited}`;
+}
+
+function choiceFor(approval, answer, test) {
+  if (answer.status === "approved") return test ? "Approve test" : "Approve";
+  if (answer.status === "declined") return test ? "Decline test" : "Decline";
+  const letter = /^([A-F])\)/.exec(answer.text || "")?.[1];
+  const option = letter && optionLabel(approval?.payload?.options?.[letter.charCodeAt(0) - 65]);
+  return option ? `${letter}. ${option}` : null;
 }
 
 function createOwnerDm({ token, channel, ownerIds, delegateId, stateFile, fetchImpl = fetch, now = Date.now }) {
@@ -81,13 +113,18 @@ function createOwnerDm({ token, channel, ownerIds, delegateId, stateFile, fetchI
     };
   }
 
-  async function flushMirrors(approvalOf, canSend) {
+  async function flushMirrors(approvalOf, canSend, ticketStatus) {
     if (!mirror || !canSend()) return;
     for (const card of Object.values(data.cards)) {
-      if (!card.open || card.mirrorId) continue;
+      if (!card.open || card.mirrorId || !card.rendered) continue;
       const approval = card.test ? null : approvalOf(card.ticket, card.id);
       if (!card.test && approval?.status !== "pending") continue;
-      const visible = card.rendered || renderCard({ ...approval, ticket: card.ticket });
+      if (!card.test) {
+        const status = await ticketStatus(card.ticket);
+        if (status === "inactive") closeCard(card.id, "The ticket is closed.");
+        if (status !== "active") continue;
+      }
+      const visible = card.rendered;
       const reply = await api("POST", `/channels/${mirror.channelId}/messages`, {
         ...staffCard(visible), allowed_mentions: { parse: [] }, nonce: nonce(mirror.channelId, card.id), enforce_nonce: true,
       });
@@ -112,7 +149,7 @@ function createOwnerDm({ token, channel, ownerIds, delegateId, stateFile, fetchI
     return { sent: true, messageId: m.id };
   }
 
-  async function voteFromInteraction(event, approvalOf, canSend) {
+  async function voteFromInteraction(event, approvalOf, canSend, ticketAvailable) {
     const match = /^keir_slim_approval:(approve|reject|choose[1-6]):([a-f0-9]{12})$/.exec(event.data?.custom_id || "");
     if (!match || !mirror || event.type !== 3 || event.application_id !== mirror.applicationId ||
         event.guild_id !== mirror.guildId || event.channel_id !== mirror.channelId) return;
@@ -123,13 +160,15 @@ function createOwnerDm({ token, channel, ownerIds, delegateId, stateFile, fetchI
     if (!canSend()) return respond("Keir is paused. Try again when it resumes.");
     if (!user?.id || user.bot) return respond("Developer access is required.");
     if (accessFor({ authorId: user.id, memberRoleIds: event.member.roles, roles: mirror.roles, ownerIds }) !== "engineering") return respond("Developer access is required.");
+    if (!card.test && !ticketAvailable(card.ticket)) return respond("This ticket is closed or paused.");
     const approval = card.test ? { status: "pending" } : approvalOf(card.ticket, card.id);
     if (!card.open || card.vote || approval?.status !== "pending") return respond("This card has already been answered.");
     const choice = Number(match[1].slice(-1));
     const option = optionLabel(approval.payload?.options?.[choice - 1]);
     if (match[1].startsWith("choose") && !option) return respond("This option is no longer available.");
-    card.vote = { actor: user.id, fromMirror: true, answer: option ? { status: "answered", text: `${String.fromCharCode(64 + choice)}) ${option}` }
-      : { status: match[1] === "approve" ? "approved" : "declined", text: match[1] === "approve" ? "approved" : "declined" } };
+    const answer = option ? { status: "answered", text: `${String.fromCharCode(64 + choice)}) ${option}` }
+      : { status: match[1] === "approve" ? "approved" : "declined", text: match[1] === "approve" ? "approved" : "declined" };
+    card.vote = { actor: user.id, fromMirror: true, answer, choice: choiceFor(approval, answer, card.test), at: snowflakeTime(event.id) ?? now() };
     save();
     return respond(card.test ? "Test response recorded. No game action was taken." : "Your response was recorded.");
   }
@@ -152,9 +191,11 @@ function createOwnerDm({ token, channel, ownerIds, delegateId, stateFile, fetchI
       }
       let msg; try { msg = await api("GET", `/channels/${channel}/messages/${mid}`); } catch { continue; }
       if (card.vote || !card.open) continue;
-      const v = verdictFrom(msg.content, card.content, approvalOf(card.ticket, card.id));
+      const approval = approvalOf(card.ticket, card.id);
+      const v = verdictFrom(msg.content, card.content, approval);
       if (!v || !ownerIds.includes(String(v.actor))) continue;
-      card.vote = { actor: v.actor, answer: { status: v.status, text: v.text } };
+      const answer = { status: v.status, text: v.text };
+      card.vote = { actor: v.actor, answer, choice: choiceFor(approval, answer, card.test), at: Date.parse(msg.edited_timestamp) || now() };
       out.push({ ticket: card.ticket, approvalId: card.id, messageId: mid, ...card.vote, test: card.test, clicked: true });
     }
     // 2 typed replies (fallback)
@@ -173,7 +214,9 @@ function createOwnerDm({ token, channel, ownerIds, delegateId, stateFile, fetchI
       const named = ID.exec(m.content || "");
       const card = ref || (named && Object.values(data.cards).find((c) => c.id.toLowerCase() === named[1].toLowerCase()));
       if (card && card.open !== false && !card.vote) {
-        card.vote = { actor: m.author.id, answer: parseAnswer(m.content, approvalOf(card.ticket, card.id)), typedMessage: m.id };
+        const approval = approvalOf(card.ticket, card.id);
+        const answer = parseAnswer(m.content, approval);
+        card.vote = { actor: m.author.id, answer, choice: choiceFor(approval, answer, card.test), typedMessage: m.id, at: snowflakeTime(m.id) ?? now() };
         out.push({ ticket: card.ticket, approvalId: card.id, messageId: m.id, ...card.vote, test: card.test });
       }
     }
@@ -183,22 +226,26 @@ function createOwnerDm({ token, channel, ownerIds, delegateId, stateFile, fetchI
   }
 
   /** A card answered elsewhere (CLI, ticket channel) stops being polled. */
-  function closeCard(approvalId) {
+  function closeCard(approvalId, voidReason) {
     const card = Object.values(data.cards).find((entry) => entry.id === approvalId && entry.open);
-    if (card) { card.open = false; save(); }
+    if (card) { card.open = false; if (voidReason) card.voidReason = voidReason; save(); }
+  }
+
+  function retireInactive(ticketAvailable) {
+    for (const card of Object.values(data.cards)) {
+      if (card.open && !card.test && !ticketAvailable(card.ticket)) closeCard(card.id, "The ticket is closed.");
+    }
   }
 
   async function closeMirrors() {
     for (const [messageId, card] of Object.entries(data.cards)) {
-      if (card.open || !card.mirrorId || card.mirrorClosed) continue;
-      const status = card.vote?.answer?.status;
-      const label = card.test ? "Test response recorded" : status === "approved" ? "Approved" : status === "declined" ? "Declined" : "Answered";
-      const outcome = `\n\n**${label}**${card.vote?.actor ? ` by <@${card.vote.actor}>` : ""}.`;
+      if (card.open || card.mirrorClosed || (!card.mirrorId && !card.voidReason)) continue;
+      const outcome = outcomeFor(card, messageId);
       const finalize = (destination, id, original) => api("PATCH", `/channels/${destination}/messages/${id}`, {
-        content: original + outcome, components: [], allowed_mentions: { parse: [] },
+        content: `${original}\n\n${outcome}`, components: [], allowed_mentions: { parse: [] },
       });
-      if (card.vote?.fromMirror || !card.vote || card.vote?.typedMessage) await finalize(channel, messageId, card.content);
-      await finalize(card.mirrorChannel, card.mirrorId, card.mirrorContent);
+      await finalize(channel, messageId, card.content);
+      if (card.mirrorId) await finalize(card.mirrorChannel, card.mirrorId, card.mirrorContent);
       card.mirrorClosed = true;
       save();
     }
@@ -247,7 +294,7 @@ function createOwnerDm({ token, channel, ownerIds, delegateId, stateFile, fetchI
     await api("PUT", `/channels/${channel}/messages/${messageId}/reactions/${encodeURIComponent("✅")}/@me`).catch(() => {});
   }
 
-  return { ready, check, mirrorReady: () => Boolean(mirror), configureMirror, updateMirrorRoles, sendCard, flushMirrors, voteFromInteraction, answers, closeMirrors, escalatePendingDecisions, acknowledge, closeCard, parseAnswer };
+  return { ready, check, mirrorReady: () => Boolean(mirror), configureMirror, updateMirrorRoles, sendCard, flushMirrors, voteFromInteraction, answers, retireInactive, closeMirrors, escalatePendingDecisions, acknowledge, closeCard, parseAnswer };
 }
 
 module.exports = { createOwnerDm, parseAnswer };

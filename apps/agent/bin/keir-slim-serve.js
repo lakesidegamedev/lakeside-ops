@@ -34,6 +34,23 @@ const mcp = createSlimMcp({ configFile: cfg.mcpConfig, readToken: readAgentToken
 const ownerDm = createOwnerDm({ token: process.env.DISCORD_BOT_TOKEN, channel: cfg.ownerDmChannel, ownerIds: cfg.ownerIds, delegateId: cfg.decisionDelegateId, stateFile: path.join(cfg.stateDir, "owner-dm.json") });
 const approvalOf = (ticket, id) => rt.store.load(ticket).approvals.find((approval) => approval.id === id) || null;
 const pendingAnswers = new Set();
+function approvalTicketClosed(ticket) {
+  return rt.store.load(ticket).closed || intakeState.data.tickets[ticket]?.open === false;
+}
+
+function approvalTicketAvailable(ticket) {
+  return !approvalTicketClosed(ticket) && !rt.store.load(ticket).paused;
+}
+
+async function approvalTicketStatus(ticket) {
+  if (approvalTicketClosed(ticket)) return "inactive";
+  if (rt.store.load(ticket).paused) return "paused";
+  const record = await mcp.call("support", "support_get", { kind: "ticket", number: ticket }, false).catch(() => null);
+  const status = String(record?.status || "").toLowerCase();
+  if (Number(record?.number) !== Number(ticket) || !status) return "unknown";
+  return ["closed", "resolved", "merged"].includes(status) ? "inactive" : "active";
+}
+
 const approvalTestFile = path.join(cfg.stateDir, "approval-test.request");
 const approvalsLive = () => !killSwitch.state().engaged;
 
@@ -84,7 +101,9 @@ async function fileApprovedRepair(ticket, approval, ans, by) {
 
 const rt = createRuntime({
   mode: "live", mcp, log: (m) => log(m),
-  notifyOwner: async (req) => ownerDm.sendCard({ ...req, card: renderCard(req) }),
+  notifyOwner: async (req) => (await approvalTicketStatus(req.ticket)) === "active"
+    ? ownerDm.sendCard({ ...req, card: renderCard(req) })
+    : { sent: false, reason: "The support ticket could not be confirmed active." },
   onEffect: (ticket, e) => { if (e.kind === "post" || e.kind === "resolve") { stopTyping(ticket); clock.posted(ticket, e.at); } },
   onWake: (r) => {
     stopTyping(r.ticket);
@@ -154,6 +173,7 @@ async function tick() {
         await ownerDm.sendCard({ ticket: 0, id, kind: "promote", card, test: true });
         fs.unlinkSync(approvalTestFile);
       }
+      ownerDm.retireInactive((ticket) => !approvalTicketClosed(ticket));
       for (const a of await ownerDm.answers(approvalOf)) {
         if (a.test) {
           ownerDm.closeCard(a.approvalId);
@@ -164,7 +184,10 @@ async function tick() {
         if (!approval || approval.status !== "pending" || pendingAnswers.has(a.approvalId)) continue;
         const ans = a.answer || parseAnswer(a.content, approval);
         pendingAnswers.add(a.approvalId);
-        limited(() => {
+        limited(async () => {
+          const status = await approvalTicketStatus(a.ticket);
+          if (status === "inactive") ownerDm.closeCard(a.approvalId, "The ticket is closed.");
+          if (status !== "active" || !approvalsLive()) return;
           if (approvalOf(a.ticket, a.approvalId)?.status !== "pending") return;
           const by = cfg.ownerIds.includes(a.actor) ? "owner" : `developer ${a.actor}`;
           log(`ticket ${a.ticket}: ${by} answered ${a.approvalId}: ${ans.status}`);
@@ -179,7 +202,7 @@ async function tick() {
       // Cards answered elsewhere (CLI, ticket channel) stop being polled.
       for (const n of rt.store.list()) for (const x of rt.store.load(n).approvals) if (x.status !== "pending") ownerDm.closeCard(x.id);
       if (approvalsLive()) {
-        await ownerDm.flushMirrors(approvalOf, approvalsLive);
+        await ownerDm.flushMirrors(approvalOf, approvalsLive, approvalTicketStatus);
         await ownerDm.closeMirrors();
       }
       await ownerDm.escalatePendingDecisions({
@@ -346,7 +369,7 @@ async function startPublic() {
     onEvent: (type, event) => {
       ownerDm.updateMirrorRoles(type, event);
       if (type === "INTERACTION_CREATE" && event.data?.custom_id?.startsWith("keir_slim_approval:")) {
-        ownerDm.voteFromInteraction(event, approvalOf, approvalsLive).catch(() => log("Discord approval interaction could not be completed."));
+        ownerDm.voteFromInteraction(event, approvalOf, approvalsLive, approvalTicketAvailable).catch(() => log("Discord approval interaction could not be completed."));
         return;
       }
       onEvent(type, event);

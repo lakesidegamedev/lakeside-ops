@@ -1490,7 +1490,8 @@ test("staff approval mirror authorizes juniors and closes both copies of a test"
     return ok(messages.get(mid) || []);
   };
   const stateFile = path.join(tmp(), "approval-mirror.json");
-  const options = { token: "t", channel: "owner", ownerIds: ["owner"], stateFile, fetchImpl };
+  const options = { token: "t", channel: "owner", ownerIds: ["owner"], stateFile, fetchImpl, now: () => time };
+  let time = Date.parse("2026-12-02T15:25:00Z");
   const dm = createOwnerDm(options);
   const mirror = { guildId: "guild", channelId: "staff", applicationId: "app",
     roles: [{ id: "junior", name: "Junior Developer" }, { id: "mod", name: "Moderator" }] };
@@ -1505,6 +1506,7 @@ test("staff approval mirror authorizes juniors and closes both copies of a test"
   await dm.voteFromInteraction(event, () => null, () => true);
   assert.match(callbacks.at(-1).data.content, /Developer access is required/);
   event.member.roles = ["junior"];
+  time += 63_000;
   await dm.voteFromInteraction(event, () => null, () => true);
   assert.match(callbacks.at(-1).data.content, /No game action/);
   const restarted = createOwnerDm(options);
@@ -1515,8 +1517,23 @@ test("staff approval mirror authorizes juniors and closes both copies of a test"
   restarted.closeCard(id);
   await restarted.closeMirrors();
   for (const mid of ["100", "101"]) {
-    assert.match(messages.get(mid).content, /Test response recorded/);
+    assert.match(messages.get(mid).content, /Test response recorded.*<@111>.*Approve test.*<t:\d+:f>.*1m 3s/);
     assert.deepEqual(messages.get(mid).components, []);
   }
   assert.deepEqual(await restarted.answers(() => null), []);
+  await restarted.configureMirror(mirror);
+  const closed = "decision-1111111111";
+  await restarted.sendCard({ ticket: 1918, kind: "decision", id: closed, card });
+  await restarted.flushMirrors(() => ({ status: "pending" }), () => true, async () => "inactive");
+  assert.equal(messages.size, 3, "Closed ticket does not get a mirror");
+  await restarted.closeMirrors();
+  assert.match(messages.get("102").content, /Void.*ticket is closed/);
+  assert.deepEqual(messages.get("102").components, []);
+  const state = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+  state.cards["103"] = { id: "decision-2222222222", ticket: 1917, open: true, content: "Legacy owner card" };
+  fs.writeFileSync(stateFile, JSON.stringify(state));
+  const legacy = createOwnerDm(options);
+  await legacy.configureMirror(mirror);
+  await legacy.flushMirrors(() => ({ status: "pending" }), () => true, async () => "active");
+  assert.equal(messages.size, 3, "Legacy cards are not backfilled");
 });
