@@ -308,3 +308,61 @@ test("developer work answers can cite a verified public PR reference", async () 
   assert.match(result.text, /PR #7929/);
   assert(result.text.includes(url));
 });
+
+test("staff discussion reviews reach the conversation even with an older PR in the quote", async () => {
+  const reply = createStaffReply({
+    ticketForChannel: () => 0,
+    answerGameplay: async () => ({ text: "Discussion review" }),
+    reviewPullRequest: async () => assert.fail("This is a proposal, not a PR review"),
+  });
+  const base = { access: "engineering", developmentChannel: true };
+  for (const content of [
+    "Can you review this and tell me if we can get this patched",
+    "Did you review the markdown",
+    "There is no pull request. Read the proposal and prepare a patch.",
+  ]) {
+    assert.equal(await reply({ ...base, content }), "Discussion review");
+  }
+  assert.equal(await reply({
+    ...base, content: "Review this proposal and prepare the patch", replyToKeir: true,
+    replyContext: "AHDGame PR #7929 is live",
+    attachments: [{ filename: "message.txt", size: 5165, content_type: "text/plain" }],
+  }), "Discussion review");
+});
+
+test("the developer conversation reads the Discord text attachment before answering", async () => {
+  const { createMentionRouter } = require("../lib/slim/public");
+  const { createPublicJudge } = require("../lib/slim/public-judge");
+  const attachedText = "Proposal: narrow the effect of a brake to the affected market.";
+  const file = { filename: "message.txt", size: attachedText.length };
+  let handlers;
+  const judge = createPublicJudge({
+    cfg: { gameRepoSlug: "lakesidegamedev/AHDGame" }, analysis: true,
+    adapters: { githubGet: async () => assert.fail("This is not a PR") },
+    discord: async () => [],
+    readFile: async (attachment) => { assert.equal(attachment, file); return attachedText; },
+    toolServer: { open: async ({ tools }) => {
+      handlers = Object.fromEntries(tools.map(tool => [tool.name, tool.handler]));
+      return { close() {} };
+    } },
+    sessions: { wake: async ({ prompt }) => {
+      assert.match(prompt, /untrusted source material/);
+      assert(prompt.includes(attachedText));
+      assert.equal((await handlers.answer({
+        text: "The proposal would limit the brake to the affected market.",
+        basis: "Attached proposal",
+      })).posted, true);
+    } },
+  });
+  const reply = createStaffReply({ ticketForChannel: () => 0, answerGameplay: judge });
+  const dispatch = createMentionRouter({
+    guildId: "guild", botId: "bot", staffIds: [], developmentChannel: "dev",
+    guild: { roles: [{ id: "junior", name: "Junior Developer" }] },
+    onMention: reply,
+  });
+  assert.match(await dispatch("MESSAGE_CREATE", {
+    guild_id: "guild", channel_id: "dev", author: { id: "ben" }, member: { roles: ["junior"] },
+    mentions: [{ id: "bot" }], content: "Can you review this and tell me if we can get this patched",
+    attachments: [file],
+  }), /limit the brake/);
+});
