@@ -56,7 +56,7 @@ test("Keir reads the exact diff, requires the staging verdict, posts a GitHub re
       assert.match((await byName.read_pr_file({ file: "src/index.ts" })).text, /throw Error/);
       assert.equal(await byName.read_failed_check({ name: "verify" }), "FAIL guard");
       await assert.rejects(byName.post_review({ review: "This proposal should be approved for staging.\n\nVerdict: looks good" }), /Required checks/);
-      await byName.post_review({ review: "Staging is blocked. The added throw in src/index.ts fails the guard.\n\nVerdict: needs changes" });
+      await byName.post_review({ body: "Staging is blocked. The added throw in src/index.ts fails the guard.", verdict: "needs changes" });
       return { close() {} };
     } },
     sessions: { wake: async ({ timeoutMs }) => { assert.equal(timeoutMs, 123456); } },
@@ -65,6 +65,7 @@ test("Keir reads the exact diff, requires the staging verdict, posts a GitHub re
   assert.match(await run(request), /pullrequestreview-1/);
   assert.equal(github.length, 1);
   assert.equal(github[0].head, head);
+  assert.match(github[0].body, /^Verdict: needs changes$/m);
   await assert.rejects(run({ ...request, access: "moderation" }), /Developer access is required/);
 });
 
