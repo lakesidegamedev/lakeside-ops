@@ -26,10 +26,12 @@ function referencedPr(message) {
 
 function wantsReleaseStatus(message) {
   const hasPr = prNumber(message.content) || referencedPr(message);
+  const release = /\b(?:rollout|deployment|deployed|go live|is it live|merged|enable|switch|toggle|turn on)\b/i;
+  const followup = message.replyToKeir && message.developmentChannel && message.replyParentId;
+  if (followup && release.test(message.replyContext || "")) return true;
   if (!hasPr) return false;
-  const release = /\b(?:rollout|deployment|deployed|go live|is it live|merged|enable|switch|toggle|turn on)\b/i.test(message.content);
-  const linkOnly = LINK.test(message.content) && !String(message.content).replace(LINK, "").replace(/[<>\s]/g, "");
-  return release || Boolean(linkOnly && (message.developmentChannel || message.replyToKeir));
+  const linkOnly = LINK.test(message.content) && !String(message.content).replace(LINK, "").replace(/\bthis one\b/gi, "").replace(/[<>\s]/g, "");
+  return release.test(message.content) || Boolean(linkOnly && (message.developmentChannel || message.replyToKeir));
 }
 
 function rolloutNotes(body) {
