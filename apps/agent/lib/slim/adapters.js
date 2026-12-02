@@ -8,9 +8,9 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
 
-function run(cmd, args, { cwd, timeoutMs = 60000, input } = {}) {
+function run(cmd, args, { cwd, timeoutMs = 60000, input, env } = {}) {
   return new Promise((resolve, reject) => {
-    const child = execFile(cmd, args, { cwd, timeout: timeoutMs, maxBuffer: 8e6, env: { ...process.env, GH_PROMPT_DISABLED: "1" } }, (err, stdout, stderr) => {
+    const child = execFile(cmd, args, { cwd, timeout: timeoutMs, maxBuffer: 8e6, env: { ...process.env, GH_PROMPT_DISABLED: "1", ...env } }, (err, stdout, stderr) => {
       if (err) return reject(new Error(`${cmd} ${args[0]} failed: ${String(stderr || err.message).slice(-600)}`));
       resolve(stdout);
     });
@@ -81,6 +81,28 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
     async githubGet(apiPath) {
       if (!/^repos\/[A-Za-z0-9._/?=&,-]+$/.test(apiPath)) throw new Error("GET paths under repos/ only");
       return JSON.parse(await gh(["api", "-X", "GET", apiPath], { timeoutMs: 30000 }));
+    },
+    async githubPages(apiPath) {
+      if (!/^repos\/[A-Za-z0-9._/?=&,-]+$/.test(apiPath)) throw new Error("GET paths under repos/ only");
+      return JSON.parse(await gh(["api", "--paginate", "--slurp", "-X", "GET", apiPath], { timeoutMs: 30000 })).flat();
+    },
+    async githubJobFailure(repository, job) {
+      if (repository !== cfg.gameRepoSlug || !/^\d+$/.test(String(job))) throw new Error("Unknown check");
+      const log = await gh(["api", `repos/${repository}/actions/jobs/${job}/logs`], { timeoutMs: 30000 });
+      return log.replace(/\x1b\[[0-9;]*m/g, "").split(/\r?\n/)
+        .filter((line) => /\bFAIL\s|##\[error\]|AssertionError|Error:|^[-+]\s+["']?producer/i.test(line))
+        .slice(-55).join("\n").slice(0, 10000);
+    },
+    async githubReview({ repository, number, head, body }) {
+      if (repository !== cfg.gameRepoSlug || !Number.isSafeInteger(number) || number <= 0 ||
+          !/^[a-f0-9]{40}$/.test(head)) throw new Error("Invalid GitHub review target.");
+      const token = fs.readFileSync(cfg.githubReviewerEnvFile, "utf8").match(/^KEIR_GITHUB_TOKEN=(.+)$/m)?.[1]?.trim();
+      if (!token) throw new Error("Keir's GitHub reviewer credential is unavailable.");
+      const options = { timeoutMs: 30000, env: { GH_TOKEN: token } };
+      const login = JSON.parse(await gh(["api", "user"], options)).login;
+      if (login !== "keir-bot") throw new Error("GitHub reviewer identity is not Keir.");
+      return JSON.parse(await gh(["api", "-X", "POST", `repos/${repository}/pulls/${number}/reviews`,
+        "-f", `commit_id=${head}`, "-f", "event=COMMENT", "-f", `body=${body}`], options));
     },
     async post({ ticket, text, visual }) {
       const args = { kind: "ticket", number: Number(ticket), message: text, deliver: true, update_kind: "progress", delivery_mode: "reply" };

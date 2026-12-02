@@ -258,8 +258,12 @@ async function startPublic() {
   });
   const judge = makeJudge({ post });
   const gameplayJudge = makeJudge({ analysis: true });
+  const reviewPullRequest = require("../lib/slim/pr-review").createPrReviewer({
+    cfg, adapters: rt.adaptersFor(0), sessions: rt.sessions, toolServer: rt.toolServer, discord,
+    assertLive: () => killSwitch.assertClear("Post GitHub review"),
+  });
   const staffReply = require("../lib/slim/staff-mentions").createStaffReply({
-    ownerIds: cfg.ownerIds,
+    ownerIds: cfg.ownerIds, reviewPullRequest,
     ticketForChannel: (id) => Number(Object.entries(intakeState.data.tickets).find(([, v]) => v.channelId === id)?.[0] || 0),
     answerGameplay: async (m) => (await gameplayJudge(m)).text,
     readTicket: (number) => mcp.call("support", "support_get", { kind: "ticket", number }, false).catch(() => null),
@@ -297,9 +301,9 @@ async function startPublic() {
     discord("GET", "/applications/@me").catch(() => null),
   ]);
   const onEvent = pub.createMentionRouter({
-    guildId, botId: me.id, staffIds: [...cfg.ownerIds, ...cfg.staffIds], helpChannel: HELP_CHANNEL,
-    advisorChannel: process.env.KEIR_GAMEPLAY_ADVISORS_CHANNEL || (guildId === "1465445442987888743" ? "1483974659929145625" : null),
-    publicEnabled: cfg.publicMentions, guild: { roles, channels },
+    guildId, botId: me.id, ownerIds: cfg.ownerIds, staffIds: cfg.staffIds,
+    developmentChannel: cfg.developmentChannel || channels.find((c) => c.name === "dev-bot")?.id,
+    guild: { roles, channels },
     onMention: (m) => {
       const handled = m.staff || m.advisory ? responder.acceptStaff(m) : one.run(() => responder.handle(m));
       handled.catch((e) => log(`Discord mention ${m.messageId}: ${e.message}`));

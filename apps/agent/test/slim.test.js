@@ -1262,8 +1262,9 @@ test("staff: Discord role pings route from private channels and threads", () => 
   route("GUILD_CREATE", { id: "guild", roles: [
     { id: "dev", name: "Developer" }, { id: "junior", name: "Junior Developer" },
     { id: "mod", name: "Server Moderator" }, { id: "head", name: "Head Moderator" },
+    { id: "admin", name: "Operations lead", permissions: "8" },
   ], channels: [{ id: "staff", name: "staff", type: 0 }] });
-  for (const role of ["dev", "junior", "mod", "head", "player"]) {
+  for (const role of ["dev", "junior", "mod", "head", "admin", "player"]) {
     route("MESSAGE_CREATE", { id: role, guild_id: "guild", channel_id: "private-thread", author: { id: role },
       member: { roles: [role] }, mentions: [{ id: "keir" }], content: "take a look" });
   }
@@ -1271,7 +1272,9 @@ test("staff: Discord role pings route from private channels and threads", () => 
     member: { roles: ["dev"] }, content: "I wonder what Keith thinks" });
   route("MESSAGE_CREATE", { id: "outside", guild_id: "other", channel_id: "staff", author: { id: "alice" },
     member: { roles: ["dev"] }, mentions: [{ id: "keir" }] });
-  assert.deepEqual(hits.map((m) => [m.messageId, m.staff]), [["dev", true], ["junior", true], ["mod", true], ["head", true]]);
+  assert.deepEqual(hits.map((m) => [m.messageId, m.access]), [
+    ["dev", "engineering"], ["junior", "engineering"], ["mod", "moderation"], ["head", "moderation"], ["admin", "engineering"],
+  ]);
 });
 
 test("staff: a failed Discord send retries after restart without redoing the work", async () => {
@@ -1369,24 +1372,26 @@ test("staff: regenerates an unsent old reply under the ticket-only policy", asyn
   assert.deepEqual(posted, ["I queued a progress check on ticket #1938."]);
 });
 
-test("advisors: Ben's direct follow-up gets gameplay analysis without a ticket", async () => {
+test("advisors: a junior developer gets analysis and an ordinary player uses help or a ticket", async () => {
   const { createMentionRouter } = require("../lib/slim/public");
   const { createStaffReply } = require("../lib/slim/staff-mentions");
   const seen = [];
   const dispatch = createMentionRouter({ guildId: "guild", botId: "keir", staffIds: [],
-    advisorChannel: "advisors", publicEnabled: false, onMention: (m) => seen.push(m) });
+    guild: { roles: [{ id: "junior", name: "Junior Developer" }] }, onMention: (m) => seen.push(m) });
   const question = "Are higher US taxes reducing household spending? What do you predict at turn 383?";
-  dispatch("MESSAGE_CREATE", { guild_id: "guild", channel_id: "advisors", id: "123", content: question,
+  const event = { guild_id: "guild", channel_id: "advisors", id: "123", content: question,
     author: { id: "ben" }, member: { roles: ["member"] },
-    referenced_message: { author: { id: "keir" }, content: "Household spending fell to ₳201M." } });
+    referenced_message: { author: { id: "keir" }, content: "Household spending fell to ₳201M." } };
+  dispatch("MESSAGE_CREATE", event);
+  assert.equal(seen.length, 0);
+  dispatch("MESSAGE_CREATE", { ...event, member: { roles: ["junior"] } });
   assert.equal(seen.length, 1);
-  assert.equal(seen[0].staff, false);
-  assert.equal(seen[0].advisory, true);
+  assert.equal(seen[0].access, "engineering");
   assert.equal(seen[0].replyContext, "Household spending fell to ₳201M.");
   const answer = createStaffReply({ ticketForChannel: () => 0,
     readTicket: () => { throw new Error("not a ticket request"); },
     enqueue: () => { throw new Error("not a ticket request"); },
     answerGameplay: async ({ content }) => content === question ? "A grounded answer on taxes and the ramp." : null });
   assert.equal(await answer(seen[0]), "A grounded answer on taxes and the ramp.");
-  assert.equal(await answer({ ...seen[0], content: "Check ticket #1938" }), "Please continue in ticket #1938.");
+  await assert.rejects(answer({ ...seen[0], content: "Check ticket #1938" }), /not a ticket request/);
 });
