@@ -281,3 +281,30 @@ test("the engineering work lookup resolves the same change by reference, feature
   }
   assert.deepEqual((await lookup({ number: 7929 }, [])).release, { inDevelopment: undefined, inStaging: undefined, inMain: true, live: false });
 });
+
+test("developer work answers can cite a verified public PR reference", async () => {
+  const { createPublicJudge } = require("../lib/slim/public-judge");
+  const url = "https://github.com/lakesidegamedev/AHDGame/pull/7929";
+  let handlers;
+  const judge = createPublicJudge({
+    cfg: { gameRepoSlug: "lakesidegamedev/AHDGame" },
+    analysis: true,
+    adapters: {
+      githubGet: async () => ({ number: 7929, html_url: url, merged_at: "2026-12-02", state: "closed" }),
+      promotionStatus: async () => ({ inMain: true, live: false }),
+    },
+    discord: async () => [],
+    toolServer: { open: async ({ tools }) => {
+      handlers = Object.fromEntries(tools.map((tool) => [tool.name, tool.handler]));
+      return { close() {} };
+    } },
+    sessions: { wake: async () => {
+      await handlers.work_context({ number: 7929 });
+      assert.equal((await handlers.answer({ text: "PR #8000 is waiting on the production deploy.", basis: "GitHub" })).posted, false);
+      assert.equal((await handlers.answer({ text: `PR #7929 is waiting on the production deploy.\n\n${url}`, basis: "GitHub" })).posted, true);
+    } },
+  });
+  const result = await judge({ access: "engineering", developmentChannel: true, channelName: "dev-bot", content: "Where is the rollout?" });
+  assert.match(result.text, /PR #7929/);
+  assert(result.text.includes(url));
+});
