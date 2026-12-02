@@ -95,7 +95,7 @@ function createMentionPoster({ discord, assertLive }) {
  * Decides each mention once. limits: { channelMinutes, perHour }.
  * judge(m) -> { posted: bool, reason } runs the model wake; post(m, text) replies.
  */
-function createPublicResponder({ stateFile, log, judge, post, mayAct, staffReply, now = () => Date.now(), limits = { channelMinutes: 10, perHour: 6 }, pointer = "This sounds like something for a support ticket. Please open one with /ticket and the team will look at your account there." }) {
+function createPublicResponder({ stateFile, log, judge, post, mayAct, staffReply, now = () => Date.now(), limits = { channelMinutes: 10, perHour: 6 }, maxStaffConcurrency = 3, pointer = "This sounds like something for a support ticket. Please open one with /ticket and the team will look at your account there." }) {
   let data = { handled: [], replies: [] };
   try { data = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { /* fresh */ }
   data.staffPending ||= {};
@@ -104,9 +104,9 @@ function createPublicResponder({ stateFile, log, judge, post, mayAct, staffReply
     fs.writeFileSync(stateFile + ".tmp", JSON.stringify(data), { mode: 0o600 });
     fs.renameSync(stateFile + ".tmp", stateFile);
   };
-  let draining = false;
   const markHandled = (id) => { data.handled = [...data.handled, id].slice(-2000); };
   const reviewInFlight = new Set();
+  const staffInFlight = new Set();
   const isReview = (m) => m.access === "engineering" && wantsReview(m);
 
   async function deliver(entry) {
@@ -149,16 +149,14 @@ function createPublicResponder({ stateFile, log, judge, post, mayAct, staffReply
       reviewInFlight.add(id);
       try { await deliver(entry); } finally { reviewInFlight.delete(id); }
     });
-    if (!draining) {
-      draining = true;
-      try {
-        for (const entry of due) {
-          if (!mayAct()) break;
-          if (!isReview(entry.message)) await deliver(entry);
-        }
-      } finally { draining = false; }
-    }
-    await Promise.all(reviewDeliveries);
+    const capacity = Math.max(0, maxStaffConcurrency - staffInFlight.size);
+    const staffBatch = due.filter(({ message }) => !isReview(message) && !staffInFlight.has(message.messageId)).slice(0, capacity);
+    const staffDeliveries = staffBatch.map(async (entry) => {
+      const id = entry.message.messageId;
+      staffInFlight.add(id);
+      try { await deliver(entry); } finally { staffInFlight.delete(id); }
+    });
+    await Promise.all([...reviewDeliveries, ...staffDeliveries]);
   }
   const limited = (channelId) => {
     const t = now();
