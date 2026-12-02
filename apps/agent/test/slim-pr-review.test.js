@@ -262,3 +262,22 @@ test("Ben’s switch question and bare PR link return the deployed rollout statu
     assert.match(text, /Enable measurement mode/);
   }
 });
+
+test("the engineering work lookup resolves the same change by reference, feature and switch", async () => {
+  const { createWorkLookup } = require("../lib/slim/work-context");
+  const pr = { number: 7929, html_url: "https://github.com/lakesidegamedev/AHDGame/pull/7929",
+    title: "Add the M4 demand scale ramp", body: "Controls producerDemandScaleRampStage.", merged_at: "2026-12-02",
+    base: { ref: "development" }, head: { sha: "a".repeat(40) } };
+  const lookup = createWorkLookup({
+    repository: "lakesidegamedev/AHDGame",
+    adapters: {
+      githubGet: async (route) => route.endsWith("/7929") ? pr : [pr, { number: 1, title: "Other work" }],
+      promotionStatus: async () => ({ inMain: true, live: false }),
+    },
+  });
+  assert.deepEqual((await lookup({}, ["I see PR 7929 is merged"])).referencedPullRequests, [7929]);
+  for (const query of ["M4 demand scale ramp", "producerDemandScaleRampStage"]) {
+    assert.equal((await lookup({ query }, [])).matches[0].number, 7929);
+  }
+  assert.deepEqual((await lookup({ number: 7929 }, [])).release, { inDevelopment: undefined, inStaging: undefined, inMain: true, live: false });
+});

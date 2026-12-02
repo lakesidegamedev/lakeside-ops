@@ -25,7 +25,7 @@ function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGamepla
     }
     const ticket = explicitTicket || requested;
     if (!ticket) {
-      if (/\b(?:pr|pull request|work (?:card|item)|kanban(?: card)?|card|issue)\s*#?\d+\b/i.test(content)) return ASK_FOR_TICKET;
+      if (message.access !== "engineering" && /\b(?:pr|pull request|work (?:card|item)|kanban(?: card)?|card|issue)\s*#?\d+\b/i.test(content)) return ASK_FOR_TICKET;
       if (!answerGameplay) return ASK_FOR_TICKET;
       const clean = content.replace(/<@!?\d+>/g, "").trim();
       if (!clean || /^(?:(?:hey|hi|hello|thanks?|thank you)\s*)?[!?.]*$/i.test(clean)) return ASK_FOR_QUESTION;
