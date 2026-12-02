@@ -404,3 +404,26 @@ test("an authorized merge-prep review can approve when sign-off is the only fail
   assert.match(await reviewer({ ...request, content: "Review PR 7929 and prepare it for merging" }), /pullrequestreview-1/);
   assert.equal(receipts.length, 1);
 });
+
+test("staff updates can be acknowledged without a source lookup after an unanswered wake", async () => {
+  const { createPublicJudge } = require("../lib/slim/public-judge");
+  let handlers;
+  let opens = 0;
+  let wakes = 0;
+  const judge = createPublicJudge({
+    cfg: {}, analysis: true, adapters: {},
+    discord: async () => [],
+    toolServer: { open: async ({ tools }) => {
+      opens++;
+      handlers = Object.fromEntries(tools.map(tool => [tool.name, tool.handler]));
+      return { close() {} };
+    } },
+    sessions: { wake: async () => {
+      if (++wakes === 1) await handlers.skip({ reason: "status update" });
+      else await handlers.acknowledge();
+    } },
+  });
+  const reply = createStaffReply({ ticketForChannel: () => 0, answerGameplay: judge });
+  assert.equal(await reply({ access: "engineering", content: "I’m adding you and Ben as maintainers." }), "Understood.");
+  assert.equal(opens, 2);
+});

@@ -40,8 +40,8 @@ function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGamepla
       if (outcome.text) return outcome.chart ? { text: outcome.text, chart: outcome.chart } : outcome.text;
       if (barePing && !outcome.timedOut) return ASK_FOR_QUESTION;
       return outcome.timedOut
-        ? "The analysis reached its time limit before I had a verified result."
-        : "The analysis ended without a checked answer to send.";
+        ? "I ran out of time checking your request."
+        : "I tried twice and still couldn’t resolve what to check from this message and its context. What result do you want me to verify?";
     }
 
     if (message.advisory && !message.staff) return `Please continue in ticket #${ticket}.`;
