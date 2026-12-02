@@ -35,7 +35,7 @@ function createSlimToolServer({ port = 0, log = () => {} } = {}) {
     const ok = (result) => send(200, { jsonrpc: "2.0", id: msg.id, result });
     if (msg.method === "initialize") return ok({ protocolVersion: msg.params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "keir", version: "slim-1" } });
     if (msg.method === "ping") return ok({});
-    if (msg.method === "tools/list") return ok({ tools: session.tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.input_schema })) });
+    if (msg.method === "tools/list") return ok({ tools: session.toolCatalog });
     if (msg.method !== "tools/call") return send(200, { jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "method not found" } });
     const { name, arguments: input = {} } = msg.params || {};
     const t = session.tools.find((x) => x.name === name);
@@ -70,11 +70,12 @@ function createSlimToolServer({ port = 0, log = () => {} } = {}) {
   server.unref();
   async function open({ tools, ctx, onCall }) {
     const token = crypto.randomBytes(24).toString("hex");
-    const session = { tools, ctx, onCall, calls: [], waiters: new Set(), completion: null };
+    const toolCatalog = tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.input_schema }));
+    const session = { tools, toolCatalog, ctx, onCall, calls: [], waiters: new Set(), completion: null };
     sessions.set(token, session);
     const url = `http://127.0.0.1:${await ready}/mcp/${token}`;
     return {
-      url, completionUrl: `${url}/completion`, session,
+      url, toolCatalog, completionUrl: `${url}/completion`, session,
       close() { sessions.delete(token); for (const w of session.waiters) { w.writeHead(410); w.end(); } session.waiters.clear(); },
     };
   }
