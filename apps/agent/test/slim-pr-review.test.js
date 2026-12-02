@@ -31,7 +31,7 @@ test("Keir reads the exact diff, requires the staging verdict, posts a GitHub re
   const github = [];
   const repo = "lakesidegamedev/AHDGame";
   const run = createPrReviewer({
-    cfg: { gameRepoSlug: repo, stateDir: "/tmp" },
+    cfg: { gameRepoSlug: repo, stateDir: "/tmp", wakeTimeoutMs: 123456 },
     assertLive: () => {},
     adapters: {
       githubGet: async (url) => {
@@ -59,7 +59,7 @@ test("Keir reads the exact diff, requires the staging verdict, posts a GitHub re
       await byName.post_review({ review: "Staging is blocked. The added throw in src/index.ts fails the guard.\n\nVerdict: needs changes" });
       return { close() {} };
     } },
-    sessions: { wake: async () => {} },
+    sessions: { wake: async ({ timeoutMs }) => { assert.equal(timeoutMs, 123456); } },
   });
   assert.match(await run(request), /pullrequestreview-1/);
   assert.match(await run(request), /pullrequestreview-1/);

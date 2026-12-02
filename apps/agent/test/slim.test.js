@@ -1050,11 +1050,12 @@ test("public judge: the reply passes the ticket rules and never names the owner;
   const posted = [];
   let script;
   const sessions = { wake: async (req) => {
+    assert.equal(req.timeoutMs, 123456);
     const rpc = async (method, params) => (await (await fetch(req.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).json()).result;
     for (const [name, args] of script) await rpc("tools/call", { name, arguments: args });
     return { completion: { state: "done" } };
   } };
-  const judge = createPublicJudge({ cfg: { stateDir: tmp(), ownerNames: ["Egg", "the owner"], ownerPrivateNames: ["Ownername"] }, sessions, toolServer, adapters: {}, post: async (m, t) => posted.push(t), discord: async () => [] });
+  const judge = createPublicJudge({ cfg: { stateDir: tmp(), wakeTimeoutMs: 123456, ownerNames: ["Egg", "the owner"], ownerPrivateNames: ["Ownername"] }, sessions, toolServer, adapters: {}, post: async (m, t) => posted.push(t), discord: async () => [] });
   const m = { channelId: "ws", channelName: "wall-street", messageId: "1", authorName: "Sam", content: "Why can't I build Retail Keith" };
   script = [["answer", { text: "Egg says retail needs a store site first.", basis: "code" }], ["answer", { text: "Retail needs a store site in the state first. Build one from the sector page, then Retail unlocks.", basis: "code_search retail prerequisites" }]];
   const r = await judge(m);
@@ -1391,7 +1392,7 @@ test("advisors: a junior developer gets analysis and an ordinary player uses hel
   const answer = createStaffReply({ ticketForChannel: () => 0,
     readTicket: () => { throw new Error("not a ticket request"); },
     enqueue: () => { throw new Error("not a ticket request"); },
-    answerGameplay: async ({ content }) => content === question ? "A grounded answer on taxes and the ramp." : null });
+    answerGameplay: async ({ content }) => ({ text: content === question ? "A grounded answer on taxes and the ramp." : null }) });
   assert.equal(await answer(seen[0]), "A grounded answer on taxes and the ramp.");
   await assert.rejects(answer({ ...seen[0], content: "Check ticket #1938" }), /not a ticket request/);
 });

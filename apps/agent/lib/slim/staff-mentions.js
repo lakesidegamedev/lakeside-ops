@@ -29,7 +29,11 @@ function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGamepla
       if (!answerGameplay) return ASK_FOR_TICKET;
       const clean = content.replace(/<@!?\d+>/g, "").trim();
       if (!clean || /^(?:(?:hey|hi|hello|thanks?|thank you)\s*)?[!?.]*$/i.test(clean)) return ASK_FOR_QUESTION;
-      return (await answerGameplay(message)) || "I couldn’t verify enough to answer that confidently.";
+      const outcome = await answerGameplay(message);
+      if (outcome.text) return outcome.text;
+      return outcome.timedOut
+        ? "The analysis reached its time limit before I had a verified result."
+        : "The analysis ended without a checked answer to send.";
     }
 
     if (message.advisory && !message.staff) return `Please continue in ticket #${ticket}.`;
