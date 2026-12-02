@@ -1,9 +1,10 @@
 "use strict";
 
 const ASK_FOR_TICKET = "Which ticket should I check? Send its link or number.";
+const ASK_FOR_QUESTION = "What would you like me to check?";
 
 /** A staff ping checks the ticket's progress in the normal ticket session. */
-function createStaffReply({ ticketForChannel, readTicket, enqueue, ownerIds = [] }) {
+function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGameplay, ownerIds = [] }) {
   return async (message) => {
     const { channelId, parentId, channelName, content, messageId, authorId, authorName, at } = message;
     const knownTicket = ticketForChannel(channelId) || (parentId && ticketForChannel(parentId));
@@ -16,8 +17,15 @@ function createStaffReply({ ticketForChannel, readTicket, enqueue, ownerIds = []
     const shorthandTicket = /(?:^|\s)#(\d{3,5})\b/.exec(withoutDevRefs)?.[1];
     const requested = Number(namedTicket || shorthandTicket || 0);
     const ticket = linkedTicket || Number(namedTicket || 0) || knownTicket || channelTicket || requested;
-    if (!ticket) return ASK_FOR_TICKET;
+    if (!ticket) {
+      if (/\b(?:pr|pull request|work (?:card|item)|kanban(?: card)?|card|issue)\s*#?\d+\b/i.test(content)) return ASK_FOR_TICKET;
+      if (!answerGameplay) return ASK_FOR_TICKET;
+      const clean = content.replace(/<@!?\d+>/g, "").trim();
+      if (!clean || /^(?:(?:hey|hi|hello|thanks?|thank you)\s*)?[!?.]*$/i.test(clean)) return ASK_FOR_QUESTION;
+      return (await answerGameplay(message)) || "I couldn’t verify enough to answer that confidently.";
+    }
 
+    if (message.advisory && !message.staff) return `Please continue in ticket #${ticket}.`;
     const record = await readTicket(ticket);
     if (!record || Number(record.number) !== ticket) return `I couldn’t verify ticket #${ticket}. Send me the ticket link.`;
     const sameChannel = record.conversation?.channelId === channelId;

@@ -11,7 +11,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const VIEW = 1n << 10n;
-const STAFF_REPLY_VERSION = 2;
+const STAFF_REPLY_VERSION = 3;
 
 /** Text channels members can see, outside excluded categories and names. */
 function publicChannels(channels, roles, { guildId, memberRole = "Member", excludeCategories = /dev|archiv|ticket|staff|mod|admin|corporate warfare|grand century|margin of victory/i, excludeNames = /^(?:ticket-|mod-|staff|admin|log|rules$|announcements$|welcome$|starboard$|applications$)/i } = {}) {
@@ -122,7 +122,7 @@ function createPublicResponder({ stateFile, log, judge, post, mayAct, staffReply
   async function handle(m) {
     const base = { channel: m.channelName, channelId: m.channelId, messageId: m.messageId, author: m.authorName, text: String(m.content || "").slice(0, 300) };
     if (data.handled.includes(m.messageId)) return { decision: "skipped", reason: "already handled" };
-    if (m.staff && staffReply) return acceptStaff(m);
+    if ((m.staff || m.advisory) && staffReply) return acceptStaff(m);
     markHandled(m.messageId); save();
     if (!mayAct()) { log({ ...base, decision: "skipped", reason: "not live or kill switch on" }); return { decision: "skipped" }; }
     const pre = prefilter(m.content);
@@ -147,7 +147,7 @@ function createPublicResponder({ stateFile, log, judge, post, mayAct, staffReply
 const STAFF_ROLES = new Set(["Developer", "Junior Developer", "Server Moderator", "Head Moderator"]);
 
 /** Use Discord's actor roles, never the message text, to admit a staff request. */
-function createMentionRouter({ guildId, botId, staffIds, helpChannel, onMention, publicEnabled = true, guild = {} }) {
+function createMentionRouter({ guildId, botId, staffIds, helpChannel, advisorChannel, onMention, publicEnabled = true, guild = {} }) {
   let roles = new Map((guild.roles || []).map((r) => [r.id, r]));
   let channels = new Map((guild.channels || []).map((c) => [c.id, c]));
   let visible = new Set();
@@ -173,9 +173,10 @@ function createMentionRouter({ guildId, botId, staffIds, helpChannel, onMention,
         data.referenced_message?.author?.id === botId;
       const staff = direct && (staffIds.includes(data.author.id) ||
         (data.member?.roles || []).some((id) => STAFF_ROLES.has(roles.get(id)?.name)));
-      if (!staff && (!publicEnabled || data.channel_id === helpChannel ||
+      const advisory = direct && data.channel_id === advisorChannel;
+      if (!staff && !advisory && (!publicEnabled || data.channel_id === helpChannel ||
           !visible.has(data.channel_id) || !mentionsKeir(data, { botId }))) return;
-      return onMention({ staff, channelId: data.channel_id, parentId: channels.get(data.channel_id)?.parent_id, channelName: channels.get(data.channel_id)?.name || "Discord",
+      return onMention({ staff, advisory, replyContext: String(data.referenced_message?.content || "").slice(0, 1700), channelId: data.channel_id, parentId: channels.get(data.channel_id)?.parent_id, channelName: channels.get(data.channel_id)?.name || "Discord",
         messageId: data.id, authorId: data.author.id, authorName: data.author.global_name || data.author.username,
         content: data.content || "", at: data.timestamp });
     }

@@ -257,9 +257,11 @@ async function startPublic() {
     cfg, sessions: rt.sessions, toolServer: rt.toolServer, adapters: rt.adaptersFor(0), discord, log, ...options,
   });
   const judge = makeJudge({ post });
+  const gameplayJudge = makeJudge({ analysis: true });
   const staffReply = require("../lib/slim/staff-mentions").createStaffReply({
     ownerIds: cfg.ownerIds,
     ticketForChannel: (id) => Number(Object.entries(intakeState.data.tickets).find(([, v]) => v.channelId === id)?.[0] || 0),
+    answerGameplay: async (m) => (await gameplayJudge(m)).text,
     readTicket: (number) => mcp.call("support", "support_get", { kind: "ticket", number }, false).catch(() => null),
     enqueue: (n, e, record) => {
       if (String(record.category).toLowerCase() === "investigation") return "investigation";
@@ -296,9 +298,10 @@ async function startPublic() {
   ]);
   const onEvent = pub.createMentionRouter({
     guildId, botId: me.id, staffIds: [...cfg.ownerIds, ...cfg.staffIds], helpChannel: HELP_CHANNEL,
+    advisorChannel: process.env.KEIR_GAMEPLAY_ADVISORS_CHANNEL || (guildId === "1465445442987888743" ? "1483974659929145625" : null),
     publicEnabled: cfg.publicMentions, guild: { roles, channels },
     onMention: (m) => {
-      const handled = m.staff ? responder.acceptStaff(m) : one.run(() => responder.handle(m));
+      const handled = m.staff || m.advisory ? responder.acceptStaff(m) : one.run(() => responder.handle(m));
       handled.catch((e) => log(`Discord mention ${m.messageId}: ${e.message}`));
     },
   });

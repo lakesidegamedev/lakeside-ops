@@ -1330,3 +1330,25 @@ test("staff: regenerates an unsent old reply under the ticket-only policy", asyn
   await responder.retryStaff();
   assert.deepEqual(posted, ["I queued a progress check on ticket #1938."]);
 });
+
+test("advisors: Ben's direct follow-up gets gameplay analysis without a ticket", async () => {
+  const { createMentionRouter } = require("../lib/slim/public");
+  const { createStaffReply } = require("../lib/slim/staff-mentions");
+  const seen = [];
+  const dispatch = createMentionRouter({ guildId: "guild", botId: "keir", staffIds: [],
+    advisorChannel: "advisors", publicEnabled: false, onMention: (m) => seen.push(m) });
+  const question = "Are higher US taxes reducing household spending? What do you predict at turn 383?";
+  dispatch("MESSAGE_CREATE", { guild_id: "guild", channel_id: "advisors", id: "123", content: question,
+    author: { id: "ben" }, member: { roles: ["member"] },
+    referenced_message: { author: { id: "keir" }, content: "Household spending fell to ₳201M." } });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].staff, false);
+  assert.equal(seen[0].advisory, true);
+  assert.equal(seen[0].replyContext, "Household spending fell to ₳201M.");
+  const answer = createStaffReply({ ticketForChannel: () => 0,
+    readTicket: () => { throw new Error("not a ticket request"); },
+    enqueue: () => { throw new Error("not a ticket request"); },
+    answerGameplay: async ({ content }) => content === question ? "A grounded answer on taxes and the ramp." : null });
+  assert.equal(await answer(seen[0]), "A grounded answer on taxes and the ramp.");
+  assert.equal(await answer({ ...seen[0], content: "Check ticket #1938" }), "Please continue in ticket #1938.");
+});
