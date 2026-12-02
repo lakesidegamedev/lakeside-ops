@@ -25,7 +25,8 @@ function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGamepla
     }
     if (!explicitTicket && wantsReview(message)) {
       if (message.access !== "engineering") return "PR reviews are available to developers and admins. I can check a support ticket or answer a gameplay question here.";
-      if (reviewPullRequest) return reviewPullRequest(message, progress);
+      const review = await reviewPullRequest?.(message, progress);
+      if (review) return review;
     }
     const ticket = explicitTicket || requested;
     if (!ticket) {

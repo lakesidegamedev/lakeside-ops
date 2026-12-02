@@ -40,8 +40,14 @@ function rolloutNotes(body) {
 }
 
 function wantsReview(message) {
-  return wantsReleaseStatus(message) || REVIEW_REQUEST.test(message.content) && Boolean(message.developmentChannel || PR_REFERENCE.test(message.content) || prNumber(message.content) || referencedPr(message) ||
-    /\b(?:continue|resume|finish)\s+(?:with\s+)?(?:the\s+)?review\b/i.test(message.content));
+  const directPr = prNumber(message.content) || (message.developmentChannel &&
+    /\breview\s+#\d{1,8}\b/i.test(message.content));
+  if (directPr) return wantsReleaseStatus(message) || REVIEW_REQUEST.test(message.content);
+  if (message.attachments?.length || message.replyAttachments?.length ||
+      /\b(?:markdown|proposal)\b|\bno (?:link|pull request|pr)\b/i.test(message.content)) return false;
+  return wantsReleaseStatus(message) || REVIEW_REQUEST.test(message.content) && Boolean(
+    referencedPr(message) || (message.replyParentId && PR_REFERENCE.test(message.content))
+  );
 }
 
 async function prInReplyChain(message, discord) {
@@ -144,13 +150,7 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
     if (message.access !== "engineering") throw new Error("Developer access is required.");
     let number = prNumber(message.content) || (message.developmentChannel && Number(/\breview\s+#(\d{1,8})\b/i.exec(message.content)?.[1])) || referencedPr(message);
     if (!number && message.replyParentId) number = await prInReplyChain(message, discord);
-    if (!number && message.developmentChannel) {
-      const earlier = await discord("GET", `/channels/${message.channelId}/messages?before=${message.messageId}&limit=25`);
-      number = prNumber((earlier || []).find((m) =>
-        m.author?.id === message.authorId && wantsReview({ content: m.content, developmentChannel: true }) && prNumber(m.content)
-      )?.content);
-    }
-    if (!number) return "Send the A House Divided pull request link so I can review the right change.";
+    if (!number) return null;
 
     const pr = await adapters.githubGet(`${pulls}/${number}`);
     const head = pr.head?.sha;

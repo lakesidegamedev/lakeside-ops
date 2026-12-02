@@ -166,3 +166,34 @@ test("one durable assignment survives a restart and routes exact questions quiet
 
 
 });
+
+test("an allowed developer can ask for a patch from an attached proposal", async t => {
+  const calls = [];
+  const posts = [];
+  const developer = "100000000000000001";
+  const channel = "100000000000000002";
+  const messageId = "100000000000000003";
+  const bridge = createBridge({
+    file: ":memory:", channel, developers: new Set([developer]), mayAct: () => true,
+    call: async (method, input) => {
+      calls.push({ method, input });
+      return method === "submit" ? { id: "patch" } : [];
+    },
+    discord: async (_method, _route, body) => { posts.push(body); return { id: "reply" }; },
+    log: error => assert.fail(error),
+  });
+  t.after(() => bridge.close());
+  const message = {
+    access: "engineering", channelId: channel, authorId: developer, messageId,
+    content: "There is no pull request. Read my proposal and prepare a patch.",
+    attachments: [{ filename: "message.txt", size: 5165 }],
+  };
+  assert.equal(bridge.accept({ ...message, content: "Review this proposal" }), false);
+  assert.equal(bridge.accept({ ...message, authorId: "100000000000000004" }), false);
+  assert.equal(bridge.accept(message), true);
+  await bridge.tick();
+  assert.equal(calls[0].method, "submit");
+  assert.deepEqual(calls[0].input.origin, { channel, developer, message: messageId });
+  assert.match(calls[0].input.outcome, /proposal attached to the original Discord message/);
+  assert.match(posts[0].content, /queued the attached proposal/);
+});
