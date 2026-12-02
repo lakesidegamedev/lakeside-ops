@@ -107,6 +107,12 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
       const firstFailed = latest.get(failed[0]);
       const logs = firstFailed?.conclusion === "failure" && adapters.githubJobFailure
         ? await adapters.githubJobFailure(repository, firstFailed.id).catch(() => "") : "";
+      if (firstFailed?.name === "custom-rules" && review.state === "APPROVED" &&
+          Date.parse(review.submitted_at) > Date.parse(firstFailed.completed_at)) {
+        const text = `I approved ${label} on ${head.slice(0, 10)}. GitHub is still reporting the check from before the approval.`;
+        if (canFollow) return waitForChecks(text);
+        return `${text}\n\n${link}`;
+      }
       const annotation = logs.split("\n").map(line => line.split("##[error]").at(-1).trim())
         .find(line => line && !/^process (?:completed|exited)/i.test(line) && !checkPublicText(line).length);
       if (canFollow && firstFailed?.name === "custom-rules" && pr.user?.login === "keir-bot" &&
