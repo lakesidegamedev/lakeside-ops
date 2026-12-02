@@ -37,6 +37,13 @@ function checkPublicText(text, names = []) {
 function buildTools(ctx) {
   const comparisonReads = [];
   let visual = null;
+  const recordComparisonRead = (toolName, result) => {
+    const disputedAt = st().dispute?.at;
+    if (!disputedAt || !result || result.isError || result.error) return;
+    const content = typeof result === "string" ? result : JSON.stringify(result);
+    comparisonReads.push({ disputedAt, tool: toolName, content: content.slice(0, 100000) });
+    if (comparisonReads.length > 12) comparisonReads.shift();
+  };
   const st = () => ctx.store.load(ctx.ticket);
   const save = (s) => ctx.store.save(s);
   const capture = (kind, payload) => {
@@ -64,23 +71,22 @@ function buildTools(ctx) {
     tool("history_read", "Read one past ticket in full, in time order: what the player wrote, staff messages, support posts, findings, fixes and the resolution.",
       obj({ number: { type: "integer" }, offset: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 300 }, kinds: strList("only these event kinds") }, ["number"]),
       async (a) => ctx.adapters.historyRead(a)),
-    tool("game_tools", `List the read-only game data and production error tools on a server (${GAME_SERVERS.join(", ")}) with their arguments.`,
-      obj({ server: str("server", { enum: GAME_SERVERS }) }, ["server"]),
-      async ({ server }) => (await ctx.adapters.mcpList(server)).filter((t) => !WRITE_LIKE.test(t.name)).map((t) => ({ name: t.name, description: String(t.description || "").slice(0, 400), args: t.inputSchema?.properties ? Object.keys(t.inputSchema.properties) : [] }))),
+    tool("game_tools", `List the read-only game data and production error tools on a server (${GAME_SERVERS.join(", ")}) with their arguments. Pass tool for one tool's complete argument schema (types, enums, defaults) before calling game_read.`,
+      obj({ server: str("server", { enum: GAME_SERVERS }), tool: str("exact tool name to inspect its full argument schema") }, ["server"]),
+      async ({ server, tool: toolName }) => (await ctx.adapters.mcpList(server))
+        .filter((t) => !WRITE_LIKE.test(t.name) && (!toolName || t.name === toolName))
+        .map((t) => toolName
+          ? { name: t.name, description: t.description, inputSchema: t.inputSchema }
+          : { name: t.name, description: String(t.description || "").slice(0, 400), args: t.inputSchema?.properties ? Object.keys(t.inputSchema.properties) : [] })),
     tool("game_read", "Call one read-only game data or production error tool (sentry: errors players hit, by time or reference). Use game_tools first to see names and arguments. On a commodity cost question, use reporter_operating_results with commodityCostsOnly, the reporter’s corporation and exact turns to compare consumed costs, paid prices, quantities and delivery blockers. Explain what changed and check which response the player can actually take.",
       obj({ server: str("server", { enum: GAME_SERVERS }), tool: str("tool name"), args: { type: "object", description: "the tool's arguments" } }, ["server", "tool"]),
       async ({ server, tool: name, args }) => {
         if (WRITE_LIKE.test(name)) throw new Error(`${name} is not a read`);
-        const disputedAt = st().dispute?.at;
         const result = await ctx.adapters.mcpCall(server, name, args || {});
-        if (disputedAt && result && !result.isError && !result.error) {
-          const content = typeof result === "string" ? result : JSON.stringify(result);
-          comparisonReads.push({ disputedAt, tool: name, content: content.slice(0, 100000) });
-          if (comparisonReads.length > 12) comparisonReads.shift();
-        }
+        recordComparisonRead(name, result);
         return result;
       }),
-    tool("review_disputed_diagnosis", "Compare two exact excerpts from successful game_read results after the challenge. Use the affected action receipt and the independent record that tests the proposed cause for the same scope and time. Include any earlier loss still open.",
+    tool("review_disputed_diagnosis", "Compare two exact excerpts from successful read results (game_read, code_read, site_read, etc.) after the challenge. Use the affected action receipt or rule and the independent record that tests the proposed cause for the same scope and time. Include any earlier loss still open.",
       obj({ action: str("exact excerpt showing the affected action"), comparison: str("different excerpt showing the independent comparison"), finding: str("explain how the scope and time match, the result, and any outstanding impact") }, ["action", "comparison", "finding"]),
       async ({ action, comparison, finding }) => {
         const s = st();
@@ -96,13 +102,13 @@ function buildTools(ctx) {
       }),
     tool("code_search", "Search the game's code, engineering docs and player wiki by meaning. Returns matching chunks with paths.",
       obj({ question: str("what you want to know"), source: str("dev (development) or prod (live)", { enum: ["dev", "prod"] }), topK: { type: "integer", minimum: 1, maximum: 12 } }, ["question"]),
-      async (a) => ctx.adapters.mcpCall("ops-knowledge", "code_search", { maxChars: 12000, topK: 6, source: "prod", ...a })),
+      async (a) => { const result = await ctx.adapters.mcpCall("ops-knowledge", "code_search", { maxChars: 12000, topK: 6, source: "prod", ...a }); recordComparisonRead("code_search", result); return result; }),
     tool("code_exact", "Find an exact symbol or path in the game's code.",
       obj({ question: str("symbol or repository path"), source: str("dev or prod", { enum: ["dev", "prod"] }), limit: { type: "integer", minimum: 1, maximum: 10 } }, ["question"]),
-      async (a) => ctx.adapters.mcpCall("ops-knowledge", "code_exact", { maxChars: 12000, limit: 4, source: "prod", ...a })),
+      async (a) => { const result = await ctx.adapters.mcpCall("ops-knowledge", "code_exact", { maxChars: 12000, limit: 4, source: "prod", ...a }); recordComparisonRead("code_exact", result); return result; }),
     tool("code_read", "Read a file (or part) from the indexed game code.",
       obj({ path: str("repository path"), source: str("dev or prod", { enum: ["dev", "prod"] }), startLine: { type: "integer" }, endLine: { type: "integer" } }, ["path"]),
-      async (a) => ctx.adapters.mcpCall("ops-knowledge", "code_read", { source: "prod", ...a })),
+      async (a) => { const result = await ctx.adapters.mcpCall("ops-knowledge", "code_read", { source: "prod", ...a }); recordComparisonRead("code_read", result); return result; }),
     tool("kanban_read", "Read the work board: brief, a list, or one card.",
       obj({ tool: str("which read", { enum: KANBAN_READS }), args: { type: "object" } }, ["tool"]),
       async ({ tool: name, args }) => ctx.adapters.mcpCall("ops-knowledge", name, args || {})),
@@ -133,7 +139,7 @@ function buildTools(ctx) {
         return { ok: true };
       }),
     tool("post_reply", "Post a message to the player in this ticket's channel. Check the draft against the style guide first. basis: where each fact in the post comes from. If refused, every problem is listed; fix them all and post again.",
-      obj({ text: str("the message, as the player will read it"), kind: str("answer, update or question", { enum: ["answer", "update", "question"] }), basis: str("self-review: the reads behind each fact, or 'no facts'") }, ["text", "kind", "basis"]),
+      obj({ text: str("the message, as the player will read it"), kind: str("answer, update or question", { enum: ["answer", "update", "question"] }), basis: str("self-review: the reads behind each fact, or 'no facts'"), visual_example: { type: "boolean", description: "attach the latest site_view screenshot to this reply" } }, ["text", "kind", "basis"]),
       async ({ text, kind, basis, visual_example }) => {
         if (visual_example && !visual) throw new Error("Call site_view and inspect the after screenshot first.");
         if (String(basis || "").trim().length < 4) throw new Error("basis is your self-review: list the reads behind each fact in the post, or say 'no facts'.");
@@ -273,7 +279,7 @@ function buildTools(ctx) {
       async (a) => ctx.adapters.partyRoles(a)),
     tool("site_read", "Open a public page of the game (ahousedividedgame.com) as a logged-out visitor sees it, and read its text. Use it to check a fix on the real page. Your shell has no network; use this instead of curl.",
       obj({ path: str("page path, for example /corporation/126"), device: str("desktop, iphone or android", { enum: ["desktop", "iphone", "android"] }) }, ["path"]),
-      async (a) => ctx.adapters.siteRead(a)),
+      async (a) => { const result = await ctx.adapters.siteRead(a); recordComparisonRead("site_read", result); return result; }),
     tool("site_view", "Look at the actual public game screen on the player's device. For layout, clutter or other visual tickets, inspect the reported view before editing and capture the changed view again after deployment. For a lower section, set focus_text to its exact visible heading. A signed-in-only screen needs equivalent staging or test evidence.",
       obj({ path: str("public game page path"), device: str("player device", { enum: ["desktop", "iphone", "android"] }), focus_text: str("exact visible text to bring into view"), darkMode: { type: "boolean" }, reducedMotion: { type: "boolean" } }, ["path"]),
       async (a) => {
@@ -283,6 +289,7 @@ function buildTools(ctx) {
           throw new Error("The renderer did not return a usable screenshot.");
         }
         visual = { id: crypto.randomBytes(16).toString("hex"), image };
+        recordComparisonRead("site_view", page);
         return { ...page, image };
       }),
     tool("request_promote", "Ask the owner to release a held promotion. Normally the auto-promoter ships a merged fix to players by itself once checks are green: then do not ask, track it with promotion_status. Ask only when the promotion is held (auto-promote off, a held promote pull request) or for a hotfix that must skip the queue (give hotfix_reason). Plain words, no ids or code terms in what, why and risk.",
