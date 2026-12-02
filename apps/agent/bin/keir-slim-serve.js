@@ -245,10 +245,10 @@ async function startPublic() {
   const me = await discord("GET", "/users/@me");
   if (!guildId || !me?.id) throw new Error("Discord mentions unavailable: no guild or bot id");
   const audit = pub.createPublicLog(path.join(cfg.stateDir, "public-mentions.jsonl"));
-  const post = (m, text) => {
+  const post = (m, text, phase) => {
     killSwitch.assertClear("A mention reply");
     return discord("POST", `/channels/${m.channelId}/messages`, {
-      content: text.slice(0, 1900), nonce: m.messageId, enforce_nonce: true,
+      content: text.slice(0, 1900), nonce: phase === "review-start" ? `rs${m.messageId}` : phase === "review-check" ? `rc${m.messageId}` : m.messageId, enforce_nonce: true,
       message_reference: { message_id: m.messageId, fail_if_not_exists: false },
       allowed_mentions: { parse: [], replied_user: true },
     });

@@ -7,7 +7,7 @@ const ASK_FOR_QUESTION = "What would you like me to check?";
 
 /** A staff ping checks the ticket's progress in the normal ticket session. */
 function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGameplay, reviewPullRequest, ownerIds = [] }) {
-  return async (message) => {
+  return async (message, progress) => {
     const { channelId, parentId, channelName, content, messageId, authorId, authorName, at } = message;
     const knownTicket = ticketForChannel(channelId) || (parentId && ticketForChannel(parentId));
     const channelTicket = Number(/^ticket-.+-(\d+)$/.exec(channelName || "")?.[1] || 0);
@@ -21,7 +21,7 @@ function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGamepla
     const explicitTicket = linkedTicket || Number(namedTicket || 0) || knownTicket || channelTicket;
     if (!explicitTicket && wantsReview(message)) {
       if (message.access !== "engineering") return "PR reviews are available to developers and admins. I can check a support ticket or answer a gameplay question here.";
-      if (reviewPullRequest) return reviewPullRequest(message);
+      if (reviewPullRequest) return reviewPullRequest(message, progress);
     }
     const ticket = explicitTicket || requested;
     if (!ticket) {
