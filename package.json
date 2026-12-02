@@ -9,7 +9,7 @@
     "code": "node bin/lakeside.js code",
     "code:preview": "node bin/lakeside.js code --preview",
     "test:cli": "node --test test/cli.test.js apps/cli/*.test.* apps/cli/headless/*.test.js",
-    "test": "node --test test/*.test.js apps/cli/*.test.* apps/cli/headless/*.test.js apps/web/portal/*.test.js",
+    "test": "node --test test/*.test.js apps/cli/*.test.* apps/cli/headless/*.test.js apps/web/portal/*.test.js apps/coordination/*.test.js",
     "test:agent": "npm --prefix apps/agent test",
     "test:web": "npm --prefix apps/web run test:unit",
     "test:rust": "cargo test --manifest-path apps/agent/rust/Cargo.toml",
