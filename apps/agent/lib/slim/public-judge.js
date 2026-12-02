@@ -35,7 +35,7 @@ function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord,
         handler: async (a) => { if (WRITE_LIKE.test(a.tool)) throw new Error("not a read"); return evidence(await adapters.mcpCall(a.server, a.tool, a.args || {})); } },
       { name: "game_tools", description: "List read-only game data tools on a server.", input_schema: obj({ server: { type: "string", enum: READ_SERVERS } }, ["server"]),
         handler: async ({ server }) => (await adapters.mcpList(server)).filter((t) => !WRITE_LIKE.test(t.name)).map((t) => ({ name: t.name, description: String(t.description || "").slice(0, 300) })) },
-      { name: "code_search", description: "Search the game's code and docs (live branch).", input_schema: obj({ question: { type: "string" } }, ["question"]),
+      { name: "code_search", description: "Search the production branch index for game code and docs. Results may include inactive code and may differ from the deployed revision.", input_schema: obj({ question: { type: "string" } }, ["question"]),
         handler: async ({ question }) => {
           const result = await adapters.mcpCall("ops-knowledge", "code_search", { question, source: "prod", topK: 5, maxChars: 10000 });
           if (help && result) {
