@@ -3,7 +3,8 @@
 const { checkPublicText } = require("./tools");
 const { DEFAULT_WAKE_TIMEOUT_MS } = require("./config");
 
-const REVIEW_REQUEST = /\b(?:review|staging|merge readiness|ready (?:for|to)|fix(?:es)? first|failed checks?)\b/i;
+const REVIEW_REQUEST = /\b(?:review|staging|merg(?:e|ing)|ready (?:for|to)|fix(?:es)? first|failed checks?)\b/i;
+const PR_REFERENCE = /\b(?:pr|pull request)\b/i;
 const LINK = /https:\/\/github\.com\/lakesidegamedev\/AHDGame\/pull\/(\d{1,8})(?!\d)/i;
 const SHORT = /\b(?:PR|pull request)\s*#?(\d{1,8})(?!\d)/i;
 const VERDICT = /^Verdict: (?:looks good|needs changes|blocking issue)\.?$/im;
@@ -19,8 +20,27 @@ function referencedPr(message) {
 }
 
 function wantsReview(message) {
-  return REVIEW_REQUEST.test(message.content) && Boolean(message.developmentChannel || prNumber(message.content) || referencedPr(message) ||
+  return REVIEW_REQUEST.test(message.content) && Boolean(message.developmentChannel || PR_REFERENCE.test(message.content) || prNumber(message.content) || referencedPr(message) ||
     /\b(?:continue|resume|finish)\s+(?:with\s+)?(?:the\s+)?review\b/i.test(message.content));
+}
+
+async function prInReplyChain(message, discord) {
+  let parentId = message.replyParentId;
+  for (let depth = 0; depth < 4 && /^\d{17,20}$/.test(parentId || ""); depth++) {
+    let parent;
+    try {
+      parent = await discord("GET", `/channels/${message.channelId}/messages/${parentId}`);
+    } catch (error) {
+      if (error.status === 404) break;
+      throw error;
+    }
+    const number = referencedPr({ replyContext: parent?.content, replyToKeir: parent?.author?.id === message.keirId });
+    if (number) return number;
+    const next = parent?.message_reference;
+    if (next?.channel_id && next.channel_id !== message.channelId) break;
+    parentId = next?.message_id;
+  }
+  return 0;
 }
 
 function existingReview(reviews, head) {
@@ -47,6 +67,7 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
   return async function review(message, progress) {
     if (message.access !== "engineering") throw new Error("Developer access is required.");
     let number = prNumber(message.content) || (message.developmentChannel && Number(/\breview\s+#(\d{1,8})\b/i.exec(message.content)?.[1])) || referencedPr(message);
+    if (!number && message.replyParentId) number = await prInReplyChain(message, discord);
     if (!number && message.developmentChannel) {
       const earlier = await discord("GET", `/channels/${message.channelId}/messages?before=${message.messageId}&limit=25`);
       number = prNumber((earlier || []).find((m) =>

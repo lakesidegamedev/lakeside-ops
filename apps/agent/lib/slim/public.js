@@ -229,7 +229,10 @@ function createMentionRouter({ guildId, botId, staffIds, ownerIds, developmentCh
       if (access === "player") return;
       const parentId = channels.get(data.channel_id)?.parent_id;
       const dev = Boolean(developmentChannel && (data.channel_id === developmentChannel || parentId === developmentChannel));
-      return onMention({ staff: true, access, developmentChannel: dev, replyToKeir, replyContext: String(data.referenced_message?.content || "").slice(0, 1700), channelId: data.channel_id, parentId: channels.get(data.channel_id)?.parent_id, channelName: channels.get(data.channel_id)?.name || "Discord",
+      const quotedReference = data.referenced_message?.message_reference;
+      const replyParentId = quotedReference?.channel_id && quotedReference.channel_id !== data.channel_id ? undefined : quotedReference?.message_id;
+      return onMention({ staff: true, access, developmentChannel: dev, replyToKeir, keirId: botId, replyParentId,
+        replyContext: String(data.referenced_message?.content || "").slice(0, 1700), channelId: data.channel_id, parentId: channels.get(data.channel_id)?.parent_id, channelName: channels.get(data.channel_id)?.name || "Discord",
         messageId: data.id, authorId: data.author.id, authorName: data.author.global_name || data.author.username,
         content: data.content || "", at: data.timestamp });
     }
