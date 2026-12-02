@@ -44,14 +44,22 @@ function createSlimToolServer({ port = 0, log = () => {} } = {}) {
     const started = Date.now();
     try {
       const result = await t.handler(input || {});
+      let image = null;
+      let textResult = result;
+      if (name === "site_view" && result?.image) {
+        ({ image, ...textResult } = result);
+      }
       session.calls.push({ name, ms: Date.now() - started, ok: true });
-      session.onCall?.({ name, input, result, ok: true });
+      session.onCall?.({ name, input, result: textResult, ok: true });
       if (session.ctx.finished && (name === "finish" || session.ctx.finishOnAny)) {
         session.completion = { version: 1, state: session.ctx.finished.state, summary: String(session.ctx.finished.summary).slice(0, 4000), acceptedAt: Date.now(), toolCalls: session.calls.length };
         for (const w of session.waiters) { w.writeHead(200, { "Content-Type": "application/json" }); w.end(JSON.stringify(session.completion)); }
         session.waiters.clear();
       }
-      return ok({ content: [{ type: "text", text: cap(redactSecrets(JSON.stringify(result ?? null))) }] });
+      return ok({ content: [
+        { type: "text", text: cap(redactSecrets(JSON.stringify(textResult ?? null))) },
+        ...(image ? [{ type: "image", data: image.data, mimeType: image.media_type }] : []),
+      ] });
     } catch (e) {
       session.calls.push({ name, ms: Date.now() - started, ok: false });
       session.onCall?.({ name, input, error: e.message, ok: false });

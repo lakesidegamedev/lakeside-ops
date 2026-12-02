@@ -34,7 +34,8 @@ function target(input) {
 function options(input) {
   const device = input.device === undefined ? "desktop" : String(input.device);
   if (!(device in DEVICES)) throw new Error("device must be desktop, iphone or android");
-  return { url: target(input), device, reducedMotion: input.reducedMotion === true, darkMode: input.darkMode === true };
+  const focusText = typeof input.focus_text === "string" ? input.focus_text.trim().slice(0, 120) : "";
+  return { url: target(input), device, ...(focusText ? { focusText } : {}), reducedMotion: input.reducedMotion === true, darkMode: input.darkMode === true };
 }
 
 async function render(input, { run = (cmd, args, opts) => exec(cmd, args, opts).then((r) => r.stdout), playwright = playwrightModule() } = {}) {
@@ -50,6 +51,14 @@ async function render(input, { run = (cmd, args, opts) => exec(cmd, args, opts).
         const p = await ctx.newPage();
         await p.goto(${JSON.stringify(o.url)}, { waitUntil: "networkidle", timeout: 30000 }).catch(() => {});
         await p.waitForTimeout(1500);
+        const focusText = ${JSON.stringify(o.focusText || "")};
+        if (focusText) {
+          const reject = p.getByRole("button", { name: "Reject non-essential cookies", exact: true });
+          if (await reject.isVisible()) await reject.click({ timeout: 2000 }).catch(() => {});
+          const target = p.getByText(focusText, { exact: true }).first();
+          await target.scrollIntoViewIfNeeded({ timeout: 5000 });
+        }
+
         const text = (await p.evaluate(() => document.body.innerText)).replace(/\\n{3,}/g, "\\n\\n").slice(0, 9000);
         const png = (await p.screenshot({ fullPage: false })).toString("base64");
         process.stdout.write(JSON.stringify({ title: await p.title(), finalUrl: p.url(), text, png }));

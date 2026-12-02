@@ -4,6 +4,7 @@
 // every write, and hide anything that happened after the replay point.
 
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
 
@@ -81,11 +82,31 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       if (!/^repos\/[A-Za-z0-9._/?=&,-]+$/.test(apiPath)) throw new Error("GET paths under repos/ only");
       return JSON.parse(await gh(["api", "-X", "GET", apiPath], { timeoutMs: 30000 }));
     },
-    async post({ ticket, text }) {
-      const r = await mcp.call("support", "support_public_update", { kind: "ticket", number: Number(ticket), message: text, deliver: true, update_kind: "progress", delivery_mode: "reply" }, true);
+    async post({ ticket, text, visual }) {
+      const args = { kind: "ticket", number: Number(ticket), message: text, deliver: true, update_kind: "progress", delivery_mode: "reply" };
+      if (visual) {
+        const record = await mcp.call("support", "support_get", { kind: "ticket", number: Number(ticket) }, false);
+        const channel = record?.conversation?.channelId;
+        if (Number(record?.number) !== Number(ticket) || !/^\d{16,20}$/.test(channel || "")) {
+          throw new Error("Cannot verify the ticket channel for this screenshot.");
+        }
+        const workdir = fs.mkdtempSync(path.join(os.tmpdir(), "keir-page-"));
+        const file = path.join(workdir, "page.png");
+        const key = `keir-${visual.id.slice(0, 24)}`;
+        try {
+          fs.writeFileSync(file, Buffer.from(visual.image.data, "base64"), { mode: 0o600 });
+          require("../operator/evidencedelivery").writeManifest(cfg, { id: `slim-ui-${ticket}` }, {
+            presentation: visual.id, ticket, channel, visibility: "ticket", files: [{ path: file }],
+          }, key, Date.now());
+        } finally { fs.rmSync(workdir, { recursive: true, force: true }); }
+        args.evidence = visual.id;
+        args.update_key = key;
+      }
+      const r = await mcp.call("support", "support_public_update", args, true);
       const d = r?.delivery?.delivery || r?.delivery || {};
       const parts = Array.isArray(d.parts) ? d.parts.map((p) => p.id).filter(Boolean) : [];
-      return { delivered: r?.delivery?.status !== "failed", status: r?.delivery?.status || null, channelId: d.channelId || d.channel || null, messageIds: parts.length ? parts : (d.messageId ? [d.messageId] : []) };
+      return { delivered: r?.delivery?.status !== "failed", status: r?.delivery?.status || null, channelId: d.channelId || d.channel || null, messageIds: parts.length ? parts : (d.messageId ? [d.messageId] : []),
+        ...(visual ? { visualAttached: r?.delivery?.evidence?.status === "attached" } : {}) };
     },
     /** Rewrite one of Keir's own posted messages in place. Extra parts of a split post are removed. */
     async editPost({ channelId, messageIds, text }) {
@@ -240,6 +261,14 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       const r = await require("../operator/pageview").render(input);
       return { title: r.title, url: r.url, device: r.device, text: r.text, note: r.note };
     },
+    async siteView(input) {
+      const result = await require("../operator/pageview").render(input);
+      const url = new URL(result.url);
+      if (url.protocol !== "https:" || !["www.ahousedividedgame.com", "ahousedividedgame.com"].includes(url.hostname)) {
+        throw new Error("The page left the public game site.");
+      }
+      return result;
+    },
     /** A summary for the moderators' channel. */
     async modPost({ text }) {
       if (!cfg.modChannel) throw new Error("The moderators' channel is not configured.");
@@ -309,13 +338,14 @@ function createReplayAdapters({ mcp, ticket, getCursor, history }) {
     modPost: async () => ({ posted: true, status: "captured" }),
     deployStatus: closed("Deploy status"),
     siteRead: closed("The public site"),
+    siteView: closed("A current screenshot cannot be replayed as historical evidence"),
     changedFiles: async () => [],
     duplicatePrs: async () => ({ strong: [], related: [] }),
     mcpCall: async (server, tool, args) => {
       if (server === "ops-knowledge") throw new Error("That index is not available right now; read the code in your checkout with the shell instead.");
       return mcp.call(server, tool, args, false);
     },
-    post: async () => ({ delivered: true, status: "captured", channelId: "replay", messageIds: ["replay"] }),
+    post: async ({ visual } = {}) => ({ delivered: true, status: "captured", channelId: "replay", messageIds: ["replay"], ...(visual ? { visualAttached: false } : {}) }),
     editPost: async () => ({ edited: true, captured: true }),
     deletePost: async () => ({ deleted: true, captured: true }),
     resolve: async () => ({ delivered: true, status: "captured" }),

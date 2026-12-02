@@ -3,6 +3,7 @@
 // ticket. Every outside effect goes through an adapter, so replay mode can
 // capture effects instead of performing them.
 
+const crypto = require("node:crypto");
 const S = require("./state");
 const rules = require("./rules");
 const ownercopy = require("./ownercopy");
@@ -35,6 +36,7 @@ function checkPublicText(text, names = []) {
 
 function buildTools(ctx) {
   const comparisonReads = [];
+  let visual = null;
   const st = () => ctx.store.load(ctx.ticket);
   const save = (s) => ctx.store.save(s);
   const capture = (kind, payload) => {
@@ -121,7 +123,7 @@ function buildTools(ctx) {
         next: obj({ step: str("next step"), waits_on: str("what it waits on") }, ["step"]),
       }),
       async (a) => { const blocked = writesStopped(); if (blocked) throw new Error(blocked); save(S.applyUpdate(st(), a, ctx.now())); return { ok: true, state: S.render(st()) }; }),
-    tool("record_receipt", "Record proof behind an outcome claim. fix_live: the fix is live in the game AND you read this player's own data after it (say which read and what it showed). paid: a payment record exists (the ledger entry).",
+    tool("record_receipt", "Record proof behind an outcome claim. fix_live: verify the deployed fix against the player's data, or inspect the affected view again for a visual fix (say which read or view and what it showed). paid: a payment record exists (the ledger entry).",
       obj({ kind: str("fix_live or paid", { enum: ["fix_live", "paid"] }), what: str("what was fixed or paid"), pr: str("pull request url, for a fix"), verified_read: str("the read of the player's own data after the fix, and what it showed"), amount: str("amount with currency, for a payment"), ledger_ref: str("the ledger entry, for a payment") }, ["kind", "what"]),
       async (a) => {
         const blocked = writesStopped(); if (blocked) throw new Error(blocked);
@@ -132,7 +134,8 @@ function buildTools(ctx) {
       }),
     tool("post_reply", "Post a message to the player in this ticket's channel. Check the draft against the style guide first. basis: where each fact in the post comes from. If refused, every problem is listed; fix them all and post again.",
       obj({ text: str("the message, as the player will read it"), kind: str("answer, update or question", { enum: ["answer", "update", "question"] }), basis: str("self-review: the reads behind each fact, or 'no facts'") }, ["text", "kind", "basis"]),
-      async ({ text, kind, basis }) => {
+      async ({ text, kind, basis, visual_example }) => {
+        if (visual_example && !visual) throw new Error("Call site_view and inspect the after screenshot first.");
         if (String(basis || "").trim().length < 4) throw new Error("basis is your self-review: list the reads behind each fact in the post, or say 'no facts'.");
         const shaped = rules.shape(text);
         const check = rules.checkPost(shaped, ruleCtx(kind));
@@ -149,7 +152,8 @@ function buildTools(ctx) {
           }
           return refuse(check.problems);
         }
-        const delivered = await ctx.adapters.post({ ticket: ctx.ticket, text: shaped, kind });
+        const delivered = await ctx.adapters.post({ ticket: ctx.ticket, text: shaped, kind, ...(visual_example ? { visual } : {}) });
+        if (visual_example && delivered?.delivered !== false) visual = null;
         save(S.recordPost(st(), { text: shaped, kind, delivered: delivered?.delivered !== false, channelId: delivered?.channelId, messageIds: delivered?.messageIds }, ctx.now()));
         capture("post", { text: shaped, postKind: kind, basis: String(basis).slice(0, 1000), delivery: delivered });
         return { posted: true, delivery: delivered };
@@ -270,6 +274,17 @@ function buildTools(ctx) {
     tool("site_read", "Open a public page of the game (ahousedividedgame.com) as a logged-out visitor sees it, and read its text. Use it to check a fix on the real page. Your shell has no network; use this instead of curl.",
       obj({ path: str("page path, for example /corporation/126"), device: str("desktop, iphone or android", { enum: ["desktop", "iphone", "android"] }) }, ["path"]),
       async (a) => ctx.adapters.siteRead(a)),
+    tool("site_view", "Look at the actual public game screen on the player's device. For layout, clutter or other visual tickets, inspect the reported view before editing and capture the changed view again after deployment. For a lower section, set focus_text to its exact visible heading. A signed-in-only screen needs equivalent staging or test evidence.",
+      obj({ path: str("public game page path"), device: str("player device", { enum: ["desktop", "iphone", "android"] }), focus_text: str("exact visible text to bring into view"), darkMode: { type: "boolean" }, reducedMotion: { type: "boolean" } }, ["path"]),
+      async (a) => {
+        visual = null;
+        const { image, ...page } = await ctx.adapters.siteView(a);
+        if (!image?.data || image.media_type !== "image/png" || image.data.length > 10_000_000) {
+          throw new Error("The renderer did not return a usable screenshot.");
+        }
+        visual = { id: crypto.randomBytes(16).toString("hex"), image };
+        return { ...page, image };
+      }),
     tool("request_promote", "Ask the owner to release a held promotion. Normally the auto-promoter ships a merged fix to players by itself once checks are green: then do not ask, track it with promotion_status. Ask only when the promotion is held (auto-promote off, a held promote pull request) or for a hotfix that must skip the queue (give hotfix_reason). Plain words, no ids or code terms in what, why and risk.",
       obj({ pr: str("the merged pull request url (shown only as a link button)"), what: str("what changes for players, one short sentence"), why: str("at most three short sentences"), risk: str("what could go wrong and who it touches, one sentence"), evidence: str("tests and checks that passed (kept in the record, not shown)"), hotfix_reason: str("only for a hotfix that must skip the normal queue: why it cannot wait") }, ["pr", "what", "why", "risk", "evidence"]),
       async (a) => {
