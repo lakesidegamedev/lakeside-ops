@@ -236,6 +236,7 @@ test("Ben’s switch question and bare PR link return the deployed rollout statu
   const url = "https://github.com/lakesidegamedev/AHDGame/pull/7929";
   const reviewer = createPrReviewer({
     cfg: { gameRepoSlug: "lakesidegamedev/AHDGame" },
+    discord: async () => ({ content: url }),
     adapters: {
       githubGet: async () => ({ merged_at: "2026-12-02T15:13:34Z", state: "closed", head: { sha: "a".repeat(40) }, html_url: url,
         body: "**Recommended rollout:**\n\n1. Enable measurement mode and inspect several turns.\n2. Switch to active mode after checking the telemetry." }),
@@ -250,8 +251,13 @@ test("Ben’s switch question and bare PR link return the deployed rollout statu
     answerGameplay: () => assert.fail("This is an engineering rollout question"),
     reviewPullRequest: reviewer,
   });
-  for (const content of ["<@1234> I see PR 7929 is merged\n\nWhen can we enable the switch?", url.replace("https://", "")]) {
-    const text = await reply({ ...request, content });
+  for (const next of [
+    { content: "<@1234> I see PR 7929 is merged\n\nWhen can we enable the switch?" },
+    { content: url.replace("https://", "") },
+    { content: "producerDemandScaleRampStage\n\ndefault is 0\ntelemetry/shadow-mode is 1\nactive = 2",
+      replyToKeir: true, replyContext: "Send the switch name so I can check the rollout.", replyParentId: "1577694000000000001" },
+  ]) {
+    const text = await reply({ ...request, ...next });
     assert.match(text, /waiting for the web and turn worker deploy/);
     assert.match(text, /Enable measurement mode/);
   }
