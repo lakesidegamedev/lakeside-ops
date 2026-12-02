@@ -13,7 +13,7 @@ const path = require("node:path");
 const { wantsReview } = require("./pr-review");
 
 const VIEW = 1n << 10n;
-const STAFF_REPLY_VERSION = 8;
+const STAFF_REPLY_VERSION = 9;
 
 /** Text channels members can see, outside excluded categories and names. */
 function publicChannels(channels, roles, { guildId, memberRole = "Member", excludeCategories = /dev|archiv|ticket|staff|mod|admin|corporate warfare|grand century|margin of victory/i, excludeNames = /^(?:ticket-|mod-|staff|admin|log|rules$|announcements$|welcome$|starboard$|applications$)/i } = {}) {
@@ -72,11 +72,11 @@ function createMentionPoster({ discord, assertLive }) {
     assertLive();
     const { text, chart } = typeof reply === "string" ? { text: reply } : reply;
     const route = `/channels/${m.channelId}/messages`;
-    const progressNonce = { "review-start": "rs", "review-check": "rc", "review-ci": "ri" }[phase];
+    const progressNonce = { "review-start": "rs", "review-check": "rc", "review-ci": "ri", "rollout-result": "rr" }[phase];
     const payload = {
       content: text.slice(0, 1900), nonce: progressNonce ? `${progressNonce}${m.messageId}` : m.messageId, enforce_nonce: true,
       message_reference: { message_id: m.messageId, fail_if_not_exists: false },
-      allowed_mentions: { parse: [], replied_user: !phase },
+      allowed_mentions: { parse: [], replied_user: !phase || phase === "rollout-result" },
     };
     if (!chart) return discord("POST", route, payload);
     const filename = "gameplay-chart.png";

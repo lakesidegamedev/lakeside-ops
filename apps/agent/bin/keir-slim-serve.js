@@ -312,8 +312,13 @@ async function startPublic() {
     cfg, adapters: rt.adaptersFor(0), sessions: rt.sessions, toolServer: rt.toolServer, discord,
     assertLive: () => killSwitch.assertClear("Post GitHub review"),
   });
+  const rollouts = require("../lib/slim/rollout-actions").createRollouts({
+    file: path.join(cfg.stateDir, "rollout-plans.json"),
+    mcp, ownerIds: cfg.ownerIds, promotionStatus: rt.adaptersFor(0).promotionStatus, mayAct: approvalsLive, post,
+  });
+  setInterval(() => rollouts.tick().catch((e) => log(`Rollout follow-up: ${e.message}`)), 60000);
   const staffReply = require("../lib/slim/staff-mentions").createStaffReply({
-    ownerIds: cfg.ownerIds, reviewPullRequest,
+    ownerIds: cfg.ownerIds, reviewPullRequest, rolloutAction: rollouts.request,
     ticketForChannel: (id) => Number(Object.entries(intakeState.data.tickets).find(([, v]) => v.channelId === id)?.[0] || 0),
     answerGameplay: gameplayJudge,
     readTicket: (number) => mcp.call("support", "support_get", { kind: "ticket", number }, false).catch(() => null),
