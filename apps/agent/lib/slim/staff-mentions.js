@@ -30,7 +30,7 @@ function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGamepla
       const clean = content.replace(/<@!?\d+>/g, "").trim();
       if (!clean || /^(?:(?:hey|hi|hello|thanks?|thank you)\s*)?[!?.]*$/i.test(clean)) return ASK_FOR_QUESTION;
       const outcome = await answerGameplay(message);
-      if (outcome.text) return outcome.text;
+      if (outcome.text) return outcome.chart ? { text: outcome.text, chart: outcome.chart } : outcome.text;
       return outcome.timedOut
         ? "The analysis reached its time limit before I had a verified result."
         : "The analysis ended without a checked answer to send.";

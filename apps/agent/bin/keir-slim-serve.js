@@ -34,7 +34,8 @@ const mcp = createSlimMcp({ configFile: cfg.mcpConfig, readToken: readAgentToken
 const ownerDm = createOwnerDm({ token: process.env.DISCORD_BOT_TOKEN, channel: cfg.ownerDmChannel, ownerIds: cfg.ownerIds, delegateId: cfg.decisionDelegateId, stateFile: path.join(cfg.stateDir, "owner-dm.json") });
 // Discord, as Keir's bot: typing indicator and the fast "did a person write" reads.
 async function discord(method, route, body) {
-  const r = await fetch(`https://discord.com/api/v10${route}`, { method, headers: { Authorization: `Bot ${process.env.DISCORD_BOT_TOKEN}`, ...(body ? { "Content-Type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(10000) });
+  const multipart = body instanceof FormData;
+  const r = await fetch(`https://discord.com/api/v10${route}`, { method, headers: { Authorization: `Bot ${process.env.DISCORD_BOT_TOKEN}`, ...(body && !multipart ? { "Content-Type": "application/json" } : {}) }, ...(body ? { body: multipart ? body : JSON.stringify(body) } : {}), signal: AbortSignal.timeout(10000) });
   if (!r.ok) {
     const err = new Error(`discord ${method} ${route.split("?")[0]} ${r.status}`);
     err.status = r.status;
@@ -245,14 +246,7 @@ async function startPublic() {
   const me = await discord("GET", "/users/@me");
   if (!guildId || !me?.id) throw new Error("Discord mentions unavailable: no guild or bot id");
   const audit = pub.createPublicLog(path.join(cfg.stateDir, "public-mentions.jsonl"));
-  const post = (m, text, phase) => {
-    killSwitch.assertClear("A mention reply");
-    return discord("POST", `/channels/${m.channelId}/messages`, {
-      content: text.slice(0, 1900), nonce: phase === "review-start" ? `rs${m.messageId}` : phase === "review-check" ? `rc${m.messageId}` : m.messageId, enforce_nonce: true,
-      message_reference: { message_id: m.messageId, fail_if_not_exists: false },
-      allowed_mentions: { parse: [], replied_user: true },
-    });
-  };
+  const post = pub.createMentionPoster({ discord, assertLive: () => killSwitch.assertClear("A mention reply") });
   const makeJudge = (options) => require("../lib/slim/public-judge").createPublicJudge({
     cfg, sessions: rt.sessions, toolServer: rt.toolServer, adapters: rt.adaptersFor(0), discord, log, ...options,
   });
