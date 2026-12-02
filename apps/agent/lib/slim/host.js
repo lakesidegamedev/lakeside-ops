@@ -10,6 +10,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const S = require("./state");
 const { buildTools } = require("./tools");
+const { workspaceCommand } = require("./workspace-command");
 
 const ROLE_ORDER = { owner: 0, staff: 1, approval: 2, player: 3, participant: 4, reminder: 5, system: 6 };
 const LABEL = { owner: "OWNER", staff: "STAFF", player: "PLAYER", participant: "OTHER PERSON", approval: "OWNER ANSWER", reminder: "REMINDER", system: "SYSTEM" };
@@ -147,6 +148,32 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
 
     const ctx = { ticket: n, cfg, store, adapters: adaptersFor(n), killSwitch, now, effects: [], ruleHits: [], finished: null, playerNames: () => store.load(n).playerNames || [], ownerSpoke: queued.some((e) => e.role === "owner"), onEffect: (e) => onEffect(n, e) };
     const tools = buildTools(ctx);
+    const provider = cfg.provider || "codex";
+    const usesBrokerWorkspace = provider !== "codex";
+    const previousProvider = state.sessionProvider || "codex";
+    const sessionId = previousProvider === provider ? state.sessionId : state.providerSessions?.[provider];
+    const wakeScope = new AbortController();
+    const images = [];
+    if (usesBrokerWorkspace) {
+      tools.push(workspaceCommand({
+        checkout: () => checkoutFor(n), dependencyDir: cfg.gameRepo && path.join(cfg.gameRepo, "node_modules"),
+        canWrite: () => sandboxFor(n) === "workspace-write" && !killSwitch.state().engaged && !store.load(n).paused,
+        signal: wakeScope.signal,
+      }));
+    }
+    if (usesBrokerWorkspace) {
+      tools.push({
+        name: "ticket_screenshot",
+        description: "See one screenshot attached to this wake. Number them starting with 1.",
+        input_schema: { type: "object", properties: { number: { type: "integer", minimum: 1 } }, required: ["number"] },
+        handler: async ({ number }) => {
+          const file = images[number - 1];
+          if (!Number.isInteger(number) || !file) throw new Error("No screenshot with that number.");
+          const type = path.extname(file).slice(1);
+          return { number, image: { data: fs.readFileSync(file, "base64"), media_type: `image/${type === "jpg" ? "jpeg" : type}` } };
+        },
+      });
+    }
     const calls = [];
     const endpoint = await toolServer.open({ tools, ctx, onCall: (c) => calls.push({ at: new Date(now()).toISOString(), name: c.name, ok: c.ok, ...(c.ok ? {} : { error: String(c.error).slice(0, 300) }) }) });
     // The team's activity on the ticket since the last wake (staff, owner and coordinator posts, fixes, status notes)
@@ -168,12 +195,11 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
     } catch (e) { log(`[keir-slim] ticket ${n} team sync: ${e.message}`); }
 
     // Screenshots: attach every image this session has not seen yet. If they cannot be loaded, the session is told once.
-    let images = [];
-    if (adaptersFor && (!state.sessionId || queued.some((e) => ["player", "staff", "owner", "participant"].includes(e.role)))) {
+    if (adaptersFor && (!sessionId || queued.some((e) => ["player", "staff", "owner", "participant"].includes(e.role)))) {
       try {
         const got = (await ctx.adapters.ticketImages?.(n)) || [];
         const s0 = store.load(n);
-        const seen = new Set(s0.seenImages || []);
+        const seen = new Set(usesBrokerWorkspace ? s0.providerSeenImages?.[provider] || [] : s0.seenImages || []);
         const dir = path.join(cfg.stateDir, "sessions", `ticket-${n}`, "images");
         for (const img of got) {
           const hash = require("node:crypto").createHash("sha1").update(img.data).digest("hex").slice(0, 16);
@@ -183,7 +209,11 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
           fs.writeFileSync(file, Buffer.from(img.data, "base64"), { mode: 0o600 });
           images.push(file); seen.add(hash);
         }
-        if (images.length) { s0.seenImages = [...seen].slice(-50); store.save(s0); }
+        if (images.length) {
+          if (usesBrokerWorkspace) s0.providerSeenImages = { ...s0.providerSeenImages, [provider]: [...seen].slice(-50) };
+          else s0.seenImages = [...seen].slice(-50);
+          store.save(s0);
+        }
       } catch (e) {
         const s0 = store.load(n);
         if (!s0.imageFailNoted) {
@@ -198,11 +228,11 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
     try {
       outcome = await sessions.wake({
         ticket: n,
-        sessionId: state.sessionId,
+        sessionId,
         cwd: checkoutFor(n),
         sandbox: sandboxFor(n),
         instructions: instructions(),
-        prompt: wakePrompt({ ticket: n, state: store.load(n), events: queued, now: now(), first: !state.sessionId, intro, teamUpdates }) + (images.length ? `\n\n${images.length} screenshot(s) from this ticket are attached to this message as images. Look at them before asking anything about them.` : ""),
+        prompt: wakePrompt({ ticket: n, state: store.load(n), events: queued, now: now(), first: !sessionId, intro, teamUpdates }) + (images.length ? `\n\n${images.length} screenshot(s) from this ticket. ${usesBrokerWorkspace ? "Use ticket_screenshot to view them." : "They are attached to this message as images. Look at them before asking anything about them."}` : ""),
         images,
         url: endpoint.url,
         completionUrl: endpoint.completionUrl,
@@ -212,12 +242,19 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
       outcome = { error: e.message };
       log(`[keir-slim] ticket ${n} wake failed: ${e.message}`);
     } finally {
+      wakeScope.abort();
       endpoint.close();
       fs.rmSync(inflightFile(n), { force: true });
     }
     const minutes = (now() - started) / 60000;
     state = store.load(n);
-    if (outcome.sessionId) state.sessionId = outcome.sessionId;
+    if (outcome.sessionId) {
+      if (state.sessionId && previousProvider !== provider) {
+        state.providerSessions = { ...state.providerSessions, [previousProvider]: state.sessionId };
+      }
+      state.sessionId = outcome.sessionId;
+      state.sessionProvider = provider;
+    }
     state.budget.wakes += 1;
     state.budget.minutes += minutes;
     store.save(state);

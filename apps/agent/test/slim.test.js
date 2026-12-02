@@ -1395,3 +1395,69 @@ test("advisors: a junior developer gets analysis and an ordinary player uses hel
   assert.equal(await answer(seen[0]), "A grounded answer on taxes and the ramp.");
   await assert.rejects(answer({ ...seen[0], content: "Check ticket #1938" }), /not a ticket request/);
 });
+
+test("config selects Slim Keir provider defaults and validates the provider", () => {
+  const neon = slimConfig({ KEIR_SLIM_PROVIDER: "agy" });
+  assert.equal(neon.model, "gemini-4-neon");
+  assert.equal(neon.effort, "medium");
+  const flash = slimConfig({ KEIR_SLIM_PROVIDER: "opencode" });
+  assert.equal(flash.model, "opencode-go/deepseek-v4.1-flash");
+  assert.equal(flash.effort, "");
+  assert.throws(() => slimConfig({ KEIR_SLIM_PROVIDER: "typo" }), /Unknown KEIR_SLIM_PROVIDER/);
+});
+
+test("host preserves ticket state and each provider's session when changing routes", async (t) => {
+  const dir = tmp();
+  const store = S.createFileStore(path.join(dir, "tickets"));
+  const toolServer = createSlimToolServer();
+  t.after(() => { toolServer.close(); fs.rmSync(dir, { force: true, recursive: true }); });
+  const ticket = 1904;
+  store.save({ ...S.emptyState(ticket), sessionId: "old-codex", next: { step: "check the ledger" } });
+  const cfg = slimConfig({ KEIR_SLIM_MODE: "replay", KEIR_SLIM_STATE_DIR: dir, KEIR_SLIM_PROVIDER: "agy" });
+  const calls = [];
+  const host = createHost({ cfg, store, toolServer, killSwitch: clear, checkoutFor: () => dir, adaptersFor: () => ({}),
+    sessions: { wake: async (req) => { calls.push(req); return { sessionId: cfg.provider === "codex" ? "old-codex" : "agy:new", completion: { state: "waiting" } }; } } });
+  for (const [provider, text] of [["agy", "First"], ["agy", "Follow-up"], ["codex", "Back to Codex"]]) {
+    cfg.provider = provider;
+    await host.deliver(ticket, [{ role: "player", at: new Date().toISOString(), text }]);
+  }
+  assert.deepEqual(calls.map(call => call.sessionId), [undefined, "agy:new", "old-codex"]);
+  assert.match(calls[0].prompt, /Start by reading it with ticket_read/);
+  assert.match(calls[0].prompt, /check the ledger/);
+  assert.equal(store.load(ticket).providerSessions.agy, "agy:new");
+});
+
+test("provider events preserve session identity and surface structured errors", () => {
+  const { parseOutput } = require("../lib/slim/provider-session");
+  const jsonLines = (...events) => events.map(event => JSON.stringify(event)).join("\n");
+  assert.equal(parseOutput("agy", jsonLines({ event: "init", conversation_id: "abc" })).id, "abc");
+  const open = parseOutput("opencode", jsonLines(
+    { type: "step_start", sessionID: "ses_1" },
+    { type: "step_finish", sessionID: "ses_1", part: { tokens: { input: 5, output: 1 } } },
+    { type: "error", sessionID: "ses_1", error: { message: "API key expired" } },
+  ));
+  assert.equal(open.id, "ses_1");
+  assert.equal(open.usage.input_tokens, 5);
+  assert.equal(open.error, "API key expired");
+});
+
+test("provider workspace has no network and only writes when live writes are allowed", {
+  skip: !fs.existsSync("/usr/bin/bwrap"),
+}, async (t) => {
+  const { workspaceCommand } = require("../lib/slim/workspace-command");
+  const dir = tmp();
+  const privateDir = tmp();
+  t.after(() => { for (const d of [dir, privateDir]) fs.rmSync(d, { recursive: true, force: true }); });
+  const privateFile = path.join(privateDir, "private.txt");
+  fs.writeFileSync(privateFile, "private");
+  fs.symlinkSync(privateFile, path.join(dir, "outside"));
+  let writable = false;
+  const tool = workspaceCommand({ checkout: () => dir, canWrite: () => writable });
+  const blocked = await tool.handler({ command: "touch probe" });
+  assert.notEqual(blocked.exitCode, 0);
+  assert.equal(fs.existsSync(path.join(dir, "probe")), false);
+  writable = true;
+  const result = await tool.handler({ command: "test ! -e outside && test \"$(grep -c : /proc/net/dev)\" -eq 1 && printf hello > probe" });
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal(fs.readFileSync(path.join(dir, "probe"), "utf8"), "hello");
+});

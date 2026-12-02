@@ -159,16 +159,18 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
     async openPr({ ticket, title, body, tests }) {
       const cwd = ticketCheckout(ticket);
       const branch = `keir/ticket-${Number(ticket)}`;
-      await git(["-C", cwd, "checkout", "-B", branch]);
+      // Host Git must not execute hooks from a model-writable worktree.
+      const checkoutGit = args => git(["-C", cwd, ...(cfg.provider && cfg.provider !== "codex" ? ["-c", "core.hooksPath=/dev/null"] : []), ...args]);
+      await checkoutGit(["checkout", "-B", branch]);
       // node_modules is a link to the shared install and gitignored; it is never part of a fix.
-      await git(["-C", cwd, "add", "-A"]);
-      const staged = (await git(["-C", cwd, "diff", "--cached", "--name-only"])).split("\n").filter(Boolean);
+      await checkoutGit(["add", "-A"]);
+      const staged = (await checkoutGit(["diff", "--cached", "--name-only"])).split("\n").filter(Boolean);
       if (staged.some((f) => f === "node_modules" || f.startsWith("node_modules/"))) throw new Error("node_modules must not be committed.");
-      if (staged.length) await git(["-C", cwd, "commit", "-m", `${title}\n\n${body}\n\nTests: ${tests}`]);
-      const changes = await git(["-C", cwd, "diff", "--name-only", "origin/development...HEAD"]);
+      if (staged.length) await checkoutGit(["commit", "-m", `${title}\n\n${body}\n\nTests: ${tests}`]);
+      const changes = await checkoutGit(["diff", "--name-only", "origin/development...HEAD"]);
       if (!changes.trim()) throw new Error("Nothing to publish: the branch has no changes against development.");
       // A normal push recreates deleted branches and refuses to overwrite divergent remote work.
-      await git(["-C", cwd, "push", "-u", "origin", branch]);
+      await checkoutGit(["push", "-u", "origin", branch]);
       const existing = JSON.parse(await gh(["pr", "list", "-R", cfg.gameRepoSlug, "--base", "development", "--head", branch, "--state", "open", "--limit", "1", "--json", "url"], { cwd }));
       if (existing.length) return { opened: true, url: existing[0].url };
       const url = (await gh(["pr", "create", "-R", cfg.gameRepoSlug, "--base", "development", "--head", branch, "--title", title, "--body", `${body}\n\nTests: ${tests}`], { cwd })).trim().split("\n").pop();

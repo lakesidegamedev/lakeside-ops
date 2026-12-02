@@ -11,6 +11,7 @@ const S = require("./state");
 const { createHost } = require("./host");
 const { createSlimToolServer } = require("./toolserver");
 const { createCodexSessions } = require("./codex-session");
+const { createProviderSessions } = require("./provider-session");
 const { createLiveAdapters, createReplayAdapters } = require("./adapters");
 const { createKillSwitch } = require("../operator/killswitch");
 
@@ -49,7 +50,10 @@ function createRuntime({ env = process.env, mode, replay, onWake, onEffect, log 
   const client = mcp || createMcpClient(cfg);
   const killSwitch = createKillSwitch({ file: cfg.killSwitchFile });
   const store = S.createFileStore(path.join(cfg.stateDir, "tickets"));
-  const sessions = injectedSessions || createCodexSessions({ stateDir: cfg.stateDir, model: cfg.model, effort: cfg.effort, compactTokens: cfg.autoCompactTokens, codexBin: cfg.codexBin || undefined });
+  const modelOptions = { stateDir: cfg.stateDir, model: cfg.model, effort: cfg.effort };
+  const sessions = injectedSessions || (cfg.provider === "codex"
+    ? createCodexSessions({ ...modelOptions, compactTokens: cfg.autoCompactTokens, codexBin: cfg.codexBin || undefined })
+    : createProviderSessions({ ...modelOptions, provider: cfg.provider, repo: cfg.gameRepo }));
   const toolServer = createSlimToolServer();
   const checkout = cfg.mode === "replay" ? () => replay.checkout : liveCheckout(cfg);
   // Approval cards go through the injected notifier (the owner's direct messages, bin/keir-slim-serve.js).
