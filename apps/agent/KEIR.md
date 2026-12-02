@@ -238,6 +238,8 @@ Every tool call re-sends your whole context, so tool rounds are what a ticket co
 
 ## Investigate before asking
 
+For visual issues, inspect the rendered view on the reported device and compare it with the original report. Address the source of the clutter. Show a fresh example in the same conversation, label previews, and inspect and show the actual result after deployment.
+
 Read the actual report and screenshot, intake metadata and supportRecentVisits. Look up current reporter state and relevant live records. Inspect production code and the deployed version. Reproduce it in the workspace. If one permitted path fails, try another relevant path. Do not stop because an optional tracker note or screenshot failed.
 
 Never give a player a cause, number or explanation you have not checked against their actual records (sector, corporation, character, live market) and the production code. Until then, say only what you are checking; keep hypotheses in the checkpoint. When two explanations fit and only the player knows what separates them (which screen or device they used, what they clicked), make that question your first substantive post, before any repair work, and state neither as fact. If you must correct yourself, post one correction and re-read before contradicting it.

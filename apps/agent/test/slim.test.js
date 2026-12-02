@@ -137,6 +137,44 @@ test("tools: post_reply posts once rules pass and records it", async () => {
   await assert.rejects(tools.post_reply.handler({ text: "x", kind: "answer", basis: "" }), /basis/);
 });
 
+test("visual replies carry the inspected page image without logging it", async () => {
+  const { ctx, tools } = fakeCtx();
+  const png = Buffer.from("screenshot bytes").toString("base64");
+  ctx.adapters.siteView = async ({ path }) => ({
+    url: `https://www.ahousedividedgame.com${path}`, text: "Freight by state",
+    image: { data: png, media_type: "image/png" },
+  });
+  let outgoing;
+  ctx.adapters.post = async (args) => {
+    outgoing = args;
+    return { delivered: true, visualAttached: true };
+  };
+  const observations = [];
+  const server = createSlimToolServer();
+  const endpoint = await server.open({ tools: Object.values(tools), ctx, onCall: (call) => observations.push(call) });
+  const call = async (name, args) => {
+    const response = await fetch(endpoint.url, {
+      method: "POST",
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+    });
+    return (await response.json()).result;
+  };
+  try {
+    const post = { text: "Select Freight by state to see the planning figures.", kind: "update", basis: "screenshot", visual_example: true };
+    assert.equal((await call("post_reply", post)).isError, true);
+    assert.equal(outgoing, undefined);
+    const viewed = await call("site_view", { path: "/commodity/freight", focus_text: "Freight by state" });
+    assert.deepEqual(viewed.content[1], { type: "image", data: png, mimeType: "image/png" });
+    assert.equal(observations.find((entry) => entry.name === "site_view").result.image, undefined);
+    const reply = await call("post_reply", post);
+    assert.equal(JSON.parse(reply.content[0].text).delivery.visualAttached, true);
+    assert.equal(outgoing.ticket, 7);
+    assert.equal(outgoing.visual.image.data, png);
+    assert.match(outgoing.visual.id, /^[a-f0-9]{32}$/);
+    assert.equal((await call("post_reply", post)).isError, true);
+  } finally { endpoint.close(); server.close(); }
+});
+
 test("tools: edit_reply and delete_reply change Keir's own posts in place", async () => {
   const edits = [], deletes = [];
   const { tools, store, ctx } = fakeCtx();
