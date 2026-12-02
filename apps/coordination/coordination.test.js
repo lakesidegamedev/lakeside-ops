@@ -137,13 +137,13 @@ test("one durable assignment survives a restart and routes exact questions quiet
 
   const plainRequest = {
     ...mention, messageId: "100000000000000010",
-    content: "<@100000000000000004> Take on improving documentation for scheduled checks.",
+    content: "<@100000000000000004> Could you take on improving documentation for scheduled checks?",
   };
   assert.equal(bridge.accept(plainRequest), true);
   await bridge.tick();
   assert.match(messages[4].content, /^I’ve queued this project/);
   const newTask = await worker("claim", {}, "plain-claim");
-  assert.equal(newTask.outcome, "improving documentation for scheduled checks.");
+  assert.equal(newTask.outcome, "improving documentation for scheduled checks?");
   assert.match(newTask.acceptance, /provide evidence/);
   assert.equal(bridge.accept({
     ...mention, messageId: "100000000000000011", content: "Any update?",
@@ -157,5 +157,12 @@ test("one durable assignment survives a restart and routes exact questions quiet
   }), true);
   await bridge.tick();
   assert.match(messages[6].content, /In progress.*scheduled checks/s);
+  assert.equal(bridge.accept({
+    ...mention, messageId: "100000000000000013", content: "Any update?",
+    replyToKeir: true, replyContext: messages[5].content, coordinationReference: messages[5].id,
+  }), true);
+  await bridge.tick();
+  assert.match(messages[7].content, /Complete.*Improve turn performance/s);
+
 
 });
