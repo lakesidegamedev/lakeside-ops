@@ -45,3 +45,27 @@ test("Ben’s action request records Stage 1 and follows three turns across a re
   await restarted.tick();
   assert.equal(posts.length, 1);
 });
+
+test("an externally activated stage records the first active turn for follow-up", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "keir-rollout-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let turn = 364;
+  const posts = [];
+  const rollouts = createRollouts({
+    file: path.join(dir, "rollouts.json"), ownerIds: ["owner"], mayAct: () => true,
+    post: async (_message, text) => posts.push(text), promotionStatus: async () => ({ live: true }),
+    mcp: { call: async (_server, action, { collection }) => {
+      assert.equal(action, "heal_query");
+      const docs = collection === "gameState" ? [{ worldEpochId: "world", currentTurn: turn }]
+        : collection === "gameConfig" ? [{ [flag]: 2 }]
+          : turn === 364 ? [] : [{ turn, demandScaleRamp: { US: { tripwireReason: "physical_supply_wall" } } }];
+      return { ok: true, docs };
+    } },
+  });
+  assert.match(await rollouts.request(message), /already active.*turn 365/);
+  await rollouts.tick();
+  assert.equal(posts.length, 0);
+  turn = 365;
+  await rollouts.tick();
+  assert.match(posts[0], /turn 365.*physical supply wall/);
+});

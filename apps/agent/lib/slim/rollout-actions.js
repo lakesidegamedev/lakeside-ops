@@ -82,7 +82,15 @@ function createRollouts({ file, mcp, ownerIds, promotionStatus, mayAct, post }) 
     const release = await promotionStatus({ pr: policy.pr });
     if (!release.live) return "The change still needs to reach both production services. I checked the deploy; Stage 1 is waiting on that release.";
     let state = await snapshot(flag, policy);
-    if (state.stage > 1) return "This rollout is already active at Stage 2.";
+    if (state.stage === 2) {
+      if (!sampleCount || !target) return "This rollout is already active at Stage 2.";
+      const start = plans[flag]?.active && plans[flag].world === state.world.worldEpochId
+        ? plans[flag].start : state.world.currentTurn + 1;
+      plans[flag] = { id: message.messageId, channelId: message.channelId, world: state.world.worldEpochId,
+        start, sampleCount: 1, active: true };
+      save();
+      return `Stage 2 is already active. I’ve recorded a follow-up for the first completed active turn, starting with turn ${start}, and will post its telemetry here.`;
+    }
     if (state.paused) return "The operator pause is on. The rollout stays paused until that hold is lifted.";
     const already = state.stage === 1;
     if (!already) {
@@ -92,9 +100,10 @@ function createRollouts({ file, mcp, ownerIds, promotionStatus, mayAct, post }) 
     }
     if (!sampleCount) return already ? "I verified that Stage 1 is already on." : "Stage 1 is on. I verified the new setting in production.";
     const previous = plans[flag];
-    const start = previous?.id === message.messageId ? previous.start : state.telemetry[0]?.turn ?? state.world.currentTurn + 1;
+    const start = previous?.id === message.messageId && previous.world === state.world.worldEpochId
+      ? previous.start : state.telemetry[0]?.turn ?? state.world.currentTurn + 1;
     plans[flag] = { id: message.messageId, channelId: message.channelId, world: state.world.worldEpochId,
-      start, sampleCount, target, authorized: (target && owner) || previous?.authorized === true };
+      start, sampleCount, target, authorized: (target && owner) || (previous?.id === message.messageId && previous.world === state.world.worldEpochId && previous.authorized === true) };
     save();
     const seen = state.telemetry.filter(row => row.turn >= start).slice(0, sampleCount);
     const alarms = tripwires(seen, policy.telemetry);
@@ -119,8 +128,17 @@ function createRollouts({ file, mcp, ownerIds, promotionStatus, mayAct, post }) 
         if (plans[flag] !== plan || !mayAct()) continue;
         const samples = state.telemetry.slice(0, plan.sampleCount);
         let text = plan.outcome;
+        if (!text && plan.active) {
+          if (state.world.worldEpochId !== plan.world || state.stage !== 2) {
+            text = "The active-turn review stopped because the world or stage changed.";
+          } else if (samples.length < 1) continue;
+          else {
+            const alarms = tripwires(samples, policy.telemetry);
+            text = `I checked the first completed active sample, turn ${samples[0].turn}. ${alarms.length ? `The safeguards reported ${list(alarms)}.` : "There were no recorded tripwires."} Production is still at Stage 2.`;
+          }
+        }
+        // A receipt that failed to post is retried verbatim.
         if (text) {
-          // A receipt that failed to post is retried verbatim.
         } else if (plan.authorized && state.world.worldEpochId === plan.world && state.stage === 2) {
           text = "Stage 2 is active. I verified the production setting.";
         } else if (state.world.worldEpochId !== plan.world || state.stage !== 1 || state.paused) {
