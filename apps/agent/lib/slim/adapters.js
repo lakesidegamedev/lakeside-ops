@@ -184,6 +184,16 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       await checkoutGit(["add", "-A"]);
       const staged = (await checkoutGit(["diff", "--cached", "--name-only"])).split("\n").filter(Boolean);
       if (staged.some((f) => f === "node_modules" || f.startsWith("node_modules/"))) throw new Error("node_modules must not be committed.");
+      const prettierBin = path.join(cwd, "node_modules", ".bin", "prettier");
+      const formattable = staged.filter((f) => /\.(?:[cm]?[jt]sx?|json|css|md)$/i.test(f) && fs.existsSync(path.join(cwd, f)));
+      if (formattable.length && fs.existsSync(prettierBin)) {
+        try {
+          await run(prettierBin, ["--check", ...formattable], { cwd, timeoutMs: 30000 });
+        } catch {
+          await checkoutGit(["reset", "-q", "HEAD"]);
+          throw new Error(`Prettier formatting check failed on staged file(s). Run npx prettier --write on your changed files via workspace_command before calling open_pr.`);
+        }
+      }
       if (staged.length) await checkoutGit(["commit", "-m", `${title}\n\n${body}\n\nTests: ${tests}`]);
       const changes = await checkoutGit(["diff", "--name-only", "origin/development...HEAD"]);
       if (!changes.trim()) throw new Error("Nothing to publish: the branch has no changes against development.");
@@ -193,6 +203,25 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       if (existing.length) return { opened: true, url: existing[0].url };
       const url = (await gh(["pr", "create", "-R", cfg.gameRepoSlug, "--base", "development", "--head", branch, "--title", title, "--body", `${body}\n\nTests: ${tests}`], { cwd })).trim().split("\n").pop();
       return { opened: true, url };
+    },
+    async rerunPrChecks({ pr, runId }) {
+      const R = cfg.gameRepoSlug;
+      const n = Number(String(pr).match(/\/pull\/(\d+)/)?.[1] || pr);
+      if (!n) throw new Error("Give the pull request url or number.");
+      let targetRunId = runId;
+      let runUrl = null;
+      if (!targetRunId) {
+        const pull = JSON.parse(await gh(["api", `repos/${R}/pulls/${n}`]));
+        const sha = pull?.head?.sha;
+        if (!sha) throw new Error(`Could not determine head SHA for PR #${n}.`);
+        const runs = JSON.parse(await gh(["api", `repos/${R}/actions/runs?head_sha=${sha}&per_page=20`])).workflow_runs || [];
+        const failed = runs.find((r) => r.status === "completed" && !["success", "skipped", "neutral"].includes(r.conclusion));
+        if (!failed) return { rerun: false, note: `No failed workflow runs found for PR #${n} (${sha.slice(0, 7)}).` };
+        targetRunId = failed.id;
+        runUrl = failed.html_url || null;
+      }
+      await gh(["api", "-X", "POST", `repos/${R}/actions/runs/${targetRunId}/rerun-failed-jobs`], { timeoutMs: 30000 });
+      return { rerun: true, runId: targetRunId, ...(runUrl ? { url: runUrl } : {}) };
     },
     /**
      * Where a merged game fix is on its way to players, and whether the

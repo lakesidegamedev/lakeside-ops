@@ -207,9 +207,14 @@ function accessFor({ authorId, memberRoleIds, roles, ownerIds = [], staffIds = [
 }
 
 /** Use Discord's actor roles, never the message text, to admit a staff request. */
-function createMentionRouter({ guildId, botId, staffIds, ownerIds, developmentChannel, onMention, guild = {} }) {
+function createMentionRouter({ guildId, botId, staffIds, ownerIds, developmentChannel, publicMentions = false, onMention, guild = {} }) {
   let roles = new Map((guild.roles || []).map((r) => [r.id, r]));
   let channels = new Map((guild.channels || []).map((c) => [c.id, c]));
+  const isPublicChannel = (channelId) => {
+    const ch = channels.get(channelId);
+    const targetId = ch && [10, 11, 12].includes(ch.type) && ch.parent_id ? ch.parent_id : channelId;
+    return publicChannels([...channels.values()], [...roles.values()], { guildId }).some((c) => c.id === targetId);
+  };
   return function dispatch(type, data) {
     if ((data.guild_id || (type === "GUILD_CREATE" ? data.id : null)) !== guildId) return;
     if (type === "GUILD_CREATE") {
@@ -225,7 +230,15 @@ function createMentionRouter({ guildId, botId, staffIds, ownerIds, developmentCh
       const direct = (data.mentions || []).some((u) => u.id === botId) || replyToKeir;
       if (!direct) return;
       const access = accessFor({ authorId: data.author.id, memberRoleIds: data.member?.roles, roles, ownerIds, staffIds });
-      if (access === "player") return;
+      if (access === "player") {
+        if (!publicMentions || !isPublicChannel(data.channel_id)) return;
+        const quotedReference = data.referenced_message?.message_reference;
+        const replyParentId = quotedReference?.channel_id && quotedReference.channel_id !== data.channel_id ? undefined : quotedReference?.message_id;
+        return onMention({ staff: false, access: "player", developmentChannel: false, replyToKeir, keirId: botId, replyParentId,
+          replyContext: String(data.referenced_message?.content || "").slice(0, 1700), channelId: data.channel_id, parentId: channels.get(data.channel_id)?.parent_id, channelName: channels.get(data.channel_id)?.name || "Discord",
+          messageId: data.id, authorId: data.author.id, authorName: data.author.global_name || data.author.username,
+          content: data.content || "", at: data.timestamp });
+      }
       const parentId = channels.get(data.channel_id)?.parent_id;
       const dev = Boolean(developmentChannel && (data.channel_id === developmentChannel || parentId === developmentChannel));
       const quotedReference = data.referenced_message?.message_reference;
