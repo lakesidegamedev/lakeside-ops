@@ -473,6 +473,7 @@ test("owner DM: a clicked card is read back once; typed letters still work", asy
   const got = await dm.answers(approvalOf);
   assert.equal(got.length, 1);
   assert.deepEqual(got[0].answer, { status: "answered", text: "B) Rebuild" });
+  dm.closeCard(got[0].approvalId);
   assert.deepEqual(await dm.answers(approvalOf), [], "read once");
 });
 
@@ -1462,4 +1463,60 @@ test("provider workspace has no network and only writes when live writes are all
   const result = await tool.handler({ command: "test ! -e outside && test \"$(grep -c : /proc/net/dev)\" -eq 1 && printf hello > probe" });
   assert.equal(result.exitCode, 0, result.stderr);
   assert.equal(fs.readFileSync(path.join(dir, "probe"), "utf8"), "hello");
+});
+
+test("staff approval mirror authorizes juniors and closes both copies of a test", async () => {
+  const { createOwnerDm } = require("../lib/slim/owner-dm");
+  const { renderCard, buttonId } = require("../lib/slim/ownercopy");
+  const id = "promote-1234567890";
+  const card = renderCard({ ticket: 0, id, kind: "promote", payload: { what: "Test only" } });
+  const messages = new Map();
+  const callbacks = [];
+  let next = 100;
+  const fetchImpl = async (url, opts) => {
+    const route = new URL(url).pathname.replace("/api/v10", "");
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    const ok = (value) => ({ ok: true, status: 200, json: async () => value });
+    if (route === "/channels/staff") return ok({ guild_id: "guild", name: "dev-bot", type: 0,
+      permission_overwrites: [{ id: "guild", type: 0, deny: "1024" }] });
+    if (route.startsWith("/interactions/")) { callbacks.push(body); return ok({}); }
+    if (opts.method === "POST") {
+      const msg = { ...body, id: String(next++), channel_id: route.split("/")[2] };
+      messages.set(msg.id, msg);
+      return ok(msg);
+    }
+    const mid = route.split("/").at(-1);
+    if (opts.method === "PATCH") Object.assign(messages.get(mid), body);
+    return ok(messages.get(mid) || []);
+  };
+  const stateFile = path.join(tmp(), "approval-mirror.json");
+  const options = { token: "t", channel: "owner", ownerIds: ["owner"], stateFile, fetchImpl };
+  const dm = createOwnerDm(options);
+  const mirror = { guildId: "guild", channelId: "staff", applicationId: "app",
+    roles: [{ id: "junior", name: "Junior Developer" }, { id: "mod", name: "Moderator" }] };
+  await dm.configureMirror(mirror);
+  await dm.sendCard({ ticket: 0, kind: "promote", id, card, test: true });
+  await dm.flushMirrors(() => null, () => true);
+  assert.equal(messages.size, 2);
+  assert.match(messages.get("101").components[0].components[0].custom_id, /^keir_slim_approval:/);
+  const event = { type: 3, application_id: "app", guild_id: "guild", channel_id: "staff", id: "i", token: "tok",
+    data: { custom_id: `keir_slim_approval:approve:${buttonId(id)}` }, message: { id: "101" },
+    member: { user: { id: "111" }, roles: ["mod"] } };
+  await dm.voteFromInteraction(event, () => null, () => true);
+  assert.match(callbacks.at(-1).data.content, /Developer access is required/);
+  event.member.roles = ["junior"];
+  await dm.voteFromInteraction(event, () => null, () => true);
+  assert.match(callbacks.at(-1).data.content, /No game action/);
+  const restarted = createOwnerDm(options);
+  const [vote] = await restarted.answers(() => null);
+  assert.equal(vote.actor, "111");
+  assert.equal(vote.test, true);
+  assert.equal(vote.answer.status, "approved");
+  restarted.closeCard(id);
+  await restarted.closeMirrors();
+  for (const mid of ["100", "101"]) {
+    assert.match(messages.get(mid).content, /Test response recorded/);
+    assert.deepEqual(messages.get(mid).components, []);
+  }
+  assert.deepEqual(await restarted.answers(() => null), []);
 });

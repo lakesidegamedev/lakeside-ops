@@ -10,7 +10,8 @@ const { createHash } = require("node:crypto");
 const path = require("node:path");
 
 const API = "https://discord.com/api/v10";
-const { verdictFrom, optionLabel } = require("./ownercopy");
+const { verdictFrom, optionLabel, renderCard, buttonId } = require("./ownercopy");
+const { accessFor } = require("./public");
 const DISCORD_EPOCH = 1420070400000n;
 const DECISION_REPLY_WINDOW_MS = 2 * 60 * 60 * 1000;
 const ID = /\b((?:decision|promote|compensation)-[0-9a-f]{10})\b/i;
@@ -33,8 +34,9 @@ function createOwnerDm({ token, channel, ownerIds, delegateId, stateFile, fetchI
   const headers = { Authorization: `Bot ${token}`, "Content-Type": "application/json" };
   let data = { cards: {}, after: null };
   let repliesCurrent = false;
+  let mirror;
   try { data = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { /* fresh */ }
-  const save = () => { fs.mkdirSync(path.dirname(stateFile), { recursive: true, mode: 0o700 }); fs.writeFileSync(stateFile, JSON.stringify(data), { mode: 0o600 }); };
+  const save = () => { fs.mkdirSync(path.dirname(stateFile), { recursive: true, mode: 0o700 }); fs.writeFileSync(stateFile + ".tmp", JSON.stringify(data), { mode: 0o600 }); fs.renameSync(stateFile + ".tmp", stateFile); };
   const ready = Boolean(token && channel);
 
   async function api(method, route, body) {
@@ -50,13 +52,86 @@ function createOwnerDm({ token, channel, ownerIds, delegateId, stateFile, fetchI
     return { ok: true, type: c.type };
   }
 
+  async function configureMirror({ guildId, channelId, applicationId, roles }) {
+    const target = await api("GET", `/channels/${channelId}`);
+    const everyone = target.permission_overwrites?.find((overwrite) => overwrite.id === guildId && overwrite.type === 0);
+    if (target.guild_id !== guildId || target.type !== 0 || target.name !== "dev-bot" ||
+        !(BigInt(everyone?.deny || 0) & 1024n)) throw new Error("Approval cards require a private #dev-bot channel.");
+    mirror = { guildId, channelId, applicationId, roles: new Map(roles.map((role) => [role.id, role])) };
+  }
+
+  function updateMirrorRoles(type, event) {
+    if (!mirror || (event.guild_id || event.id) !== mirror.guildId) return;
+    if (type === "GUILD_CREATE") mirror.roles = new Map((event.roles || []).map((role) => [role.id, role]));
+    else if (type === "GUILD_ROLE_DELETE") mirror.roles.delete(event.role_id);
+    else if (type === "GUILD_ROLE_CREATE" || type === "GUILD_ROLE_UPDATE") mirror.roles.set(event.role.id, event.role);
+  }
+
+  const nonce = (destination, id) => createHash("sha256").update(`${destination}:${id}`).digest("hex").slice(0, 24);
+
+  function staffCard(card) {
+    return {
+      content: card.content,
+      embeds: (card.embeds || []).map((embed) => ({ ...embed, footer: { text: "Developers can respond here. Either copy resolves the same card." } })),
+      components: (card.components || []).map((row) => ({
+        ...row,
+        components: row.components.filter((button) => !button.custom_id?.includes(":explain:"))
+          .map((button) => button.custom_id ? { ...button, custom_id: button.custom_id.replace("keir_decision:", "keir_slim_approval:") } : button),
+      })).filter((row) => row.components.length),
+    };
+  }
+
+  async function flushMirrors(approvalOf, canSend) {
+    if (!mirror || !canSend()) return;
+    for (const card of Object.values(data.cards)) {
+      if (!card.open || card.mirrorId) continue;
+      const approval = card.test ? null : approvalOf(card.ticket, card.id);
+      if (!card.test && approval?.status !== "pending") continue;
+      const visible = card.rendered || renderCard({ ...approval, ticket: card.ticket });
+      const reply = await api("POST", `/channels/${mirror.channelId}/messages`, {
+        ...staffCard(visible), allowed_mentions: { parse: [] }, nonce: nonce(mirror.channelId, card.id), enforce_nonce: true,
+      });
+      if (!reply?.id || reply.channel_id !== mirror.channelId) throw new Error("Discord did not confirm the approval card in #dev-bot.");
+      card.mirrorId = reply.id;
+      card.mirrorChannel = mirror.channelId;
+      card.mirrorContent = reply.content;
+      delete card.rendered;
+      save();
+    }
+  }
+
   /** card: { content, embeds, components } from ownercopy.renderCard. */
-  async function sendCard({ ticket, kind, id, card }) {
+  async function sendCard({ ticket, kind, id, card, test = false }) {
     if (!ready) return { sent: false, reason: "owner DM channel or bot token not configured" };
-    const m = await api("POST", `/channels/${channel}/messages`, { content: card.content.slice(0, 1990), embeds: card.embeds, components: card.components, allowed_mentions: { parse: [] } });
-    data.cards[m.id] = { ticket, kind, id, content: m.content, open: true, sentAt: now() };
+    const previous = Object.entries(data.cards).find(([, saved]) => saved.id === id);
+    if (previous) return { sent: true, messageId: previous[0] };
+    const m = await api("POST", `/channels/${channel}/messages`, { content: card.content.slice(0, 1990), embeds: card.embeds, components: card.components,
+      allowed_mentions: { parse: [] }, nonce: nonce(channel, id), enforce_nonce: true });
+    data.cards[m.id] = { ticket, kind, id, content: m.content, open: true, sentAt: now(), rendered: card, ...(test ? { test: true } : {}) };
     save();
     return { sent: true, messageId: m.id };
+  }
+
+  async function voteFromInteraction(event, approvalOf, canSend) {
+    const match = /^keir_slim_approval:(approve|reject|choose[1-6]):([a-f0-9]{12})$/.exec(event.data?.custom_id || "");
+    if (!match || !mirror || event.type !== 3 || event.application_id !== mirror.applicationId ||
+        event.guild_id !== mirror.guildId || event.channel_id !== mirror.channelId) return;
+    const card = Object.values(data.cards).find((entry) => entry.mirrorId === event.message?.id && entry.mirrorChannel === mirror.channelId);
+    const user = event.member?.user;
+    const respond = (content) => api("POST", `/interactions/${event.id}/${event.token}/callback`, { type: 4, data: { content, flags: 64, allowed_mentions: { parse: [] } } });
+    if (!card || buttonId(card.id) !== match[2]) return respond("This approval card is unavailable.");
+    if (!canSend()) return respond("Keir is paused. Try again when it resumes.");
+    if (!user?.id || user.bot) return respond("Developer access is required.");
+    if (accessFor({ authorId: user.id, memberRoleIds: event.member.roles, roles: mirror.roles, ownerIds }) !== "engineering") return respond("Developer access is required.");
+    const approval = card.test ? { status: "pending" } : approvalOf(card.ticket, card.id);
+    if (!card.open || card.vote || approval?.status !== "pending") return respond("This card has already been answered.");
+    const choice = Number(match[1].slice(-1));
+    const option = optionLabel(approval.payload?.options?.[choice - 1]);
+    if (match[1].startsWith("choose") && !option) return respond("This option is no longer available.");
+    card.vote = { actor: user.id, fromMirror: true, answer: option ? { status: "answered", text: `${String.fromCharCode(64 + choice)}) ${option}` }
+      : { status: match[1] === "approve" ? "approved" : "declined", text: match[1] === "approve" ? "approved" : "declined" } };
+    save();
+    return respond(card.test ? "Test response recorded. No game action was taken." : "Your response was recorded.");
   }
 
   /**
@@ -71,11 +146,16 @@ function createOwnerDm({ token, channel, ownerIds, delegateId, stateFile, fetchI
     // 1 clicked buttons: the verdict line appended to the card's text
     for (const [mid, card] of Object.entries(data.cards)) {
       if (!card.open) continue;
+      if (card.vote) {
+        out.push({ ticket: card.ticket, approvalId: card.id, messageId: mid, clicked: true, test: card.test, ...card.vote });
+        continue;
+      }
       let msg; try { msg = await api("GET", `/channels/${channel}/messages/${mid}`); } catch { continue; }
+      if (card.vote || !card.open) continue;
       const v = verdictFrom(msg.content, card.content, approvalOf(card.ticket, card.id));
       if (!v || !ownerIds.includes(String(v.actor))) continue;
-      card.open = false;
-      out.push({ ticket: card.ticket, approvalId: card.id, messageId: mid, answer: { status: v.status, text: v.text }, clicked: true });
+      card.vote = { actor: v.actor, answer: { status: v.status, text: v.text } };
+      out.push({ ticket: card.ticket, approvalId: card.id, messageId: mid, ...card.vote, test: card.test, clicked: true });
     }
     // 2 typed replies (fallback)
     if (!data.after) {
@@ -92,7 +172,10 @@ function createOwnerDm({ token, channel, ownerIds, delegateId, stateFile, fetchI
       const ref = refId && data.cards[refId];
       const named = ID.exec(m.content || "");
       const card = ref || (named && Object.values(data.cards).find((c) => c.id.toLowerCase() === named[1].toLowerCase()));
-      if (card && card.open !== false) { card.open = false; out.push({ ticket: card.ticket, approvalId: card.id, content: m.content || "", messageId: m.id }); }
+      if (card && card.open !== false && !card.vote) {
+        card.vote = { actor: m.author.id, answer: parseAnswer(m.content, approvalOf(card.ticket, card.id)), typedMessage: m.id };
+        out.push({ ticket: card.ticket, approvalId: card.id, messageId: m.id, ...card.vote, test: card.test });
+      }
     }
     repliesCurrent = msgs.length < 50;
     save();
@@ -101,14 +184,30 @@ function createOwnerDm({ token, channel, ownerIds, delegateId, stateFile, fetchI
 
   /** A card answered elsewhere (CLI, ticket channel) stops being polled. */
   function closeCard(approvalId) {
-    for (const c of Object.values(data.cards)) if (c.id === approvalId) c.open = false;
-    save();
+    const card = Object.values(data.cards).find((entry) => entry.id === approvalId && entry.open);
+    if (card) { card.open = false; save(); }
+  }
+
+  async function closeMirrors() {
+    for (const [messageId, card] of Object.entries(data.cards)) {
+      if (card.open || !card.mirrorId || card.mirrorClosed) continue;
+      const status = card.vote?.answer?.status;
+      const label = card.test ? "Test response recorded" : status === "approved" ? "Approved" : status === "declined" ? "Declined" : "Answered";
+      const outcome = `\n\n**${label}**${card.vote?.actor ? ` by <@${card.vote.actor}>` : ""}.`;
+      const finalize = (destination, id, original) => api("PATCH", `/channels/${destination}/messages/${id}`, {
+        content: original + outcome, components: [], allowed_mentions: { parse: [] },
+      });
+      if (card.vote?.fromMirror || !card.vote || card.vote?.typedMessage) await finalize(channel, messageId, card.content);
+      await finalize(card.mirrorChannel, card.mirrorId, card.mirrorContent);
+      card.mirrorClosed = true;
+      save();
+    }
   }
 
   async function escalatePendingDecisions({ approvalOf, activeTicket, canSend }) {
     if (!ready || !repliesCurrent || !/^\d+$/.test(delegateId || "") || ownerIds.includes(delegateId) || !canSend()) return;
     for (const [messageId, card] of Object.entries(data.cards)) {
-      if (!card.open || card.kind !== "decision" || card.escalatedAt) continue;
+      if (!card.open || card.vote || card.kind !== "decision" || card.escalatedAt) continue;
       const sentAt = card.sentAt ?? (/^\d+$/.test(messageId) ? Number((BigInt(messageId) >> 22n) + DISCORD_EPOCH) : Infinity);
       if (now() - sentAt < DECISION_REPLY_WINDOW_MS) continue;
       const ticketLink = activeTicket(card.ticket);
@@ -148,7 +247,7 @@ function createOwnerDm({ token, channel, ownerIds, delegateId, stateFile, fetchI
     await api("PUT", `/channels/${channel}/messages/${messageId}/reactions/${encodeURIComponent("✅")}/@me`).catch(() => {});
   }
 
-  return { ready, check, sendCard, answers, escalatePendingDecisions, acknowledge, closeCard, parseAnswer };
+  return { ready, check, mirrorReady: () => Boolean(mirror), configureMirror, updateMirrorRoles, sendCard, flushMirrors, voteFromInteraction, answers, closeMirrors, escalatePendingDecisions, acknowledge, closeCard, parseAnswer };
 }
 
 module.exports = { createOwnerDm, parseAnswer };

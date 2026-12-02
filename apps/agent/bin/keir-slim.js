@@ -34,6 +34,13 @@ function queue(n, event) {
 async function main() {
   if (cmd === "stop") { console.log(JSON.stringify(killSwitch.engage({ reason: rest.join(" ") || "stopped", by: process.env.USER || "operator" }))); return; }
   if (cmd === "start") { killSwitch.release ? killSwitch.release() : require("node:fs").rmSync(cfg.killSwitchFile, { force: true }); console.log(JSON.stringify(killSwitch.state())); return; }
+  if (cmd === "test-approval") {
+    killSwitch.assertClear("Send a test approval card");
+    const id = "promote-" + require("node:crypto").randomBytes(5).toString("hex");
+    require("node:fs").writeFileSync(path.join(cfg.stateDir, "approval-test.request"), id, { mode: 0o600, flag: "wx" });
+    console.log(id);
+    return;
+  }
   if (cmd === "pause") {
     const by = flag("by") || process.env.USER || "staff";
     const [n, ...why] = rest;
@@ -61,7 +68,7 @@ async function main() {
     queue(n, { role: "approval", name: process.env.USER || "owner", at: new Date().toISOString(), text: `${approval.kind} ${approval.id} (${approval.summary}): ${approval.status}${approval.answer ? `, ${approval.answer}` : ""}` });
     console.log(S.render(state)); return;
   }
-  console.log("usage: keir-slim stop|start|pause|resume|status|answer (see the header of this file)");
+  console.log("usage: keir-slim stop|start|pause|resume|status|answer|test-approval (see the header of this file)");
 }
 
 main().catch((e) => { console.error(e.message); process.exit(1); });

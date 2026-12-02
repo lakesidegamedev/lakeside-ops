@@ -32,6 +32,11 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 const killSwitch = createKillSwitch({ file: cfg.killSwitchFile });
 const mcp = createSlimMcp({ configFile: cfg.mcpConfig, readToken: readAgentToken(cfg.agentEnvFile), gate: (what) => killSwitch.assertClear(what) });
 const ownerDm = createOwnerDm({ token: process.env.DISCORD_BOT_TOKEN, channel: cfg.ownerDmChannel, ownerIds: cfg.ownerIds, delegateId: cfg.decisionDelegateId, stateFile: path.join(cfg.stateDir, "owner-dm.json") });
+const approvalOf = (ticket, id) => rt.store.load(ticket).approvals.find((approval) => approval.id === id) || null;
+const pendingAnswers = new Set();
+const approvalTestFile = path.join(cfg.stateDir, "approval-test.request");
+const approvalsLive = () => !killSwitch.state().engaged;
+
 // Discord, as Keir's bot: typing indicator and the fast "did a person write" reads.
 async function discord(method, route, body) {
   const multipart = body instanceof FormData;
@@ -65,14 +70,14 @@ const clock = createResponseClock({ append: (line) => fs.appendFileSync(path.joi
  * An approved data repair or payment is applied by the coordinator, not by Keir (Keir has no write access).
  * File it on the ops kanban at once so it never waits unseen (ticket 1921 sat 8 hours on an approved repair).
  */
-async function fileApprovedRepair(ticket, approval, ans) {
+async function fileApprovedRepair(ticket, approval, ans, by) {
   const repair = approval.kind === "compensation" || (approval.kind === "decision" && approval.payload?.changeClass === "data");
   if (!repair || ans.status === "declined") return;
   await mcp.call("ops-knowledge", "kanban_add", {
     product: "a-house-divided", area: "support", kind: "support", lane: "now", impact: "high", ticket: Number(ticket), ticket_role: "own",
     alert_key: `keir-approved-repair:${approval.id}`, actor: "keir",
-    title: `Apply owner-approved ${approval.kind === "compensation" ? "payment" : "data repair"} for ticket ${ticket}`,
-    detail: `Owner answered ${approval.id}: ${ans.text}\n\nQuestion: ${approval.payload?.question || approval.summary}\n${approval.payload?.why ? `Why: ${approval.payload.why}\n` : ""}${(approval.payload?.options || []).map((o, i) => `${String.fromCharCode(65 + i)}) ${o.label}: ${o.detail || ""}`).join("\n")}\n\nKeir cannot write game data. The coordinator plans and applies it with heal-ops, then posts in the ticket.`,
+    title: `Apply approved ${approval.kind === "compensation" ? "payment" : "data repair"} for ticket ${ticket}`,
+    detail: `${by} answered ${approval.id}: ${ans.text}\n\nQuestion: ${approval.payload?.question || approval.summary}\n${approval.payload?.why ? `Why: ${approval.payload.why}\n` : ""}${(approval.payload?.options || []).map((o, i) => `${String.fromCharCode(65 + i)}) ${o.label}: ${o.detail || ""}`).join("\n")}\n\nKeir cannot write game data. The coordinator plans and applies it with heal-ops, then posts in the ticket.`,
   }, true);
   log(`ticket ${ticket}: filed approved repair ${approval.id} on the kanban`);
 }
@@ -136,19 +141,47 @@ async function tick() {
     } catch (e) { beat.errors.push(`intake: ${e.message}`); }
     // 2 owner answers
     try {
-      const approvalOf = (t, id) => rt.store.load(t).approvals.find((x) => x.id === id) || null;
-      for (const a of await ownerDm.answers(approvalOf)) {
-        const approval = approvalOf(a.ticket, a.approvalId);
-        if (!approval || approval.status !== "pending") continue;
-        const ans = a.answer || parseAnswer(a.content, approval);
-        log(`ticket ${a.ticket}: owner ${a.clicked ? "clicked" : "answered"} ${a.approvalId}: ${ans.status}`);
-        startTyping(a.ticket, intakeState.data.tickets[a.ticket]?.channelId);
-        limited(() => rt.host.answer(a.ticket, a.approvalId, ans), { urgent: true }).catch((e) => log(`answer failed: ${e.message}`));
-        fileApprovedRepair(a.ticket, approval, ans).catch((e) => log(`repair handoff failed: ${e.message}`));
-        if (!a.clicked) await ownerDm.acknowledge(a.messageId);
+      if (approvalsLive() && fs.existsSync(approvalTestFile) && ownerDm.mirrorReady()) {
+        const id = fs.readFileSync(approvalTestFile, "utf8").trim();
+        if (!/^promote-[a-f0-9]{10}$/.test(id)) throw new Error("Invalid approval test request.");
+        const card = renderCard({ ticket: 0, id, kind: "promote", payload: {
+          what: "Test only", why: "This checks approval delivery and permissions. Responding has no game effect.",
+        } });
+        card.content = "**Keir approval test**";
+        card.embeds[0].title = "Can you respond to this approval card?";
+        card.components[0].components[0].label = "Approve test";
+        card.components[0].components[1].label = "Decline test";
+        await ownerDm.sendCard({ ticket: 0, id, kind: "promote", card, test: true });
+        fs.unlinkSync(approvalTestFile);
       }
-      // Cards answered another way (the CLI, the ticket channel) stop being polled.
+      for (const a of await ownerDm.answers(approvalOf)) {
+        if (a.test) {
+          ownerDm.closeCard(a.approvalId);
+          log(`approval test ${a.approvalId}: ${a.answer.status} by ${a.actor}`);
+          continue;
+        }
+        const approval = approvalOf(a.ticket, a.approvalId);
+        if (!approval || approval.status !== "pending" || pendingAnswers.has(a.approvalId)) continue;
+        const ans = a.answer || parseAnswer(a.content, approval);
+        pendingAnswers.add(a.approvalId);
+        limited(() => {
+          if (approvalOf(a.ticket, a.approvalId)?.status !== "pending") return;
+          const by = cfg.ownerIds.includes(a.actor) ? "owner" : `developer ${a.actor}`;
+          log(`ticket ${a.ticket}: ${by} answered ${a.approvalId}: ${ans.status}`);
+          startTyping(a.ticket, intakeState.data.tickets[a.ticket]?.channelId);
+          const wake = rt.host.answer(a.ticket, a.approvalId, { ...ans, by });
+          ownerDm.closeCard(a.approvalId);
+          fileApprovedRepair(a.ticket, approval, ans, by).catch((e) => log(`repair handoff failed: ${e.message}`));
+          if (a.typedMessage || !a.clicked) void ownerDm.acknowledge(a.typedMessage || a.messageId);
+          return wake;
+        }, { urgent: true }).catch((e) => log(`answer failed: ${e.message}`)).finally(() => pendingAnswers.delete(a.approvalId));
+      }
+      // Cards answered elsewhere (CLI, ticket channel) stop being polled.
       for (const n of rt.store.list()) for (const x of rt.store.load(n).approvals) if (x.status !== "pending") ownerDm.closeCard(x.id);
+      if (approvalsLive()) {
+        await ownerDm.flushMirrors(approvalOf, approvalsLive);
+        await ownerDm.closeMirrors();
+      }
       await ownerDm.escalatePendingDecisions({
         approvalOf,
         canSend: () => !killSwitch.state().engaged,
@@ -295,9 +328,13 @@ async function startPublic() {
     discord("GET", `/guilds/${guildId}/channels`).catch(() => []),
     discord("GET", "/applications/@me").catch(() => null),
   ]);
+  const developmentChannel = cfg.developmentChannel || channels.find((c) => c.name === "dev-bot")?.id;
+  if (developmentChannel && application?.id) {
+    await ownerDm.configureMirror({ guildId, channelId: developmentChannel, applicationId: application.id, roles });
+  }
   const onEvent = pub.createMentionRouter({
     guildId, botId: me.id, ownerIds: cfg.ownerIds, staffIds: cfg.staffIds,
-    developmentChannel: cfg.developmentChannel || channels.find((c) => c.name === "dev-bot")?.id,
+    developmentChannel,
     guild: { roles, channels },
     onMention: (m) => {
       const handled = m.staff || m.advisory ? responder.acceptStaff(m) : one.run(() => responder.handle(m));
@@ -306,7 +343,14 @@ async function startPublic() {
   });
   require("../lib/slim/discord-events").startDiscordEvents({
     token: process.env.DISCORD_BOT_TOKEN, stateFile: path.join(cfg.stateDir, "discord-event-session.json"),
-    onEvent, log, messageContent: cfg.publicMentions && Boolean(application?.flags & ((1 << 18) | (1 << 19))),
+    onEvent: (type, event) => {
+      ownerDm.updateMirrorRoles(type, event);
+      if (type === "INTERACTION_CREATE" && event.data?.custom_id?.startsWith("keir_slim_approval:")) {
+        ownerDm.voteFromInteraction(event, approvalOf, approvalsLive).catch(() => log("Discord approval interaction could not be completed."));
+        return;
+      }
+      onEvent(type, event);
+    }, log, messageContent: cfg.publicMentions && Boolean(application?.flags & ((1 << 18) | (1 << 19))),
   });
   setInterval(() => responder.retryStaff().catch((e) => log(`Staff replies: ${e.message}`)), 15000);
   log(`Discord mentions: staff on, public ${cfg.publicMentions ? "on" : "off"} (guild ${guildId})`);
