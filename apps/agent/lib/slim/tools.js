@@ -119,6 +119,27 @@ function buildTools(ctx) {
       obj({ path: str("API path starting with repos/", { pattern: "^repos/[A-Za-z0-9._/?=&,-]+$" }) }, ["path"]),
       async ({ path }) => ctx.adapters.githubGet(path)),
     tool("ticket_state", "Read this ticket's state record (what is established, ruled out, promised, next, approvals, receipts).", obj({}), async () => ({ text: S.render(st()), state: st() })),
+    tool("open_tickets_summary", "Inspect other active or recently updated support tickets in Keir's state (category, established facts, open/merged PRs, next step) to spot multi-ticket outbreaks or shared fixes before duplicating work.",
+      obj({ limit: { type: "integer", minimum: 1, maximum: 20 } }),
+      async ({ limit = 12 } = {}) => {
+        const cutoff = ctx.now() - 48 * 3600 * 1000;
+        const rows = (ctx.store.list?.() || [])
+          .filter((n) => Number(n) !== Number(ctx.ticket))
+          .map((n) => ctx.store.load(n))
+          .filter((s) => !s.closed || Date.parse(s.updatedAt || 0) >= cutoff)
+          .sort((a, b) => Date.parse(b.updatedAt || 0) - Date.parse(a.updatedAt || 0))
+          .slice(0, limit)
+          .map((s) => ({
+            ticket: s.ticket,
+            category: s.category || null,
+            closed: Boolean(s.closed),
+            updatedAt: s.updatedAt || null,
+            prs: (s.prs || []).map((p) => ({ url: p.url, state: p.state, what: p.what })),
+            established: (s.established || []).slice(-3).map((e) => e.fact),
+            next: s.next?.step || null,
+          }));
+        return { count: rows.length, tickets: rows };
+      }),
 
     // ---------------------------------------------------------------- writes
     tool("update_state", "Keep the ticket state current. Established facts need their source read. Promises you made to the player go here. next is your next step and what it waits on.",
@@ -338,6 +359,15 @@ function buildTools(ctx) {
         const result = await ctx.adapters.mergeToDevelopment({ ticket: ctx.ticket, pr });
         if (result?.merged) save(S.applyUpdate(st(), { prs: [{ url: pr, state: "merged" }] }, ctx.now()));
         capture("merge_to_development", { pr, result });
+        return result;
+      }),
+    tool("rerun_pr_checks", "Rerun failed GitHub Actions jobs on this ticket's pull request when a flaky CI shard fails, instead of pushing a dummy commit.",
+      obj({ pr: str("the pull request url"), run_id: { type: "integer", minimum: 1, description: "optional workflow run id; omit to rerun the latest failed run on this PR" } }, ["pr"]),
+      async ({ pr, run_id }) => {
+        const blocked = writesStopped(); if (blocked) throw new Error(blocked);
+        if (!st().prs.some((p) => p.url === pr)) throw new Error("Only this ticket's own pull requests can have checks rerun.");
+        const result = await ctx.adapters.rerunPrChecks({ ticket: ctx.ticket, pr, runId: run_id });
+        capture("rerun_pr_checks", { pr, runId: run_id || result?.runId || null, result });
         return result;
       }),
     tool("set_reminder", "Ask to be woken again: after the next game turn, or after some minutes. One reminder at a time; a new one replaces the old.",

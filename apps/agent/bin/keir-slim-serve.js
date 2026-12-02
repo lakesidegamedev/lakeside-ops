@@ -135,9 +135,12 @@ const intakeState = intake.createIntakeState(path.join(cfg.stateDir, "intake.jso
 let first = !Object.keys(intakeState.data.tickets).length;
 let lastTurn = null;
 let polling = false;
+let shuttingDown = false;
+const timers = [];
+const trackInterval = (fn, ms) => { const id = setInterval(fn, ms); timers.push(id); return id; };
 
 async function tick() {
-  if (polling) return;
+  if (polling || shuttingDown) return;
   polling = true;
   const beat = { at: new Date().toISOString(), mode: cfg.mode, killSwitch: killSwitch.state().engaged, ...limiter.stats(), typing: [...typing.keys()], errors: [] };
   try {
@@ -366,7 +369,7 @@ async function startPublic() {
   }
   const onEvent = pub.createMentionRouter({
     guildId, botId: me.id, ownerIds: cfg.ownerIds, staffIds: cfg.staffIds,
-    developmentChannel,
+    developmentChannel, publicMentions: cfg.publicMentions,
     guild: { roles, channels },
     onMention: (m) => {
       const handled = m.staff || m.advisory ? responder.acceptStaff(m) : one.run(() => responder.handle(m));
@@ -395,7 +398,7 @@ async function startPublic() {
   if (!dm.ok) { console.error("Approval cards cannot reach the owner; refusing to start."); process.exit(3); }
   try { startFeedback(); } catch { log("Discord feedback server could not load its vote store"); }
   await tick();
-  setInterval(tick, cfg.pollMs);
+  trackInterval(tick, cfg.pollMs);
   function startMentions() {
     startPublic().catch((e) => {
       log(`Discord mentions failed to start: ${e.message}`);
@@ -403,9 +406,9 @@ async function startPublic() {
     });
   }
   startMentions();
-  setInterval(() => fast.tick().catch((e) => log(`fast watch: ${e.message}`)), cfg.fastPollMs);
+  trackInterval(() => fast.tick().catch((e) => log(`fast watch: ${e.message}`)), cfg.fastPollMs);
   // New tickets: a cheap list read every 8 seconds; one appearing runs intake at once.
-  setInterval(() => intake.newTickets({ mcp, state: intakeState }).then(async (ns) => {
+  trackInterval(() => intake.newTickets({ mcp, state: intakeState }).then(async (ns) => {
     if (!ns.length) return;
     log(`new ticket(s) ${ns.map((t) => t.number).join(", ")}`);
     // Typing and the clock start now, from one quick read; the full intake follows.
@@ -423,4 +426,20 @@ async function startPublic() {
   }).catch(() => {}), 2 * cfg.fastPollMs);
 })();
 
-for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { log(`${sig}: stopping; running wakes are cut off`); process.exit(0); });
+async function shutdown(sig) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  for (const id of timers) clearInterval(id);
+  for (const t of soon) clearTimeout(t);
+  const running = limiter.stats().running;
+  log(`${sig}: draining (${running} running wake(s), up to 25s)`);
+  const deadline = Date.now() + 25000;
+  while (limiter.stats().running > 0 && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  const remaining = limiter.stats().running;
+  try { rt.close(); } catch { /* best effort */ }
+  log(`${sig}: exiting (${remaining ? `${remaining} wake(s) still active at deadline` : "drained cleanly"})`);
+  process.exit(0);
+}
+for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { void shutdown(sig); });
