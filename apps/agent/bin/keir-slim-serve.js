@@ -380,12 +380,25 @@ async function startPublic() {
       if (!channel || !channels.some(item => item.id === channel) || !developers.size) {
         throw new Error("Set a staff channel in this guild and an explicit developer allowlist");
       }
+      const call = createClient({ url: process.env.KEIR_COORD_URL, token: process.env.KEIR_COORD_TOKEN });
       coordination = createBridge({
-        call: createClient({ url: process.env.KEIR_COORD_URL, token: process.env.KEIR_COORD_TOKEN }),
-        discord, file: path.join(cfg.stateDir, "coordination.sqlite"),
-        channel, developers, mayAct: () => !killSwitch.state().engaged, log,
+        call, discord, file: path.join(cfg.stateDir, "coordination.sqlite"),
+        channel, developers, mayAct: approvalsLive, log,
       });
       setInterval(() => coordination.tick(), 15_000);
+      const workerTokenFile = process.env.KEIR_COORD_WORKER_TOKEN_FILE;
+      if (workerTokenFile) {
+        const { createProjectWorker } = require("../lib/slim/project-worker");
+        const worker = createProjectWorker({
+          call: createClient({ url: process.env.KEIR_COORD_URL, token: fs.readFileSync(workerTokenFile, "utf8").trim() }),
+          cfg, sessions: rt.sessions, toolServer: rt.toolServer, adapters: rt.adaptersFor(0),
+          discord, channel, developers, mayAct: approvalsLive, log,
+          progress: (origin, text, phase) => post({ channelId: origin.channel, messageId: origin.message }, text, phase),
+        });
+        setInterval(() => worker.tick(), 15_000);
+        void worker.tick();
+        log("Keir project worker is polling Discord assignments");
+      }
     } catch (error) {
       log(`Coordination disabled: ${error.message}`);
     }

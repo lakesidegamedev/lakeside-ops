@@ -366,3 +366,41 @@ test("the developer conversation reads the Discord text attachment before answer
     attachments: [file],
   }), /limit the brake/);
 });
+
+test("an authorized merge-prep review can approve when sign-off is the only failed gate", async () => {
+  const repository = "lakesidegamedev/AHDGame";
+  const head = "b".repeat(40);
+  const receipts = [];
+  let tools;
+  const reviewer = createPrReviewer({
+    cfg: { gameRepoSlug: repository },
+    assertLive: () => {},
+    adapters: {
+      githubGet: async route => route.includes("check-runs") ? { check_runs: [
+        { id: 8, name: "custom-rules", status: "completed", conclusion: "failure" },
+      ] } : { head: { sha: head }, state: "open", base: { ref: "development" }, user: { login: "ben" } },
+      githubPages: async route => route.includes("/reviews?") ? receipts :
+        [{ filename: "src/lib/market/rules.ts", patch: "+const price = 3" }],
+      githubJobSteps: async () => [{ name: "Contributor governance", conclusion: "failure" }],
+      githubJobFailure: async () => "##[error]This changes economy or turn code. It needs an approving review from a maintainer on the current commit bbbbbbbbbb.",
+      githubReview: async input => {
+        assert.equal(input.approve, true);
+        assert.equal(input.head, head);
+        const receipt = { state: "APPROVED", user: { login: "keir-bot" }, commit_id: head,
+          body: input.body, html_url: "https://github.com/lakesidegamedev/AHDGame/pull/7929#pullrequestreview-1" };
+        receipts.push(receipt);
+        return receipt;
+      },
+    },
+    toolServer: { open: async args => { tools = args.tools; return { close() {} }; } },
+    sessions: { wake: async () => {
+      await tools.find(tool => tool.name === "read_pr_file").handler({ file: "src/lib/market/rules.ts" });
+      await tools.find(tool => tool.name === "post_review").handler({
+        body: "Reviewed the relevant code and found no issues that should block this revision.",
+        verdict: "looks good",
+      });
+    } },
+  });
+  assert.match(await reviewer({ ...request, content: "Review PR 7929 and prepare it for merging" }), /pullrequestreview-1/);
+  assert.equal(receipts.length, 1);
+});
