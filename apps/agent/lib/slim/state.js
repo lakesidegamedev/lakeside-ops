@@ -131,8 +131,8 @@ function recordPost(state, post, now = Date.now()) {
 function recordHuman(state, { role, at, text }) {
   const s = structuredClone(state);
   const when = new Date(at || Date.now()).toISOString();
-  if (["player", "staff", "owner", "participant"].includes(role)) s.lastHumanAt = when;
-  if (role === "player") s.lastPlayerAt = when;
+  if (["player", "staff", "owner", "participant"].includes(role) && (!s.lastHumanAt || when > s.lastHumanAt)) s.lastHumanAt = when;
+  if (role === "player" && (!s.lastPlayerAt || when > s.lastPlayerAt)) s.lastPlayerAt = when;
   // A contradicting observation can come from the reporter or someone testing alongside them.
   const challenge = /\b(?:that(?:'s| is) (?:wrong|incorrect|not (?:right|what|true))|still (?:broken|doesn.t work|isn.t working)|but (?:the|my) .{0,55}(?:says|shows)|(?:in|shows? (?:a )?) surplus|(?:don.t|cannot|can.t) see my demand|contradicts? (?:that|this|your))\b/i;
   if (["player", "participant", "staff", "owner"].includes(role) && challenge.test(text || "") &&

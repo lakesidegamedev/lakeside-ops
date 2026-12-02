@@ -68,10 +68,40 @@ function createPublicLog(file) {
  * Decides each mention once. limits: { channelMinutes, perHour }.
  * judge(m) -> { posted: bool, reason } runs the model wake; post(m, text) replies.
  */
-function createPublicResponder({ stateFile, log, judge, post, mayAct, now = () => Date.now(), limits = { channelMinutes: 10, perHour: 6 }, pointer = "This sounds like something for a support ticket. Please open one with /ticket and the team will look at your account there." }) {
+function createPublicResponder({ stateFile, log, judge, post, mayAct, staffReply, now = () => Date.now(), limits = { channelMinutes: 10, perHour: 6 }, pointer = "This sounds like something for a support ticket. Please open one with /ticket and the team will look at your account there." }) {
   let data = { handled: [], replies: [] };
   try { data = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { /* fresh */ }
-  const save = () => { fs.mkdirSync(path.dirname(stateFile), { recursive: true, mode: 0o700 }); fs.writeFileSync(stateFile, JSON.stringify(data), { mode: 0o600 }); };
+  data.staffPending ||= {};
+  const save = () => {
+    fs.mkdirSync(path.dirname(stateFile), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(stateFile + ".tmp", JSON.stringify(data), { mode: 0o600 });
+    fs.renameSync(stateFile + ".tmp", stateFile);
+  };
+  let draining = false;
+  const markHandled = (id) => { data.handled = [...data.handled, id].slice(-2000); };
+  async function retryStaff() {
+    if (draining || !mayAct()) return;
+    draining = true;
+    try {
+      for (const entry of Object.values(data.staffPending)) {
+        const m = entry.message;
+        if (entry.retryAt > now() || !mayAct()) continue;
+        try {
+          if (!entry.reply) { entry.reply = await staffReply(m); save(); }
+          if (!mayAct()) break;
+          await post(m, entry.reply);
+          markHandled(m.messageId);
+          delete data.staffPending[m.messageId];
+          save();
+          log({ channelId: m.channelId, messageId: m.messageId, decision: "staff reply" });
+        } catch (e) {
+          entry.retryAt = now() + Math.max(30000, e.retryMs || 0);
+          save();
+          log({ channelId: m.channelId, messageId: m.messageId, decision: "staff reply pending", reason: e.message });
+        }
+      }
+    } finally { draining = false; }
+  }
   const limited = (channelId) => {
     const t = now();
     data.replies = data.replies.filter((r) => t - r.at < 3600000);
@@ -79,10 +109,16 @@ function createPublicResponder({ stateFile, log, judge, post, mayAct, now = () =
     if (data.replies.length >= limits.perHour) return `hourly rate limit (${limits.perHour} replies)`;
     return null;
   };
+  function acceptStaff(m) {
+    if (data.handled.includes(m.messageId)) return Promise.resolve({ decision: "skipped" });
+    if (!data.staffPending[m.messageId]) { data.staffPending[m.messageId] = { message: m }; save(); }
+    return retryStaff().then(() => ({ decision: data.staffPending[m.messageId] ? "pending" : "staff reply" }));
+  }
   async function handle(m) {
     const base = { channel: m.channelName, channelId: m.channelId, messageId: m.messageId, author: m.authorName, text: String(m.content || "").slice(0, 300) };
     if (data.handled.includes(m.messageId)) return { decision: "skipped", reason: "already handled" };
-    data.handled = [...data.handled, m.messageId].slice(-2000); save();
+    if (m.staff && staffReply) return acceptStaff(m);
+    markHandled(m.messageId); save();
     if (!mayAct()) { log({ ...base, decision: "skipped", reason: "not live or kill switch on" }); return { decision: "skipped" }; }
     const pre = prefilter(m.content);
     if (pre.action === "silent") { log({ ...base, decision: "skipped", reason: pre.reason }); return { decision: "skipped", reason: pre.reason }; }
@@ -100,43 +136,45 @@ function createPublicResponder({ stateFile, log, judge, post, mayAct, now = () =
     log({ ...base, decision: r.posted ? "answered" : "skipped", reason: r.reason || (r.posted ? "clear game question" : "judged not to answer"), ...(r.text ? { reply: r.text.slice(0, 500) } : {}) });
     return { decision: r.posted ? "answered" : "skipped", reason: r.reason };
   }
-  return { handle };
+  return { handle, retryStaff, acceptStaff };
 }
 
-/**
- * Watches public channels with one guild channel listing per tick: only a channel whose newest message changed is
- * read. A channel seen for the first time starts from its newest message (no backlog).
- */
-function createPublicWatcher({ discord, guildId, botId, names, onMention, helpChannel, onHelp, log = () => {}, refreshRolesMs = 600000 }) {
-  const last = new Map();
-  let roles = null, rolesAt = 0, busy = false;
-  async function tick() {
-    if (busy) return 0;
-    busy = true;
-    let found = 0;
-    try {
-      if (!roles || Date.now() - rolesAt > refreshRolesMs) { roles = await discord("GET", `/guilds/${guildId}/roles`); rolesAt = Date.now(); }
-      const channels = await discord("GET", `/guilds/${guildId}/channels`);
-      for (const c of publicChannels(channels, roles, { guildId })) {
-        if (c.id === helpChannel && !onHelp) continue;
-        if (!last.has(c.id)) { last.set(c.id, c.last); continue; }
-        if (!c.last || c.last === last.get(c.id)) continue;
-        const after = last.get(c.id) || c.last;
-        const msgs = await discord("GET", `/channels/${c.id}/messages?after=${after}&limit=50`);
-        last.set(c.id, c.last);
-        for (const m of [...(msgs || [])].sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1))) {
-          if (m.author?.bot || m.webhook_id || m.author?.id === botId) continue;
-          const help = onHelp && c.id === helpChannel;
-          if (!help && !mentionsKeir(m, { botId, names })) continue;
-          found++;
-          await (help ? onHelp : onMention)({ channelId: c.id, channelName: c.name, messageId: m.id, authorId: m.author?.id, authorName: m.author?.global_name || m.author?.username, content: m.content || "", at: m.timestamp });
-        }
-      }
-    } catch (e) { log(`[keir-slim] public watch: ${e.message}`); }
-    finally { busy = false; }
-    return found;
+const STAFF_ROLES = new Set(["Developer", "Junior Developer", "Server Moderator", "Head Moderator"]);
+
+/** Use Discord's actor roles, never the message text, to admit a staff request. */
+function createMentionRouter({ guildId, botId, staffIds, helpChannel, onMention, publicEnabled = true, guild = {} }) {
+  let roles = new Map((guild.roles || []).map((r) => [r.id, r]));
+  let channels = new Map((guild.channels || []).map((c) => [c.id, c]));
+  let visible = new Set();
+  function refresh() {
+    visible = new Set(publicChannels([...channels.values()], [...roles.values()], { guildId }).map((c) => c.id));
   }
-  return { tick };
+  refresh();
+  return function dispatch(type, data) {
+    if ((data.guild_id || (type === "GUILD_CREATE" ? data.id : null)) !== guildId) return;
+    if (type === "GUILD_CREATE") {
+      roles = new Map((data.roles || []).map((r) => [r.id, r]));
+      channels = new Map((data.channels || []).map((c) => [c.id, c]));
+      refresh();
+    } else if (["CHANNEL_CREATE", "CHANNEL_UPDATE", "CHANNEL_DELETE", "THREAD_CREATE", "THREAD_UPDATE", "THREAD_DELETE"].includes(type)) {
+      if (type.endsWith("_DELETE")) channels.delete(data.id); else channels.set(data.id, data);
+      refresh();
+    } else if (["GUILD_ROLE_CREATE", "GUILD_ROLE_UPDATE", "GUILD_ROLE_DELETE"].includes(type)) {
+      if (type === "GUILD_ROLE_DELETE") roles.delete(data.role_id); else roles.set(data.role.id, data.role);
+      refresh();
+    } else if (type === "MESSAGE_CREATE") {
+      if (!data.author || data.author.bot || data.author.id === botId || data.webhook_id) return;
+      const direct = (data.mentions || []).some((u) => u.id === botId) ||
+        data.referenced_message?.author?.id === botId;
+      const staff = direct && (staffIds.includes(data.author.id) ||
+        (data.member?.roles || []).some((id) => STAFF_ROLES.has(roles.get(id)?.name)));
+      if (!staff && (!publicEnabled || data.channel_id === helpChannel ||
+          !visible.has(data.channel_id) || !mentionsKeir(data, { botId }))) return;
+      return onMention({ staff, publicChannel: visible.has(data.channel_id), channelId: data.channel_id, parentId: channels.get(data.channel_id)?.parent_id, channelName: channels.get(data.channel_id)?.name || "Discord",
+        messageId: data.id, authorId: data.author.id, authorName: data.author.global_name || data.author.username,
+        content: data.content || "", at: data.timestamp });
+    }
+  };
 }
 
-module.exports = { publicChannels, mentionsKeir, prefilter, createPublicResponder, createPublicWatcher, createPublicLog };
+module.exports = { publicChannels, mentionsKeir, prefilter, createPublicResponder, createMentionRouter, createPublicLog };

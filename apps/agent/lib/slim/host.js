@@ -74,14 +74,40 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
   fs.mkdirSync(pendingDir, { recursive: true, mode: 0o700 });
   const pendingFile = (n) => path.join(pendingDir, `ticket-${Number(n)}.json`);
   const loadPending = (n) => { try { return JSON.parse(fs.readFileSync(pendingFile(n), "utf8")); } catch { return []; } };
-  const savePending = (n, list) => fs.writeFileSync(pendingFile(n), JSON.stringify(list), { mode: 0o600 });
+  const writeEvents = (file, list) => {
+    fs.writeFileSync(file + ".tmp", JSON.stringify(list), { mode: 0o600 });
+    fs.renameSync(file + ".tmp", file);
+  };
+  const savePending = (n, list) => writeEvents(pendingFile(n), list);
+  function uniqueEvents(events) {
+    const seen = new Set();
+    return events.filter((event) => {
+      if (!event.id) return true;
+      if (seen.has(event.id)) return false;
+      seen.add(event.id);
+      return true;
+    });
+  }
   // Messages being worked when the process stopped go back to pending, so a
   // restart in the middle of a wake loses nothing.
   const inflightFile = (n) => path.join(pendingDir, `inflight-${Number(n)}.json`);
   for (const f of fs.readdirSync(pendingDir).filter((x) => /^inflight-\d+\.json$/.test(x))) {
     const n = Number(f.match(/\d+/)[0]);
-    try { savePending(n, [...JSON.parse(fs.readFileSync(path.join(pendingDir, f), "utf8")), ...loadPending(n)]); } catch { /* unreadable: dropped */ }
+    try { savePending(n, uniqueEvents([...JSON.parse(fs.readFileSync(path.join(pendingDir, f), "utf8")), ...loadPending(n)])); } catch { /* unreadable: dropped */ }
     fs.rmSync(path.join(pendingDir, f), { force: true });
+  }
+
+  function enqueue(ticket, event) {
+    const n = Number(ticket);
+    const state = store.load(n);
+    const ids = state.staffRequests || [];
+    if (ids.includes(event.id)) return;
+    savePending(n, uniqueEvents([...loadPending(n), event]));
+    state.staffRequests = [...ids, event.id].slice(-200);
+    if (event.sourceAt && event.authorId) {
+      state.staffSourceTimes = [...(state.staffSourceTimes || []), `${event.authorId}:${Date.parse(event.sourceAt)}`].slice(-200);
+    }
+    store.save(state);
   }
 
   /** Queue events for a ticket and wake its session when allowed. */
@@ -96,10 +122,10 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
   async function wakeOnce(n, events, opts) {
     const { intro } = opts || {};
     let state = store.load(n);
-    for (const e of events) if (e.role && e.role !== "approval" && e.role !== "reminder") state = S.recordHuman(state, e);
+    const queued = uniqueEvents([...loadPending(n), ...events]);
+    for (const e of queued) if (e.role && e.role !== "approval" && e.role !== "reminder") state = S.recordHuman(state, e);
     if (events.some((e) => e.role === "reminder")) state.reminder = null;
     store.save(state);
-    const queued = [...loadPending(n), ...events];
     if (cfg.mode === "off") { savePending(n, queued); return { ticket: n, skipped: "off" }; }
     if (killSwitch.state().engaged) { savePending(n, queued); return { ticket: n, skipped: "kill switch" }; }
     if (state.paused) { savePending(n, queued); return { ticket: n, skipped: "paused" }; }
@@ -113,8 +139,8 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
       if (!state.budget.alerted) { state.budget.alerted = true; store.save(state); await alert({ ticket: n, reason: state.paused.reason }).catch(() => {}); }
       return { ticket: n, skipped: "budget" };
     }
+    writeEvents(inflightFile(n), queued);
     savePending(n, []);
-    fs.writeFileSync(inflightFile(n), JSON.stringify(queued), { mode: 0o600 });
 
     const ctx = { ticket: n, cfg, store, adapters: adaptersFor(n), killSwitch, now, effects: [], ruleHits: [], finished: null, playerNames: () => store.load(n).playerNames || [], ownerSpoke: queued.some((e) => e.role === "owner"), onEffect: (e) => onEffect(n, e) };
     const tools = buildTools(ctx);
@@ -257,7 +283,7 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
     return deliver(ticket, [{ role: "approval", name: by, at: new Date(now()).toISOString(), text: `${approval.kind} ${approval.id} (${approval.summary}): ${approval.status}${approval.answer ? `, ${approval.answer}` : ""}` }]);
   }
 
-  return { deliver, pause, resume, setPlayerNames, answer, wakePrompt, formatEvents };
+  return { enqueue, deliver, pause, resume, setPlayerNames, answer, wakePrompt, formatEvents };
 }
 
 module.exports = { createHost, instructions, formatEvents, wakePrompt, teamActivity, addressedToKeir };
