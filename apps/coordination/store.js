@@ -161,7 +161,16 @@ function openStore(file, { now = Date.now, leaseMs = 15 * 60_000 } = {}) {
       return { id: addNotice(task, "result", `${result.summary}\nEvidence: ${result.evidence}`) };
     },
     status(actor, input) {
-      return summary(visibleTask(actor, input.task));
+      if (input.task) return summary(visibleTask(actor, input.task));
+      requireThat(actor.role === "keir", "Keir credential required", 403);
+      const channel = field(input.channel, "channel", 24);
+      const base = "SELECT * FROM task WHERE project=? AND json_extract(origin, '$.channel')=?";
+      const task = input.originMessage
+        ? sql(base + " AND json_extract(origin, '$.message')=? ORDER BY created DESC LIMIT 1")
+          .get(actor.project, channel, field(input.originMessage, "Discord message", 24))
+        : sql(base + " AND json_extract(origin, '$.developer')=? ORDER BY created DESC LIMIT 1")
+          .get(actor.project, channel, field(input.developer, "developer", 24));
+      return task ? summary(task) : null;
     },
     send(actor, input) {
       const task = input.task ? visibleTask(actor, input.task) : null;

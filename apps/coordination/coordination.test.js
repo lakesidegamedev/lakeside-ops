@@ -14,7 +14,7 @@ const { createBridge } = require("../agent/lib/slim/coordination");
 test("one durable assignment survives a restart and routes exact questions quietly", async t => {
   const dir = mkdtempSync(join(tmpdir(), "coordination-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  let now = 100;
+  let now = Date.now();
   const entries = [
     { id: "keir", role: "keir", project: "game" },
     { id: "lead", role: "worker", project: "game" },
@@ -134,4 +134,35 @@ test("one durable assignment survives a restart and routes exact questions quiet
   assert.equal(messages.length, 4);
   assert.match(messages[3].content, /Verified performance improvement/);
   assert.equal(messages[3].message_reference.message_id, mention.messageId);
+
+  const plainRequest = {
+    ...mention, messageId: "100000000000000010",
+    content: "<@100000000000000004> Could you take on improving documentation for scheduled checks?",
+  };
+  assert.equal(bridge.accept(plainRequest), true);
+  await bridge.tick();
+  assert.match(messages[4].content, /^I’ve queued this project/);
+  const newTask = await worker("claim", {}, "plain-claim");
+  assert.equal(newTask.outcome, "improving documentation for scheduled checks?");
+  assert.match(newTask.acceptance, /provide evidence/);
+  assert.equal(bridge.accept({
+    ...mention, messageId: "100000000000000011", content: "Any update?",
+    replyToKeir: true, replyContext: messages[0].content, replyParentId: mention.messageId,
+  }), true);
+  await bridge.tick();
+  assert.match(messages[5].content, /Complete.*Improve turn performance/s);
+  assert.doesNotMatch(messages[5].content, /scheduled checks/);
+  assert.equal(bridge.accept({
+    ...mention, messageId: "100000000000000012", content: "<@100000000000000004> How’s my project going?",
+  }), true);
+  await bridge.tick();
+  assert.match(messages[6].content, /In progress.*scheduled checks/s);
+  assert.equal(bridge.accept({
+    ...mention, messageId: "100000000000000013", content: "Any update?",
+    replyToKeir: true, replyContext: messages[5].content, coordinationReference: messages[5].id,
+  }), true);
+  await bridge.tick();
+  assert.match(messages[7].content, /Complete.*Improve turn performance/s);
+
+
 });
