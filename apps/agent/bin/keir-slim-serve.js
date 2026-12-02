@@ -344,6 +344,7 @@ async function startPublic() {
   });
   const responder = pub.createPublicResponder({
     stateFile: path.join(cfg.stateDir, "public-state.json"), log: audit, judge, post, staffReply,
+    beginTyping: ({ channelId }) => presence.begin(channelId),
     mayAct: () => cfg.mode === "live" && !killSwitch.state().engaged,
   });
   const one = createLimiter(1);

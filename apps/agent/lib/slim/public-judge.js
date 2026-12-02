@@ -16,7 +16,16 @@ function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord,
     ? require("./work-context").createWorkLookup({ repository: cfg.gameRepoSlug, adapters }) : null;
   return async function judge(m, guardedPost) {
     let context = [];
-    try { context = ((await discord("GET", `/channels/${m.channelId}/messages?before=${m.messageId}&limit=6`)) || []).reverse().map((x) => `${x.author?.bot ? "bot" : x.author?.global_name || x.author?.username}: ${String(x.content || "").slice(0, 300)}`); } catch { /* context is optional */ }
+    try {
+      const limit = analysis ? 8 : 6;
+      const maxMessageLength = analysis ? 650 : 300;
+      const recent = await discord("GET", `/channels/${m.channelId}/messages?before=${m.messageId}&limit=${limit}`);
+      context = (recent || []).reverse().map(message => {
+        const author = message.author;
+        const name = author?.id === m.keirId ? "Keir" : author?.global_name || author?.username || "Unknown";
+        return `${name}: ${String(message.content || "").slice(0, maxMessageLength)}`;
+      });
+    } catch { /* context is optional */ }
     const engineering = Boolean(m.access === "engineering" && lookupWork);
     let checked = false;
     const verifiedWork = new Map();

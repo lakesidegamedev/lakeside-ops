@@ -107,6 +107,7 @@ test("non-review staff mentions run concurrently up to maxStaffConcurrency", asy
   let releaseSlow;
   const slowGate = new Promise((r) => { releaseSlow = r; });
   const finished = [];
+  const typing = new Set();
 
   const responder = createPublicResponder({
     stateFile,
@@ -115,6 +116,11 @@ test("non-review staff mentions run concurrently up to maxStaffConcurrency", asy
     post: async (m, reply) => { finished.push({ id: m.messageId, reply }); },
     mayAct: () => true,
     maxStaffConcurrency: 3,
+    beginTyping: ({ channelId, messageId }) => {
+      assert.equal(channelId, "c1");
+      typing.add(messageId);
+      return () => typing.delete(messageId);
+    },
     staffReply: async (m) => {
       if (m.messageId === "slow-1") {
         await slowGate;
@@ -127,9 +133,12 @@ test("non-review staff mentions run concurrently up to maxStaffConcurrency", asy
   const p1 = responder.acceptStaff({ staff: true, access: "engineering", channelId: "c1", messageId: "slow-1", content: "deep analysis" });
   const p2 = responder.acceptStaff({ staff: true, access: "engineering", channelId: "c1", messageId: "fast-2", content: "quick check" });
 
+  assert.deepEqual([...typing], ["slow-1", "fast-2"]);
   await p2;
+  assert.deepEqual([...typing], ["slow-1"]);
   assert.deepEqual(finished.map((x) => x.id), ["fast-2"]);
   releaseSlow();
   await p1;
+  assert.deepEqual([...typing], []);
   assert.deepEqual(finished.map((x) => x.id), ["fast-2", "slow-1"]);
 });

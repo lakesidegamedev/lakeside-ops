@@ -95,7 +95,7 @@ function createMentionPoster({ discord, assertLive }) {
  * Decides each mention once. limits: { channelMinutes, perHour }.
  * judge(m) -> { posted: bool, reason } runs the model wake; post(m, text) replies.
  */
-function createPublicResponder({ stateFile, log, judge, post, mayAct, staffReply, now = () => Date.now(), limits = { channelMinutes: 10, perHour: 6 }, maxStaffConcurrency = 3, pointer = "This sounds like something for a support ticket. Please open one with /ticket and the team will look at your account there." }) {
+function createPublicResponder({ stateFile, log, judge, post, mayAct, staffReply, beginTyping = () => () => {}, now = () => Date.now(), limits = { channelMinutes: 10, perHour: 6 }, maxStaffConcurrency = 3, pointer = "This sounds like something for a support ticket. Please open one with /ticket and the team will look at your account there." }) {
   let data = { handled: [], replies: [] };
   try { data = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { /* fresh */ }
   data.staffPending ||= {};
@@ -111,6 +111,7 @@ function createPublicResponder({ stateFile, log, judge, post, mayAct, staffReply
 
   async function deliver(entry) {
     const m = entry.message;
+    const stopTyping = beginTyping(m);
     try {
       if (!entry.reply || entry.replyVersion !== STAFF_REPLY_VERSION) {
         entry.reply = await staffReply(m, async (phase, text) => {
@@ -137,6 +138,8 @@ function createPublicResponder({ stateFile, log, judge, post, mayAct, staffReply
       entry.retryAt = now() + Math.max(30000, e.retryMs || 0);
       save();
       log({ channelId: m.channelId, messageId: m.messageId, decision: e.waitingForChecks ? "watching GitHub checks" : "staff reply pending", reason: e.message });
+    } finally {
+      stopTyping();
     }
   }
 
