@@ -110,3 +110,15 @@ test("player mail controls qualify while account and off-topic email stay privat
   }
   assert.deepEqual(f.posted, ["1"]);
 });
+
+test("a careful help answer can be delivered after four minutes", async (t) => {
+  const f = fixture(t);
+  f.opts.judge = async (_message, reply) => {
+    f.advance(5 * 60000);
+    await reply("Verified the prerequisite.");
+  };
+  f.restart();
+  f.send("p", "How do I enter an election?");
+  await f.flush();
+  assert.deepEqual(f.posted, ["1"]);
+});

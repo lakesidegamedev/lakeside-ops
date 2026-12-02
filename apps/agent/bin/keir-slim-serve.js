@@ -265,7 +265,7 @@ async function startPublic() {
   const staffReply = require("../lib/slim/staff-mentions").createStaffReply({
     ownerIds: cfg.ownerIds, reviewPullRequest,
     ticketForChannel: (id) => Number(Object.entries(intakeState.data.tickets).find(([, v]) => v.channelId === id)?.[0] || 0),
-    answerGameplay: async (m) => (await gameplayJudge(m)).text,
+    answerGameplay: gameplayJudge,
     readTicket: (number) => mcp.call("support", "support_get", { kind: "ticket", number }, false).catch(() => null),
     enqueue: (n, e, record) => {
       if (String(record.category).toLowerCase() === "investigation") return "investigation";
@@ -289,6 +289,7 @@ async function startPublic() {
     const help = createHelp({
       file: path.join(cfg.stateDir, "new-player-help.json"), active: () => cfg.mode === "live" && !killSwitch.state().engaged,
       staff: [...cfg.ownerIds, ...cfg.staffIds], log, post, recent, judge: makeJudge({ help: true }),
+      replyTimeoutMs: cfg.wakeTimeoutMs,
     });
     const helpWatch = createHelpWatcher({ recent, ingest: help.ingest, log });
     void helpWatch.tick();

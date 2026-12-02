@@ -11,7 +11,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const VIEW = 1n << 10n;
-const STAFF_REPLY_VERSION = 4;
+const STAFF_REPLY_VERSION = 5;
 
 /** Text channels members can see, outside excluded categories and names. */
 function publicChannels(channels, roles, { guildId, memberRole = "Member", excludeCategories = /dev|archiv|ticket|staff|mod|admin|corporate warfare|grand century|margin of victory/i, excludeNames = /^(?:ticket-|mod-|staff|admin|log|rules$|announcements$|welcome$|starboard$|applications$)/i } = {}) {

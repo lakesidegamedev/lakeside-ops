@@ -1,6 +1,7 @@
 "use strict";
 const fs = require("node:fs");
 const { prefilter } = require("./public");
+const { DEFAULT_WAKE_TIMEOUT_MS } = require("./config");
 
 const HELP_CHANNEL = "1495932687058206822";
 const minute = 60000;
@@ -25,6 +26,7 @@ function createHelp({
   recent,
   log,
   now = Date.now,
+  replyTimeoutMs = DEFAULT_WAKE_TIMEOUT_MS,
 }) {
   // Reservations survive retries, uncertain deliveries, and restarts.
   let state = { attempts: [], replies: [], paused: false, muted: {} };
@@ -90,11 +92,13 @@ function createHelp({
       for (const [id, m] of pending) {
         if (now() - Date.parse(m.at) < 20000) continue;
         pending.delete(id);
+        if (now() - Date.parse(m.at) >= 4 * minute) continue;
+        const startedAt = now();
         const permitted = () =>
           active() &&
           !state.paused &&
           !(state.muted[id] > now()) &&
-          now() - Date.parse(m.at) < 4 * minute;
+          now() - startedAt < replyTimeoutMs + minute;
         if (
           !permitted() ||
           !gameHelpQuestion(m.content)

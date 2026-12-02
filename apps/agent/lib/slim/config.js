@@ -12,6 +12,8 @@
 const path = require("node:path");
 const { defaults } = require("./provider-session");
 
+const DEFAULT_WAKE_TIMEOUT_MS = 20 * 60000;
+
 const MODES = new Set(["off", "replay", "live"]);
 const list = (s) => String(s || "").split(",").map((x) => x.trim()).filter(Boolean);
 
@@ -30,7 +32,7 @@ function slimConfig(env = process.env) {
     effort: env.KEIR_SLIM_EFFORT ?? route.effort,
     codexBin: env.KEIR_SLIM_CODEX_BIN || "",
     autoCompactTokens: Number(env.KEIR_SLIM_COMPACT_TOKENS) || 160000,
-    wakeTimeoutMs: Math.min(3600000, Number(env.KEIR_SLIM_WAKE_TIMEOUT_MS) || 20 * 60000),
+    wakeTimeoutMs: Math.min(3600000, Number(env.KEIR_SLIM_WAKE_TIMEOUT_MS) || DEFAULT_WAKE_TIMEOUT_MS),
     // A hard ceiling per ticket: past it the ticket pauses and the coordinator is told.
     budget: {
       wakesPerDay: Number(env.KEIR_SLIM_WAKES_PER_DAY) || 40,
@@ -78,4 +80,4 @@ function mayAct(cfg, killSwitch) {
   return cfg.mode === "live" && !killSwitch.state().engaged;
 }
 
-module.exports = { slimConfig, mayAct, MODES };
+module.exports = { slimConfig, mayAct, MODES, DEFAULT_WAKE_TIMEOUT_MS };
