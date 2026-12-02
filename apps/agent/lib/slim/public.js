@@ -11,7 +11,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const VIEW = 1n << 10n;
-const STAFF_REPLY_VERSION = 3;
+const STAFF_REPLY_VERSION = 4;
 
 /** Text channels members can see, outside excluded categories and names. */
 function publicChannels(channels, roles, { guildId, memberRole = "Member", excludeCategories = /dev|archiv|ticket|staff|mod|admin|corporate warfare|grand century|margin of victory/i, excludeNames = /^(?:ticket-|mod-|staff|admin|log|rules$|announcements$|welcome$|starboard$|applications$)/i } = {}) {
@@ -144,43 +144,44 @@ function createPublicResponder({ stateFile, log, judge, post, mayAct, staffReply
   return { handle, retryStaff, acceptStaff };
 }
 
-const STAFF_ROLES = new Set(["Developer", "Junior Developer", "Server Moderator", "Head Moderator"]);
+const DEVELOPERS = new Set(["Admin", "Administrator", "Developer", "Junior Developer"]);
+const MODERATORS = new Set(["Moderator", "Server Moderator", "Head Moderator"]);
+
+function accessFor({ authorId, memberRoleIds, roles, ownerIds = [], staffIds = [] }) {
+  if (ownerIds.includes(authorId)) return "engineering";
+  const memberRoles = (memberRoleIds || []).map((id) => roles.get(id)).filter(Boolean);
+  if (memberRoles.some((r) => DEVELOPERS.has(r.name) || (BigInt(r.permissions || 0) & 8n))) return "engineering";
+  if (staffIds.includes(authorId) || memberRoles.some((r) => MODERATORS.has(r.name))) return "moderation";
+  return "player";
+}
 
 /** Use Discord's actor roles, never the message text, to admit a staff request. */
-function createMentionRouter({ guildId, botId, staffIds, helpChannel, advisorChannel, onMention, publicEnabled = true, guild = {} }) {
+function createMentionRouter({ guildId, botId, staffIds, ownerIds, developmentChannel, onMention, guild = {} }) {
   let roles = new Map((guild.roles || []).map((r) => [r.id, r]));
   let channels = new Map((guild.channels || []).map((c) => [c.id, c]));
-  let visible = new Set();
-  function refresh() {
-    visible = new Set(publicChannels([...channels.values()], [...roles.values()], { guildId }).map((c) => c.id));
-  }
-  refresh();
   return function dispatch(type, data) {
     if ((data.guild_id || (type === "GUILD_CREATE" ? data.id : null)) !== guildId) return;
     if (type === "GUILD_CREATE") {
       roles = new Map((data.roles || []).map((r) => [r.id, r]));
       channels = new Map((data.channels || []).map((c) => [c.id, c]));
-      refresh();
     } else if (["CHANNEL_CREATE", "CHANNEL_UPDATE", "CHANNEL_DELETE", "THREAD_CREATE", "THREAD_UPDATE", "THREAD_DELETE"].includes(type)) {
       if (type.endsWith("_DELETE")) channels.delete(data.id); else channels.set(data.id, data);
-      refresh();
     } else if (["GUILD_ROLE_CREATE", "GUILD_ROLE_UPDATE", "GUILD_ROLE_DELETE"].includes(type)) {
       if (type === "GUILD_ROLE_DELETE") roles.delete(data.role_id); else roles.set(data.role.id, data.role);
-      refresh();
     } else if (type === "MESSAGE_CREATE") {
       if (!data.author || data.author.bot || data.author.id === botId || data.webhook_id) return;
       const direct = (data.mentions || []).some((u) => u.id === botId) ||
         data.referenced_message?.author?.id === botId;
-      const staff = direct && (staffIds.includes(data.author.id) ||
-        (data.member?.roles || []).some((id) => STAFF_ROLES.has(roles.get(id)?.name)));
-      const advisory = direct && data.channel_id === advisorChannel;
-      if (!staff && !advisory && (!publicEnabled || data.channel_id === helpChannel ||
-          !visible.has(data.channel_id) || !mentionsKeir(data, { botId }))) return;
-      return onMention({ staff, advisory, replyContext: String(data.referenced_message?.content || "").slice(0, 1700), channelId: data.channel_id, parentId: channels.get(data.channel_id)?.parent_id, channelName: channels.get(data.channel_id)?.name || "Discord",
+      if (!direct) return;
+      const access = accessFor({ authorId: data.author.id, memberRoleIds: data.member?.roles, roles, ownerIds, staffIds });
+      if (access === "player") return;
+      const parentId = channels.get(data.channel_id)?.parent_id;
+      const dev = Boolean(developmentChannel && (data.channel_id === developmentChannel || parentId === developmentChannel));
+      return onMention({ staff: true, access, developmentChannel: dev, replyContext: String(data.referenced_message?.content || "").slice(0, 1700), channelId: data.channel_id, parentId: channels.get(data.channel_id)?.parent_id, channelName: channels.get(data.channel_id)?.name || "Discord",
         messageId: data.id, authorId: data.author.id, authorName: data.author.global_name || data.author.username,
         content: data.content || "", at: data.timestamp });
     }
   };
 }
 
-module.exports = { publicChannels, mentionsKeir, prefilter, createPublicResponder, createMentionRouter, createPublicLog };
+module.exports = { accessFor, publicChannels, mentionsKeir, prefilter, createPublicResponder, createMentionRouter, createPublicLog };

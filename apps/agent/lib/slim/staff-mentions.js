@@ -1,10 +1,12 @@
 "use strict";
 
+const { wantsReview } = require("./pr-review");
+
 const ASK_FOR_TICKET = "Which ticket should I check? Send its link or number.";
 const ASK_FOR_QUESTION = "What would you like me to check?";
 
 /** A staff ping checks the ticket's progress in the normal ticket session. */
-function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGameplay, ownerIds = [] }) {
+function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGameplay, reviewPullRequest, ownerIds = [] }) {
   return async (message) => {
     const { channelId, parentId, channelName, content, messageId, authorId, authorName, at } = message;
     const knownTicket = ticketForChannel(channelId) || (parentId && ticketForChannel(parentId));
@@ -16,7 +18,12 @@ function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGamepla
     const withoutDevRefs = content.replace(/\b(?:pr|pull request|work (?:card|item)|kanban(?: card)?|card|issue)\s*#?\d+\b/gi, "");
     const shorthandTicket = /(?:^|\s)#(\d{3,5})\b/.exec(withoutDevRefs)?.[1];
     const requested = Number(namedTicket || shorthandTicket || 0);
-    const ticket = linkedTicket || Number(namedTicket || 0) || knownTicket || channelTicket || requested;
+    const explicitTicket = linkedTicket || Number(namedTicket || 0) || knownTicket || channelTicket;
+    if (!explicitTicket && wantsReview(message)) {
+      if (message.access !== "engineering") return "PR reviews are available to developers and admins. I can check a support ticket or answer a gameplay question here.";
+      if (reviewPullRequest) return reviewPullRequest(message);
+    }
+    const ticket = explicitTicket || requested;
     if (!ticket) {
       if (/\b(?:pr|pull request|work (?:card|item)|kanban(?: card)?|card|issue)\s*#?\d+\b/i.test(content)) return ASK_FOR_TICKET;
       if (!answerGameplay) return ASK_FOR_TICKET;
