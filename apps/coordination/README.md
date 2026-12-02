@@ -18,15 +18,15 @@ The private JSON file is an array of entries with `id`, `role` (`keir` or `worke
 
 Set `KEIR_COORD_URL`, `KEIR_COORD_TOKEN`, `KEIR_COORD_CHANNEL` (private staff channel ID), and `KEIR_COORD_DEVELOPERS` (comma-separated Discord user IDs) on the slim Keir service. Use a single pilot project credential. The bridge also requires Keir's existing engineering access for the caller. The channel must be private to people cleared for the pilot project. Review the allowlist before adding developers. Unset the URL to disable the bridge. Set `"intake": false` on Keir's credential and restart the coordinator to pause new assignments while keeping work and answers available.
 
-In the pilot channel, mention Keir and send:
+In the pilot channel, mention Keir and ask in one sentence.
 
 ```text
-project start Improve turn performance
-Constraints: Preserve game outcomes. Use test data.
-Evidence: Share the before-and-after timings and matching outcome checks.
+@Keir take on improving turn performance while preserving the game outcomes.
 ```
 
-Ask Keir for `project status <reference>` to see the last checkpoint. When Keir asks a worker's question, the requesting developer replies directly to that Discord message. Results are delivered as replies to the original request. Routine checkpoints and worker mail stay internal. Use the existing approval path for privileged work.
+Include any special constraints or acceptance criteria in the request if they matter. Keir uses normal project and approval rules by default. Reply to Keir's acknowledgment with “Any update?” to check that project. You can also ask “How’s my project going?” to check your latest project.
+
+When Keir asks a worker's question, the requesting developer replies directly to that Discord message. Results are delivered as replies to the original request. Routine checkpoints and worker mail stay internal. Use the existing approval path for privileged work.
 
 ## Enroll a worker
 
