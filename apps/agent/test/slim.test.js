@@ -85,6 +85,7 @@ test("hard rules: paused or killed refuses; every problem listed at once", () =>
 
 test("shape turns dashes into plain punctuation", () => {
   assert.equal(rules.shape("Turns 182–184 — all fine"), "Turns 182 to 184, all fine");
+  assert.equal(rules.shape("Let me be clear, the check is still running."), "The check is still running.");
 });
 
 test("state: updates, approvals and rendering", () => {

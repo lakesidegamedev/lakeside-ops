@@ -197,6 +197,7 @@ function escape(s) {
 /** Light shaping that is never a refusal: dashes become plain punctuation. */
 function shape(text) {
   return String(text || "")
+    .replace(/^(?:let me be clear|i want to be straight with you)[,:][ \t]*([a-z])/gim, (_, first) => first.toUpperCase())
     .replace(/(\d)\s*[–—]\s*(\d)/g, "$1 to $2")
     .replace(/\s*[—–]\s*/g, ", ")
     .replace(/[ \t]+\n/g, "\n")

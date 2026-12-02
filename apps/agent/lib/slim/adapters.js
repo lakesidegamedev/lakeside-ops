@@ -37,6 +37,14 @@ async function discordApi(method, route, body) {
 }
 
 function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args, o) => run("gh", args, o), git = (args, o) => run("git", args, o), ssh = (args, o) => run("ssh", args, o) }) {
+  async function keirGitHubOptions() {
+    const token = fs.readFileSync(cfg.githubReviewerEnvFile, "utf8").match(/^KEIR_GITHUB_TOKEN=(.+)$/m)?.[1]?.trim();
+    if (!token) throw new Error("Keir's GitHub reviewer credential is unavailable.");
+    const options = { timeoutMs: 30000, env: { GH_TOKEN: token } };
+    const login = JSON.parse(await gh(["api", "user"], options)).login;
+    if (login !== "keir-bot") throw new Error("GitHub reviewer identity is not Keir.");
+    return options;
+  }
   return {
     ...shared({ mcp }),
     async readTicket(n) {
@@ -97,13 +105,23 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
     async githubReview({ repository, number, head, body }) {
       if (repository !== cfg.gameRepoSlug || !Number.isSafeInteger(number) || number <= 0 ||
           !/^[a-f0-9]{40}$/.test(head)) throw new Error("Invalid GitHub review target.");
-      const token = fs.readFileSync(cfg.githubReviewerEnvFile, "utf8").match(/^KEIR_GITHUB_TOKEN=(.+)$/m)?.[1]?.trim();
-      if (!token) throw new Error("Keir's GitHub reviewer credential is unavailable.");
-      const options = { timeoutMs: 30000, env: { GH_TOKEN: token } };
-      const login = JSON.parse(await gh(["api", "user"], options)).login;
-      if (login !== "keir-bot") throw new Error("GitHub reviewer identity is not Keir.");
+      const options = await keirGitHubOptions();
       return JSON.parse(await gh(["api", "-X", "POST", `repos/${repository}/pulls/${number}/reviews`,
         "-f", `commit_id=${head}`, "-f", "event=COMMENT", "-f", `body=${body}`], options));
+    },
+    async repairOwnDisclosure({ repository, number, head, job }) {
+      if (repository !== cfg.gameRepoSlug || !Number.isSafeInteger(number) || number <= 0 ||
+          !/^[a-f0-9]{40}$/.test(head) || !/^\d+$/.test(String(job))) throw new Error("Invalid disclosure repair target.");
+      const options = await keirGitHubOptions();
+      const route = `repos/${repository}/pulls/${number}`;
+      const pr = JSON.parse(await gh(["api", "-X", "GET", route], options));
+      const { hasDisclosure, withDisclosure } = require("../operator/prdisclosure");
+      if (pr.user?.login !== "keir-bot" || pr.state !== "open" || pr.head?.sha !== head || hasDisclosure(pr.body)) return false;
+      const body = withDisclosure(pr.body);
+      const updated = JSON.parse(await gh(["api", "-X", "PATCH", route, "-f", `body=${body}`], options));
+      if (updated.body !== body) throw new Error("GitHub did not confirm the disclosure repair.");
+      await gh(["api", "-X", "POST", `repos/${repository}/actions/jobs/${job}/rerun`], { timeoutMs: 30000 });
+      return true;
     },
     async post({ ticket, text, visual }) {
       const args = { kind: "ticket", number: Number(ticket), message: text, deliver: true, update_kind: "progress", delivery_mode: "reply" };
