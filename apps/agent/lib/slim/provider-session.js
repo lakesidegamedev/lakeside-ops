@@ -40,7 +40,7 @@ function readOpenCodeKey(host) {
   return JSON.parse(fs.readFileSync(file, "utf8"))["opencode-go"]?.key;
 }
 
-function configureProfile(profile, provider, url, host) {
+function configureProfile(profile, provider, url, host, toolCatalog = []) {
   const write = (file, value) => fs.writeFileSync(path.join(profile, file), JSON.stringify(value), { mode: 0o600 });
   const dir = name => fs.mkdirSync(path.join(profile, name), { recursive: true, mode: 0o700 });
   const auth = file => {
@@ -69,8 +69,13 @@ function configureProfile(profile, provider, url, host) {
       if (catalog["opencode-go"]) write(catalogFile, { "opencode-go": catalog["opencode-go"] });
     }
     write(".config/opencode/opencode.json", {
-      autoupdate: false, mcp: { keir: { type: "remote", url, oauth: false } },
-      permissions: [{ action: "*", resource: "*", effect: "deny" }, { action: "keir_*", resource: "*", effect: "allow" }],
+      update: "disable",
+      mcp: { servers: { keir: { type: "remote", url, oauth: false, codemode: false, protocol: "legacy" } } },
+      default_agent: "keir",
+      agent: { keir: { mode: "primary", permissions: [
+        { action: "*", resource: "*", effect: "deny" },
+        ...toolCatalog.map(({ name }) => ({ action: `keir_${name.replace(/[^a-zA-Z0-9_-]/g, "_")}`, resource: "*", effect: "allow" })),
+      ] } },
     });
   }
 }
@@ -105,7 +110,7 @@ function createProviderSessions({ stateDir, provider, model, effort, repo, spawn
     const transcript = path.join(runDir, "transcript.jsonl");
     try {
       fs.mkdirSync(path.join(profile, "work"), { recursive: true, mode: 0o700 });
-      configureProfile(profile, provider, url, host);
+      configureProfile(profile, provider, url, host, toolCatalog);
       const tools = provider === "agy" && toolCatalog?.length
         ? `\n\nCall Keir’s MCP tools with the exact argument names below. These are the active tools for this request.\n${JSON.stringify(toolCatalog)}`
         : "";
