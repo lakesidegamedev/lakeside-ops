@@ -84,7 +84,8 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
     },
     async githubPages(apiPath) {
       if (!/^repos\/[A-Za-z0-9._/?=&,-]+$/.test(apiPath)) throw new Error("GET paths under repos/ only");
-      return JSON.parse(await gh(["api", "--paginate", "--slurp", "-X", "GET", apiPath], { timeoutMs: 30000 })).flat();
+      const rows = await gh(["api", "--paginate", "--jq", ".[]", "-X", "GET", apiPath], { timeoutMs: 30000 });
+      return rows.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
     },
     async githubJobFailure(repository, job) {
       if (repository !== cfg.gameRepoSlug || !/^\d+$/.test(String(job))) throw new Error("Unknown check");
