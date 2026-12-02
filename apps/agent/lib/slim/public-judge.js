@@ -19,6 +19,7 @@ function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord,
     try { context = ((await discord("GET", `/channels/${m.channelId}/messages?before=${m.messageId}&limit=6`)) || []).reverse().map((x) => `${x.author?.bot ? "bot" : x.author?.global_name || x.author?.username}: ${String(x.content || "").slice(0, 300)}`); } catch { /* context is optional */ }
     const engineering = Boolean(m.access === "engineering" && lookupWork);
     let checked = false;
+    const verifiedWork = new Map();
     let checkedGameData = false;
     let chart;
     const chartReads = new Map();
@@ -79,7 +80,13 @@ function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord,
       ...(engineering ? [{ name: "work_context",
         description: "Find the game PR the developer means by a feature, flag, title or prior reference. Search for distinctive terms in query, or omit both inputs to retrieve PR references in the conversation. Pass the resolved PR number to verify its revision, CI and production rollout.",
         input_schema: obj({ query: { type: "string" }, number: { type: "integer", minimum: 1 } }),
-        handler: async (args) => evidence(await lookupWork(args, [m.content, m.replyContext, ...context])),
+        handler: async (args) => {
+          const result = await lookupWork(args, [m.content, m.replyContext, ...context]);
+          if (args.number === result.number && result.url && Number.isSafeInteger(result.number)) {
+            verifiedWork.set(result.number, result.url);
+          }
+          return evidence(result);
+        },
       }] : []),
       { name: "game_read", description: `Call one read-only game data tool (${READ_SERVERS.join(", ")}).`, input_schema: obj({ server: { type: "string", enum: READ_SERVERS }, tool: { type: "string" }, args: { type: "object" } }, ["server", "tool"]),
         handler: async (a) => { if (WRITE_LIKE.test(a.tool)) throw new Error("not a read"); return evidence(await adapters.mcpCall(a.server, a.tool, a.args || {}), true); } },
@@ -107,7 +114,14 @@ function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord,
           if (help && !checked) return { posted: false, note: "Check a relevant rule first, or skip." };
           if (out.posted) throw new Error("Already answered.");
           const shaped = rules.shape(text);
-          const problems = [...rules.checkPost(shaped, { kind: "resolution", state: { posts: [], receipts: { fixLive: [], paid: [] } }, names: [m.authorName].filter(Boolean), ownerNames: cfg.ownerNames, ownerPrivateNames: cfg.ownerPrivateNames }).problems];
+          let validationText = shaped;
+          if (engineering && m.developmentChannel) {
+            for (const [number, url] of verifiedWork) {
+              validationText = validationText.replaceAll(url, "the change")
+                .replace(new RegExp(`\\b(?:PR|pull request)\\s*#?${number}\\b`, "gi"), "the change");
+            }
+          }
+          const problems = [...rules.checkPost(validationText, { kind: "resolution", state: { posts: [], receipts: { fixLive: [], paid: [] } }, names: [m.authorName].filter(Boolean), ownerNames: cfg.ownerNames, ownerPrivateNames: cfg.ownerPrivateNames }).problems];
           for (const n of [...(cfg.ownerNames || []), ...(cfg.ownerPrivateNames || [])].filter((x) => x && !/^the /i.test(x))) if (new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(shaped)) problems.push({ rule: "owner_name", match: n, fix: "Never name the owner in public. Say \"the team\"." });
           if (shaped.length > 1800) {
             problems.push({ rule: "length", match: `${shaped.length} characters`, fix: "Keep the complete answer within one Discord message." });
