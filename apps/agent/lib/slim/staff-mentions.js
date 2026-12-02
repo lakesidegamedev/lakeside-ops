@@ -6,7 +6,7 @@ const ASK_FOR_TICKET = "Which ticket should I check? Send its link or number.";
 const ASK_FOR_QUESTION = "What would you like me to check?";
 
 /** A staff ping checks the ticket's progress in the normal ticket session. */
-function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGameplay, reviewPullRequest, ownerIds = [] }) {
+function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGameplay, reviewPullRequest, rolloutAction, ownerIds = [] }) {
   return async (message, progress) => {
     const { channelId, parentId, channelName, content, messageId, authorId, authorName, at } = message;
     const knownTicket = ticketForChannel(channelId) || (parentId && ticketForChannel(parentId));
@@ -19,6 +19,10 @@ function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGamepla
     const shorthandTicket = /(?:^|\s)#(\d{3,5})\b/.exec(withoutDevRefs)?.[1];
     const requested = Number(namedTicket || shorthandTicket || 0);
     const explicitTicket = linkedTicket || Number(namedTicket || 0) || knownTicket || channelTicket;
+    if (!explicitTicket && rolloutAction) {
+      const action = await rolloutAction(message);
+      if (action) return action;
+    }
     if (!explicitTicket && wantsReview(message)) {
       if (message.access !== "engineering") return "PR reviews are available to developers and admins. I can check a support ticket or answer a gameplay question here.";
       if (reviewPullRequest) return reviewPullRequest(message, progress);
@@ -28,9 +32,12 @@ function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGamepla
       if (message.access !== "engineering" && /\b(?:pr|pull request|work (?:card|item)|kanban(?: card)?|card|issue)\s*#?\d+\b/i.test(content)) return ASK_FOR_TICKET;
       if (!answerGameplay) return ASK_FOR_TICKET;
       const clean = content.replace(/<@!?\d+>/g, "").trim();
-      if (!clean || /^(?:(?:hey|hi|hello|thanks?|thank you)\s*)?[!?.]*$/i.test(clean)) return ASK_FOR_QUESTION;
+      const barePing = !clean;
+      if (barePing && !message.developmentChannel && !message.replyContext) return ASK_FOR_QUESTION;
+      if (clean && /^(?:hey|hi|hello|thanks?|thank you)[!?.]*$/i.test(clean)) return ASK_FOR_QUESTION;
       const outcome = await answerGameplay(message);
       if (outcome.text) return outcome.chart ? { text: outcome.text, chart: outcome.chart } : outcome.text;
+      if (barePing && !outcome.timedOut) return ASK_FOR_QUESTION;
       return outcome.timedOut
         ? "The analysis reached its time limit before I had a verified result."
         : "The analysis ended without a checked answer to send.";
