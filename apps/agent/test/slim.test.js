@@ -1399,6 +1399,37 @@ test("advisors: a junior developer gets analysis and an ordinary player uses hel
   await assert.rejects(answer({ ...seen[0], content: "Check ticket #1938" }), /not a ticket request/);
 });
 
+test("developer follow-ups carry the report context, including another agent's update", async () => {
+  const { createMentionRouter } = require("../lib/slim/public");
+  const { createStaffReply } = require("../lib/slim/staff-mentions");
+  const report = "The safeguards reported tail price spike, physical supply wall.";
+  const answer = createStaffReply({
+    ticketForChannel: () => 0,
+    answerGameplay: async ({ replyContext, content }) => ({
+      text: replyContext === report || content === "<@123456789>" ? "Extra demand was limited because supply was tight." : null,
+    }),
+  });
+  const dispatch = createMentionRouter({
+    guildId: "guild", botId: "keir", staffIds: [], developmentChannel: "dev",
+    guild: { roles: [{ id: "junior", name: "Junior Developer" }] },
+    onMention: answer,
+  });
+  const event = {
+    guild_id: "guild", channel_id: "dev", id: "123", content: "In English?",
+    author: { id: "ben" }, member: { roles: ["junior"] },
+  };
+  const expected = "Extra demand was limited because supply was tight.";
+  assert.equal(await dispatch("MESSAGE_CREATE", {
+    ...event, referenced_message: { author: { id: "keir" }, content: report },
+  }), expected);
+  assert.equal(await dispatch("MESSAGE_CREATE", {
+    ...event, mentions: [{ id: "keir" }], referenced_message: { author: { id: "other-agent" }, content: report },
+  }), expected);
+  assert.equal(await dispatch("MESSAGE_CREATE", {
+    ...event, content: "<@123456789>", mentions: [{ id: "keir" }],
+  }), expected);
+});
+
 test("config selects Slim Keir provider defaults and validates the provider", () => {
   const neon = slimConfig({ KEIR_SLIM_PROVIDER: "agy" });
   assert.equal(neon.model, "gemini-4-neon");

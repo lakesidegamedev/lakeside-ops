@@ -32,9 +32,12 @@ function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGamepla
       if (message.access !== "engineering" && /\b(?:pr|pull request|work (?:card|item)|kanban(?: card)?|card|issue)\s*#?\d+\b/i.test(content)) return ASK_FOR_TICKET;
       if (!answerGameplay) return ASK_FOR_TICKET;
       const clean = content.replace(/<@!?\d+>/g, "").trim();
-      if (!clean || /^(?:(?:hey|hi|hello|thanks?|thank you)\s*)?[!?.]*$/i.test(clean)) return ASK_FOR_QUESTION;
+      const barePing = !clean;
+      if (barePing && !message.developmentChannel && !message.replyContext) return ASK_FOR_QUESTION;
+      if (clean && /^(?:hey|hi|hello|thanks?|thank you)[!?.]*$/i.test(clean)) return ASK_FOR_QUESTION;
       const outcome = await answerGameplay(message);
       if (outcome.text) return outcome.chart ? { text: outcome.text, chart: outcome.chart } : outcome.text;
+      if (barePing && !outcome.timedOut) return ASK_FOR_QUESTION;
       return outcome.timedOut
         ? "The analysis reached its time limit before I had a verified result."
         : "The analysis ended without a checked answer to send.";

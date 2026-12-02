@@ -22,7 +22,22 @@ function tripwires(rows, field) {
     .map(country => country.tripwireReason).filter(Boolean)))];
 }
 
-const list = (items) => items.map(item => item.replaceAll("_", " ")).join(", ");
+const warningText = {
+  physical_supply_wall: "workers or resources limited how much producers could supply",
+  tail_price_spike: "some goods were unusually expensive",
+  avg_price_heat: "prices were high across the market",
+  shortage_breadth: "too many goods were in short supply",
+  sector_solvency: "too few industries were making a profit",
+  wallet_overhang: "households already had substantial cash left to spend",
+  operator_paused: "the rollout was paused",
+};
+
+function explainWarnings(warnings) {
+  const explanations = [...new Set(warnings.map(warning =>
+    warningText[warning] || "a market warning needs a closer look"))];
+  return explanations.map(explanation =>
+    explanation[0].toUpperCase() + explanation.slice(1) + ".").join(" ");
+}
 
 function createRollouts({ file, mcp, ownerIds, promotionStatus, mayAct, post }) {
   let plans = {};
@@ -89,7 +104,7 @@ function createRollouts({ file, mcp, ownerIds, promotionStatus, mayAct, post }) 
       plans[flag] = { id: message.messageId, channelId: message.channelId, world: state.world.worldEpochId,
         start, sampleCount: 1, active: true };
       save();
-      return `Stage 2 is already active. I’ve recorded a follow-up for the first completed active turn, starting with turn ${start}, and will post its telemetry here.`;
+      return `Stage 2 is already active. I’ve recorded a follow-up for the first completed active turn, starting with turn ${start}, and will tell you here what happened.`;
     }
     if (state.paused) return "The operator pause is on. The rollout stays paused until that hold is lifted.";
     const already = state.stage === 1;
@@ -109,8 +124,8 @@ function createRollouts({ file, mcp, ownerIds, promotionStatus, mayAct, post }) 
     const alarms = tripwires(seen, policy.telemetry);
     return [
       already ? "Stage 1 is already on. I verified it in production." : "Stage 1 is on. I verified the new setting in production.",
-      `I’ve recorded a ${sampleCount}-turn shadow review from turn ${start}. ${seen.length} of ${sampleCount} samples are in.`,
-      alarms.length ? `The telemetry has flagged ${list(alarms)}.` : "",
+      `I’ve recorded a ${sampleCount}-turn shadow review from turn ${start}. ${seen.length} of ${sampleCount} turns are complete.`,
+      alarms.length ? explainWarnings(alarms) : "",
       "I’ll report what the completed window shows here.",
       target && !plans[flag].authorized ? "Stage 2 changes live spending and procurement. It needs the owner’s approval as well as a clear shadow review." : "",
     ].filter(Boolean).join(" ");
@@ -134,7 +149,11 @@ function createRollouts({ file, mcp, ownerIds, promotionStatus, mayAct, post }) 
           } else if (samples.length < 1) continue;
           else {
             const alarms = tripwires(samples, policy.telemetry);
-            text = `I checked the first completed active sample, turn ${samples[0].turn}. ${alarms.length ? `The safeguards reported ${list(alarms)}.` : "There were no recorded tripwires."} Production is still at Stage 2.`;
+            text = [
+              `Stage 2 stayed on through turn ${samples[0].turn}, its first completed turn.`,
+              alarms.length ? explainWarnings(alarms) : "The game recorded no market warnings.",
+              alarms.length ? "The brakes limit extra demand when these warnings appear. That helps keep demand from running ahead of what producers can supply." : "",
+            ].filter(Boolean).join(" ");
           }
         }
         // A receipt that failed to post is retried verbatim.
@@ -146,10 +165,10 @@ function createRollouts({ file, mcp, ownerIds, promotionStatus, mayAct, post }) 
         } else if (samples.length < plan.sampleCount || plan.reported && !plan.authorized) continue;
         else {
           const alarms = tripwires(samples, policy.telemetry);
-          const prefix = `The ${plan.sampleCount}-turn shadow review is complete for turns ${samples.map(row => row.turn).join(", ")}.`;
-          if (alarms.length) text = `${prefix} I’m holding Stage 2. The telemetry flagged ${list(alarms)}.`;
-          else if (!plan.target) text = `${prefix} No tripwires fired in that window. Stage 1 is still on.`;
-          else if (!plan.authorized) text = `${prefix} No tripwires fired. Stage 1 stays on pending the owner’s Stage 2 approval.`;
+          const prefix = `The trial is complete for turns ${samples.map(row => row.turn).join(", ")}.`;
+          if (alarms.length) text = `${prefix} I’m keeping Stage 2 off. ${explainWarnings(alarms)}`;
+          else if (!plan.target) text = `${prefix} The game recorded no market warnings. Stage 1 is still on.`;
+          else if (!plan.authorized) text = `${prefix} The game recorded no market warnings. Stage 1 stays on pending the owner’s Stage 2 approval.`;
           else {
             const release = await promotionStatus({ pr: policy.pr });
             if (!release.live) { text = `${prefix} Stage 2 is held because the production deployment is no longer verified.`; }

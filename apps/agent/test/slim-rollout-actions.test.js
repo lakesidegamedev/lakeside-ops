@@ -35,13 +35,13 @@ test("Ben’s action request records Stage 1 and follows three turns across a re
   const initial = createRollouts(options);
   const reply = createStaffReply({ ticketForChannel: () => 0, rolloutAction: initial.request,
     reviewPullRequest: () => assert.fail("This is an action, not a status request.") });
-  assert.match(await reply(message), /1 of 3 samples/);
+  assert.match(await reply(message), /1 of 3 turns/);
   const restarted = createRollouts(options);
   await restarted.tick();
   assert.deepEqual(posts, []);
   turn = 366;
   await restarted.tick();
-  assert.match(posts[0], /turns 364, 365, 366.*holding Stage 2.*tail price spike/);
+  assert.match(posts[0], /turns 364, 365, 366.*I’m keeping Stage 2 off.*Some goods were unusually expensive/);
   await restarted.tick();
   assert.equal(posts.length, 1);
 });
@@ -67,5 +67,5 @@ test("an externally activated stage records the first active turn for follow-up"
   assert.equal(posts.length, 0);
   turn = 365;
   await rollouts.tick();
-  assert.match(posts[0], /turn 365.*physical supply wall/);
+  assert.match(posts[0], /Stage 2 stayed on through turn 365.*Workers or resources limited how much producers could supply/);
 });
