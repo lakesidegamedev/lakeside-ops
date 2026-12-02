@@ -151,8 +151,8 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
             const verdict = args.verdict || LEGACY_VERDICT.exec(legacyBody)?.[1].toLowerCase();
             const findings = String(args.body || legacyBody.replace(LEGACY_VERDICT, "")).trim();
             if (!VERDICTS.includes(verdict)) throw new Error('Provide verdict as exactly "looks good", "needs changes", or "blocking issue".');
-            if (findings.length < 50 || findings.length > 5500) throw new Error("Provide the review findings in body using 50–5500 characters.");
             if (blocked.length && verdict === "looks good") throw new Error("Required checks are not green. Include the concrete blockers.");
+            if (findings.length < 50 || findings.length > 5500) throw new Error("Provide the review findings in body using 50–5500 characters.");
             const body = `${findings}\n\nVerdict: ${verdict}`;
             const leaks = checkPublicText(body);
             if (leaks.length) throw new Error("Remove private material from the public review.");
