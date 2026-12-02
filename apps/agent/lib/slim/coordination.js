@@ -1,0 +1,109 @@
+"use strict";
+
+const { DatabaseSync } = require("node:sqlite");
+const { createHash } = require("node:crypto");
+
+function createBridge({ call, discord, file, channel, developers, mayAct, log }) {
+  const db = new DatabaseSync(file);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ingress(id TEXT PRIMARY KEY, message TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS delivery(key TEXT PRIMARY KEY, message TEXT NOT NULL);
+  `);
+  const ingress = db.prepare("INSERT OR IGNORE INTO ingress VALUES(?,?)");
+  const delivered = db.prepare("SELECT message FROM delivery WHERE key=?");
+  const remember = db.prepare("INSERT OR IGNORE INTO delivery VALUES(?,?)");
+  let ticking = false;
+  const marker = notice => `[project-question ${notice}]`;
+
+  function accept(message) {
+    if (message.channelId !== channel || message.access !== "engineering") return false;
+    const text = message.content.replace(/<@!?\d+>/g, "").trim();
+    const isCommand = /^project (start|status)(?:\s|$)/i.test(text);
+    const question = message.replyToKeir && /^\[project-question ([\da-f-]{36})\]/.exec(message.replyContext);
+    if (!isCommand && !question) return false;
+    if (mayAct() && developers.has(message.authorId)) {
+      ingress.run(message.messageId, JSON.stringify({
+        id: message.messageId, developer: message.authorId, text,
+        notice: question?.[1], reference: question ? message.coordinationReference : null,
+      }));
+    }
+    return true;
+  }
+
+  async function post(key, source, content, question = null) {
+    const saved = delivered.get(key);
+    if (saved) return saved.message;
+    const nonce = createHash("sha256").update(key).digest("hex").slice(0, 24);
+    const message = await discord("POST", `/channels/${channel}/messages`, {
+      content: question ? `${marker(question)}\n${content}` : content,
+      message_reference: { message_id: source, fail_if_not_exists: true },
+      allowed_mentions: { parse: [], replied_user: false },
+      nonce, enforce_nonce: true,
+    });
+    remember.run(key, message.id);
+    return message.id;
+  }
+
+  async function handle(message) {
+    const key = `discord:${message.id}`;
+    const origin = { channel, developer: message.developer, message: message.id };
+    if (!developers.has(message.developer)) return;
+    if (message.notice) {
+      const answer = await call("answer", { ...origin, notice: message.notice, reference: message.reference, body: message.text }, key);
+      if (answer) await post(key, message.id, `Answer saved. The assignment is ready to resume.`);
+      return;
+    }
+    const start = /^project start\s+([^\n]+)\nconstraints:\s*([^\n]+)\nevidence:\s*(.+)$/is.exec(message.text);
+    if (start) {
+      const result = await call("submit", { origin, outcome: start[1], constraints: start[2], acceptance: start[3] }, key);
+      await post(key, message.id, `Assignment queued. Reference: \`${result.id}\``);
+      return;
+    }
+    const id = /^project status\s+([\da-f-]{36})$/i.exec(message.text)?.[1];
+    if (id) {
+      const task = await call("status", { task: id });
+      if (task.origin.channel !== channel) return;
+      const state = task.state === "running" && task.expires <= Date.now() ? "disconnected" : task.state;
+      const progress = task.result?.summary || task.checkpoint?.progress;
+      await post(key, message.id, `**Assignment ${state}**\n${task.outcome.slice(0, 300)}${progress ? `\n${progress.slice(0, 1000)}` : ""}`);
+      return;
+    }
+    await post(key, message.id, "Use `project start <outcome>`, then put `Constraints: ...` and `Evidence: ...` on separate lines. For an existing assignment, use `project status <reference>`.");
+  }
+
+  async function tick() {
+    if (ticking || !mayAct()) return;
+    ticking = true;
+    try {
+      const pending = db.prepare("SELECT * FROM ingress ORDER BY rowid LIMIT 20").all();
+      for (const row of pending) {
+        if (!mayAct()) return;
+        try {
+          await handle(JSON.parse(row.message));
+        } catch (error) {
+          if (error.status === 425) continue;
+          if (![400, 403, 404, 409].includes(error.status)) throw error;
+          await post(`error:${row.id}`, row.id, "I couldn't apply that project request. Check the reference, permissions, and whether the question is still open.");
+        }
+        db.prepare("DELETE FROM ingress WHERE id=?").run(row.id);
+      }
+      for (const notice of await call("notices")) {
+        if (!mayAct()) return;
+        if (notice.origin.channel !== channel || !developers.has(notice.origin.developer)) continue;
+        const question = notice.kind === "question";
+        const message = await post(`notice:${notice.id}`, notice.origin.message,
+          `**${question ? "A question before I continue" : "Assignment complete"}**\n${notice.body}${question ? "\nReply to this message to continue." : ""}`,
+          question ? notice.id : null);
+        await call("posted", { notice: notice.id, message }, `posted:${notice.id}`);
+      }
+    } catch (error) {
+      log(`Coordination bridge will retry: ${error.message}`);
+    } finally {
+      ticking = false;
+    }
+  }
+
+  return { accept, tick, close: () => db.close() };
+}
+
+module.exports = { createBridge };

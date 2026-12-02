@@ -370,11 +370,37 @@ async function startPublic() {
   if (developmentChannel && application?.id) {
     await ownerDm.configureMirror({ guildId, channelId: developmentChannel, applicationId: application.id, roles });
   }
+  let coordination;
+  if (process.env.KEIR_COORD_URL) {
+    try {
+      const { createClient } = require("../lib/coordination-client");
+      const { createBridge } = require("../lib/slim/coordination");
+      const channel = process.env.KEIR_COORD_CHANNEL;
+      const developers = new Set((process.env.KEIR_COORD_DEVELOPERS || "").split(",").map(id => id.trim()).filter(Boolean));
+      if (!channel || !channels.some(item => item.id === channel) || !developers.size) {
+        throw new Error("Set a staff channel in this guild and an explicit developer allowlist");
+      }
+      coordination = createBridge({
+        call: createClient({ url: process.env.KEIR_COORD_URL, token: process.env.KEIR_COORD_TOKEN }),
+        discord, file: path.join(cfg.stateDir, "coordination.sqlite"),
+        channel, developers, mayAct: () => !killSwitch.state().engaged, log,
+      });
+      setInterval(() => coordination.tick(), 15_000);
+    } catch (error) {
+      log(`Coordination disabled: ${error.message}`);
+    }
+  }
   const onEvent = pub.createMentionRouter({
     guildId, botId: me.id, ownerIds: cfg.ownerIds, staffIds: cfg.staffIds,
     developmentChannel,
     guild: { roles, channels },
     onMention: (m) => {
+      try {
+        if (coordination?.accept(m)) return;
+      } catch (error) {
+        log(`Coordination intake failed: ${error.message}`);
+        return;
+      }
       const handled = m.staff || m.advisory ? responder.acceptStaff(m) : one.run(() => responder.handle(m));
       handled.catch((e) => log(`Discord mention ${m.messageId}: ${e.message}`));
     },
@@ -388,7 +414,7 @@ async function startPublic() {
         return;
       }
       onEvent(type, event);
-    }, log, messageContent: cfg.publicMentions && Boolean(application?.flags & ((1 << 18) | (1 << 19))),
+    }, log, messageContent: (cfg.publicMentions || Boolean(coordination)) && Boolean(application?.flags & ((1 << 18) | (1 << 19))),
   });
   setInterval(() => responder.retryStaff().catch((e) => log(`Staff replies: ${e.message}`)), 15000);
   log(`Discord mentions: staff on, public ${cfg.publicMentions ? "on" : "off"} (guild ${guildId})`);

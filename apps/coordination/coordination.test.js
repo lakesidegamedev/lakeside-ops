@@ -1,0 +1,137 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { mkdtempSync, rmSync } = require("node:fs");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
+const { once } = require("node:events");
+const { openStore } = require("./store");
+const { createServer } = require("./server");
+const { createClient } = require("../agent/lib/coordination-client");
+const { createBridge } = require("../agent/lib/slim/coordination");
+
+test("one durable assignment survives a restart and routes exact questions quietly", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "coordination-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let now = 100;
+  const entries = [
+    { id: "keir", role: "keir", project: "game" },
+    { id: "lead", role: "worker", project: "game" },
+    { id: "peer", role: "worker", project: "game" },
+    { id: "other", role: "worker", project: "other-game" },
+  ].map((entry, index) => ({ ...entry, token: String(index).repeat(42) }));
+  const db = join(dir, "server.sqlite");
+  let store;
+  let offline = false;
+  let rejectPosted = false;
+  const server = createServer({
+    entries,
+    store: { execute: (...args) => store.execute(...args) },
+  }).listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
+  store = openStore(db, { now: () => now, leaseMs: 1000 });
+  t.after(() => store.close());
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const [keir, lead, peer, other] = entries.map(({ token }) => createClient({ url, token }));
+  const channel = "100000000000000001";
+  const developer = "100000000000000002";
+  const messages = [];
+  const log = [];
+  const bridgeProps = {
+    call: (...args) => offline || (rejectPosted && args[0] === "posted")
+      ? Promise.reject(new Error("offline")) : keir(...args),
+    discord: async (method, route, body) => {
+      assert.equal(method, "POST");
+      assert.equal(route, `/channels/${channel}/messages`);
+      const id = String(2000000000000000n + BigInt(messages.length)).padEnd(18, "1");
+      messages.push({ ...body, id });
+      return { id };
+    },
+    file: join(dir, "bridge.sqlite"), channel,
+    developers: new Set([developer]), mayAct: () => true, log: line => log.push(line),
+  };
+  let bridge = createBridge(bridgeProps);
+  t.after(() => bridge.close());
+  const mention = {
+    channelId: channel, access: "engineering", authorId: developer, messageId: "100000000000000003",
+    content: "<@100000000000000004> project start Improve turn performance\nConstraints: Preserve outcomes\nEvidence: Before and after measurements",
+  };
+  assert.equal(bridge.accept({ ...mention, content: "Ordinary Keir chat" }), false);
+  assert.equal(bridge.accept(mention), true);
+  offline = true;
+  await bridge.tick();
+  assert.equal(messages.length, 0);
+  assert.equal(log.length, 1);
+  bridge.close();
+  bridge = createBridge(bridgeProps);
+  offline = false;
+  await bridge.tick();
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].message_reference.message_id, mention.messageId);
+
+  const claims = await Promise.all([lead("claim", {}, "lead-claim"), peer("claim", {}, "peer-claim")]);
+  assert.equal(claims.filter(Boolean).length, 1);
+  const assignment = claims.find(Boolean);
+  const worker = assignment.agent === "lead" ? lead : peer;
+  const helper = worker === lead ? peer : lead;
+  const helperId = worker === lead ? "peer" : "lead";
+  const claim = { task: assignment.id, claim: assignment.claim };
+  await assert.rejects(other("status", { task: assignment.id }), { status: 404 });
+  await assert.rejects(worker("submit", {}, "worker-submit"), { status: 403 });
+  await worker("checkpoint", { ...claim, progress: "Profile captured", next: "Verify sample", artifact: "private branch agent/turn" }, "save");
+  await bridge.tick();
+  assert.equal(messages.length, 1);
+
+  const internal = await worker("question", { ...claim, to: helperId, body: "Which trace should we compare?" }, "internal");
+  assert.equal((await helper("inbox")).length, 1);
+  await assert.rejects(other("reply", { question: internal.id, body: "Wrong project" }, "forbidden"), { status: 404 });
+  await helper("reply", { question: internal.id, body: "Use the baseline trace" }, "reply");
+  await bridge.tick();
+  assert.equal(messages.length, 1);
+  const next = await worker("claim", {}, "resume");
+  assert.equal(next.answers[0].answer, "Use the baseline trace");
+  assert.equal(next.id, assignment.id);
+  await worker("question", { task: next.id, claim: next.claim, body: "Can we use last turn as baseline?" }, "ask");
+  rejectPosted = true;
+  await bridge.tick();
+  assert.equal(messages.length, 2);
+  const questionPost = messages[1];
+  const reply = {
+    ...mention, messageId: "100000000000000007", content: "Use last turn",
+    replyToKeir: true, replyContext: questionPost.content, coordinationReference: questionPost.id,
+  };
+  bridge.accept({ ...reply, authorId: "100000000000000009" });
+  await bridge.tick();
+  assert.equal(messages.length, 2);
+  bridge.accept(reply);
+  bridge.accept(reply);
+  await bridge.tick();
+  assert.equal(messages.length, 2);
+  rejectPosted = false;
+  await bridge.tick();
+  await bridge.tick();
+  assert.equal(messages.length, 3);
+
+  const resumed = await worker("claim", {}, "resume-after-answer");
+  assert.equal(resumed.answers.length, 2);
+  now += 1001;
+  store.close();
+  store = openStore(db, { now: () => now, leaseMs: 1000 });
+  const recovery = await helper("claim", { task: resumed.id }, "recover");
+  assert.equal(recovery.checkpoint.progress, "Profile captured");
+  await assert.rejects(worker("checkpoint", { task: resumed.id, claim: resumed.claim }, "stale"), { status: 404 });
+  await helper("handoff", { task: recovery.id, claim: recovery.claim, to: assignment.agent }, "handoff");
+  assert.equal(await helper("claim", {}, "no-more-projects"), null);
+  const handedOff = await worker("claim", {}, "accept-handoff");
+  assert.equal(handedOff.id, assignment.id);
+  assert.equal(handedOff.checkpoint.artifact, "private branch agent/turn");
+  const finish = { task: handedOff.id, claim: handedOff.claim, summary: "Verified performance improvement", evidence: "Private report" };
+  assert.deepEqual(await worker("finish", finish, "finish"), await worker("finish", finish, "finish"));
+  await bridge.tick();
+  await bridge.tick();
+  assert.equal(messages.length, 4);
+  assert.match(messages[3].content, /Verified performance improvement/);
+  assert.equal(messages[3].message_reference.message_id, mention.messageId);
+});
