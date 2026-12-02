@@ -149,3 +149,42 @@ test("Ben can continue one live review from a reply in gameplay-advisors", async
     assert.equal(wakes, 1);
   } finally { release.resolve(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("a request to get this PR ready to merge follows Keir’s quoted conversation", async () => {
+  const { createMentionRouter } = require("../lib/slim/public");
+  const head = "c".repeat(40);
+  const review = "https://github.com/lakesidegamedev/AHDGame/pull/7929#pullrequestreview-3";
+  const first = "1577694000000000001";
+  const second = "1577694000000000002";
+  const reply = createStaffReply({
+    ticketForChannel: () => 0,
+    answerGameplay: () => assert.fail("This is an engineering follow-up"),
+    reviewPullRequest: createPrReviewer({
+      cfg: { gameRepoSlug: "lakesidegamedev/AHDGame" },
+      adapters: {
+        githubGet: async (route) => {
+          assert.equal(route, "repos/lakesidegamedev/AHDGame/pulls/7929");
+          return { state: "open", head: { sha: head } };
+        },
+        githubPages: async () => [{ user: { login: "keir-bot" }, commit_id: head,
+          body: `Staging is blocked by a required check.\n\n<!-- keir-review:${head} -->`, html_url: review }],
+      },
+      discord: async (_method, route) => route.endsWith(first)
+        ? { author: { id: "ben" }, content: "Continue with the review", message_reference: { message_id: second } }
+        : { author: { id: "bot" }, content: "Ben, #7929 addresses the missing buying-power lever." },
+    }),
+  });
+  const dispatch = createMentionRouter({
+    guildId: "guild", botId: "bot", staffIds: [],
+    guild: { roles: [{ id: "junior", name: "Junior Developer" }] },
+    onMention: reply,
+  });
+  const result = await dispatch("MESSAGE_CREATE", {
+    guild_id: "guild", channel_id: "advisors", author: { id: "ben" }, member: { roles: ["junior"] },
+    referenced_message: { author: { id: "bot" }, content: "I only answer gameplay questions.",
+      message_reference: { channel_id: "advisors", message_id: first } },
+    content: "Yes you can advance and approve econ changes here. We are trying to get this PR ready to merge",
+  });
+  assert.match(result, /Staging is blocked by a required check/);
+  assert.match(result, /pullrequestreview-3/);
+});

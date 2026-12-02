@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const rules = require("./rules");
 const { DEFAULT_WAKE_TIMEOUT_MS } = require("./config");
+const { checkPublicText } = require("./tools");
 
 const READ_SERVERS = ["gamestate", "engine", "lore"];
 const WRITE_LIKE = /(?:^|_)(?:patch|apply|write|set|update|delete|send|create|run|heal|post|resolve|merge|promote|reset|grant|pay)(?:_|$)/i;
@@ -15,24 +16,65 @@ function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord,
     let context = [];
     try { context = ((await discord("GET", `/channels/${m.channelId}/messages?before=${m.messageId}&limit=6`)) || []).reverse().map((x) => `${x.author?.bot ? "bot" : x.author?.global_name || x.author?.username}: ${String(x.content || "").slice(0, 300)}`); } catch { /* context is optional */ }
     let checked = false;
-    function evidence(value) {
+    let checkedGameData = false;
+    let chart;
+    const chartReads = new Map();
+    let nextChartRead = 0;
+    function evidence(value, gameData = false) {
       if (analysis) {
         let result = value;
         if (typeof value === "string") {
           try { result = JSON.parse(value); } catch { result = value.trim(); }
         }
-        checked ||= Boolean(result && !result.error && !result.isError && result.ok !== false &&
+        const valid = Boolean(result && !result.error && !result.isError && result.ok !== false &&
           !(Number(result.status) >= 400) &&
           (Array.isArray(result.hits) ? result.hits.some((hit) => hit.text?.trim()) :
             typeof result === "object" ? Object.keys(result).length : !/^(?:error|unavailable|unauthorized)\b/i.test(result)));
+        checked ||= valid;
+        if (gameData && valid && typeof result === "object" && !Array.isArray(result?.metrics)) {
+          checkedGameData = true;
+          if (Array.isArray(result.rows) && result.rows.length > 0 && result.rows.length <= 1500) {
+            const chartReadId = ++nextChartRead;
+            chartReads.set(chartReadId, result.rows);
+            if (chartReads.size > 12) chartReads.delete(chartReads.keys().next().value);
+            return { ...result, chartReadId };
+          }
+        }
       }
       return value;
     }
     const out = { posted: false, reason: null, text: null };
     const obj = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
+    const chartTool = {
+      name: "render_chart",
+      description: "Stage one PNG chart to attach to your Discord answer. Read the underlying public data first. Use chartReadId to plot rows directly, or provide data for a calculation from the source. Null marks a missing observation.",
+      input_schema: obj({ chartReadId: { type: "integer" }, chart: obj({
+        type: { type: "string", enum: ["line", "bar", "area", "scatter", "pie", "histogram", "heatmap"] },
+        title: { type: "string" }, subtitle: { type: "string" }, source: { type: "string" },
+        x: { type: "string" }, y: { type: "string" }, value: { type: "string" }, series: { type: "string" },
+        xLabel: { type: "string" }, yLabel: { type: "string" },
+        xType: { enum: ["quantitative", "temporal", "ordinal"] },
+        orientation: { enum: ["horizontal", "vertical"] }, stacked: { type: "boolean" },
+        data: { type: "array", items: { type: "object" }, minItems: 1, maxItems: 1500 },
+      }, ["type", "title", "source", "x"]) }, ["chart"]),
+      handler: async ({ chart: input, chartReadId }) => {
+        if (!checkedGameData) throw new Error("Read the public game data for this chart first.");
+        if (chartReadId != null) {
+          const rows = chartReads.get(chartReadId);
+          if (!rows || input.data) throw new Error("Provide either an available chartReadId or chart data.");
+          const fields = [input.x, input.y, input.value, input.series].filter(Boolean);
+          input = { ...input, data: rows.map((row) => Object.fromEntries(fields.map((field) => [field, Object.hasOwn(row ?? {}, field) ? row[field] : null]))) };
+        }
+        if (checkPublicText(JSON.stringify(input)).length) throw new Error("Keep private information out of the chart.");
+        const rendered = await require("../charts").render(input);
+        if (rendered.png.length > 512 * 1024) throw new Error("The chart is too large. Aggregate or simplify the data.");
+        chart = { png: rendered.png.toString("base64"), description: rendered.description };
+        return { staged: true, rows: rendered.rows, title: rendered.title };
+      },
+    };
     const tools = [
       { name: "game_read", description: `Call one read-only game data tool (${READ_SERVERS.join(", ")}).`, input_schema: obj({ server: { type: "string", enum: READ_SERVERS }, tool: { type: "string" }, args: { type: "object" } }, ["server", "tool"]),
-        handler: async (a) => { if (WRITE_LIKE.test(a.tool)) throw new Error("not a read"); return evidence(await adapters.mcpCall(a.server, a.tool, a.args || {})); } },
+        handler: async (a) => { if (WRITE_LIKE.test(a.tool)) throw new Error("not a read"); return evidence(await adapters.mcpCall(a.server, a.tool, a.args || {}), true); } },
       { name: "game_tools", description: "Discover read-only game data tools. Pass the exact tool name to see its complete argument schema before calling it.", input_schema: obj({ server: { type: "string", enum: READ_SERVERS }, tool: { type: "string" } }, ["server"]),
         handler: async ({ server, tool }) => (await adapters.mcpList(server))
           .filter((entry) => !WRITE_LIKE.test(entry.name) && (!tool || entry.name === tool))
@@ -50,6 +92,7 @@ function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord,
         } },
       { name: "site_read", description: "Read a public game page as a logged-out visitor.", input_schema: obj({ path: { type: "string" } }, ["path"]),
         handler: async (a) => evidence(await adapters.siteRead(a)) },
+      ...(analysis ? [chartTool] : []),
       { name: "answer", description: "Return one substantive, checked answer to the game question.", input_schema: obj({ text: { type: "string" }, basis: { type: "string", description: "what you checked" } }, ["text", "basis"]),
         handler: async ({ text, basis }) => {
           if (analysis && !checked) return { posted: false, note: "Check at least one source for this gameplay question first." };
@@ -65,7 +108,7 @@ function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord,
           if (problems.length) return { posted: false, problems, note: "Fix these and answer again, or skip." };
           if (help) await guardedPost(shaped);
           else if (!analysis) await post(m, shaped);
-          Object.assign(out, { posted: true, text: shaped, reason: `answered: ${String(basis).slice(0, 200)}` });
+          Object.assign(out, { posted: true, text: shaped, ...(chart ? { chart } : {}), reason: `answered: ${String(basis).slice(0, 200)}` });
           ctx.finished = { state: "done", summary: "answered" };
           return { posted: true };
         } },

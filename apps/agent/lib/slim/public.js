@@ -10,9 +10,10 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const VIEW = 1n << 10n;
-const STAFF_REPLY_VERSION = 6;
 const { wantsReview } = require("./pr-review");
+
+const VIEW = 1n << 10n;
+const STAFF_REPLY_VERSION = 7;
 
 /** Text channels members can see, outside excluded categories and names. */
 function publicChannels(channels, roles, { guildId, memberRole = "Member", excludeCategories = /dev|archiv|ticket|staff|mod|admin|corporate warfare|grand century|margin of victory/i, excludeNames = /^(?:ticket-|mod-|staff|admin|log|rules$|announcements$|welcome$|starboard$|applications$)/i } = {}) {
@@ -64,6 +65,29 @@ function prefilter(text, { names = ["keir", "keith"] } = {}) {
 
 function createPublicLog(file) {
   return (entry) => { try { fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); fs.appendFileSync(file, JSON.stringify({ at: new Date().toISOString(), ...entry }) + "\n", { mode: 0o600 }); } catch { /* audit log is best effort */ } };
+}
+
+function createMentionPoster({ discord, assertLive }) {
+  return async (m, reply, phase) => {
+    assertLive();
+    const { text, chart } = typeof reply === "string" ? { text: reply } : reply;
+    const route = `/channels/${m.channelId}/messages`;
+    const payload = {
+      content: text.slice(0, 1900), nonce: phase === "review-start" ? `rs${m.messageId}` : phase === "review-check" ? `rc${m.messageId}` : m.messageId, enforce_nonce: true,
+      message_reference: { message_id: m.messageId, fail_if_not_exists: false },
+      allowed_mentions: { parse: [], replied_user: !phase },
+    };
+    if (!chart) return discord("POST", route, payload);
+    const filename = "gameplay-chart.png";
+    const form = new FormData();
+    form.set("payload_json", JSON.stringify({ ...payload,
+      attachments: [{ id: 0, filename, description: chart.description.slice(0, 1024) }],
+    }));
+    form.set("files[0]", new Blob([Buffer.from(chart.png, "base64")], { type: "image/png" }), filename);
+    const result = await discord("POST", route, form);
+    if (!result?.attachments?.some((attachment) => attachment.filename === filename)) throw new Error("Discord did not confirm the chart attachment.");
+    return result;
+  };
 }
 
 /**
@@ -205,11 +229,14 @@ function createMentionRouter({ guildId, botId, staffIds, ownerIds, developmentCh
       if (access === "player") return;
       const parentId = channels.get(data.channel_id)?.parent_id;
       const dev = Boolean(developmentChannel && (data.channel_id === developmentChannel || parentId === developmentChannel));
-      return onMention({ staff: true, access, developmentChannel: dev, replyToKeir, replyContext: String(data.referenced_message?.content || "").slice(0, 1700), channelId: data.channel_id, parentId: channels.get(data.channel_id)?.parent_id, channelName: channels.get(data.channel_id)?.name || "Discord",
+      const quotedReference = data.referenced_message?.message_reference;
+      const replyParentId = quotedReference?.channel_id && quotedReference.channel_id !== data.channel_id ? undefined : quotedReference?.message_id;
+      return onMention({ staff: true, access, developmentChannel: dev, replyToKeir, keirId: botId, replyParentId,
+        replyContext: String(data.referenced_message?.content || "").slice(0, 1700), channelId: data.channel_id, parentId: channels.get(data.channel_id)?.parent_id, channelName: channels.get(data.channel_id)?.name || "Discord",
         messageId: data.id, authorId: data.author.id, authorName: data.author.global_name || data.author.username,
         content: data.content || "", at: data.timestamp });
     }
   };
 }
 
-module.exports = { accessFor, publicChannels, mentionsKeir, prefilter, createPublicResponder, createMentionRouter, createPublicLog };
+module.exports = { accessFor, publicChannels, mentionsKeir, prefilter, createMentionPoster, createPublicResponder, createMentionRouter, createPublicLog };
