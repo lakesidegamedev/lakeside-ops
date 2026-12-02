@@ -73,22 +73,38 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
 
   const checksFor = async (head) => requiredChecks(await adapters.githubGet(`repos/${repository}/commits/${head}/check-runs?per_page=100`));
 
-  async function finishReview({ review, head, label, progress, message }) {
+  async function finishReview({ review, number, pr, head, label, progress, message }) {
     const { pending, failed, latest } = await checksFor(head);
     const link = review.html_url;
+    const expiresAt = (Date.parse(message.at) || now()) + CI_FOLLOW_MS;
+    const canFollow = progress && now() < expiresAt;
+    async function waitForChecks(text) {
+      await progress("review-ci", `${text} I’ll keep checking this PR and report the outcome here.\n\n${link}`);
+      throw Object.assign(new Error("Waiting on required GitHub checks"), { retryMs: CI_RECHECK_MS, waitingForChecks: true });
+    }
     if (failed.length) {
       const firstFailed = latest.get(failed[0]);
       const logs = firstFailed?.conclusion === "failure" && adapters.githubJobFailure
         ? await adapters.githubJobFailure(repository, firstFailed.id).catch(() => "") : "";
       const annotation = logs.split("\n").map(line => line.split("##[error]").at(-1).trim())
         .find(line => line && !/^process (?:completed|exited)/i.test(line) && !checkPublicText(line).length);
+      if (canFollow && firstFailed?.name === "custom-rules" && pr.user?.login === "keir-bot" &&
+          /PR description is missing its "Conflict of interest" section/i.test(logs)) {
+        const { hasDisclosure } = require("../operator/prdisclosure");
+        if (!hasDisclosure(pr.body) && adapters.repairOwnDisclosure) {
+          assertLive();
+          const repaired = await adapters.repairOwnDisclosure({ repository, number, head, job: firstFailed.id });
+          if (repaired) return waitForChecks(`I added my conflict-of-interest disclosure to ${label} and reran custom-rules.`);
+        }
+        if (hasDisclosure(pr.body) && Date.parse(pr.updated_at) > Date.parse(firstFailed.completed_at)) {
+          return waitForChecks(`The conflict-of-interest disclosure is recorded for ${label}. GitHub is still reporting the check from before the update.`);
+        }
+      }
       return `${label} is blocked by ${failed.join(", ")}.${annotation ? ` ${annotation.slice(0, 550)}` : ""}\n\n${link}`;
     }
     if (pending.length) {
-      const expiresAt = (Date.parse(message.at) || now()) + CI_FOLLOW_MS;
-      if (!progress || now() >= expiresAt) return `I published the review for ${label}. GitHub is still waiting on ${pending.join(", ")}.\n\n${link}`;
-      await progress("review-ci", `The code review for ${label} is posted. GitHub is still waiting on ${pending.join(", ")}. I’ll keep checking this PR and report the outcome here.\n\n${link}`);
-      throw Object.assign(new Error("Waiting on required GitHub checks"), { retryMs: CI_RECHECK_MS, waitingForChecks: true });
+      if (!canFollow) return `I published the review for ${label}. GitHub is still waiting on ${pending.join(", ")}.\n\n${link}`;
+      return waitForChecks(`The code review for ${label} is posted. GitHub is still waiting on ${pending.join(", ")}.`);
     }
     const clean = review.body.replace(/<!-- keir-review:[^>]+-->/g, "").trim();
     const verdict = LEGACY_VERDICT.exec(clean)?.[1]?.toLowerCase();
@@ -128,7 +144,7 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
     if (pr.state !== "open") return `${label} is ${pr.merged_at ? "merged" : "closed"}.`;
     const reviews = () => adapters.githubPages(`${pulls}/${number}/reviews?per_page=100`);
     const key = `${number}:${head}`;
-    const finish = (review) => typeof review === "string" ? review : finishReview({ review, head, label, progress, message });
+    const finish = (review) => typeof review === "string" ? review : finishReview({ review, number, pr, head, label, progress, message });
     const running = active.get(key);
     if (running) return finish(await follow({ promise: running, label, progress, alreadyRunning: true }));
     const previous = existingReview(await reviews(), head);
