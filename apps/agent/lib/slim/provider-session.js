@@ -68,14 +68,17 @@ function configureProfile(profile, provider, url, host, toolCatalog = []) {
       const catalog = JSON.parse(fs.readFileSync(catalogPath, "utf8"));
       if (catalog["opencode-go"]) write(catalogFile, { "opencode-go": catalog["opencode-go"] });
     }
+    const permissions = [
+      { action: "*", resource: "*", effect: "deny" },
+      { action: "execute", resource: "*", effect: "allow" },
+      ...toolCatalog.map(({ name }) => ({ action: `keir_${name.replace(/[^a-zA-Z0-9_-]/g, "_")}`, resource: "*", effect: "allow" })),
+    ];
     write(".config/opencode/opencode.json", {
       update: "disable",
-      mcp: { servers: { keir: { type: "remote", url, oauth: false, codemode: false, protocol: "legacy" } } },
+      mcp: { servers: { keir: { type: "remote", url, oauth: false, codemode: true, protocol: "legacy" } } },
       default_agent: "keir",
-      agent: { keir: { mode: "primary", permissions: [
-        { action: "*", resource: "*", effect: "deny" },
-        ...toolCatalog.map(({ name }) => ({ action: `keir_${name.replace(/[^a-zA-Z0-9_-]/g, "_")}`, resource: "*", effect: "allow" })),
-      ] } },
+      agents: { keir: { mode: "primary", permissions } },
+      permissions,
     });
   }
 }
@@ -111,8 +114,11 @@ function createProviderSessions({ stateDir, provider, model, effort, repo, spawn
     try {
       fs.mkdirSync(path.join(profile, "work"), { recursive: true, mode: 0o700 });
       configureProfile(profile, provider, url, host, toolCatalog);
-      const tools = provider === "agy" && toolCatalog?.length
-        ? `\n\nCall Keir’s MCP tools with the exact argument names below. These are the active tools for this request.\n${JSON.stringify(toolCatalog)}`
+      const invocation = provider === "opencode"
+        ? "Use OpenCode Code Mode to call Keir's tools through tools.keir, for example await tools.keir.tool_name(args)."
+        : "Call Keir’s MCP tools with the exact argument names below.";
+      const tools = toolCatalog?.length
+        ? `\n\n${invocation} These are the active tools for this request.\n${JSON.stringify(toolCatalog)}`
         : "";
       const task = `${instructions}\n\nUse the Keir MCP tools for every action. Use workspace_command when it is offered to inspect the checkout or run focused checks. Use ticket_screenshot when it is offered to see images.${tools}\n\n${prompt}`;
       const binary = host.bin(provider);
