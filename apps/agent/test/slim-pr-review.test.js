@@ -67,3 +67,85 @@ test("Keir reads the exact diff, requires the staging verdict, posts a GitHub re
   assert.equal(github[0].head, head);
   await assert.rejects(run({ ...request, access: "moderation" }), /Developer access is required/);
 });
+
+test("Ben can continue one live review from a reply in gameplay-advisors", async () => {
+  const { createMentionRouter, createPublicResponder } = require("../lib/slim/public");
+  const { mkdtempSync, rmSync } = require("node:fs");
+  const { tmpdir } = require("node:os");
+  const { join } = require("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "keir-review-status-"));
+  const head = "b".repeat(40);
+  const receipts = [];
+  const posts = [];
+  const started = Promise.withResolvers();
+  const joined = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let tools;
+  let wakes = 0;
+  const reviewer = createPrReviewer({
+    cfg: { gameRepoSlug: "lakesidegamedev/AHDGame", stateDir: dir },
+    assertLive: () => {},
+    adapters: {
+      githubGet: async (url) => url.includes("/check-runs?") ? { check_runs: [] } : { state: "open", head: { sha: head } },
+      githubPages: async (url) => url.includes("/reviews?") ? receipts : [{ filename: "src/index.ts", patch: "+throw Error()" }],
+      githubReview: async ({ body }) => {
+        const receipt = { user: { login: "keir-bot" }, commit_id: head, body, html_url: "https://github.com/lakesidegamedev/AHDGame/pull/7929#pullrequestreview-2" };
+        receipts.push(receipt);
+        return receipt;
+      },
+    },
+    toolServer: { open: async (opts) => { tools = opts.tools; return { close() {} }; } },
+    sessions: { wake: async () => {
+      wakes++;
+      started.resolve();
+      await release.promise;
+      await tools.find((tool) => tool.name === "read_pr_file").handler({ file: "src/index.ts" });
+      await tools.find((tool) => tool.name === "post_review").handler({ review: "Staging is blocked because the new code throws on every request.\n\nVerdict: needs changes" });
+    } },
+  });
+  const reply = createStaffReply({
+    ticketForChannel: () => 0,
+    answerGameplay: () => assert.fail("Ben asked for a PR review"),
+    reviewPullRequest: reviewer,
+  });
+  const responder = createPublicResponder({
+    stateFile: join(dir, "public.json"), post: async (message, text, phase) => {
+      posts.push({ id: message.messageId, text, phase });
+      if (message.messageId === "2" && phase === "review-start") joined.resolve();
+    },
+    log: () => {}, mayAct: () => true, staffReply: reply,
+  });
+  const route = createMentionRouter({
+    guildId: "guild", botId: "bot", staffIds: [],
+    guild: { roles: [{ id: "junior", name: "Junior Developer" }] },
+    onMention: responder.acceptStaff,
+  });
+  const event = {
+    guild_id: "guild", channel_id: "advisors", author: { id: "ben" }, member: { roles: ["junior"] },
+    referenced_message: { author: { id: "bot" }, content: "Ben, #7929 addresses the missing buying-power lever." },
+    content: "Continue with the review. This is what will save the economy",
+  };
+  try {
+    const first = route("MESSAGE_CREATE", { ...event, id: "1" });
+    await Promise.race([started.promise, first.then(() => assert.fail("The review should start"))]);
+    assert.match(posts[0]?.text || "", /starting.*review.*#7929/i);
+    assert.equal(posts[0].phase, "review-start");
+    const second = route("MESSAGE_CREATE", { ...event, id: "2" });
+    let watchdog;
+    try {
+      await Promise.race([joined.promise, new Promise((_, reject) => {
+        watchdog = setTimeout(() => reject(new Error("No running-review update")), 500);
+      })]);
+    } finally { clearTimeout(watchdog); }
+    assert.match(posts[1].text, /already.*review.*#7929/i);
+    release.resolve();
+    await Promise.all([first, second]);
+    assert.equal(wakes, 1);
+    assert.deepEqual(posts.slice(2).map(({ id, text, phase }) => [id, text.includes("#pullrequestreview-2"), phase]).sort(),
+      [["1", true, undefined], ["2", true, undefined]]);
+    await route("MESSAGE_CREATE", { ...event, id: "3" });
+    assert.equal(posts.length, 5);
+    assert.match(posts[4].text, /pullrequestreview-2/);
+    assert.equal(wakes, 1);
+  } finally { release.resolve(); rmSync(dir, { recursive: true, force: true }); }
+});

@@ -11,7 +11,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const VIEW = 1n << 10n;
-const STAFF_REPLY_VERSION = 5;
+const STAFF_REPLY_VERSION = 6;
+const { wantsReview } = require("./pr-review");
 
 /** Text channels members can see, outside excluded categories and names. */
 function publicChannels(channels, roles, { guildId, memberRole = "Member", excludeCategories = /dev|archiv|ticket|staff|mod|admin|corporate warfare|grand century|margin of victory/i, excludeNames = /^(?:ticket-|mod-|staff|admin|log|rules$|announcements$|welcome$|starboard$|applications$)/i } = {}) {
@@ -80,32 +81,59 @@ function createPublicResponder({ stateFile, log, judge, post, mayAct, staffReply
   };
   let draining = false;
   const markHandled = (id) => { data.handled = [...data.handled, id].slice(-2000); };
-  async function retryStaff() {
-    if (draining || !mayAct()) return;
-    draining = true;
+  const reviewInFlight = new Set();
+  const isReview = (m) => m.access === "engineering" && wantsReview(m);
+
+  async function deliver(entry) {
+    const m = entry.message;
     try {
-      for (const entry of Object.values(data.staffPending)) {
-        const m = entry.message;
-        if (entry.retryAt > now() || !mayAct()) continue;
-        try {
-          if (!entry.reply || entry.replyVersion !== STAFF_REPLY_VERSION) {
-            entry.reply = await staffReply(m);
-            entry.replyVersion = STAFF_REPLY_VERSION;
+      if (!entry.reply || entry.replyVersion !== STAFF_REPLY_VERSION) {
+        entry.reply = await staffReply(m, async (phase, text) => {
+          entry.progress ||= {};
+          if (entry.progress[phase] || !mayAct()) return;
+          try {
+            await post(m, text, phase);
+            entry.progress[phase] = true;
             save();
+          } catch (e) {
+            log({ channelId: m.channelId, messageId: m.messageId, decision: "staff progress failed", reason: e.message });
           }
-          if (!mayAct()) break;
-          await post(m, entry.reply);
-          markHandled(m.messageId);
-          delete data.staffPending[m.messageId];
-          save();
-          log({ channelId: m.channelId, messageId: m.messageId, decision: "staff reply" });
-        } catch (e) {
-          entry.retryAt = now() + Math.max(30000, e.retryMs || 0);
-          save();
-          log({ channelId: m.channelId, messageId: m.messageId, decision: "staff reply pending", reason: e.message });
-        }
+        });
+        entry.replyVersion = STAFF_REPLY_VERSION;
+        save();
       }
-    } finally { draining = false; }
+      if (!mayAct()) return;
+      await post(m, entry.reply);
+      markHandled(m.messageId);
+      delete data.staffPending[m.messageId];
+      save();
+      log({ channelId: m.channelId, messageId: m.messageId, decision: "staff reply" });
+    } catch (e) {
+      entry.retryAt = now() + Math.max(30000, e.retryMs || 0);
+      save();
+      log({ channelId: m.channelId, messageId: m.messageId, decision: "staff reply pending", reason: e.message });
+    }
+  }
+
+  async function retryStaff() {
+    if (!mayAct()) return;
+    const due = Object.values(data.staffPending).filter((entry) => !(entry.retryAt > now()));
+    const reviews = due.filter(({ message }) => isReview(message) && !reviewInFlight.has(message.messageId));
+    const reviewDeliveries = reviews.map(async (entry) => {
+      const id = entry.message.messageId;
+      reviewInFlight.add(id);
+      try { await deliver(entry); } finally { reviewInFlight.delete(id); }
+    });
+    if (!draining) {
+      draining = true;
+      try {
+        for (const entry of due) {
+          if (!mayAct()) break;
+          if (!isReview(entry.message)) await deliver(entry);
+        }
+      } finally { draining = false; }
+    }
+    await Promise.all(reviewDeliveries);
   }
   const limited = (channelId) => {
     const t = now();
@@ -170,14 +198,14 @@ function createMentionRouter({ guildId, botId, staffIds, ownerIds, developmentCh
       if (type === "GUILD_ROLE_DELETE") roles.delete(data.role_id); else roles.set(data.role.id, data.role);
     } else if (type === "MESSAGE_CREATE") {
       if (!data.author || data.author.bot || data.author.id === botId || data.webhook_id) return;
-      const direct = (data.mentions || []).some((u) => u.id === botId) ||
-        data.referenced_message?.author?.id === botId;
+      const replyToKeir = data.referenced_message?.author?.id === botId;
+      const direct = (data.mentions || []).some((u) => u.id === botId) || replyToKeir;
       if (!direct) return;
       const access = accessFor({ authorId: data.author.id, memberRoleIds: data.member?.roles, roles, ownerIds, staffIds });
       if (access === "player") return;
       const parentId = channels.get(data.channel_id)?.parent_id;
       const dev = Boolean(developmentChannel && (data.channel_id === developmentChannel || parentId === developmentChannel));
-      return onMention({ staff: true, access, developmentChannel: dev, replyContext: String(data.referenced_message?.content || "").slice(0, 1700), channelId: data.channel_id, parentId: channels.get(data.channel_id)?.parent_id, channelName: channels.get(data.channel_id)?.name || "Discord",
+      return onMention({ staff: true, access, developmentChannel: dev, replyToKeir, replyContext: String(data.referenced_message?.content || "").slice(0, 1700), channelId: data.channel_id, parentId: channels.get(data.channel_id)?.parent_id, channelName: channels.get(data.channel_id)?.name || "Discord",
         messageId: data.id, authorId: data.author.id, authorName: data.author.global_name || data.author.username,
         content: data.content || "", at: data.timestamp });
     }
