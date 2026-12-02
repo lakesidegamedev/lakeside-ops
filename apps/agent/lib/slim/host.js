@@ -60,6 +60,9 @@ function wakePrompt({ ticket, state, events, now, first, intro, teamUpdates = []
   if (state.paused) parts.push(`The ticket is PAUSED by ${state.paused.by}. Do not post or change anything; finish.`);
   parts.push("New since you last finished:", formatEvents(events) || "- (nothing new; you were woken by a reminder)");
   parts.push("Ticket state:", S.render(state));
+  if (events.some((e) => e.id?.startsWith("discord-staff:"))) {
+    parts.push("Staff requested a ticket progress check. Read the latest ticket history and verify the current blocker or next checkpoint. Continue any authorized work you can do now. If work is already underway, follow it through and avoid starting a duplicate. Post meaningful progress in this ticket. Keep replies focused on the ticket, its status and anything the player needs to know. Leave agents, work boards, branches and other developer details out of Discord.");
+  }
   const ownerQuestion = [...events].reverse().find((event) => event.role === "owner" && addressedToKeir(event.text));
   if (ownerQuestion) parts.push(`Answer this owner follow-up in the ticket: ${String(ownerQuestion.text).slice(0, 500)}`);
 

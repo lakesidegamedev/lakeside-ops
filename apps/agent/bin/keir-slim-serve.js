@@ -257,14 +257,10 @@ async function startPublic() {
     cfg, sessions: rt.sessions, toolServer: rt.toolServer, adapters: rt.adaptersFor(0), discord, log, ...options,
   });
   const judge = makeJudge({ post });
-  const staffJudge = makeJudge({ post: async () => {}, staff: true });
   const staffReply = require("../lib/slim/staff-mentions").createStaffReply({
     ownerIds: cfg.ownerIds,
     ticketForChannel: (id) => Number(Object.entries(intakeState.data.tickets).find(([, v]) => v.channelId === id)?.[0] || 0),
     readTicket: (number) => mcp.call("support", "support_get", { kind: "ticket", number }, false).catch(() => null),
-    readCard: (id) => mcp.call("ops-knowledge", "kanban_get", { id }, false).catch(() => null),
-    readPull: (repo, number) => rt.adaptersFor(0).githubGet(`repos/lakesidegamedev/${repo}/pulls/${number}`).catch(() => null),
-    findCards: () => mcp.call("ops-knowledge", "kanban_list", { lane: "now", limit: 100 }, false).then((r) => r.items || []).catch(() => []),
     enqueue: (n, e, record) => {
       if (String(record.category).toLowerCase() === "investigation") return "investigation";
       let state = rt.store.load(n);
@@ -274,10 +270,6 @@ async function startPublic() {
       rt.host.enqueue(n, e);
       tickSoon();
       return "queued";
-    },
-    readAnswer: async (m) => {
-      if (pub.prefilter(m.content).action !== "judge") return null;
-      return (await staffJudge(m).catch(() => null))?.text || null;
     },
   });
   const responder = pub.createPublicResponder({

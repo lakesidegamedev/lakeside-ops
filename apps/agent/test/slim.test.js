@@ -1254,22 +1254,27 @@ test("staff: a failed Discord send retries after restart without redoing the wor
   assert.deepEqual(posts, ["I queued ticket #1938 for review."]);
 });
 
-test("staff: identifies a recorded agent, queues uncovered tickets, and keeps private text in place", async () => {
+test("staff: checks progress for the ticket and keeps internal work references out of Discord", async () => {
   const { createStaffReply } = require("../lib/slim/staff-mentions");
   const queued = [];
   const reply = createStaffReply({
     ticketForChannel: (id) => id === "ticket" ? 1938 : 0,
     readTicket: async (number) => ({ number, conversation: { channelId: "ticket" } }),
-    readCard: async (id) => ({ id, lane: "now", assigned_to: "codex:incident" }),
-    findCards: async () => [],
+    readCard: async () => { throw new Error("must not read the work board"); },
+    findCards: async () => { throw new Error("must not read the work board"); },
     enqueue: async (ticket, event) => { queued.push({ ticket, event }); return "queued"; },
   });
   const base = { messageId: "1", authorId: "staff", authorName: "Staff", at: "2026-12-02T00:00:00Z" };
-  assert.match(await reply({ ...base, channelId: "private", content: "who owns card #255001?" }), /lists Codex/);
-  assert.match(await reply({ ...base, channelId: "ticket", content: "check the button" }), /queued ticket #1938/);
-  assert.match(await reply({ ...base, messageId: "2", channelId: "private", content: "private discussion, take #1938" }), /queued ticket #1938/);
+  assert.match(await reply({ ...base, channelId: "private", content: "who owns card #255001?" }), /Which ticket/);
+  assert.match(await reply({ ...base, channelId: "private", content: "check PR #1938" }), /Which ticket/);
+  assert.match(await reply({ ...base, channelId: "ticket", content: "check the button" }), /ticket #1938/i);
+  assert.match(await reply({ ...base, messageId: "2", channelId: "private", content: "private discussion, take #1938" }), /ticket #1938/i);
   assert.equal(queued[0].event.text, "check the button");
   assert.doesNotMatch(queued[1].event.text, /private discussion/);
+  assert.equal(queued.length, 2);
+  assert.ok(rulesHit("The work board shows an active review.").includes("leak_internal"));
+  assert.match(wakePrompt({ ticket: 1938, state: S.emptyState(1938), events: [queued[1].event],
+    now: Date.parse(base.at), first: false }), /If work is already underway, follow it through/);
 });
 
 test("ticket queue: a persistent launch error retries just once and releases the slot", async () => {
@@ -1306,4 +1311,22 @@ test("Discord events: resumes with the last admitted message after restart", () 
   assert.deepEqual(socket.sent[0], { op: 6, d: { token: "fake", session_id: "session", seq: 9 } });
   resumed.close();
   assert.deepEqual(events, ["READY", "MESSAGE_CREATE"]);
+});
+
+test("staff: regenerates an unsent old reply under the ticket-only policy", async () => {
+  const { createPublicResponder } = require("../lib/slim/public");
+  const file = path.join(tmp(), "staff.json");
+  const message = { staff: true, messageId: "30", channelId: "a" };
+  fs.writeFileSync(file, JSON.stringify({
+    handled: [], replies: [],
+    staffPending: { 30: { message, reply: "The work board lists Codex on card #1938." } },
+  }));
+  const posted = [];
+  const responder = createPublicResponder({
+    stateFile: file, log: () => {}, mayAct: () => true,
+    staffReply: async () => "I queued a progress check on ticket #1938.",
+    post: async (_message, text) => posted.push(text),
+  });
+  await responder.retryStaff();
+  assert.deepEqual(posted, ["I queued a progress check on ticket #1938."]);
 });
