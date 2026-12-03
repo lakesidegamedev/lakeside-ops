@@ -31,9 +31,9 @@ test("an approved repair notifies operations, resumes after a restart and wakes 
   const data = { id: "decision-1234567890", kind: "decision", payload: { changeClass: "data", question: "Return the six sites?",
     options: [{ label: "Return the sites", detail: "Keep their existing builds" }, { label: "Leave the sites as they are" }] } };
   const initial = createApprovedRepairs(options);
-  assert.equal(initial.record(1945, data, { status: "answered", text: "B) Leave the sites as they are" }, "developer"), false);
-  assert.equal(initial.record(1945, data, { status: "declined", text: "No" }, "developer"), false);
-  assert.equal(initial.record(1945, data, { status: "answered", text: "A) Return the sites" }, "developer"), true);
+  assert.equal(initial.record(4321, data, { status: "answered", text: "B) Leave the sites as they are" }, "developer"), false);
+  assert.equal(initial.record(4321, data, { status: "declined", text: "No" }, "developer"), false);
+  assert.equal(initial.record(4321, data, { status: "answered", text: "A) Return the sites" }, "developer"), true);
   await initial.tick();
   assert.equal(calls.find(item => item.tool === "kanban_add").args.start, true);
   const restarted = createApprovedRepairs(options);
@@ -52,27 +52,27 @@ test("an approved repair notifies operations, resumes after a restart and wakes 
   lane = "done";
   await restarted.tick();
   await restarted.tick();
-  assert.deepEqual(wakes, [[1945, "repair-complete:decision-1234567890"]]);
+  assert.deepEqual(wakes, [[4321, "repair-complete:decision-1234567890"]]);
 });
 
 test("staff instructions in the ticket are picked up as work", async () => {
   const content = "Can you go ahead and push the return and refund please?";
-  const reply = createStaffReply({ ticketForChannel: () => 1945,
-    readTicket: async () => ({ number: 1945, conversation: { channelId: "ticket-channel" } }),
+  const reply = createStaffReply({ ticketForChannel: () => 4321,
+    readTicket: async () => ({ number: 4321, conversation: { channelId: "ticket-channel" } }),
     enqueue: async (ticket, event) => {
-      assert.equal(ticket, 1945);
+      assert.equal(ticket, 4321);
       assert.equal(event.text, content);
       return "queued";
     },
   });
   const text = await reply({ channelId: "ticket-channel", content, access: "engineering", authorId: "developer" });
-  assert.match(text, /picked up ticket #1945.*follow through here/);
+  assert.match(text, /picked up ticket #4321.*follow through here/);
 });
 
 test("the trusted analyst checks current Discord roles before answering the access request", async () => {
-  const guildId = "1465445442987888743";
-  const channelId = "1495117704154058883";
-  const authorId = "845424603606417429";
+  const guildId = "100000000000000001";
+  const channelId = "100000000000000002";
+  const authorId = "100000000000000003";
   const roles = [{ id: guildId, name: "@everyone" }, { id: "chair", name: "Central Bank Chair" }];
   let offered;
   const judge = createPublicJudge({
