@@ -8,7 +8,9 @@ const PR_REFERENCE = /\b(?:pr|pull request)\b/i;
 const LINK = /(?:https:\/\/)?github\.com\/lakesidegamedev\/AHDGame\/pull\/(\d{1,8})(?!\d)/i;
 const SHORT = /\b(?:AHDGame(?:\s+PR)?|PR|pull request)\s*#?(\d{1,8})(?!\d)/i;
 const RELEASE = /\b(?:rollout|deploy(?:ed|ment|s)?|promot(?:ed|ion)|go live|is it live|merged|enable|switch|toggle|turn on|next turn|take effect)\b/i;
-const DEPLOY_PROCESS = "AHDGame normally promotes checked changes from development to staging to main automatically. The web deploys from main. The turn worker has a separate production release ref and waits for an idle turn lock and a safe deploy window. The next eligible release can contain several main merges. A turn uses the worker build that was running when it started.";
+const DEPLOY_PROCESS = "After checks pass, changes move through the test version and are cleared for live use. The website and the software that runs turns update separately. The game waits until no turn is running before updating that software. Several changes can go out together. A turn keeps using the version it started on.";
+const TECHNICAL_DEPLOY = "Changes move from development to staging to main. The website deploys from main. The worker follows `turn-worker/production` and waits for the turn lock to be free during its deploy window.";
+const TECHNICAL_REQUEST = /\b(?:technical details?|(?:which|what|give|show|send|include|with)\s+(?:me\s+)?(?:(?:the|exact|current|production|deployed|deployment|worker|release|git)\s+)*(?:logs?|shas?|hash(?:es)?|build ids?|commits?|revisions?|branches?|refs?|lock|config(?:uration)? keys?))\b/i;
 const VERDICTS = ["looks good", "needs changes", "blocking issue"];
 const LEGACY_VERDICT = /^Verdict: (looks good|needs changes|blocking issue)\.?$/im;
 const DIFF_PAGE_SIZE = 8000;
@@ -33,7 +35,7 @@ function releaseReference(message) {
 }
 
 function asksDeploymentProcess(message) {
-  return /\b(?:how (?:do|does|can|are|is|will|would|to)|what happens)\b/i.test(message.content) &&
+  return /\b(?:how (?:do|does|can|are|is|will|would|to)|what happens|explain)\b/i.test(message.content) &&
     /\bdeploy\w*\b/i.test(message.content) && /\b(?:game|main|pr|prs|merge\w*|worker|release|console|production)\b/i.test(message.content);
 }
 
@@ -52,7 +54,7 @@ function wantsReleaseStatus(message) {
   if (followup && RELEASE.test(message.replyContext || "")) return true;
   if (!hasPr) return false;
   const linkOnly = LINK.test(message.content) && !String(message.content).replace(LINK, "").replace(/\bthis one\b/gi, "").replace(/[<>\s]/g, "");
-  return RELEASE.test(message.content) || Boolean(linkOnly && (message.developmentChannel || message.replyToKeir));
+  return RELEASE.test(message.content) || TECHNICAL_REQUEST.test(message.content) || Boolean(linkOnly && (message.developmentChannel || message.replyToKeir));
 }
 
 function rolloutNotes(body) {
@@ -62,9 +64,13 @@ function rolloutNotes(body) {
 
 function releaseStage(release, base) {
   if (release.live) return "is live on the web and turn worker";
-  if (release.inMain) return "is on main and is waiting for the web and turn worker deploy";
-  if (release.inStaging) return "is in staging and is waiting for production promotion and deploy";
-  if (release.inDevelopment) return "is merged into development and is waiting for promotion and deploy";
+  if (release.inMain) {
+    if (release.deploy?.web?.contains) return "is live on the website. The turn worker still needs to update";
+    if (release.deploy?.worker?.contains) return "is live for turns. The website still needs to update";
+    return "is ready for release. I’m still waiting to confirm the website and turn worker update";
+  }
+  if (release.inStaging) return "is in testing and is waiting to go live";
+  if (release.inDevelopment) return "has merged and is waiting to move to testing";
   return `is merged into ${base || "its target branch"}. I could not verify its production deployment`;
 }
 
@@ -194,6 +200,8 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
 
   return async function review(message, progress) {
     if (message.access !== "engineering") throw new Error("Developer access is required.");
+    const technical = TECHNICAL_REQUEST.test(message.content);
+    const deployExplanation = technical ? `${DEPLOY_PROCESS}\n\n${TECHNICAL_DEPLOY}` : DEPLOY_PROCESS;
     const compared = comparedReleases(message);
     if (compared.length) {
       const releases = await Promise.allSettled(compared.map(pr => adapters.promotionStatus({ pr })));
@@ -203,13 +211,13 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
         const release = result.value;
         if (!release.merged) return `${label} is waiting to merge.`;
         const worker = release.deploy?.worker;
-        return `${label} ${releaseStage(release, release.base)}.${worker ? ` ${serviceRelease("Turn worker", worker)}.` : ""}`;
+        return `${label} ${releaseStage(release, release.base)}.${technical && worker ? ` ${serviceRelease("Turn worker", worker)}.` : ""}`;
       });
-      return [...rows, DEPLOY_PROCESS].join("\n\n");
+      return [...rows, deployExplanation].join("\n\n");
     }
     let number = prNumber(message.content) || releaseReference(message) || (message.developmentChannel && Number(/\breview\s+#(\d{1,8})\b/i.exec(message.content)?.[1])) || referencedPr(message);
     if (!number && message.replyParentId) number = await prInReplyChain(message, discord);
-    if (!number) return asksDeploymentProcess(message) ? DEPLOY_PROCESS : null;
+    if (!number) return asksDeploymentProcess(message) ? deployExplanation : null;
 
     const pr = await adapters.githubGet(`${pulls}/${number}`);
     const head = pr.head?.sha;
@@ -220,14 +228,18 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
       const stage = releaseStage(release, pr.base?.ref);
       const rollout = rolloutNotes(pr.body);
       const details = [`${label} ${stage}.`];
-      if (release.deploy) details.push(`${serviceRelease("Web", release.deploy.web)}. ${serviceRelease("Turn worker", release.deploy.worker)}.`);
+      if (technical && release.deploy) details.push(`${serviceRelease("Web", release.deploy.web)}. ${serviceRelease("Turn worker", release.deploy.worker)}.`);
       if (/\b(?:why|how|when|next turn|take effect)\b/i.test(message.content)) {
-        details.push(DEPLOY_PROCESS);
+        details.push(deployExplanation);
       }
       if (number === 7955 && /\b(?:switch|toggle|enable|turn on|take effect|next turn)\b/i.test(message.content)) {
         const ramp = await readRampConfig?.().catch(() => null);
-        details.push("The new brakes use the existing demand ramp. Stage 1 measures only. Stage 2 applies the ramp, and the change takes effect on the first turn started by the updated worker. The three glide fields are optional tuning.");
-        if (ramp) details.push(`I verified production Stage ${ramp.stage}${ramp.paused ? " with the operator pause on" : " with the operator pause off"}.`);
+        details.push("The new safeguards use the existing demand ramp. They take effect when the game starts a turn on the new version.");
+        if (ramp?.stage === 2) details.push(ramp.paused ? "The demand ramp is set to run and is currently paused." : "The demand ramp is already switched on and running.");
+        else if (ramp?.stage === 1) details.push("The ramp is currently set to measure only. It needs to be switched on to affect spending.");
+        else if (ramp) details.push("The ramp is currently off.");
+        else details.push("If the ramp is already on, it needs no extra switch. I couldn’t verify the current setting.");
+        if (technical) details.push(`Stage 1 measures only. Stage 2 applies the ramp. The three glide fields are optional tuning.${ramp ? ` Production is at Stage ${ramp.stage}.` : ""}`);
       } else if (rollout) {
         details.push(`${release.live ? "The PR’s rollout steps are" : "Once that deployment is verified, follow the PR’s rollout steps"}\n\n${rollout}`);
       } else if (/\b(?:switch|toggle|enable|turn on)\b/i.test(message.content)) {
