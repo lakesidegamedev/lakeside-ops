@@ -11,6 +11,7 @@ const RELEASE = /\b(?:rollout|deploy(?:ed|ment|s)?|promot(?:ed|ion)|go live|is i
 const DEPLOY_PROCESS = "After checks pass, changes move through the test version and are cleared for live use. The website and the software that runs turns update separately. The game waits until no turn is running before updating that software. Several changes can go out together. A turn keeps using the version it started on.";
 const TECHNICAL_DEPLOY = "Changes move from development to staging to main. The website deploys from main. The worker follows `turn-worker/production` and waits for the turn lock to be free during its deploy window.";
 const TECHNICAL_REQUEST = /\b(?:technical details?|(?:which|what|give|show|send|include|with)\s+(?:me\s+)?(?:(?:the|exact|current|production|deployed|deployment|worker|release|git)\s+)*(?:logs?|shas?|hash(?:es)?|build ids?|commits?|revisions?|branches?|refs?|lock|config(?:uration)? keys?))\b/i;
+const SKIP_TECHNICAL = /\b(?:no|without|skip|don['’]t (?:include|give))\s+(?:the\s+)?(?:technical details?|jargon|logs?|shas?|hash(?:es)?|build ids?|commits?|revisions?|branches?|refs?)\b/i;
 const VERDICTS = ["looks good", "needs changes", "blocking issue"];
 const LEGACY_VERDICT = /^Verdict: (looks good|needs changes|blocking issue)\.?$/im;
 const DIFF_PAGE_SIZE = 8000;
@@ -39,6 +40,10 @@ function asksDeploymentProcess(message) {
     /\bdeploy\w*\b/i.test(message.content) && /\b(?:game|main|pr|prs|merge\w*|worker|release|console|production)\b/i.test(message.content);
 }
 
+function asksTechnicalDetails(content) {
+  return TECHNICAL_REQUEST.test(content) && !SKIP_TECHNICAL.test(content);
+}
+
 function comparedReleases(message) {
   if (!RELEASE.test(message.content) || !/\b(?:why|how|before|while|compare)\b/i.test(message.content)) return [];
   if (!message.developmentChannel && !prNumber(message.content) && !message.advisory) return [];
@@ -54,7 +59,7 @@ function wantsReleaseStatus(message) {
   if (followup && RELEASE.test(message.replyContext || "")) return true;
   if (!hasPr) return false;
   const linkOnly = LINK.test(message.content) && !String(message.content).replace(LINK, "").replace(/\bthis one\b/gi, "").replace(/[<>\s]/g, "");
-  return RELEASE.test(message.content) || TECHNICAL_REQUEST.test(message.content) || Boolean(linkOnly && (message.developmentChannel || message.replyToKeir));
+  return RELEASE.test(message.content) || asksTechnicalDetails(message.content) || Boolean(linkOnly && (message.developmentChannel || message.replyToKeir));
 }
 
 function rolloutNotes(body) {
@@ -200,7 +205,7 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
 
   return async function review(message, progress) {
     if (message.access !== "engineering") throw new Error("Developer access is required.");
-    const technical = TECHNICAL_REQUEST.test(message.content);
+    const technical = asksTechnicalDetails(message.content);
     const deployExplanation = technical ? `${DEPLOY_PROCESS}\n\n${TECHNICAL_DEPLOY}` : DEPLOY_PROCESS;
     const compared = comparedReleases(message);
     if (compared.length) {

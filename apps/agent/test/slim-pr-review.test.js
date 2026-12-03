@@ -311,6 +311,9 @@ test("the original gameplay advisors deploy question explains the worker release
   assert.match(text, /website and the software that runs turns update separately/);
   assert.match(text, /waits until no turn is running/);
   assert.doesNotMatch(text, /turn-worker\/production|turn lock/);
+  const plain = await reply({ ...request, developmentChannel: false, channelName: "gameplay-advisors",
+    content: "Can you explain how production deploys work without technical details?" });
+  assert.equal(plain, text);
   const exact = await reply({ ...request, developmentChannel: false, channelName: "gameplay-advisors",
     content: "Explain the production deploy process with the exact branch and technical details." });
   assert.match(exact, /development to staging to main/);
