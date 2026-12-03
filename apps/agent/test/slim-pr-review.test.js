@@ -263,6 +263,42 @@ test("Ben’s switch question and bare PR link return the deployed rollout statu
   }
 });
 
+test("the momentum brake question gets the worker release and the verified switch state", async () => {
+  const reviewer = createPrReviewer({
+    cfg: { gameRepoSlug: "lakesidegamedev/AHDGame" },
+    adapters: {
+      githubGet: async () => ({ merged: true, head: { sha: "a".repeat(40) } }),
+      promotionStatus: async () => ({ inMain: true, live: true, deploy: {
+        worker: { sha: "807fe7bc83b6", at: "2026-12-03T03:29:57Z", contains: true },
+      } }),
+    },
+    readRampConfig: async () => ({ stage: 2, paused: false }),
+  });
+  const reply = createStaffReply({ ticketForChannel: () => 0, reviewPullRequest: reviewer,
+    readTicket: () => assert.fail("AHDGame #7955 is a PR reference") });
+  const text = await reply({ ...request, content: "Now that AHDGame #7955 is merged, when does it take effect? Is there a switch?" });
+  assert.match(text, /Turn worker `807fe7bc83b6` deployed .* includes the PR/);
+  assert.match(text, /existing demand ramp.*first turn started by the updated worker/);
+  assert.match(text, /verified production Stage 2/);
+});
+
+test("a deploy comparison verifies every named PR before explaining the production release", async () => {
+  const queried = [];
+  const reviewer = createPrReviewer({
+    cfg: { gameRepoSlug: "lakesidegamedev/AHDGame" },
+    adapters: { promotionStatus: async ({ pr }) => {
+      queried.push(pr);
+      return { merged: true, inMain: true, live: true };
+    } },
+  });
+  const reply = createStaffReply({ ticketForChannel: () => 0, reviewPullRequest: reviewer,
+    readTicket: () => assert.fail("deployment comparison references PRs") });
+  const text = await reply({ ...request, content: "How did https://github.com/lakesidegamedev/AHDGame/pull/7973 get deployed while #7966 and #7968 are waiting?" });
+  assert.deepEqual(queried, [7973, 7966, 7968]);
+  assert.match(text, /AHDGame #7966 is live/);
+  assert.match(text, /multiple already-merged PRs/);
+});
+
 test("the engineering work lookup resolves the same change by reference, feature and switch", async () => {
   const { createWorkLookup } = require("../lib/slim/work-context");
   const pr = { number: 7929, html_url: "https://github.com/lakesidegamedev/AHDGame/pull/7929",

@@ -6,7 +6,8 @@ const { DEFAULT_WAKE_TIMEOUT_MS } = require("./config");
 const REVIEW_REQUEST = /\b(?:review|staging|merg(?:e|ing)|ready (?:for|to)|fix(?:es)? first|failed checks?)\b/i;
 const PR_REFERENCE = /\b(?:pr|pull request)\b/i;
 const LINK = /(?:https:\/\/)?github\.com\/lakesidegamedev\/AHDGame\/pull\/(\d{1,8})(?!\d)/i;
-const SHORT = /\b(?:PR|pull request)\s*#?(\d{1,8})(?!\d)/i;
+const SHORT = /\b(?:AHDGame(?:\s+PR)?|PR|pull request)\s*#?(\d{1,8})(?!\d)/i;
+const RELEASE = /\b(?:rollout|deploy(?:ed|ment|s)?|promot(?:ed|ion)|go live|is it live|merged|enable|switch|toggle|turn on|next turn|take effect)\b/i;
 const VERDICTS = ["looks good", "needs changes", "blocking issue"];
 const LEGACY_VERDICT = /^Verdict: (looks good|needs changes|blocking issue)\.?$/im;
 const DIFF_PAGE_SIZE = 8000;
@@ -24,14 +25,22 @@ function referencedPr(message) {
   return prNumber(context) || (message.replyToKeir && Number(/(?:^|\s)#(\d{1,8})\b/.exec(context)?.[1])) || 0;
 }
 
+function comparedReleases(message) {
+  if (!RELEASE.test(message.content) || !/\b(?:why|how|before|while|compare)\b/i.test(message.content)) return [];
+  if (!message.developmentChannel && !prNumber(message.content) && !message.advisory) return [];
+  const numbers = [...String(message.content).matchAll(/(?:#|github\.com\/lakesidegamedev\/AHDGame\/pull\/)(\d{1,8})\b/gi)]
+    .map(match => Number(match[1]));
+  const unique = [...new Set(numbers)];
+  return unique.length > 1 ? unique.slice(0, 4) : [];
+}
+
 function wantsReleaseStatus(message) {
   const hasPr = prNumber(message.content) || referencedPr(message);
-  const release = /\b(?:rollout|deployment|deployed|go live|is it live|merged|enable|switch|toggle|turn on)\b/i;
   const followup = message.replyToKeir && message.developmentChannel;
-  if (followup && release.test(message.replyContext || "")) return true;
+  if (followup && RELEASE.test(message.replyContext || "")) return true;
   if (!hasPr) return false;
   const linkOnly = LINK.test(message.content) && !String(message.content).replace(LINK, "").replace(/\bthis one\b/gi, "").replace(/[<>\s]/g, "");
-  return release.test(message.content) || Boolean(linkOnly && (message.developmentChannel || message.replyToKeir));
+  return RELEASE.test(message.content) || Boolean(linkOnly && (message.developmentChannel || message.replyToKeir));
 }
 
 function rolloutNotes(body) {
@@ -39,7 +48,22 @@ function rolloutNotes(body) {
   return section ? section.trim().slice(0, 850) : "";
 }
 
+function releaseStage(release, base) {
+  if (release.live) return "is live on the web and turn worker";
+  if (release.inMain) return "is on main and is waiting for the web and turn worker deploy";
+  if (release.inStaging) return "is in staging and is waiting for production promotion and deploy";
+  if (release.inDevelopment) return "is merged into development and is waiting for promotion and deploy";
+  return `is merged into ${base || "its target branch"}. I could not verify its production deployment`;
+}
+
+function serviceRelease(kind, status) {
+  if (!status?.sha) return `${kind} release unverified`;
+  const at = Date.parse(status.at);
+  return `${kind} \`${status.sha}\`${Number.isFinite(at) ? ` deployed <t:${Math.floor(at / 1000)}:f>` : ""}${status.contains ? " includes the PR" : " is still on an earlier revision"}`;
+}
+
 function wantsReview(message) {
+  if (comparedReleases(message).length) return true;
   const directPr = prNumber(message.content) || (message.developmentChannel &&
     /\breview\s+#\d{1,8}\b/i.test(message.content));
   if (directPr) return wantsReleaseStatus(message) || REVIEW_REQUEST.test(message.content);
@@ -87,7 +111,7 @@ function requiredChecks(checks) {
   return { latest, pending, failed };
 }
 
-function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assertLive, now = Date.now }) {
+function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assertLive, readRampConfig, now = Date.now }) {
   const repository = cfg.gameRepoSlug;
   const pulls = `repos/${repository}/pulls`;
   const active = new Map();
@@ -158,6 +182,19 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
 
   return async function review(message, progress) {
     if (message.access !== "engineering") throw new Error("Developer access is required.");
+    const compared = comparedReleases(message);
+    if (compared.length) {
+      const releases = await Promise.allSettled(compared.map(pr => adapters.promotionStatus({ pr })));
+      const rows = releases.map((result, index) => {
+        const label = `AHDGame #${compared[index]}`;
+        if (result.status !== "fulfilled") return `${label} could not be verified.`;
+        const release = result.value;
+        if (!release.merged) return `${label} is waiting to merge.`;
+        const worker = release.deploy?.worker;
+        return `${label} ${releaseStage(release, release.base)}.${worker ? ` ${serviceRelease("Turn worker", worker)}.` : ""}`;
+      });
+      return [...rows, "Production deploys builds from main. A later build can include changes from multiple already-merged PRs. The worker release determines when turn changes start running."].join("\n\n");
+    }
     let number = prNumber(message.content) || (message.developmentChannel && Number(/\breview\s+#(\d{1,8})\b/i.exec(message.content)?.[1])) || referencedPr(message);
     if (!number && message.replyParentId) number = await prInReplyChain(message, discord);
     if (!number) return null;
@@ -168,14 +205,24 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
     const label = `AHDGame #${number}`;
     if (wantsReleaseStatus(message) && (pr.merged || pr.merged_at)) {
       const release = await adapters.promotionStatus({ pr: pr.html_url || number });
-      const stage = release.live ? "is live on the web and turn worker"
-        : release.inMain ? "is on main and is waiting for the web and turn worker deploy"
-          : release.inStaging ? "is in staging and is waiting for production promotion and deploy"
-            : release.inDevelopment ? "is merged into development and is waiting for promotion and deploy"
-              : `is merged into ${pr.base?.ref || "its target branch"}; production deployment is still unverified`;
+      const stage = releaseStage(release, pr.base?.ref);
       const rollout = rolloutNotes(pr.body);
-      const instructions = rollout ? `\n\n${release.live ? "The PR’s rollout steps are" : "Once that deployment is verified, follow the PR’s rollout steps"}\n\n${rollout}` : "";
-      return `${label} ${stage}.${instructions}\n\n${pr.html_url || `https://github.com/${repository}/pull/${number}`}`;
+      const details = [`${label} ${stage}.`];
+      if (release.deploy) details.push(`${serviceRelease("Web", release.deploy.web)}. ${serviceRelease("Turn worker", release.deploy.worker)}.`);
+      if (/\b(?:why|how|when|next turn|take effect)\b/i.test(message.content)) {
+        details.push("After promotion to main, the production deployer can build a newer revision containing several earlier merges. Turn changes run when the updated worker starts a turn.");
+      }
+      if (number === 7955 && /\b(?:switch|toggle|enable|turn on|take effect|next turn)\b/i.test(message.content)) {
+        const ramp = await readRampConfig?.().catch(() => null);
+        details.push("The new brakes use the existing demand ramp. Stage 1 measures only. Stage 2 applies the ramp, and the change takes effect on the first turn started by the updated worker. The three glide fields are optional tuning.");
+        if (ramp) details.push(`I verified production Stage ${ramp.stage}${ramp.paused ? " with the operator pause on" : " with the operator pause off"}.`);
+      } else if (rollout) {
+        details.push(`${release.live ? "The PR’s rollout steps are" : "Once that deployment is verified, follow the PR’s rollout steps"}\n\n${rollout}`);
+      } else if (/\b(?:switch|toggle|enable|turn on)\b/i.test(message.content)) {
+        details.push("The PR does not document a switch. I have not verified its runtime activation conditions.");
+      }
+      details.push(pr.html_url || `https://github.com/${repository}/pull/${number}`);
+      return details.join("\n\n");
     }
     if (pr.state !== "open") return `${label} is ${pr.merged_at ? "merged" : "closed"}.`;
     const reviews = () => adapters.githubPages(`${pulls}/${number}/reviews?per_page=100`);

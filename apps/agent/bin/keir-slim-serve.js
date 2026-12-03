@@ -317,17 +317,23 @@ async function startPublic() {
   });
   const judge = makeJudge({ post });
   const gameplayJudge = makeJudge({ analysis: true });
+  const configHeals = require("../lib/slim/config-heals").createConfigHeals({
+    file: path.join(cfg.stateDir, "config-heals.json"),
+    mcp, operationsIds: cfg.operationsIds, mayAct: () => cfg.mode === "live" && approvalsLive(), post,
+  });
   const reviewPullRequest = require("../lib/slim/pr-review").createPrReviewer({
     cfg, adapters: rt.adaptersFor(0), sessions: rt.sessions, toolServer: rt.toolServer, discord,
+    readRampConfig: configHeals.readRampConfig,
     assertLive: () => killSwitch.assertClear("Post GitHub review"),
   });
   const rollouts = require("../lib/slim/rollout-actions").createRollouts({
     file: path.join(cfg.stateDir, "rollout-plans.json"),
-    mcp, ownerIds: cfg.ownerIds, promotionStatus: rt.adaptersFor(0).promotionStatus, mayAct: approvalsLive, post,
+    mcp, ownerIds: cfg.operationsIds, promotionStatus: rt.adaptersFor(0).promotionStatus, mayAct: approvalsLive, post,
   });
   setInterval(() => rollouts.tick().catch((e) => log(`Rollout follow-up: ${e.message}`)), 60000);
+  setInterval(() => configHeals.tick().catch((e) => log(`Config heal follow-up: ${e.message}`)), 60000);
   const staffReply = require("../lib/slim/staff-mentions").createStaffReply({
-    ownerIds: cfg.ownerIds, reviewPullRequest, rolloutAction: rollouts.request,
+    ownerIds: cfg.ownerIds, reviewPullRequest, rolloutAction: rollouts.request, configHeal: configHeals.request,
     ticketForChannel: (id) => Number(Object.entries(intakeState.data.tickets).find(([, v]) => v.channelId === id)?.[0] || 0),
     answerGameplay: gameplayJudge,
     readTicket: (number) => mcp.call("support", "support_get", { kind: "ticket", number }, false).catch(() => null),
@@ -404,7 +410,7 @@ async function startPublic() {
     }
   }
   const onEvent = pub.createMentionRouter({
-    guildId, botId: me.id, ownerIds: cfg.ownerIds, staffIds: cfg.staffIds,
+    guildId, botId: me.id, ownerIds: cfg.operationsIds, staffIds: cfg.staffIds,
     developmentChannel,
     guild: { roles, channels },
     onMention: (m) => {

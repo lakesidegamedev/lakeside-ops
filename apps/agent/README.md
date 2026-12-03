@@ -34,6 +34,17 @@ and can read its conversation in the ticket. Each provider's previous session
 ID is saved for switching back. External providers use the same Keir tools
 for support actions and a network-isolated command tool for ticket checkouts.
 
+## Discord production ramp changes
+
+`KEIR_SLIM_TRUSTED_OPERATIONS_IDS` accepts comma-separated Discord account IDs
+for trusted release and economy operators. The configured owners are also
+authorized. These operators can confirm demand-ramp activation and set its
+maximum rise, maximum lead, or glide share in the configured development
+channel. For example, mention Keir and send
+`set production gameConfig: {"producerDemandScaleRampMaxRise": 0.1}`.
+Keir uses the configured heal-ops writer to dry-run and audit the change, then
+reads the live setting back. Stage 2 must be active and unpaused.
+
 ## What runs
 
 | Unit | Entry | Role |
