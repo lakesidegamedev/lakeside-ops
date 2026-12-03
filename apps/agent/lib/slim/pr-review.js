@@ -8,6 +8,7 @@ const PR_REFERENCE = /\b(?:pr|pull request)\b/i;
 const LINK = /(?:https:\/\/)?github\.com\/lakesidegamedev\/AHDGame\/pull\/(\d{1,8})(?!\d)/i;
 const SHORT = /\b(?:AHDGame(?:\s+PR)?|PR|pull request)\s*#?(\d{1,8})(?!\d)/i;
 const RELEASE = /\b(?:rollout|deploy(?:ed|ment|s)?|promot(?:ed|ion)|go live|is it live|merged|enable|switch|toggle|turn on|next turn|take effect)\b/i;
+const DEPLOY_PROCESS = "AHDGame normally promotes checked changes from development to staging to main automatically. The web deploys from main. The turn worker has a separate production release ref and waits for an idle turn lock and a safe deploy window. The next eligible release can contain several main merges. A turn uses the worker build that was running when it started.";
 const VERDICTS = ["looks good", "needs changes", "blocking issue"];
 const LEGACY_VERDICT = /^Verdict: (looks good|needs changes|blocking issue)\.?$/im;
 const DIFF_PAGE_SIZE = 8000;
@@ -25,6 +26,17 @@ function referencedPr(message) {
   return prNumber(context) || (message.replyToKeir && Number(/(?:^|\s)#(\d{1,8})\b/.exec(context)?.[1])) || 0;
 }
 
+function releaseReference(message) {
+  if (!RELEASE.test(message.content)) return 0;
+  if (!message.developmentChannel && message.channelName !== "gameplay-advisors") return 0;
+  return Number(/(?:^|\s)#(\d{1,8})\b/.exec(message.content)?.[1] || 0);
+}
+
+function asksDeploymentProcess(message) {
+  return /\b(?:how (?:do|does|can|are|is|will|would|to)|what happens)\b/i.test(message.content) &&
+    /\bdeploy\w*\b/i.test(message.content) && /\b(?:game|main|pr|prs|merge\w*|worker|release|console|production)\b/i.test(message.content);
+}
+
 function comparedReleases(message) {
   if (!RELEASE.test(message.content) || !/\b(?:why|how|before|while|compare)\b/i.test(message.content)) return [];
   if (!message.developmentChannel && !prNumber(message.content) && !message.advisory) return [];
@@ -35,7 +47,7 @@ function comparedReleases(message) {
 }
 
 function wantsReleaseStatus(message) {
-  const hasPr = prNumber(message.content) || referencedPr(message);
+  const hasPr = prNumber(message.content) || referencedPr(message) || releaseReference(message);
   const followup = message.replyToKeir && message.developmentChannel;
   if (followup && RELEASE.test(message.replyContext || "")) return true;
   if (!hasPr) return false;
@@ -69,7 +81,7 @@ function wantsReview(message) {
   if (directPr) return wantsReleaseStatus(message) || REVIEW_REQUEST.test(message.content);
   if (message.attachments?.length || message.replyAttachments?.length ||
       /\b(?:markdown|proposal)\b|\bno (?:link|pull request|pr)\b/i.test(message.content)) return false;
-  return wantsReleaseStatus(message) || REVIEW_REQUEST.test(message.content) && Boolean(
+  return wantsReleaseStatus(message) || asksDeploymentProcess(message) || REVIEW_REQUEST.test(message.content) && Boolean(
     referencedPr(message) || (message.replyParentId && PR_REFERENCE.test(message.content))
   );
 }
@@ -193,11 +205,11 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
         const worker = release.deploy?.worker;
         return `${label} ${releaseStage(release, release.base)}.${worker ? ` ${serviceRelease("Turn worker", worker)}.` : ""}`;
       });
-      return [...rows, "Production deploys builds from main. A later build can include changes from multiple already-merged PRs. The worker release determines when turn changes start running."].join("\n\n");
+      return [...rows, DEPLOY_PROCESS].join("\n\n");
     }
-    let number = prNumber(message.content) || (message.developmentChannel && Number(/\breview\s+#(\d{1,8})\b/i.exec(message.content)?.[1])) || referencedPr(message);
+    let number = prNumber(message.content) || releaseReference(message) || (message.developmentChannel && Number(/\breview\s+#(\d{1,8})\b/i.exec(message.content)?.[1])) || referencedPr(message);
     if (!number && message.replyParentId) number = await prInReplyChain(message, discord);
-    if (!number) return null;
+    if (!number) return asksDeploymentProcess(message) ? DEPLOY_PROCESS : null;
 
     const pr = await adapters.githubGet(`${pulls}/${number}`);
     const head = pr.head?.sha;
@@ -210,7 +222,7 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
       const details = [`${label} ${stage}.`];
       if (release.deploy) details.push(`${serviceRelease("Web", release.deploy.web)}. ${serviceRelease("Turn worker", release.deploy.worker)}.`);
       if (/\b(?:why|how|when|next turn|take effect)\b/i.test(message.content)) {
-        details.push("After promotion to main, the production deployer can build a newer revision containing several earlier merges. Turn changes run when the updated worker starts a turn.");
+        details.push(DEPLOY_PROCESS);
       }
       if (number === 7955 && /\b(?:switch|toggle|enable|turn on|take effect|next turn)\b/i.test(message.content)) {
         const ramp = await readRampConfig?.().catch(() => null);

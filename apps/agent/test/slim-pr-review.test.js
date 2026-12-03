@@ -296,7 +296,17 @@ test("a deploy comparison verifies every named PR before explaining the producti
   const text = await reply({ ...request, content: "How did https://github.com/lakesidegamedev/AHDGame/pull/7973 get deployed while #7966 and #7968 are waiting?" });
   assert.deepEqual(queried, [7973, 7966, 7968]);
   assert.match(text, /AHDGame #7966 is live/);
-  assert.match(text, /multiple already-merged PRs/);
+  assert.match(text, /contain several main merges/);
+});
+
+test("the original gameplay advisors deploy question explains the worker release path without a PR", async () => {
+  const reviewPullRequest = createPrReviewer({ cfg: { gameRepoSlug: "lakesidegamedev/AHDGame" } });
+  const reply = createStaffReply({ ticketForChannel: () => 0, reviewPullRequest,
+    answerGameplay: () => assert.fail("the deploy workflow is known") });
+  const text = await reply({ ...request, developmentChannel: false, channelName: "gameplay-advisors",
+    content: "<@1234> How do PRs that are merged get deployed to live workers?" });
+  assert.match(text, /development to staging to main automatically/);
+  assert.match(text, /worker has a separate production release ref and waits for an idle turn lock/);
 });
 
 test("the engineering work lookup resolves the same change by reference, feature and switch", async () => {
