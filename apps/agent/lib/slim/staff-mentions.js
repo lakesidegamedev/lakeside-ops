@@ -61,7 +61,7 @@ function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGamepla
         text: "Staff asked for a progress check on this ticket. Read its recent history and follow through here.",
       }),
     }, record);
-    if (result === "queued") return `I queued a progress check on ticket #${ticket}.`;
+    if (result === "queued") return sameChannel ? `I’ve picked up ticket #${ticket}. I’ll follow through here.` : `I queued ticket #${ticket} and will follow through there.`;
     if (result === "paused") return `Keir’s follow-up on ticket #${ticket} is paused.`;
     if (result === "closed") return `Ticket #${ticket} is closed.`;
     return `Ticket #${ticket} is a staff investigation. Check the ticket for its latest update.`;
