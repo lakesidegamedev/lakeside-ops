@@ -6,7 +6,7 @@ const ASK_FOR_TICKET = "Which ticket should I check? Send its link or number.";
 const ASK_FOR_QUESTION = "What would you like me to check?";
 
 /** A staff ping checks the ticket's progress in the normal ticket session. */
-function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGameplay, reviewPullRequest, rolloutAction, ownerIds = [] }) {
+function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGameplay, reviewPullRequest, rolloutAction, configHeal, ownerIds = [] }) {
   return async (message, progress) => {
     const { channelId, parentId, channelName, content, messageId, authorId, authorName, at } = message;
     const knownTicket = ticketForChannel(channelId) || (parentId && ticketForChannel(parentId));
@@ -15,10 +15,14 @@ function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGamepla
     const referencedChannel = reference?.[1] || reference?.[2];
     const linkedTicket = referencedChannel && ticketForChannel(referencedChannel);
     const namedTicket = /\b(?:ticket|case)\s*#?(\d{3,6})\b/i.exec(content)?.[1];
-    const withoutDevRefs = content.replace(/\b(?:pr|pull request|work (?:card|item)|kanban(?: card)?|card|issue)\s*#?\d+\b/gi, "");
+    const withoutDevRefs = content.replace(/\b(?:AHDGame|pr|pull request|work (?:card|item)|kanban(?: card)?|card|issue)\s*#?\d+\b/gi, "");
     const shorthandTicket = /(?:^|\s)#(\d{3,5})\b/.exec(withoutDevRefs)?.[1];
     const requested = Number(namedTicket || shorthandTicket || 0);
     const explicitTicket = linkedTicket || Number(namedTicket || 0) || knownTicket || channelTicket;
+    if (!explicitTicket && configHeal) {
+      const result = await configHeal(message);
+      if (result) return result;
+    }
     if (!explicitTicket && rolloutAction) {
       const action = await rolloutAction(message);
       if (action) return action;
