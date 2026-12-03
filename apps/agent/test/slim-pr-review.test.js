@@ -258,7 +258,7 @@ test("Ben’s switch question and bare PR link return the deployed rollout statu
       replyToKeir: true, replyContext: "Send the switch name so I can check the rollout.", replyParentId: "1577694000000000001" },
   ]) {
     const text = await reply({ ...request, ...next });
-    assert.match(text, /waiting for the web and turn worker deploy/);
+    assert.match(text, /waiting to confirm the website and turn worker update/);
     assert.match(text, /Enable measurement mode/);
   }
 });
@@ -277,9 +277,12 @@ test("the momentum brake question gets the worker release and the verified switc
   const reply = createStaffReply({ ticketForChannel: () => 0, reviewPullRequest: reviewer,
     readTicket: () => assert.fail("AHDGame #7955 is a PR reference") });
   const text = await reply({ ...request, content: "Now that AHDGame #7955 is merged, when does it take effect? Is there a switch?" });
-  assert.match(text, /Turn worker `807fe7bc83b6` deployed .* includes the PR/);
-  assert.match(text, /existing demand ramp.*first turn started by the updated worker/);
-  assert.match(text, /verified production Stage 2/);
+  assert.match(text, /existing demand ramp.*starts a turn on the new version/);
+  assert.match(text, /demand ramp is already switched on/);
+  assert.doesNotMatch(text, /807fe7bc83b6|Stage 2|turn lock/);
+  const exact = await reply({ ...request, content: "When does AHDGame #7955 take effect? Is there a switch? Include the exact deployed revision." });
+  assert.match(exact, /Turn worker `807fe7bc83b6` deployed .* includes the PR/);
+  assert.match(exact, /Production is at Stage 2/);
 });
 
 test("a deploy comparison verifies every named PR before explaining the production release", async () => {
@@ -296,7 +299,7 @@ test("a deploy comparison verifies every named PR before explaining the producti
   const text = await reply({ ...request, content: "How did https://github.com/lakesidegamedev/AHDGame/pull/7973 get deployed while #7966 and #7968 are waiting?" });
   assert.deepEqual(queried, [7973, 7966, 7968]);
   assert.match(text, /AHDGame #7966 is live/);
-  assert.match(text, /contain several main merges/);
+  assert.match(text, /Several changes can go out together/);
 });
 
 test("the original gameplay advisors deploy question explains the worker release path without a PR", async () => {
@@ -305,8 +308,16 @@ test("the original gameplay advisors deploy question explains the worker release
     answerGameplay: () => assert.fail("the deploy workflow is known") });
   const text = await reply({ ...request, developmentChannel: false, channelName: "gameplay-advisors",
     content: "<@1234> How do PRs that are merged get deployed to live workers?" });
-  assert.match(text, /development to staging to main automatically/);
-  assert.match(text, /worker has a separate production release ref and waits for an idle turn lock/);
+  assert.match(text, /website and the software that runs turns update separately/);
+  assert.match(text, /waits until no turn is running/);
+  assert.doesNotMatch(text, /turn-worker\/production|turn lock/);
+  const plain = await reply({ ...request, developmentChannel: false, channelName: "gameplay-advisors",
+    content: "Can you explain how production deploys work without technical details?" });
+  assert.equal(plain, text);
+  const exact = await reply({ ...request, developmentChannel: false, channelName: "gameplay-advisors",
+    content: "Explain the production deploy process with the exact branch and technical details." });
+  assert.match(exact, /development to staging to main/);
+  assert.match(exact, /turn-worker\/production/);
 });
 
 test("the engineering work lookup resolves the same change by reference, feature and switch", async () => {
