@@ -427,6 +427,17 @@ async function startPublic() {
   });
   setInterval(() => responder.retryStaff().catch((e) => log(`Staff replies: ${e.message}`)), 15000);
   log(`Discord mentions: staff on, public ${cfg.publicMentions ? "on" : "off"} (guild ${guildId})`);
+  if (cfg.fomcAccessChannel && cfg.fomcAccessRole) {
+    try {
+      const access = require("../lib/slim/fomc-discord-access").createFomcDiscordAccess({ mcp, discord, guildId,
+        channelId: cfg.fomcAccessChannel, roleId: cfg.fomcAccessRole, mayAct: approvalsLive,
+      });
+      const sync = () => access.sync().then(result => log(`FOMC Discord access: ${JSON.stringify(result)}`))
+        .catch(error => log(`FOMC Discord access sync failed: ${error.message}`));
+      void sync();
+      setInterval(sync, 5 * 60000);
+    } catch (error) { log(`FOMC Discord access sync disabled: ${error.message}`); }
+  }
 }
 
 (async () => {

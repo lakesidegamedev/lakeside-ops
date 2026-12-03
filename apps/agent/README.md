@@ -45,6 +45,16 @@ channel. For example, mention Keir and send
 Keir uses the configured heal-ops writer to dry-run and audit the change, then
 reads the live setting back. Stage 2 must be active and unpaused.
 
+## FOMC channel access
+
+Set `KEIR_SLIM_FOMC_ACCESS_CHANNEL` to the private `central-banks` channel and
+`KEIR_SLIM_FOMC_ACCESS_ROLE` to the `FOMC Member` role. Give that role no
+server-wide permissions and grant it View Channel in `central-banks`.
+Keir checks the live US committee and linked Discord accounts every five
+minutes. It adds the role to seated players in the server and removes it when
+they leave the committee. The sync holds changes during an active turn or when
+the roster or role scope cannot be verified.
+
 ## What runs
 
 | Unit | Entry | Role |
