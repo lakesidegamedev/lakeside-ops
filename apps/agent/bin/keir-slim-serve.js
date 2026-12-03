@@ -83,22 +83,6 @@ function stopTyping(ticket) {
 }
 const clock = createResponseClock({ append: (line) => fs.appendFileSync(path.join(cfg.stateDir, "response-times.jsonl"), JSON.stringify(line) + "\n", { mode: 0o600 }) });
 
-/**
- * An approved data repair or payment is applied by the coordinator, not by Keir (Keir has no write access).
- * File it on the ops kanban at once so it never waits unseen (ticket 1921 sat 8 hours on an approved repair).
- */
-async function fileApprovedRepair(ticket, approval, ans, by) {
-  const repair = approval.kind === "compensation" || (approval.kind === "decision" && approval.payload?.changeClass === "data");
-  if (!repair || ans.status === "declined") return;
-  await mcp.call("ops-knowledge", "kanban_add", {
-    product: "a-house-divided", area: "support", kind: "support", lane: "now", impact: "high", ticket: Number(ticket), ticket_role: "own",
-    alert_key: `keir-approved-repair:${approval.id}`, actor: "keir",
-    title: `Apply approved ${approval.kind === "compensation" ? "payment" : "data repair"} for ticket ${ticket}`,
-    detail: `${by} answered ${approval.id}: ${ans.text}\n\nQuestion: ${approval.payload?.question || approval.summary}\n${approval.payload?.why ? `Why: ${approval.payload.why}\n` : ""}${(approval.payload?.options || []).map((o, i) => `${String.fromCharCode(65 + i)}) ${o.label}: ${o.detail || ""}`).join("\n")}\n\nKeir cannot write game data. The coordinator plans and applies it with heal-ops, then posts in the ticket.`,
-  }, true);
-  log(`ticket ${ticket}: filed approved repair ${approval.id} on the kanban`);
-}
-
 const rt = createRuntime({
   mode: "live", mcp, log: (m) => log(m),
   alert: async ({ ticket, reason }) => {
@@ -130,6 +114,11 @@ const urgentOf = (events) => (events || []).some((e) => e.role === "owner" || e.
 // One slot per ticket: new messages join its queued wake, or one follow-up wake if it is running.
 const queue = require("../lib/slim/fastwatch").createTicketQueue({ limiter, urgentOf, run: (n, events, opts) => rt.host.deliver(n, events, opts), log: (m) => log(m) });
 const deliver = (n, events, opts) => queue.deliver(n, events, opts);
+const approvedRepairs = require("../lib/slim/approved-repairs").createApprovedRepairs({
+  file: path.join(cfg.stateDir, "approved-repairs.json"), mcp,
+  mayAct: approvalsLive, ticketStatus: approvalTicketStatus, log,
+  wakeTicket: (ticket, event) => { rt.host.enqueue(ticket, event); tickSoon(); },
+});
 
 const intakeState = intake.createIntakeState(path.join(cfg.stateDir, "intake.json"));
 let first = !Object.keys(intakeState.data.tickets).length;
@@ -200,10 +189,11 @@ async function tick() {
           if (approvalOf(a.ticket, a.approvalId)?.status !== "pending") return;
           const by = cfg.ownerIds.includes(a.actor) ? "owner" : `developer ${a.actor}`;
           log(`ticket ${a.ticket}: ${by} answered ${a.approvalId}: ${ans.status}`);
+          const queued = approvedRepairs.record(a.ticket, approval, ans, a.actor);
           startTyping(a.ticket, intakeState.data.tickets[a.ticket]?.channelId);
           const wake = rt.host.answer(a.ticket, a.approvalId, { ...ans, by });
           ownerDm.closeCard(a.approvalId);
-          fileApprovedRepair(a.ticket, approval, ans, by).catch((e) => log(`repair handoff failed: ${e.message}`));
+          if (queued) void approvedRepairs.tick().catch(e => log(`Repair follow-up: ${e.message}`));
           if (a.typedMessage || !a.clicked) void ownerDm.acknowledge(a.typedMessage || a.messageId);
           return wake;
         }, { urgent: true }).catch((e) => log(`answer failed: ${e.message}`)).finally(() => pendingAnswers.delete(a.approvalId));
@@ -447,6 +437,7 @@ async function startPublic() {
   try { startFeedback(); } catch { log("Discord feedback server could not load its vote store"); }
   await tick();
   setInterval(tick, cfg.pollMs);
+  setInterval(() => approvedRepairs.tick().catch(e => log(`Repair follow-up: ${e.message}`)), 60000);
   function startMentions() {
     startPublic().catch((e) => {
       log(`Discord mentions failed to start: ${e.message}`);
