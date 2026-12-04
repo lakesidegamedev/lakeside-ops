@@ -368,6 +368,10 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       const runs = JSON.parse(await gh(["api", `repos/${cfg.gameRepoSlug}/commits/${info.head.sha}/check-runs?per_page=100`])).check_runs || [];
       const missing = REQUIRED_CHECKS.filter((c) => !runs.some((r) => r.name === c && r.status === "completed" && r.conclusion === "success"));
       if (missing.length) return { merged: false, waiting: missing, note: "Required checks are not green yet. Set a reminder and come back." };
+      const owner = cfg.gameRepoSlug.split("/")[0];
+      const promotions = JSON.parse(await gh(["api", `repos/${cfg.gameRepoSlug}/pulls?state=open&base=staging&head=${owner}:development`]));
+      if (!Array.isArray(promotions)) throw new Error("Could not verify the development promotion queue.");
+      if (promotions.length) return { merged: false, waiting: ["development to staging"], promotion: promotions[0].number, note: "Development is being promoted. Set a reminder and retry once the promotion closes." };
       await gh(["api", "-X", "PUT", `repos/${cfg.gameRepoSlug}/pulls/${n}/merge`, "-f", "merge_method=squash", "-f", `sha=${info.head.sha}`]);
       return { merged: true };
     },
