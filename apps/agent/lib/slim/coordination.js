@@ -25,7 +25,7 @@ function assignmentFrom(text) {
   };
 }
 
-function createBridge({ call, discord, file, channel, developers, mayAct, log }) {
+function createBridge({ call, discord, file, channel, developers, ownerOrigin = () => false, mayAct, log }) {
   const db = new DatabaseSync(file);
   db.exec(`
     CREATE TABLE IF NOT EXISTS ingress(id TEXT PRIMARY KEY, message TEXT NOT NULL);
@@ -40,34 +40,54 @@ function createBridge({ call, discord, file, channel, developers, mayAct, log })
   let ticking = false;
   const marker = notice => `[project-question ${notice}]`;
 
+  const allowed = (source, actor) => (source === channel && developers.has(actor)) || ownerOrigin(source, actor);
+  async function submitOwnerWork(m, outcome) {
+    if (!mayAct() || m.access !== "engineering" || !ownerOrigin(m.channelId, m.authorId)) throw new Error("Owner project intake unavailable.");
+    const origin = { channel: m.channelId, developer: m.authorId, message: m.messageId };
+    const lookup = () => call("status", { channel: origin.channel, originMessage: origin.message });
+    const existing = await lookup();
+    if (existing?.id && existing.origin.developer === m.authorId) return existing;
+    const result = await call("submit", { origin, outcome,
+      constraints: "Investigate the authenticated owner request. Design a solution at the shared cause. Use the existing approval path for any live change. The original owner message controls scope.",
+      acceptance: "Verify the requested outcome or publish a reviewable change. If a necessary operation is unavailable, identify the implementation and verification steps and keep the assignment open for the outstanding action.",
+    }, `discord:${m.messageId}`).catch(async error => {
+      if (error.status !== 409) throw error;
+      const task = await lookup();
+      if (task?.origin.developer !== m.authorId) throw error;
+      return task;
+    });
+    if (!result?.id) throw new Error("Coordinator did not confirm the assignment.");
+    return result;
+  }
+
   function accept(message) {
-    if (message.channelId !== channel || message.access !== "engineering") return false;
+    if ((message.channelId !== channel && !ownerOrigin(message.channelId, message.authorId)) || message.access !== "engineering") return false;
     const text = message.content.replace(/<@!?\d+>/g, "").trim();
     const isCommand = START.test(text) || /^project (?:start|status)(?:\s|$)/i.test(text) || PROJECT_STATUS.test(text);
-    const patchRequest = PATCH_REQUEST.test(text) && developers.has(message.authorId);
+    const patchRequest = PATCH_REQUEST.test(text) && allowed(message.channelId, message.authorId);
     const attachedPatchRequest = patchRequest && textFiles(message.attachments).length > 0;
     const isFollowUp = message.replyToKeir && FOLLOW_UP.test(text);
     const task = isFollowUp && message.coordinationReference ? findContext.get(message.coordinationReference)?.task : undefined;
     const context = isFollowUp && ACKNOWLEDGMENT.test(message.replyContext) ? message.replyParentId : undefined;
     const question = !isFollowUp && message.replyToKeir && /^\[project-question ([\da-f-]{36})\]/.exec(message.replyContext);
     if (!isCommand && !patchRequest && !question && !context && !task) return false;
-    if (mayAct() && developers.has(message.authorId)) {
+    if (mayAct() && allowed(message.channelId, message.authorId)) {
       ingress.run(message.messageId, JSON.stringify({
-        id: message.messageId, developer: message.authorId, text, context, task, patchRequest, attachedPatchRequest,
+        id: message.messageId, channel: message.channelId, developer: message.authorId, text, context, task, patchRequest, attachedPatchRequest,
         notice: question?.[1], reference: question ? message.coordinationReference : null,
       }));
     }
     return true;
   }
 
-  async function post(key, source, content, { question, task } = {}) {
+  async function post(destination, key, source, content, { question, task } = {}) {
     const saved = delivered.get(key);
     if (saved) {
       if (task) saveContext.run(saved.message, task);
       return saved.message;
     }
     const nonce = createHash("sha256").update(key).digest("hex").slice(0, 24);
-    const message = await discord("POST", `/channels/${channel}/messages`, {
+    const message = await discord("POST", `/channels/${destination}/messages`, {
       content: question ? `${marker(question)}\n${content}` : content,
       message_reference: { message_id: source, fail_if_not_exists: true },
       allowed_mentions: { parse: [], replied_user: false },
@@ -80,11 +100,12 @@ function createBridge({ call, discord, file, channel, developers, mayAct, log })
 
   async function handle(message) {
     const key = `discord:${message.id}`;
-    const origin = { channel, developer: message.developer, message: message.id };
-    if (!developers.has(message.developer)) return;
+    const destination = message.channel || channel;
+    const origin = { channel: destination, developer: message.developer, message: message.id };
+    if (!allowed(destination, message.developer)) return;
     if (message.notice) {
       const answer = await call("answer", { ...origin, notice: message.notice, reference: message.reference, body: message.text }, key);
-      if (answer) await post(key, message.id, `Answer saved. The assignment is ready to resume.`);
+      if (answer) await post(destination, key, message.id, `Answer saved. The assignment is ready to resume.`);
       return;
     }
     const assignment = (message.patchRequest || message.attachedPatchRequest) ? {
@@ -94,7 +115,7 @@ function createBridge({ call, discord, file, channel, developers, mayAct, log })
     } : assignmentFrom(message.text);
     if (assignment) {
       const { id } = await call("submit", { origin, ...assignment }, key);
-      await post(key, message.id, message.attachedPatchRequest
+      await post(destination, key, message.id, message.attachedPatchRequest
         ? "I’ve queued the attached proposal for patch preparation. Reply here for an update."
         : "I’ve queued this project. Reply here for an update.", { task: id });
       return;
@@ -102,21 +123,21 @@ function createBridge({ call, discord, file, channel, developers, mayAct, log })
     const id = message.task || /^project status\s+([\da-f-]{36})$/i.exec(message.text)?.[1];
     if (id || message.context || PROJECT_STATUS.test(message.text)) {
       const task = await call("status", id ? { task: id } : {
-        channel, ...(message.context ? { originMessage: message.context } : { developer: message.developer }),
+        channel: destination, ...(message.context ? { originMessage: message.context } : { developer: message.developer }),
       });
       if (!task) {
-        await post(key, message.id, "I don’t have a project to report on yet.");
+        await post(destination, key, message.id, "I don’t have a project to report on yet.");
         return;
       }
-      if (task.origin.channel !== channel) return;
+      if (task.origin.channel !== destination) return;
       const state = task.state === "running" && task.expires <= Date.now() ? "disconnected" : task.state;
       const label = { ready: "Waiting for a worker", running: "In progress", waiting: "Waiting on an answer",
         done: "Complete", handoff: "Waiting for a handoff", disconnected: "Worker disconnected" }[state];
       const progress = task.result?.summary || task.checkpoint?.progress;
-      await post(key, message.id, `**${label}**\n${task.outcome.slice(0, 300)}${progress ? `\n${progress.slice(0, 1000)}` : ""}`, { task: task.id });
+      await post(destination, key, message.id, `**${label}**\n${task.outcome.slice(0, 300)}${progress ? `\n${progress.slice(0, 1000)}` : ""}`, { task: task.id });
       return;
     }
-    await post(key, message.id, "Tell me what to take on. For example, `Take on improving turn performance while preserving the game outcomes.`");
+    await post(destination, key, message.id, "Tell me what to take on. For example, `Take on improving turn performance while preserving the game outcomes.`");
   }
 
   async function tick() {
@@ -126,20 +147,21 @@ function createBridge({ call, discord, file, channel, developers, mayAct, log })
       const pending = db.prepare("SELECT * FROM ingress ORDER BY rowid LIMIT 20").all();
       for (const row of pending) {
         if (!mayAct()) return;
+        const source = JSON.parse(row.message);
         try {
-          await handle(JSON.parse(row.message));
+          await handle(source);
         } catch (error) {
           if (error.status === 425) continue;
           if (![400, 403, 404, 409].includes(error.status)) throw error;
-          await post(`error:${row.id}`, row.id, "I couldn't apply that project request. Check the reference, permissions, and whether the question is still open.");
+          await post(source.channel || channel, `error:${row.id}`, row.id, "I couldn't apply that project request. Check the reference, permissions, and whether the question is still open.");
         }
         db.prepare("DELETE FROM ingress WHERE id=?").run(row.id);
       }
       for (const notice of await call("notices")) {
         if (!mayAct()) return;
-        if (notice.origin.channel !== channel || !developers.has(notice.origin.developer)) continue;
+        if (!allowed(notice.origin.channel, notice.origin.developer)) continue;
         const question = notice.kind === "question";
-        const message = await post(`notice:${notice.id}`, notice.origin.message,
+        const message = await post(notice.origin.channel, `notice:${notice.id}`, notice.origin.message,
           `**${question ? "A question before I continue" : "Assignment complete"}**\n${notice.body}${question ? "\nReply to this message to continue." : ""}`,
           { question: question ? notice.id : null, task: notice.task });
         await call("posted", { notice: notice.id, message }, `posted:${notice.id}`);
@@ -151,7 +173,7 @@ function createBridge({ call, discord, file, channel, developers, mayAct, log })
     }
   }
 
-  return { accept, tick, close: () => db.close() };
+  return { accept, submitOwnerWork, tick, close: () => db.close() };
 }
 
 module.exports = { createBridge };

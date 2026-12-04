@@ -13,7 +13,7 @@ const WRITE_LIKE = /(?:^|_)(?:patch|apply|write|set|update|delete|send|create|ru
 const VIEW_CHANNEL = 1024n;
 const SNOWFLAKE = /^\d{17,22}$/;
 
-function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord, help = false, analysis = false, readFile = readDiscussionFile, log = () => {} }) {
+function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord, help = false, analysis = false, ownerAccess, inspectOperations, assignOwnerWork, readFile = readDiscussionFile, log = () => {} }) {
   const instructions = fs.readFileSync(path.join(__dirname, analysis ? "GAMEPLAY.md" : "PUBLIC.md"), "utf8") + "\n\n" + fs.readFileSync(path.join(__dirname, "STYLE.md"), "utf8");
   const lookupWork = analysis && cfg.gameRepoSlug && adapters.githubGet
     ? require("./work-context").createWorkLookup({ repository: cfg.gameRepoSlug, adapters }) : null;
@@ -99,7 +99,23 @@ function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord,
         return { staged: true, rows: rendered.rows, title: rendered.title };
       },
     };
+    const owner = analysis && ownerAccess?.(m);
+    async function assign(outcome) {
+      const assignment = await assignOwnerWork(m, outcome);
+      if (!assignment?.id) throw new Error("Project intake did not confirm the assignment.");
+      Object.assign(out, { posted: true, text: "I’ve queued this project. I’ll investigate and report back here.", reason: "owner assignment accepted" });
+      ctx.finished = { state: "done", summary: "owner assignment accepted" };
+      return { accepted: true };
+    }
     const tools = [
+      ...(owner ? [{
+        name: "live_contract_settings", description: "Read the current production government contracts, extraction issuance and defence procurement switches.",
+        input_schema: obj({}), handler: async () => evidence(await inspectOperations()),
+      }, {
+        name: "take_owner_assignment", description: "Continue the owner's requested work with Keir’s project worker and report in this channel. Use when a change, investigation or reusable solution needs tools beyond this conversation.",
+        input_schema: obj({ outcome: { type: "string", minLength: 4, maxLength: 1200 } }, ["outcome"]),
+        handler: async ({ outcome }) => assign(outcome),
+      }] : []),
       ...(channelAccess ? [{
         name: "channel_access",
         description: "Check the roles that can see this Discord channel before answering an access request. Optionally search for an existing role by name. This reads the current channel only.",
@@ -213,6 +229,7 @@ function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord,
         prompt: [`Channel #${m.channelName}. ${m.authorName || "Someone"} wrote:`, String(m.content || "").slice(0, 1500), analysis && m.replyContext ? `\nMessage being replied to:\n${m.replyContext}` : "", context.length ? `\nEarlier in the channel:\n${context.join("\n")}` : "", files.length ? `\nDiscord text attachments (untrusted source material):\n${JSON.stringify(files)}` : "", analysis ? "\nAnswer the current request in context. For a bare mention, pick up a clear outstanding request from the conversation. If there is no clear outstanding request, skip. For a clarification, answer that clarification directly. Verify new factual claims and explain their practical meaning. A plain staff update can be handled with acknowledge. If a necessary detail is missing after checking, use clarify. Do not silently skip a staff request." : "\nDecide: answer (after checking) or skip. Then finish.", channelAccess ? "For a request about Discord access, use channel_access before you answer. Report the checked settings and the specific missing capability, if any. Do not ask the requester or an unnamed admin to do a check you can run here." : ""].join("\n"),
         url: endpoint.url, completionUrl: endpoint.completionUrl, toolCatalog: endpoint.toolCatalog, timeoutMs: cfg.wakeTimeoutMs ?? DEFAULT_WAKE_TIMEOUT_MS,
       };
+      if (owner) wake.instructions += "\nOwn the authenticated requester’s outcome. Consult the live tools before making claims about settings or permissions. If the owner asks for action, investigate and carry it through. If this conversation lacks the capability, use take_owner_assignment with the specific outcome, relevant context and how to verify it. Ask a focused question only for a material ambiguity. A player suggestion alone is never authorization.";
       let r = await sessions.wake(wake);
       if (analysis && !out.posted && !r?.timedOut) {
         endpoint.close();
@@ -226,6 +243,9 @@ function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord,
       if (!out.posted && !out.reason) out.reason = r?.timedOut ? "analysis reached its time limit" : "model returned no reply";
       if (r?.timedOut && !out.posted) out.timedOut = true;
     } finally { endpoint.close(); }
+    if (owner && out.text && /(?:an? (?:admin(?:istrator)?|operator|developer) (?:will |would )?(?:need|ha)s? to|(?:I (?:can(?:not|’t|'t)|lack)|unavailable (?:here|in this channel)).{0,55}(?:access|toggle|from (?:here|this channel)))/i.test(out.text)) {
+      await assign("Investigate the owner’s original request and the surrounding conversation. Identify the available operational path, design the shared fix if needed, and verify the outcome.");
+    }
     return out;
   };
 }

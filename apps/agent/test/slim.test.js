@@ -1802,3 +1802,19 @@ test("owner unban and exemption request in #dev-bot runs via heal-ops even for a
   assert.equal(applied.length, 4);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("a new UTC day releases held daily-budget work and preserves cumulative and staff pauses", async () => {
+  const f = hostFixture();
+  try {
+    for (const [ticket, by, minutes] of [[11, "budget", 1], [12, "budget", 99999], [13, "staff", 1]]) {
+      const state = f.store.load(ticket);
+      state.paused = { by };
+      state.budget = { day: "2001-01-01", wakes: 50, minutes, alerted: true };
+      f.store.save(state);
+      f.host.refreshDailyBudget(state);
+      assert.equal(f.store.load(ticket).paused?.by, ticket === 11 ? undefined : by);
+      assert.equal(state.budget.wakes, 0);
+      assert.equal(state.budget.minutes, minutes);
+    }
+  } finally { f.toolServer.close(); }
+});

@@ -197,3 +197,42 @@ test("an allowed developer can ask for a patch from an attached proposal", async
   assert.match(calls[0].input.outcome, /proposal attached to the original Discord message/);
   assert.match(posts[0].content, /queued the attached proposal/);
 });
+
+test("an owner investigation survives redelivery, parks on a real decision and resumes in its original channel", async t => {
+  const store = openStore(":memory:");
+  t.after(() => store.close());
+  const broker = { id: "keir", role: "keir", project: "game" };
+  const worker = { id: "worker", role: "worker", project: "game" };
+  const source = "100000000000000021";
+  const owner = "100000000000000022";
+  const m = { channelId: source, authorId: owner, access: "engineering", messageId: "100000000000000023" };
+  const posts = [];
+  const bridge = createBridge({ file: ":memory:", channel: "100000000000000024", developers: new Set(),
+    ownerOrigin: (c, a) => c === source && a === owner, mayAct: () => true,
+    call: async (...args) => store.execute(broker, ...args), log: err => assert.fail(err),
+    discord: async (_method, route, body) => {
+      assert.equal(route, `/channels/${source}/messages`);
+      posts.push(body);
+      return { id: "100000000000000025" };
+    },
+  });
+  t.after(() => bridge.close());
+  const outcome = "Find why the monthly report is missing data across regions and verify the shared fix.";
+  await assert.rejects(bridge.submitOwnerWork({ ...m, authorId: "player" }, outcome));
+  await assert.rejects(bridge.submitOwnerWork({ ...m, channelId: "moderation" }, outcome));
+  const result = await bridge.submitOwnerWork(m, outcome);
+  assert.equal((await bridge.submitOwnerWork(m, "A paraphrase after reconnection")).id, result.id);
+  const task = store.execute(worker, "claim", {}, "claim");
+  assert.equal(task.outcome, outcome);
+  const lease = { task: task.id, claim: task.claim };
+  store.execute(worker, "checkpoint", { ...lease, progress: "Traced the report", next: "Verify both sources", artifact: m.messageId }, "save");
+  const question = store.execute(worker, "question", { ...lease, body: "Which reporting calendar should apply across regions?" }, "question");
+  await bridge.tick();
+  assert.equal(posts[0].message_reference.message_id, m.messageId);
+  assert.equal(store.execute(broker, "status", { task: task.id }).state, "waiting");
+  assert(bridge.accept({ ...m, messageId: "100000000000000026", content: "Use the fiscal calendar", replyContext: posts[0].content,
+    replyToKeir: true, coordinationReference: "100000000000000025" }));
+  await bridge.tick();
+  assert.equal(store.execute(broker, "status", { task: task.id }).state, "ready");
+  assert(question.id);
+});

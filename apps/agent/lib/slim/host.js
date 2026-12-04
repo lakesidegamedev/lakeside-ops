@@ -116,6 +116,14 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
     store.save(state);
   }
 
+  function refreshDailyBudget(state) {
+    const day = new Date(now()).toISOString().slice(0, 10);
+    if (state.budget.day === day) return;
+    if (state.paused?.by === "budget" && state.budget.minutes < cfg.budget.minutesPerTicket) state.paused = null;
+    state.budget = { ...state.budget, day, wakes: 0, alerted: state.paused?.by === "budget" };
+    store.save(state);
+  }
+
   /** Queue events for a ticket and wake its session when allowed. */
   function deliver(ticket, events, opts = {}) {
     const n = Number(ticket);
@@ -135,11 +143,10 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
     store.save(state);
     if (cfg.mode === "off") { savePending(n, queued); return { ticket: n, skipped: "off" }; }
     if (killSwitch.state().engaged) { savePending(n, queued); return { ticket: n, skipped: "kill switch" }; }
+    refreshDailyBudget(state);
     if (state.paused) { savePending(n, queued); return { ticket: n, skipped: "paused" }; }
     if (state.closed && !events.some((e) => ["player", "owner", "staff"].includes(e.role))) { savePending(n, []); return { ticket: n, skipped: "closed" }; }
     // Budget: a ceiling per ticket, then pause and tell the coordinator.
-    const day = new Date(now()).toISOString().slice(0, 10);
-    if (state.budget.day !== day) { state.budget = { ...state.budget, day, wakes: 0 }; store.save(state); }
     if (state.budget.wakes >= cfg.budget.wakesPerDay || state.budget.minutes >= cfg.budget.minutesPerTicket) {
       state.paused = { by: "budget", at: new Date(now()).toISOString(), reason: `budget reached (${state.budget.wakes} wakes today, ${Math.round(state.budget.minutes)} minutes in all)` };
       store.save(state); savePending(n, queued);
@@ -327,7 +334,7 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
     return deliver(ticket, [{ role: "approval", name: by, at: new Date(now()).toISOString(), text: `${approval.kind} ${approval.id} (${approval.summary}): ${approval.status}${approval.answer ? `, ${approval.answer}` : ""}` }]);
   }
 
-  return { enqueue, deliver, pause, resume, setPlayerNames, answer, wakePrompt, formatEvents };
+  return { enqueue, deliver, pause, resume, refreshDailyBudget, setPlayerNames, answer, wakePrompt, formatEvents };
 }
 
 module.exports = { createHost, instructions, formatEvents, wakePrompt, teamActivity, addressedToKeir };
