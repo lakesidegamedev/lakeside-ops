@@ -165,6 +165,25 @@ function render(state) {
   return lines.join("\n");
 }
 
+// A model's final note is not a support resolution receipt. Recover old notes
+// as well as a new finish that would leave an open ticket with no next wake.
+function reconcileCompletion(state, now = Date.now()) {
+  if (state.closed || state.paused || !state.next) return false;
+  const step = state.next.step || "";
+  const claimed = /^(?:(?:the |this )?(?:ticket|case|issue)(?: #?\d+)? (?:is |was |has been )?)?(?:closed|resolved|complete[d]?|done)[!. ]*$/i.test(step.trim());
+  if (!claimed) return false;
+  const reason = "Read the current ticket and its latest messages. Verify every reported outcome. If closure is warranted, use resolve_ticket and verify its receipt. Otherwise continue the outstanding work.";
+  state.next = { step: reason, waitsOn: "support verification", since: new Date(now).toISOString() };
+  if (!state.reminder) {
+    // Respect the existing quiet-period rule when the last update was recent.
+    const lastPost = Date.parse(state.posts?.at(-1)?.at || "");
+    const remaining = Number.isFinite(lastPost) ? Math.ceil((lastPost + 120 * 60000 - now) / 60000) : 0;
+    const minutes = Math.max(5, Math.min(120, remaining));
+    state.reminder = { after: minutes + " minutes", minutes, reason, setAt: new Date(now).toISOString() };
+  }
+  return true;
+}
+
 /** File store: one JSON file per ticket, written atomically. */
 function createFileStore(dir) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -186,4 +205,4 @@ function createFileStore(dir) {
   };
 }
 
-module.exports = { emptyState, applyUpdate, addApproval, answerApproval, addReceipt, recordPost, recordHuman, postsSinceHuman, render, createFileStore };
+module.exports = { reconcileCompletion, emptyState, applyUpdate, addApproval, answerApproval, addReceipt, recordPost, recordHuman, postsSinceHuman, render, createFileStore };

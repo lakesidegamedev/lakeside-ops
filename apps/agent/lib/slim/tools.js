@@ -376,7 +376,12 @@ function buildTools(ctx) {
     tool("finish", "End this wake. Name the next step and what it waits on. Call it exactly once, last.",
       obj({ next_step: str("your next step"), waits_on: str("what it waits on: the player, the owner, a turn, a check") }, ["next_step", "waits_on"]),
       async (a) => {
-        if (!writesStopped()) save(S.applyUpdate(st(), { next: { step: a.next_step, waits_on: a.waits_on } }, ctx.now()));
+        if (!writesStopped()) {
+          const state = S.applyUpdate(st(), { next: { step: a.next_step, waits_on: a.waits_on } }, ctx.now());
+          const unconfirmed = S.reconcileCompletion(state, ctx.now());
+          save(state);
+          if (unconfirmed) return { state: "open", note: state.next.step };
+        }
         ctx.finished = { state: "waiting", summary: `${a.next_step} (waits on ${a.waits_on})` };
         return { state: "waiting", note: "Finished. Issue no more tools." };
       }),
