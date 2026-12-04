@@ -142,3 +142,28 @@ test("non-review staff mentions run concurrently up to maxStaffConcurrency", asy
   assert.deepEqual([...typing], []);
   assert.deepEqual(finished.map((x) => x.id), ["fast-2", "slow-1"]);
 });
+
+test("a green ticket fix waits for the current staging promotion before merging", async () => {
+  const { createLiveAdapters, REQUIRED_CHECKS } = require("../lib/slim/adapters");
+  let promotions = [{ number: 12 }];
+  let merges = 0;
+  const adapters = createLiveAdapters({
+    cfg: { gameRepoSlug: "studio/game" },
+    gh: async (args) => {
+      if (args[1] === "repos/studio/game/pulls/11") return JSON.stringify({ base: { ref: "development" }, head: { sha: "abc" } });
+      if (args[1] === "repos/studio/game/commits/abc/check-runs?per_page=100") {
+        return JSON.stringify({ check_runs: REQUIRED_CHECKS.map((name) => ({ name, status: "completed", conclusion: "success" })) });
+      }
+      if (args[1] === "repos/studio/game/pulls?state=open&base=staging&head=studio:development") return JSON.stringify(promotions);
+      assert.deepEqual(args, ["api", "-X", "PUT", "repos/studio/game/pulls/11/merge", "-f", "merge_method=squash", "-f", "sha=abc"]);
+      merges++;
+      return "{}";
+    },
+  });
+  const input = { pr: "https://github.com/studio/game/pull/11" };
+  assert.equal((await adapters.mergeToDevelopment(input)).promotion, 12);
+  assert.equal(merges, 0);
+  promotions = [];
+  assert.equal((await adapters.mergeToDevelopment(input)).merged, true);
+  assert.equal(merges, 1);
+});
