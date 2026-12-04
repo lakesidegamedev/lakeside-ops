@@ -65,3 +65,43 @@ test("support credentials stay on the private ticket request and out of the brow
     ),
   );
 });
+
+test("owner screenshots can only be attached to the original private, open bug ticket", async (t) => {
+  const { createLiveAdapters } = require("../lib/slim/adapters");
+  const channel = "123456789012345678";
+  const guild = "223456789012345678";
+  const record = { number: 7, category: "bug", status: "open", conversation: { channelId: channel } };
+  const room = { id: channel, guild_id: guild, type: 0, permission_overwrites: [] };
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.equal(url, "https://discord.com/api/v10/channels/" + channel);
+    return Response.json(room);
+  });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "keir-private-example-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const posted = [];
+  const mcp = { call: async (_server, name, args) => {
+    if (name === "support_get") return record;
+    assert.equal(name, "support_public_update");
+    posted.push(args);
+    return { delivery: { status: "delivered", evidence: { status: "attached" } } };
+  } };
+  const adapter = createLiveAdapters({ mcp, cfg: { evidencePagesDir: dir } });
+  const visual = { privateTicket: 7, id: "aa".repeat(16), image: { data: "AA==" } };
+  const post = () => adapter.post({ ticket: 7, text: "The updated panel.", visual });
+  await assert.rejects(post(), /private ticket channel/);
+  room.permission_overwrites = [{ type: 0, id: guild, deny: "1024" }];
+  record.status = "resolved";
+  await assert.rejects(post(), /original open bug ticket/);
+  record.status = "open";
+  visual.privateTicket = 8;
+  await assert.rejects(post(), /original open bug ticket/);
+  visual.privateTicket = 7;
+  assert.equal(posted.length, 0);
+  assert.equal((await post()).visualAttached, true);
+  assert.equal(posted.length, 1);
+  const manifest = JSON.parse(fs.readFileSync(path.join(dir, visual.id, "delivery.json")));
+  assert.equal(manifest.visibility, "ticket");
+  assert.equal(manifest.channel, channel);
+  assert.equal(manifest.ticket, 7);
+  assert.equal(manifest.link, false);
+});

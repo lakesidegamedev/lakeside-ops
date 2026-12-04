@@ -176,6 +176,17 @@ test("visual replies carry the inspected page image without logging it", async (
   } finally { endpoint.close(); server.close(); }
 });
 
+test("the verified owner panel is available to attach only through its ticket context", async () => {
+  const { tools, ctx } = fakeCtx();
+  ctx.adapters.siteView = async () => ({ privateSupportView: true, image: { data: "AA==", media_type: "image/png" } });
+  let outgoing;
+  ctx.adapters.post = async (args) => { outgoing = args; return { delivered: true, visualAttached: true }; };
+  await tools.site_view.handler({ path: "/corporation/123/sector/0123456789abcdef01234567", panel: "build" });
+  await tools.post_reply.handler({ kind: "update", text: "The build panel now shows when orders went unfilled.", basis: "site_view", visual_example: true });
+  assert.equal(outgoing.visual.privateTicket, outgoing.ticket);
+  assert.equal(outgoing.visual.privateTicket, 7);
+});
+
 test("tools: edit_reply and delete_reply change Keir's own posts in place", async () => {
   const edits = [], deletes = [];
   const { tools, store, ctx } = fakeCtx();

@@ -151,7 +151,7 @@ function buildTools(ctx) {
         return { ok: true };
       }),
     tool("post_reply", "Post a message to the player in this ticket's channel. Check the draft against the style guide first. basis: where each fact in the post comes from. If refused, every problem is listed; fix them all and post again.",
-      obj({ text: str("the message, as the player will read it"), kind: str("answer, update or question", { enum: ["answer", "update", "question"] }), basis: str("self-review: the reads behind each fact, or 'no facts'"), visual_example: { type: "boolean", description: "attach the latest site_view screenshot to this reply" } }, ["text", "kind", "basis"]),
+      obj({ text: str("the message, as the player will read it"), kind: str("answer, update or question", { enum: ["answer", "update", "question"] }), basis: str("self-review: the reads behind each fact, or 'no facts'"), visual_example: { type: "boolean", description: "attach the verified site_view screenshot to this reply in its original ticket" } }, ["text", "kind", "basis"]),
       async ({ text, kind, basis, visual_example }) => {
         if (visual_example && !visual) throw new Error("Call site_view and inspect the after screenshot first.");
         if (String(basis || "").trim().length < 4) throw new Error("basis is your self-review: list the reads behind each fact in the post, or say 'no facts'.");
@@ -301,7 +301,7 @@ function buildTools(ctx) {
         if (!image?.data || image.media_type !== "image/png" || image.data.length > 10_000_000) {
           throw new Error("The renderer did not return a usable screenshot.");
         }
-        if (!page.privateSupportView) visual = { id: crypto.randomBytes(16).toString("hex"), image };
+        visual = { id: crypto.randomBytes(16).toString("hex"), image, ...(page.privateSupportView ? { privateTicket: ctx.ticket } : {}) };
         recordComparisonRead("site_view", page);
         return { ...page, image };
       }),
