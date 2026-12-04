@@ -918,7 +918,7 @@ test("intake: a brand-new ticket carries its channel and opening time, and the c
   const state = intake.createIntakeState(path.join(tmp(), "intake.json"));
   await intake.poll({ mcp, cfg: { ownerIds: [] }, state, first: true, now: Date.parse("2026-11-26T06:00:00Z") });
   items.push({ kind: "ticket", number: 1906, category: "bug" }, { kind: "ticket", number: 1907, category: "moderation" });
-  assert.deepEqual((await intake.newTickets({ mcp, state })).map((t) => t.number), [1906, 1907], "moderation tickets get the same fast pickup");
+  assert.deepEqual((await intake.newTickets({ mcp, state })).map((t) => t.number), [1906], "moderator tickets stay out of fast pickup");
   const got = await intake.poll({ mcp, cfg: { ownerIds: [] }, state, first: false, now: Date.parse("2026-11-26T06:49:20Z") });
   assert.equal(got[0].isNew, true);
   assert.equal(got[0].channelId, "1575403035826458677");
@@ -926,7 +926,7 @@ test("intake: a brand-new ticket carries its channel and opening time, and the c
   assert.deepEqual(await intake.newTickets({ mcp, state }), [], "seen now");
 });
 
-test("moderation: picked up like any ticket; one already answered by the team is watched quietly", async () => {
+test("moderation: new and existing tickets stay with staff after further messages", async () => {
   const intake = require("../lib/slim/intake");
   const items = [];
   const events = {
@@ -938,10 +938,10 @@ test("moderation: picked up like any ticket; one already answered by the team is
   await intake.poll({ mcp, cfg: { ownerIds: [] }, state, first: true, now: Date.parse("2026-11-26T16:00:00Z") });
   items.push({ kind: "ticket", number: 1907, category: "moderation" }, { kind: "ticket", number: 1909, category: "moderation" });
   const got = await intake.poll({ mcp, cfg: { ownerIds: [] }, state, first: false, now: Date.parse("2026-11-26T17:10:05Z") });
-  assert.deepEqual(got.map((g) => [g.ticket, g.category, Boolean(g.isNew)]), [[1909, "moderation", true]], "1907 was answered already: no wake, no replay");
+  assert.deepEqual(got, []);
   events[1907].push({ id: "1907:m2", kind: "player_message", who: "player jbm", at: "2026-11-26T17:20:00Z", text: "thanks, anything else?" });
   const later = await intake.poll({ mcp, cfg: { ownerIds: [] }, state, first: false, now: Date.parse("2026-11-26T17:20:05Z") });
-  assert.deepEqual(later.map((g) => [g.ticket, g.events.map((e) => e.text)]), [[1907, ["thanks, anything else?"]]], "its next message wakes Keir");
+  assert.deepEqual(later, []);
 });
 
 test("moderation: neutral moderator summary without personal data; never accuse the reported player", async () => {
@@ -960,10 +960,10 @@ test("moderation: neutral moderator summary without personal data; never accuse 
   await f.tools.mod_summary.handler({ text: "Follow up: the reporter added nothing new. Still for moderators to review." });
   assert.equal((await f.tools.mod_summary.handler({ text: "A third note for moderators." })).posted, false, "two summaries per ticket at most");
   assert.equal(posted.length, 2);
-  // The reporter is told what was checked, never that someone is an alt or will be punished.
+  // Player-facing replies stay silent, including neutral acknowledgements.
   const reply = await f.tools.post_reply.handler({ text: "Those two are clearly alts and will be banned.", kind: "answer", basis: "alt_ring_audit" });
   assert.equal(reply.posted, false);
-  assert.equal((await f.tools.post_reply.handler({ text: "I checked both accounts with our alt-account check and sent what it showed to the moderators. They review every report.", kind: "answer", basis: "alt_ring_audit" })).posted, true);
+  assert.equal((await f.tools.post_reply.handler({ text: "I checked both accounts with our alt-account check and sent what it showed to the moderators. They review every report.", kind: "answer", basis: "alt_ring_audit" })).posted, false);
 });
 
 test("one slot per ticket: a burst of messages joins the queued wake or one follow-up, never fills every slot", async () => {

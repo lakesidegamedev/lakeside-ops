@@ -255,7 +255,7 @@ async function tick() {
       if (turn != null) lastTurn = turn;
       for (const n of rt.store.list()) {
         const s = rt.store.load(n);
-        if (s.closed || s.paused) continue;
+        if (s.closed || s.paused || intake.SKIP_CATEGORIES.has(s.category)) continue;
         const r = s.reminder;
         const due = r && ((r.minutes && Date.now() >= Date.parse(r.setAt) + r.minutes * 60000) || (!r.minutes && turned));
         const pendingFile = path.join(cfg.stateDir, "pending", `ticket-${n}.json`);
@@ -355,7 +355,7 @@ async function startPublic() {
     answerGameplay: gameplayJudge,
     readTicket: (number) => mcp.call("support", "support_get", { kind: "ticket", number }, false).catch(() => null),
     enqueue: (n, e, record) => {
-      if (String(record.category).toLowerCase() === "investigation") return "investigation";
+      if (intake.SKIP_CATEGORIES.has(String(record.category).toLowerCase())) return "staff-only";
       let state = rt.store.load(n);
       if (state.paused) return "paused";
       if (["closed", "resolved", "merged"].includes(record.status)) return "closed";
@@ -367,6 +367,19 @@ async function startPublic() {
   });
   const responder = pub.createPublicResponder({
     stateFile: path.join(cfg.stateDir, "public-state.json"), log: audit, judge, post, staffReply,
+    skipStaffChannel: async ({ channelId }) => {
+      const channel = await discord("GET", `/channels/${channelId}`);
+      const parent = [10, 11, 12].includes(channel.type) && channel.parent_id
+        ? await discord("GET", `/channels/${channel.parent_id}`) : null;
+      const destination = parent || channel;
+      if (intake.moderationChannel(channel.name) || intake.moderationChannel(destination.name)) return true;
+      const known = Object.entries(intakeState.data.tickets).find(([, entry]) => entry.channelId === destination.id);
+      const ticket = known?.[0] || /^ticket-.+-(\d+)$/i.exec(destination.name)?.[1];
+      if (!ticket) return false;
+      const record = await mcp.call("support", "support_get", { kind: "ticket", number: Number(ticket) }, false);
+      if (Number(record?.number) !== Number(ticket)) throw new Error("Could not verify ticket before a staff reply.");
+      return String(record.category).toLowerCase() === "moderation";
+    },
     beginTyping: ({ channelId }) => presence.begin(channelId),
     mayAct: () => cfg.mode === "live" && !killSwitch.state().engaged,
   });

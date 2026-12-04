@@ -2,12 +2,15 @@
 
 // Channels and support records are created separately. Report an unmatched
 // channel only after a second census, allowing time for registration/cleanup.
+const { moderationChannel, SKIP_CATEGORIES } = require("./intake");
+
 function createChannelCoverage({ mcp, listChannels, getTicket, isStopped }) {
   let previous = new Set(), reported = new Set();
   return async function check(tickets) {
     const channels = await listChannels();
     const gaps = new Set();
     for (const channel of channels) {
+      if (moderationChannel(channel.name)) continue;
       const match = /^ticket-(?!investigation-).+-(\d+)$/.exec(channel.name);
       if (!match) continue;
       const number = Number(match[1]);
@@ -16,7 +19,7 @@ function createChannelCoverage({ mcp, listChannels, getTicket, isStopped }) {
       gaps.add(channel.id);
       if (!previous.has(channel.id) || reported.has(channel.id) || isStopped()) continue;
       const record = await getTicket(number);
-      if (record?.category === "investigation") continue;
+      if (SKIP_CATEGORIES.has(String(record?.category || "").toLowerCase())) continue;
       // A lookup outage is retried. Never attach a channel to a number on inference.
       if (!record?.status && !record?.missing) throw new Error("Could not verify ticket channel coverage.");
       const result = await mcp.call("ops-knowledge", "kanban_add", {

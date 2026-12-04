@@ -167,3 +167,33 @@ test("a green ticket fix waits for the current staging promotion before merging"
   assert.equal((await adapters.mergeToDevelopment(input)).merged, true);
   assert.equal(merges, 1);
 });
+
+test("a ticket recategorized as moderation cannot receive a live reply or closure", async () => {
+  const { createLiveAdapters } = require("../lib/slim/adapters");
+  const calls = [];
+  const mcp = { call: async (_server, name) => {
+    calls.push(name);
+    return { number: 123, category: "moderation" };
+  } };
+  const live = createLiveAdapters({ mcp });
+  await assert.rejects(live.post({ ticket: 123, text: "reply" }), /handled by staff/);
+  await assert.rejects(live.resolve({ ticket: 123, message: "resolved" }), /handled by staff/);
+  assert.deepEqual(calls, ["support_get", "support_get"]);
+});
+
+test("a moderation thread mention and an already queued mention both stay silent", async () => {
+  const { createMentionRouter } = require("../lib/slim/public");
+  const channel = { id: "ticket", name: "ticket-moderation-example-123" };
+  const thread = { id: "thread", parent_id: "ticket", name: "follow-up" };
+  const dispatch = createMentionRouter({ guildId: "g", botId: "bot", ownerIds: ["owner"],
+    guild: { channels: [channel, thread] }, onMention: () => assert.fail("routed moderation mention") });
+  for (const id of [channel.id, thread.id]) dispatch("MESSAGE_CREATE", { guild_id: "g", channel_id: id,
+    author: { id: "owner" }, mentions: [{ id: "bot" }] });
+  const stateFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "keir-mod-")), "public.json");
+  const message = { staff: true, messageId: "msg", channelId: "thread" };
+  fs.writeFileSync(stateFile, JSON.stringify({ handled: [], replies: [], staffPending: { msg: { message, reply: "queued" } } }));
+  const responder = createPublicResponder({ stateFile, mayAct: () => true, skipStaffChannel: async () => true,
+    beginTyping: () => assert.fail("typed"), post: () => assert.fail("posted"), log: () => {} });
+  await responder.retryStaff();
+  assert.deepEqual(JSON.parse(fs.readFileSync(stateFile)).staffPending, {});
+});

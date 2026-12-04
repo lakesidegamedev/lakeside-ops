@@ -1,4 +1,5 @@
 "use strict";
+const { moderationChannel } = require("./intake");
 // Public mentions: Keir notices when someone names it ("Keir", "Keith"),
 // @-mentions it or replies to it in a public channel, and makes a
 // conservative call. It answers only a clear game question with a factual
@@ -95,7 +96,7 @@ function createMentionPoster({ discord, assertLive }) {
  * Decides each mention once. limits: { channelMinutes, perHour }.
  * judge(m) -> { posted: bool, reason } runs the model wake; post(m, text) replies.
  */
-function createPublicResponder({ stateFile, log, judge, post, mayAct, staffReply, beginTyping = () => () => {}, now = () => Date.now(), limits = { channelMinutes: 10, perHour: 6 }, maxStaffConcurrency = 3, pointer = "This sounds like something for a support ticket. Please open one with /ticket and the team will look at your account there." }) {
+function createPublicResponder({ skipStaffChannel, stateFile, log, judge, post, mayAct, staffReply, beginTyping = () => () => {}, now = () => Date.now(), limits = { channelMinutes: 10, perHour: 6 }, maxStaffConcurrency = 3, pointer = "This sounds like something for a support ticket. Please open one with /ticket and the team will look at your account there." }) {
   let data = { handled: [], replies: [] };
   try { data = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { /* fresh */ }
   data.staffPending ||= {};
@@ -111,8 +112,15 @@ function createPublicResponder({ stateFile, log, judge, post, mayAct, staffReply
 
   async function deliver(entry) {
     const m = entry.message;
-    const stopTyping = beginTyping(m);
+    let stopTyping = () => {};
     try {
+      if (skipStaffChannel && await skipStaffChannel(m)) {
+        markHandled(m.messageId);
+        delete data.staffPending[m.messageId];
+        save();
+        return;
+      }
+      stopTyping = beginTyping(m);
       if (!entry.reply || entry.replyVersion !== STAFF_REPLY_VERSION) {
         entry.reply = await staffReply(m, async (phase, text) => {
           entry.progress ||= {};
@@ -230,6 +238,7 @@ function createMentionRouter({ guildId, botId, staffIds, ownerIds, developmentCh
       const access = accessFor({ authorId: data.author.id, memberRoleIds: data.member?.roles, roles, ownerIds, staffIds });
       if (access === "player") return;
       const parentId = channels.get(data.channel_id)?.parent_id;
+      if ([channels.get(data.channel_id), channels.get(parentId)].some(c => moderationChannel(c?.name))) return;
       const dev = Boolean(developmentChannel && (data.channel_id === developmentChannel || parentId === developmentChannel));
       const quotedReference = data.referenced_message?.message_reference;
       const replyParentId = quotedReference?.channel_id && quotedReference.channel_id !== data.channel_id ? undefined : quotedReference?.message_id;
