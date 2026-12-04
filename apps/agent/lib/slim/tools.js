@@ -111,7 +111,19 @@ function buildTools(ctx) {
       async (a) => { const result = await ctx.adapters.mcpCall("ops-knowledge", "code_read", { source: "prod", ...a }); recordComparisonRead("code_read", result); return result; }),
     tool("kanban_read", "Read the work board: brief, a list, or one card.",
       obj({ tool: str("which read", { enum: KANBAN_READS }), args: { type: "object" } }, ["tool"]),
-      async ({ tool: name, args }) => ctx.adapters.mcpCall("ops-knowledge", name, args || {})),
+      async ({ tool: name, args }) => {
+        const card = await ctx.adapters.mcpCall("ops-knowledge", name, args || {});
+        const challenge = st().dispute;
+        if (challenge && name === "kanban_get" && card?.id === args?.id && card.tickets?.includes(ctx.ticket)) {
+          for (const event of card.events || []) {
+            if (event.event_type !== "progress" || !event.actor || /^(keir|system)(:|$)/i.test(event.actor)) continue;
+            if (Date.parse(event.created_at) >= Date.parse(challenge.at)) {
+              recordComparisonRead(`staff progress on card ${card.id} at ${event.created_at}`, event.summary);
+            }
+          }
+        }
+        return card;
+      }),
     tool("knowledge_read", "Read operations notes and runbooks.",
       obj({ tool: str("which read", { enum: KNOWLEDGE_READS }), args: { type: "object" } }, ["tool", "args"]),
       async ({ tool: name, args }) => ctx.adapters.mcpCall("ops-knowledge", name, args)),

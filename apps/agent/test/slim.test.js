@@ -1654,3 +1654,23 @@ test("reopening an existing ticket refreshes the watched channel and wakes it wi
   assert.equal(state.data.tickets[9].channelId, "replacement");
   assert.deepEqual(wake.events.map(e => e.role), ["system"]);
 });
+
+test("dispute review can use a fresh staff read from this ticket and excludes unrelated or self-authored notes", async () => {
+  const { ctx, store, tools } = fakeCtx();
+  const s = store.load(7);
+  s.dispute = { at: "2026-12-01T10:00:00Z", text: "The market showed a surplus." };
+  store.save(s);
+  const proof = { action: "Order receipt showed no delivery.", comparison: "The outlet receipt still had unsold units.", finding: "Same market and same settlement turn." };
+  ctx.adapters.mcpCall = async () => ({ value: proof.action });
+  await tools.game_read.handler({ server: "gamestate", tool: "trace_order" });
+  const event = { event_type: "progress", actor: "codex:operator", created_at: "2026-12-01T11:00:00Z", summary: proof.comparison };
+  async function read(tickets, changes) {
+    ctx.adapters.mcpCall = async () => ({ id: 8, tickets, events: [{ ...event, ...changes }] });
+    await tools.kanban_read.handler({ tool: "kanban_get", args: { id: 8 } });
+    return (await tools.review_disputed_diagnosis.handler(proof)).recorded;
+  }
+  assert.equal(await read([99]), false);
+  assert.equal(await read([7], { created_at: "2026-11-30T12:00:00Z" }), false);
+  assert.equal(await read([7], { actor: "keir" }), false);
+  assert.equal(await read([7]), true);
+});
