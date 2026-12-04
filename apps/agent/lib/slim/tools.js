@@ -293,15 +293,15 @@ function buildTools(ctx) {
     tool("site_read", "Open a public page of the game (ahousedividedgame.com) as a logged-out visitor sees it, and read its text. Use it to check a fix on the real page. Your shell has no network; use this instead of curl.",
       obj({ path: str("page path, for example /corporation/126"), device: str("desktop, iphone or android", { enum: ["desktop", "iphone", "android"] }) }, ["path"]),
       async (a) => { const result = await ctx.adapters.siteRead(a); recordComparisonRead("site_read", result); return result; }),
-    tool("site_view", "Look at the actual public game screen on the player's device. For layout, clutter or other visual tickets, inspect the reported view before editing and capture the changed view again after deployment. For a lower section, set focus_text to its exact visible heading. A signed-in-only screen needs equivalent staging or test evidence.",
-      obj({ path: str("public game page path"), device: str("player device", { enum: ["desktop", "iphone", "android"] }), focus_text: str("exact visible text to bring into view"), darkMode: { type: "boolean" }, reducedMotion: { type: "boolean" } }, ["path"]),
+    tool("site_view", "Visually inspect the released page. For a corporate sector linked by the reporter in an open bug ticket, provide panel to inspect the reporter’s actual CEO data. Read each affected panel yourself before asking for a screenshot. Pass settlement_turn to match regional orders, seller receipts and prices. Omit panel for a public comparison page.",
+      obj({ path: str("game page path"), panel: str("linked reporter sector panel", { enum: ["overview", "market", "operations", "build"] }), settlement_turn: { type: "integer", minimum: 0 }, device: str("player device", { enum: ["desktop", "iphone", "android"] }), focus_text: str("exact visible text to bring into view"), darkMode: { type: "boolean" }, reducedMotion: { type: "boolean" } }, ["path"]),
       async (a) => {
         visual = null;
-        const { image, ...page } = await ctx.adapters.siteView(a);
+        const { image, ...page } = await ctx.adapters.siteView({ ...a, ticket: ctx.ticket });
         if (!image?.data || image.media_type !== "image/png" || image.data.length > 10_000_000) {
           throw new Error("The renderer did not return a usable screenshot.");
         }
-        visual = { id: crypto.randomBytes(16).toString("hex"), image };
+        if (!page.privateSupportView) visual = { id: crypto.randomBytes(16).toString("hex"), image };
         recordComparisonRead("site_view", page);
         return { ...page, image };
       }),

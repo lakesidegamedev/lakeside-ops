@@ -60,6 +60,7 @@ function slimConfig(env = process.env) {
     ownerDmChannel: env.KEIR_SLIM_OWNER_DM_CHANNEL || "",
     decisionDelegateId: env.KEIR_SLIM_DECISION_DELEGATE_ID || "",
     // The moderators' channel: short neutral summaries from moderation tickets, nothing else.
+    ticketViewEnvFile: env.KEIR_SLIM_TICKET_VIEW_ENV_FILE || "",
     modChannel: env.KEIR_SLIM_MOD_CHANNEL || "",
     pollMs: Math.max(5000, Number(env.KEIR_SLIM_POLL_MS) || 20000),
     // Public channels: notice "Keir" / "Keith" / @-mentions and make a conservative call (off with KEIR_SLIM_PUBLIC=off).
