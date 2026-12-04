@@ -161,6 +161,18 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
         if (Number(record?.number) !== Number(ticket) || !/^\d{16,20}$/.test(channel || "")) {
           throw new Error("Cannot verify the ticket channel for this screenshot.");
         }
+        if (visual.privateTicket !== undefined) {
+          if (visual.privateTicket !== Number(ticket) || record.category !== "bug" ||
+              !["open", "triaging", "assessed", "in_progress"].includes(record.status)) {
+            throw new Error("Reporter screenshots belong in their original open bug ticket.");
+          }
+          const target = await discordApi("GET", `/channels/${channel}`);
+          const hiddenFromEveryone = target.permission_overwrites?.some((entry) =>
+            entry.type === 0 && entry.id === target.guild_id && (BigInt(entry.deny) & 1024n) !== 0n);
+          if (target.id !== channel || !target.guild_id || !(target.type === 12 || (target.type === 0 && hiddenFromEveryone))) {
+            throw new Error("Could not verify a private ticket channel for this reporter screenshot.");
+          }
+        }
         const workdir = fs.mkdtempSync(path.join(os.tmpdir(), "keir-page-"));
         const file = path.join(workdir, "page.png");
         const key = `keir-${visual.id.slice(0, 24)}`;
