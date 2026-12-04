@@ -112,6 +112,7 @@ function createProviderSessions({ stateDir, provider, model, effort, repo, spawn
     const profile = persistent ? path.join(base, "profile") : path.join(runDir, "profile");
     const transcript = path.join(runDir, "transcript.jsonl");
     try {
+      fs.writeFileSync(path.join(runDir, "invocation.json"), JSON.stringify({ provider, model, effort }), { mode: 0o600 });
       fs.mkdirSync(path.join(profile, "work"), { recursive: true, mode: 0o700 });
       configureProfile(profile, provider, url, host, toolCatalog);
       const invocation = provider === "opencode"

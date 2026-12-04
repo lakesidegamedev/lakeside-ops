@@ -101,7 +101,7 @@ const rt = createRuntime({
   onWake: (r) => {
     stopTyping(r.ticket);
     if (clock.pending(r.ticket).length && !r.effects.some((e) => e.kind === "post" || e.kind === "resolve")) clock.wakeEnded(r.ticket);
-    const line = { at: new Date().toISOString(), ticket: r.ticket, minutes: r.minutes, finished: r.finished, error: r.error, timedOut: r.timedOut, posts: r.effects.filter((e) => e.kind === "post").length, effects: r.effects.map((e) => e.kind), ruleHits: r.ruleHits.map((h) => h.rule), calls: r.calls.length };
+    const line = { at: new Date().toISOString(), startedAt: r.startedAt, provider: cfg.provider, model: cfg.model, effort: cfg.effort, ticket: r.ticket, minutes: r.minutes, finished: r.finished, error: r.error, timedOut: r.timedOut, posts: r.effects.filter((e) => e.kind === "post").length, effects: r.effects.map((e) => e.kind), ruleHits: r.ruleHits.map((h) => h.rule), calls: r.calls.length };
     fs.appendFileSync(path.join(cfg.stateDir, "wakes.jsonl"), JSON.stringify(line) + "\n", { mode: 0o600 });
     log(`ticket ${r.ticket} wake: ${JSON.stringify(line)}`);
   },
