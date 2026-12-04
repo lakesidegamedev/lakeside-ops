@@ -224,7 +224,7 @@ test("tools: receipts need the player's own read; PR text is public", async () =
   const pr = await tools.open_pr.handler({ title: "fix(bank): advance", body: "Reported by sababa in ticket", tests: "ok" });
   assert.equal(pr.opened, false);
   assert.ok(checkPublicText("see /root/projects/x").length);
-  const ok = await tools.open_pr.handler({ title: "fix(bank): central bank advance cannot be spent on bills", body: "Adds a guard.", tests: "bank tests pass" });
+  const ok = await tools.open_pr.handler({ title: "fix(bank): central bank advance cannot be spent on bills", body: "Adds a guard.", scope_checked: "Checked both bill payment paths.", tests: "bank tests pass" });
   assert.equal(ok.opened, true);
   assert.equal(store.load(7).prs.length, 1);
   await assert.rejects(tools.merge_to_development.handler({ pr: "https://example.invalid/pull/99" }), /own pull requests/);
@@ -592,12 +592,12 @@ test("resolve_ticket: only after confirmation, a request to close, or 2 quiet ho
   f.ctx.now = () => clock;
   f.ctx.adapters.readTicket = async () => ({ status: "open" });
   f.ctx.adapters.resolve = async () => { sent++; return { delivered: true }; };
-  let player = [{ at: "2026-11-25T14:00:00Z", text: "tech says 2036" }];
+  let player = [{ kind: "player_message", at: "2026-11-25T14:00:00Z", text: "tech says 2036" }];
   f.ctx.adapters.historyRead = async () => ({ events: player });
   const s = f.store.load(7); s.lastPlayerAt = "2026-11-25T14:00:00Z"; f.store.save(s);
   const close = { message: "Your report is closed.", basis: "fix live receipt" };
   assert.match((await f.tools.resolve_ticket.handler(close)).note, /Post the answer/);
-  f.store.save(S.recordPost(f.store.load(7), { text: "It's live now.", kind: "update", delivered: true }, Date.parse("2026-11-25T18:58:00Z")));
+  f.store.save(S.recordPost(f.store.load(7), { text: "It's live now.", kind: "answer", delivered: true }, Date.parse("2026-11-25T18:58:00Z")));
   // Two minutes after "it's live": refused (ticket 1902).
   const early = await f.tools.resolve_ticket.handler(close);
   assert.equal(early.resolved, false);
@@ -605,12 +605,12 @@ test("resolve_ticket: only after confirmation, a request to close, or 2 quiet ho
   // A made-up confirmation is refused.
   assert.equal((await f.tools.resolve_ticket.handler({ ...close, player_confirmed: "works now, thanks" })).resolved, false);
   // The player writes something else after the post: answer first.
-  player = [...player, { at: "2026-11-25T19:30:00Z", text: "still shows 2036 on one plant" }];
+  player = [...player, { kind: "player_message", at: "2026-11-25T19:30:00Z", text: "still shows 2036 on one plant" }];
   clock = Date.parse("2026-11-26T20:00:00Z");
   assert.match((await f.tools.resolve_ticket.handler(close)).note, /wrote after your last post/);
   // They confirm after a new post: allowed.
-  f.store.save(S.recordPost(f.store.load(7), { text: "That plant is fixed too.", kind: "update", delivered: true }, Date.parse("2026-11-26T20:05:00Z")));
-  player = [...player, { at: "2026-11-26T20:10:00Z", text: "Works now, thanks!" }];
+  f.store.save(S.recordPost(f.store.load(7), { text: "That plant is fixed too.", kind: "answer", delivered: true }, Date.parse("2026-11-26T20:05:00Z")));
+  player = [...player, { kind: "player_message", at: "2026-11-26T20:10:00Z", text: "Works now, thanks!" }];
   clock = Date.parse("2026-11-26T20:11:00Z");
   assert.equal((await f.tools.resolve_ticket.handler({ ...close, player_confirmed: "works now, thanks" })).resolved, true);
   assert.equal(sent, 1);
@@ -622,19 +622,19 @@ test("resolve_ticket: 2 quiet hours, or the player asking to close", async () =>
   f.ctx.now = () => clock;
   f.ctx.adapters.readTicket = async () => ({ status: "open" });
   f.ctx.adapters.resolve = async () => ({ delivered: true });
-  f.ctx.adapters.historyRead = async () => ({ events: [{ at: "2026-11-25T14:00:00Z", text: "you can close this" }] });
-  f.store.save(S.recordPost(f.store.load(7), { text: "It's live now.", kind: "update", delivered: true }, Date.parse("2026-11-25T19:00:00Z")));
+  f.ctx.adapters.historyRead = async () => ({ events: [{ kind: "player_message", at: "2026-11-25T14:00:00Z", text: "you can close this" }] });
+  f.store.save(S.recordPost(f.store.load(7), { text: "It's live now.", kind: "answer", delivered: true }, Date.parse("2026-11-25T19:00:00Z")));
   assert.equal((await f.tools.resolve_ticket.handler({ message: "Closed.", basis: "x" })).resolved, true, "2 quiet hours passed");
   clock = Date.parse("2026-11-25T20:30:00Z");
-  f.store.save(S.recordPost(f.store.load(7), { text: "One more note.", kind: "update", delivered: true }, Date.parse("2026-11-25T20:00:00Z")));
+  f.store.save(S.recordPost(f.store.load(7), { text: "One more note.", kind: "answer", delivered: true }, Date.parse("2026-11-25T20:00:00Z")));
   assert.equal((await f.tools.resolve_ticket.handler({ message: "Closed.", basis: "x" })).resolved, false, "only 30 minutes after the last post");
   const g = fakeCtx();
   g.ctx.now = () => Date.parse("2026-11-25T19:05:00Z");
   g.ctx.adapters.readTicket = async () => ({ status: "open" });
   g.ctx.adapters.resolve = async () => ({ delivered: true });
-  g.ctx.adapters.historyRead = async () => ({ events: [{ at: "2026-11-25T19:03:00Z", text: "All good, you can close this ticket" }] });
-  g.store.save(S.recordPost(g.store.load(7), { text: "It's live now.", kind: "update", delivered: true }, Date.parse("2026-11-25T19:00:00Z")));
-  assert.equal((await g.tools.resolve_ticket.handler({ message: "Closed.", basis: "x", player_asked_to_close: "you can close this ticket" })).resolved, true);
+  g.ctx.adapters.historyRead = async () => ({ events: [{ kind: "player_message", at: "2026-11-25T19:03:00Z", text: "All good, you can close this ticket" }] });
+  g.store.save(S.recordPost(g.store.load(7), { text: "It's live now.", kind: "answer", delivered: true }, Date.parse("2026-11-25T19:00:00Z")));
+  assert.equal((await g.tools.resolve_ticket.handler({ message: "Closed.", basis: "x", player_asked_to_close: "All good, you can close this ticket" })).resolved, true);
 });
 
 test("spam cap on ticket 1904's timeline: the fourth post and the repeated screenshot ask are stopped", () => {
@@ -738,7 +738,7 @@ test("open_pr stops when an open or merged fix from the last 48 hours exists", a
   const soft = await f.tools.open_pr.handler({ title: "fix: x", body: "y", tests: "z" });
   assert.equal(soft.opened, false);
   assert.equal(soft.related[0].number, 7572);
-  assert.equal((await f.tools.open_pr.handler({ title: "fix: x", body: "y", tests: "z", related_checked: "7572 changes the pill colours, not the label width" })).opened, true);
+  assert.equal((await f.tools.open_pr.handler({ title: "fix: x", body: "y", tests: "z", scope_checked: "Checked all shared label callers.", related_checked: "7572 changes the pill colours, not the label width" })).opened, true);
   assert.equal(opened, 1);
 });
 
@@ -913,7 +913,7 @@ test("intake: a brand-new ticket carries its channel and opening time, and the c
   const mcp = { call: async (s, tool, a) => {
     if (tool === "support_list") return { items };
     if (tool === "support_get") return { conversation: { channelId: "1575403035826458677" } };
-    return { title: "x", opened: "2026-11-26T06:49:14.767Z", events: events[a.number] };
+    return { title: "x", opened: "2026-11-26T06:49:14.767Z", events: events[a.number] || [] };
   } };
   const state = intake.createIntakeState(path.join(tmp(), "intake.json"));
   await intake.poll({ mcp, cfg: { ownerIds: [] }, state, first: true, now: Date.parse("2026-11-26T06:00:00Z") });
@@ -1567,4 +1567,90 @@ test("staff approval mirror authorizes juniors and closes both copies of a test"
   await legacy.configureMirror(mirror);
   await legacy.flushMirrors(() => ({ status: "pending" }), () => true, async () => "active");
   assert.equal(messages.size, 3, "Legacy cards are not backfilled");
+});
+
+test("resolution rereads every page and the live channel before using an old confirmation", async () => {
+  const f = fakeCtx();
+  const at = "2026-12-01T10:00:00Z";
+  const later = "2026-12-02T10:00:00Z";
+  const confirmed = { kind: "player_message", at, text: "works now", authorId: "123" };
+  const problem = { kind: "player_message", at: later, text: "another issue", authorId: "123" };
+  f.ctx.adapters.readTicket = async () => ({ status: "open" });
+  f.ctx.adapters.historyRead = async ({ offset }) => offset
+    ? { events: [problem] } : { events: [confirmed], nextOffset: 1 };
+  const close = { message: "Closed.", basis: "checked", player_asked_to_close: "works now" };
+  assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, false);
+  f.ctx.adapters.historyRead = async () => ({ events: [confirmed] });
+  f.ctx.adapters.readTicket = async () => ({ status: "open", recentChannelMessages: [{ ...problem, bot: false }] });
+  assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, false);
+  f.ctx.adapters.historyRead = async () => { throw Error("offline"); };
+  assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, false);
+});
+
+test("quiet after a progress report leaves a ticket open", async () => {
+  const f = fakeCtx();
+  f.ctx.adapters.readTicket = async () => ({ status: "open" });
+  f.ctx.adapters.historyRead = async () => ({ events: [] });
+  f.store.save(S.recordPost(f.store.load(7), { text: "Still tracing the order.", kind: "update", delivered: true }, Date.now() - 3 * 3600000));
+  assert.equal((await f.tools.resolve_ticket.handler({ message: "Closed.", basis: "quiet" })).resolved, false);
+});
+
+test("a repair PR carries the scope comparison through the actual publication adapter", async () => {
+  const f = fakeCtx();
+  const change = { title: "fix: use paid orders", body: "Share the calculation.", tests: "Market tests pass." };
+  assert.equal((await f.tools.open_pr.handler(change)).opened, false);
+  let body;
+  f.ctx.adapters.openPr = async args => { body = args.body; return { opened: true }; };
+  const scope = "Both views read the shared market input. Tested a partially filled region and an empty region.";
+  assert.equal((await f.tools.open_pr.handler({ ...change, scope_checked: scope })).opened, true);
+  assert.ok(body.includes(scope));
+});
+
+test("visible ticket channels missing from support are flagged once after a second census", async () => {
+  const calls = [];
+  const check = require("../lib/slim/channel-coverage").createChannelCoverage({
+    mcp: { call: async (...args) => { calls.push(args); return { id: 8 }; } },
+    listChannels: async () => [{ id: "c", name: "ticket-bug-player-42" }, { id: "d", name: "general" }],
+    getTicket: async () => ({ missing: true }), isStopped: () => false,
+  });
+  assert.deepEqual(await check({}), ["c"]);
+  assert.equal(calls.length, 0);
+  await check({});
+  await check({});
+  assert.equal(calls.length, 1);
+  assert.deepEqual(await check({ 42: { open: true, channelId: "c" } }), []);
+});
+
+test("merged repair needs a matching live result and player verification before a quiet close", async () => {
+  const f = fakeCtx();
+  f.ctx.adapters.readTicket = async () => ({ status: "open" });
+  f.ctx.adapters.historyRead = async () => ({ events: [] });
+  const pr = "https://example.invalid/pull/42";
+  let s = S.applyUpdate(f.store.load(7), { prs: [{ url: pr, state: "merged" }] });
+  const postedAt = Date.now() - 3 * 3600000;
+  s = S.recordPost(s, { text: "The result is correct.", kind: "answer", delivered: true }, postedAt);
+  f.store.save(s);
+  const close = { message: "Closed.", basis: "verified" };
+  f.ctx.adapters.deployStatus = async () => ({ live: true });
+  assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, false);
+  f.store.save(S.addReceipt(s, "fixLive", { pr, verifiedRead: "Checked the live view." }, postedAt - 1000));
+  f.ctx.adapters.deployStatus = async () => ({ live: false });
+  assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, false);
+  f.ctx.adapters.deployStatus = async () => ({ live: true });
+  assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, true);
+});
+
+test("reopening an existing ticket refreshes the watched channel and wakes it without replaying old messages", async () => {
+  const intake = require("../lib/slim/intake");
+  const state = intake.createIntakeState(path.join(tmp(), "intake.json"));
+  state.data.tickets[9] = { open: false, seen: ["old"], channelId: "previous" };
+  const mcp = { call: async (_, name) => {
+    if (name === "support_list") return { items: [{ kind: "ticket", number: 9, category: "bug" }] };
+    if (name === "support_get") return { conversation: { channelId: "replacement" } };
+    return { events: [{ id: "old", kind: "player_message", at: "2026-10-01", text: "old" }] };
+  } };
+  const [wake] = await intake.poll({ mcp, state, cfg: { ownerIds: [] } });
+  assert.equal(wake.reopened, true);
+  assert.equal(state.data.tickets[9].channelId, "replacement");
+  assert.deepEqual(wake.events.map(e => e.role), ["system"]);
 });

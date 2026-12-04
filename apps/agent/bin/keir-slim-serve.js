@@ -125,6 +125,22 @@ let first = !Object.keys(intakeState.data.tickets).length;
 let lastTurn = null;
 let polling = false;
 
+const checkCoverage = require("../lib/slim/channel-coverage").createChannelCoverage({
+  mcp, isStopped: () => killSwitch.state().engaged,
+  listChannels: () => mcp.call("discord", "discord_channels", {}, false),
+  getTicket: async number => {
+    try {
+      const record = await mcp.call("support", "support_get", { kind: "ticket", number }, false);
+      if (record?.text === `Error: ticket #${number} not found`) return { missing: true };
+      return record;
+    } catch (e) {
+      if (e.message.includes(`ticket #${number} not found`)) return { missing: true };
+      throw e;
+    }
+  },
+});
+let coverageAt = 0, unmatchedChannels = [];
+
 async function tick() {
   if (polling) return;
   polling = true;
@@ -137,6 +153,11 @@ async function tick() {
       });
       first = false;
       for (const it of items) {
+        if (it.reopened) {
+          const state = rt.store.load(it.ticket);
+          state.closed = false;
+          rt.store.save(state);
+        }
         if (it.names?.length) rt.host.setPlayerNames(it.ticket, it.names);
         if (it.category) { const s0 = rt.store.load(it.ticket); if (s0.category !== it.category) { s0.category = it.category; rt.store.save(s0); } }
         if (it.takeover && it.lastHumanAt) { const s = rt.store.load(it.ticket); s.lastHumanAt = it.lastHumanAt; rt.store.save(s); }
@@ -156,6 +177,12 @@ async function tick() {
       }
       if (cfg.ownerDmChannel) fast.watch(cfg.ownerDmChannel, { dm: true });
     } catch (e) { beat.errors.push(`intake: ${e.message}`); }
+    if (Date.now() - coverageAt >= 5 * 60000) {
+      coverageAt = Date.now();
+      try { unmatchedChannels = await checkCoverage(intakeState.data.tickets); }
+      catch (e) { beat.errors.push(`channel coverage: ${e.message}`); }
+    }
+    beat.unmatchedTicketChannels = unmatchedChannels;
     // 2 owner answers
     try {
       if (approvalsLive() && fs.existsSync(approvalTestFile) && ownerDm.mirrorReady()) {
