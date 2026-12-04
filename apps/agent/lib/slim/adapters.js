@@ -49,8 +49,21 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
     ...shared({ mcp }),
     async readTicket(n) {
       const t = await mcp.call("support", "support_get", { kind: "ticket", number: Number(n) }, false);
+      const channelId = t.conversation?.channelId;
+      let recentChannelMessages, channelReadError;
+      if (channelId) {
+        try {
+          if (!/^\d+$/.test(channelId)) throw new Error("Invalid ticket channel");
+          const rows = await discordApi("GET", `/channels/${channelId}/messages?limit=50`);
+          recentChannelMessages = rows.reverse().map(m => ({
+            at: m.timestamp, editedAt: m.edited_timestamp, authorId: m.author.id,
+            author: m.author.global_name || m.author.username, bot: Boolean(m.author.bot || m.webhook_id),
+            text: m.content, attachments: (m.attachments || []).map(a => a.filename),
+          }));
+        } catch { channelReadError = "Could not read the current ticket channel."; }
+      }
       const count = (t._images || []).length;
-      return { ...t, ...(count ? { screenshots: `${count} screenshot(s) on this ticket; they are attached to your conversation as images` } : {}) };
+      return { ...t, recentChannelMessages, channelReadError, ...(count ? { screenshots: `${count} screenshot(s) on this ticket; they are attached to your conversation as images` } : {}) };
     },
     /** The ticket's screenshots, as support_get returns them: [{ data (base64), mimeType }]. */
     async ticketImages(n) {
@@ -174,7 +187,9 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
     },
     async resolve({ ticket, message, actions, followUp }) {
       const r = await mcp.call("support", "support_resolve", { number: Number(ticket), message, actions, ...(followUp ? { followUp } : {}), source: "agent", attribution: { agent: "keir", evidence: "slim Keir session" } }, true);
-      return { delivered: r?.notification?.status !== "failed", status: r?.ticket_status || null };
+      const status = String(r?.status || r?.ticket_status || "").toLowerCase();
+      if (!r?.ok || Number(r.number) !== Number(ticket) || !["resolved", "closed"].includes(status)) throw new Error("Support did not confirm the ticket was closed.");
+      return { delivered: r.notification?.status !== "failed", status };
     },
     async approval({ ticket, kind, id, payload }) {
       // Durable first, then the owner is told. The owner's answer comes back as an event.

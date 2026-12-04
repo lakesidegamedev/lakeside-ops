@@ -68,6 +68,7 @@ function wakePrompt({ ticket, state, events, now, first, intro, teamUpdates = []
   if (ownerQuestion) parts.push(`Answer this owner follow-up in the ticket: ${String(ownerQuestion.text).slice(0, 500)}`);
 
   if (events.some((e) => ["player", "owner", "staff", "participant"].includes(e.role))) parts.push("Investigate the reported outcome before replying. If the player says a fix did not help, identify what is still broken and check that exact outcome. Distinguish a deployed change from an outcome verified on this ticket. Send one grounded reply, and set a reminder for any concrete work you cannot finish in this wake.");
+  parts.push("Check ticket_read for the current channel before relying on old conclusions. Account for each later report. For a bug, trace the shared cause and every affected caller, test another applicable case, and verify the outcome on the live game. Record remaining work and take the next available step.");
   parts.push("Do what the ticket needs now, keep the state current, and end with finish.");
   return parts.join("\n\n");
 }
@@ -180,7 +181,7 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
     // is read from the history first. It wins over the session's own notes: the next step is re-planned from it.
     let teamUpdates = [];
     try {
-      const h = await ctx.adapters.historyRead?.({ number: n, limit: 300 });
+      const h = await require("./intake").readHistory(args => ctx.adapters.historyRead(args), n);
       if (h?.events) {
         const s1 = store.load(n);
         teamUpdates = teamActivity(h.events, s1);
