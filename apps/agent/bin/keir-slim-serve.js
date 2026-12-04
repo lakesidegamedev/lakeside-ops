@@ -258,6 +258,7 @@ async function tick() {
         if (s.closed || intake.SKIP_CATEGORIES.has(s.category)) continue;
         if (s.paused?.by === "budget" && intakeState.data.tickets[n]?.open) rt.host.refreshDailyBudget(s);
         if (s.paused) continue;
+        if (intakeState.data.tickets[n]?.open && S.reconcileCompletion(s)) rt.store.save(s);
         const r = s.reminder;
         const due = r && ((r.minutes && Date.now() >= Date.parse(r.setAt) + r.minutes * 60000) || (!r.minutes && turned));
         const pendingFile = path.join(cfg.stateDir, "pending", `ticket-${n}.json`);

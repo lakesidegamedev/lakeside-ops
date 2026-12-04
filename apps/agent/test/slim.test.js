@@ -1818,3 +1818,16 @@ test("a new UTC day releases held daily-budget work and preserves cumulative and
     }
   } finally { f.toolServer.close(); }
 });
+
+test("an unconfirmed resolution keeps the open ticket scheduled and lets the session continue", async () => {
+  const f = fakeCtx();
+  const finish = { next_step: "Ticket resolved.", waits_on: "nothing" };
+  assert.equal((await f.tools.finish.handler(finish)).state, "open");
+  assert.equal(f.ctx.finished, null);
+  const state = f.store.load(7);
+  assert.match(state.reminder.reason, /latest messages/);
+  assert.equal(S.reconcileCompletion(state), false);
+  state.closed = true;
+  f.store.save(state);
+  assert.equal((await f.tools.finish.handler(finish)).state, "waiting");
+});
