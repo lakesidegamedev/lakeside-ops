@@ -1,4 +1,5 @@
 "use strict";
+const { SKIP_CATEGORIES } = require("./intake");
 // Outside effects for the slim Keir tools. Live adapters reach the support
 // service, GitHub and the owner. Replay adapters read real data but capture
 // every write, and hide anything that happened after the replay point.
@@ -37,6 +38,12 @@ async function discordApi(method, route, body) {
 }
 
 function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args, o) => run("gh", args, o), git = (args, o) => run("git", args, o), ssh = (args, o) => run("ssh", args, o) }) {
+  async function writableTicket(ticket) {
+    const record = await mcp.call("support", "support_get", { kind: "ticket", number: Number(ticket) }, false);
+    if (Number(record?.number) !== Number(ticket) || !record.category) throw new Error("Could not verify ticket category before delivery.");
+    if (SKIP_CATEGORIES.has(String(record.category).toLowerCase())) throw new Error("This ticket is handled by staff.");
+    return record;
+  }
   async function keirGitHubOptions() {
     const token = fs.readFileSync(cfg.githubReviewerEnvFile, "utf8").match(/^KEIR_GITHUB_TOKEN=(.+)$/m)?.[1]?.trim();
     if (!token) throw new Error("Keir's GitHub reviewer credential is unavailable.");
@@ -147,9 +154,9 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       return true;
     },
     async post({ ticket, text, visual }) {
+      const record = await writableTicket(ticket);
       const args = { kind: "ticket", number: Number(ticket), message: text, deliver: true, update_kind: "progress", delivery_mode: "reply" };
       if (visual) {
-        const record = await mcp.call("support", "support_get", { kind: "ticket", number: Number(ticket) }, false);
         const channel = record?.conversation?.channelId;
         if (Number(record?.number) !== Number(ticket) || !/^\d{16,20}$/.test(channel || "")) {
           throw new Error("Cannot verify the ticket channel for this screenshot.");
@@ -186,6 +193,7 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       return { deleted: true };
     },
     async resolve({ ticket, message, actions, followUp }) {
+      await writableTicket(ticket);
       const r = await mcp.call("support", "support_resolve", { number: Number(ticket), message, actions, ...(followUp ? { followUp } : {}), source: "agent", attribution: { agent: "keir", evidence: "slim Keir session" } }, true);
       const status = String(r?.status || r?.ticket_status || "").toLowerCase();
       if (!r?.ok || Number(r.number) !== Number(ticket) || !["resolved", "closed"].includes(status)) throw new Error("Support did not confirm the ticket was closed.");

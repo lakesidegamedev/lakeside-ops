@@ -1,4 +1,5 @@
 "use strict";
+const { SKIP_CATEGORIES } = require("./intake");
 // The per-ticket session host. Each ticket has one continuing session; new
 // events (player, staff or owner messages, an owner's answer, a reminder) are
 // added to it in order, one wake at a time per ticket. Owner and staff
@@ -127,6 +128,7 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
   async function wakeOnce(n, events, opts) {
     const { intro } = opts || {};
     let state = store.load(n);
+    if (SKIP_CATEGORIES.has(state.category)) return { ticket: n, skipped: "staff-only" };
     const queued = uniqueEvents([...loadPending(n), ...events]);
     for (const e of queued) if (e.role && e.role !== "approval" && e.role !== "reminder") state = S.recordHuman(state, e);
     if (events.some((e) => e.role === "reminder")) state.reminder = null;

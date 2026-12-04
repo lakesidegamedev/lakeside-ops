@@ -144,11 +144,7 @@ function checkPost(text, ctx = {}) {
   // 6b no placeholder: a post must carry something real, not only an acknowledgement or a promise to look
   if (ctx.kind !== "resolution" && isPlaceholder(t)) add("spam_cap", "only says you will look", "This only acknowledges or promises to check. Post nothing until you have something real (a fact, a cause, a rule, what they can do now), then post that.");
 
-  // 6c moderation: never accuse anyone, never talk about bans or punishment; moderators decide
-  if (ctx.category === "moderation") {
-    const a = accusation(t);
-    if (a) add("owner_voice", a, "On a moderation report, say what was checked and that moderators review it. Never call anyone an alt or a cheater, and never talk about bans or punishment.");
-  }
+  if (ctx.category === "moderation") add("paused", "moderation ticket", "Leave this ticket to the moderators.");
 
   // 7 no promises of compensation or features
   const approvedComp = (state.approvals || []).some((a) => a.kind === "compensation" && a.status === "approved");

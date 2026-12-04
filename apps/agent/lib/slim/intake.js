@@ -4,14 +4,12 @@
 // The ticket history (support_history_get) is the source: every player, staff
 // and owner message lands there within seconds, Discord channel or not.
 //
-// Never handled: internal investigation tickets. Moderation tickets are
-// handled with their own limits (see BRIEF.md and the mod_summary tool). A ticket already open when Keir starts gets one
-// takeover wake; its earlier messages are read from the history, not replayed.
+// Moderation and investigation tickets are handled by staff.
 
 const fs = require("node:fs");
 const path = require("node:path");
 
-const SKIP_CATEGORIES = new Set(["investigation"]);
+const SKIP_CATEGORIES = new Set(["investigation", "moderation"]);
 const HUMAN = { player_message: "player", staff_message: "staff", participant_message: "participant" };
 
 function roleFor(e, cfg) {
@@ -127,4 +125,6 @@ async function newTickets({ mcp, state }) {
   return (list.items || []).filter((t) => t.kind === "ticket" && !SKIP_CATEGORIES.has(String(t.category || "").toLowerCase()) && !state.data.tickets[Number(t.number)]).map((t) => ({ number: Number(t.number), createdAt: t.createdAt || null }));
 }
 
-module.exports = { poll, newTickets, roleFor, eventFor, createIntakeState, readAll, readHistory, SKIP_CATEGORIES };
+function moderationChannel(name) { return /^ticket-moderation(?:-|$)/i.test(name || ""); }
+
+module.exports = { moderationChannel, poll, newTickets, roleFor, eventFor, createIntakeState, readAll, readHistory, SKIP_CATEGORIES };
