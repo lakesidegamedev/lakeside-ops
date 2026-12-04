@@ -346,6 +346,7 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       return { title: r.title, url: r.url, device: r.device, text: r.text, note: r.note };
     },
     async siteView(input) {
+      if (input.panel) return require("../operator/ticket-sector-view").inspect(input.ticket, input, { envFile: cfg.ticketViewEnvFile });
       const result = await require("../operator/pageview").render(input);
       const url = new URL(result.url);
       if (url.protocol !== "https:" || !["www.ahousedividedgame.com", "ahousedividedgame.com"].includes(url.hostname)) {
