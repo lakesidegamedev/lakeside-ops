@@ -6,7 +6,7 @@ const ASK_FOR_TICKET = "Which ticket should I check? Send its link or number.";
 const ASK_FOR_QUESTION = "What would you like me to check?";
 
 /** A staff ping checks the ticket's progress in the normal ticket session. */
-function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGameplay, reviewPullRequest, rolloutAction, configHeal, moderationAction, ownerIds = [] }) {
+function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGameplay, reviewPullRequest, rolloutAction, configHeal, moderationAction, ownerOperation, ownerIds = [] }) {
   return async (message, progress) => {
     const { channelId, parentId, channelName, content, messageId, authorId, authorName, at } = message;
     if (moderationAction) {
@@ -23,6 +23,10 @@ function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGamepla
     const shorthandTicket = /(?:^|\s)#(\d{3,5})\b/.exec(withoutDevRefs)?.[1];
     const requested = Number(namedTicket || shorthandTicket || 0);
     const explicitTicket = linkedTicket || Number(namedTicket || 0) || knownTicket || channelTicket;
+    if (!explicitTicket && !requested && ownerOperation) {
+      const result = await ownerOperation(message);
+      if (result) return result;
+    }
     if (!explicitTicket && configHeal) {
       const result = await configHeal(message);
       if (result) return result;
