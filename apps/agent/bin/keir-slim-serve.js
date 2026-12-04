@@ -338,6 +338,11 @@ async function startPublic() {
     file: path.join(cfg.stateDir, "config-heals.json"),
     mcp, operationsIds: cfg.operationsIds, mayAct: () => cfg.mode === "live" && approvalsLive(), post,
   });
+  const moderationActions = require("../lib/slim/moderation-actions").createModerationActions({
+    file: path.join(cfg.stateDir, "moderation-actions.json"),
+    mcp, ownerIds: cfg.ownerIds, ownerNames: [...cfg.ownerHandles, ...cfg.ownerNames],
+    mayAct: () => cfg.mode === "live" && approvalsLive(),
+  });
   const reviewPullRequest = require("../lib/slim/pr-review").createPrReviewer({
     cfg, adapters: rt.adaptersFor(0), sessions: rt.sessions, toolServer: rt.toolServer, discord,
     readRampConfig: configHeals.readRampConfig,
@@ -351,6 +356,7 @@ async function startPublic() {
   setInterval(() => configHeals.tick().catch((e) => log(`Config heal follow-up: ${e.message}`)), 60000);
   const staffReply = require("../lib/slim/staff-mentions").createStaffReply({
     ownerIds: cfg.ownerIds, reviewPullRequest, rolloutAction: rollouts.request, configHeal: configHeals.request,
+    moderationAction: moderationActions.request,
     ticketForChannel: (id) => Number(Object.entries(intakeState.data.tickets).find(([, v]) => v.channelId === id)?.[0] || 0),
     answerGameplay: gameplayJudge,
     readTicket: (number) => mcp.call("support", "support_get", { kind: "ticket", number }, false).catch(() => null),

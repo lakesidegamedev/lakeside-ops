@@ -6,9 +6,13 @@ const ASK_FOR_TICKET = "Which ticket should I check? Send its link or number.";
 const ASK_FOR_QUESTION = "What would you like me to check?";
 
 /** A staff ping checks the ticket's progress in the normal ticket session. */
-function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGameplay, reviewPullRequest, rolloutAction, configHeal, ownerIds = [] }) {
+function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGameplay, reviewPullRequest, rolloutAction, configHeal, moderationAction, ownerIds = [] }) {
   return async (message, progress) => {
     const { channelId, parentId, channelName, content, messageId, authorId, authorName, at } = message;
+    if (moderationAction) {
+      const modResult = await moderationAction(message);
+      if (modResult) return modResult;
+    }
     const knownTicket = ticketForChannel(channelId) || (parentId && ticketForChannel(parentId));
     const channelTicket = Number(/^ticket-.+-(\d+)$/.exec(channelName || "")?.[1] || 0);
     const reference = /<#(\d+)>|https:\/\/(?:canary\.|ptb\.)?discord\.com\/channels\/\d+\/(\d+)/i.exec(content);

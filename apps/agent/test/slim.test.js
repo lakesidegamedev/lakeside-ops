@@ -1685,3 +1685,120 @@ test("dispute review can use a fresh staff read from this ticket and excludes un
   assert.equal(await read([7], { actor: "keir" }), false);
   assert.equal(await read([7]), true);
 });
+
+test("owner unban and exemption request in #dev-bot runs via heal-ops even for a moderation ticket", async () => {
+  const { createModerationActions, parseModerationAction } = require("../lib/slim/moderation-actions");
+  const { createStaffReply } = require("../lib/slim/staff-mentions");
+  assert.deepEqual(
+    parseModerationAction("<@1479984768194969663> can you add an exemption to the user and unban them for ticket #1953?"),
+    { unban: true, exempt: true, ticket: 1953, username: null }
+  );
+  assert.equal(parseModerationAction("check ticket #1953 status"), null);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "keir-mod-action-"));
+  const stateFile = path.join(dir, "moderation-actions.json");
+  const applied = [];
+  let userBanned = true;
+  const mcp = {
+    async call(server, tool, args) {
+      if (server === "support" && tool === "support_history_get") {
+        return { reporter: "osahuo", character: "Osahuo C. Osahon" };
+      }
+      if (server === "heal-ops" && tool === "heal_query") {
+        if (args.collection === "users" && args.filter?.isAdmin) {
+          return { ok: true, docs: [{ _id: "6a1082556b36a0ff66ae250c", username: "egg3901" }] };
+        }
+        if (args.collection === "users") {
+          return {
+            ok: true,
+            docs: [{
+              _id: "6b07a0a23d1239ec5b0da803",
+              username: "osahuo",
+              isBanned: userBanned,
+              bannedAt: "2026-12-04T00:51:10.477Z",
+              deviceKey: "dev-1",
+              trackingId: "trk-1",
+            }],
+          };
+        }
+        if (args.collection === "bannedDevices") {
+          return { ok: true, docs: [{ _id: "bd1", kind: "deviceKey", value: "dev-1" }] };
+        }
+        if (args.collection === "altClusters") {
+          return { ok: true, docs: [{ _id: "6b11726c900cc3e239d9cc41", size: 2, confidence: 0.857, topEvidence: ["ev-1"], status: "open" }] };
+        }
+        return { ok: true, docs: [] };
+      }
+      if (server === "heal-ops" && tool === "heal_adhoc_plan") {
+        const id = args.collection === "altClusters" ? "6b11726c900cc3e239d9cc41" : "6b07a0a23d1239ec5b0da803";
+        return { ok: true, token: { id: `tok-${applied.length + 1}` }, plan: { affected: 1, touched: [{ collection: args.collection, ids: [id] }] } };
+      }
+      if (server === "heal-ops" && tool === "heal_adhoc_apply") {
+        applied.push({ collection: args.collection, kind: args.action.kind, requestedBy: args.requestedBy });
+        if (args.collection === "users" && args.action.kind === "set") userBanned = false;
+        return { ok: true, runId: `run-${applied.length}` };
+      }
+      throw new Error(`unexpected mcp call ${server}.${tool}`);
+    },
+  };
+
+  const nowMs = Date.parse("2026-12-04T16:55:00Z");
+  const modActions = createModerationActions({
+    file: stateFile,
+    mcp,
+    ownerIds: ["333052320252297216"],
+    ownerNames: ["egg3901"],
+    mayAct: () => true,
+    now: () => nowMs,
+  });
+  const reply = createStaffReply({
+    ownerIds: ["333052320252297216"],
+    moderationAction: modActions.request,
+    ticketForChannel: () => 0,
+    readTicket: async () => ({ number: 1953, category: "moderation" }),
+    enqueue: async () => "staff-only",
+  });
+
+  // Non-owner is refused.
+  const denied = await reply({
+    channelId: "1479993850205569034",
+    developmentChannel: true,
+    access: "engineering",
+    authorId: "999999999999999999",
+    authorName: "someone",
+    messageId: "1578454549675376790",
+    at: "2026-12-04T16:54:50Z",
+    content: "<@1479984768194969663> unban user for ticket #1953",
+  });
+  assert.match(denied, /only be requested by the owner/i);
+  assert.equal(applied.length, 0);
+
+  // Owner in #dev-bot succeeds and does not fall through to "handled by staff".
+  const msg = {
+    channelId: "1479993850205569034",
+    developmentChannel: true,
+    access: "engineering",
+    authorId: "333052320252297216",
+    authorName: "egg3901",
+    messageId: "1578454549675376795",
+    at: "2026-12-04T16:54:50Z",
+    content: "<@1479984768194969663> can you add an exemption to the user and unban them for ticket #1953?",
+  };
+  const okReply = await reply(msg);
+  assert.match(okReply, /unbanned `osahuo`/);
+  assert.match(okReply, /dismissed 1 open alt cluster/);
+  assert.match(okReply, /isBanned: false/);
+  assert.deepEqual(applied.map((a) => `${a.collection}:${a.kind}`), [
+    "users:set",
+    "users:unset",
+    "bannedDevices:delete",
+    "altClusters:set",
+  ]);
+  assert.ok(applied.every((a) => a.requestedBy === "6a1082556b36a0ff66ae250c"));
+
+  // Duplicate Discord messageId is idempotent and does not re-apply.
+  const retryReply = await reply(msg);
+  assert.equal(retryReply, okReply);
+  assert.equal(applied.length, 4);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
