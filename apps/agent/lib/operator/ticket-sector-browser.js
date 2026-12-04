@@ -80,8 +80,8 @@ async function capture({
       { waitUntil: "domcontentloaded", timeout: 35000 },
     );
     const tab = page.getByRole("tab", { name: panels[panel], exact: true });
-    if (panel === "build")
-      await page.getByRole("dialog").first().waitFor({ timeout: 25000 });
+    const buildDialog = page.getByRole("dialog", { name: /^Expand sector\s*·/ });
+    if (panel === "build") await buildDialog.waitFor({ timeout: 25000 });
     else {
       await tab.waitFor({ timeout: 25000 });
       await tab.click();
@@ -95,10 +95,7 @@ async function capture({
     }
     if (!supplied)
       throw new Error("The rendered page did not consume the ticket snapshot.");
-    const scope =
-      panel === "build"
-        ? page.getByRole("dialog").first()
-        : page.locator("body");
+    const scope = panel === "build" ? buildDialog : page.locator("body");
     if (focus_text)
       await scope
         .getByText(focus_text, { exact: true })
