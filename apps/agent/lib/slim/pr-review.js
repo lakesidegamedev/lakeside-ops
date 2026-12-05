@@ -89,7 +89,13 @@ function serviceRelease(kind, status) {
 // A question about permission must never be treated as an instruction to merge.
 function mergeCommand(message) {
   const clean = String(message.content || "").replace(/^\s*<@!?\d+>\s*/, "").trim();
-  return /^(?:(?:can|could|would) you )?(?:please )?(?:go ahead and )?(?:(?:squash[- ])?merge|self[- ]merge) (?:my |the |this )?(?:(?:PR|pull request)(?:\s*#?\d+)?|#\d+|it|https:\/\/github\.com\/lakesidegamedev\/AHDGame\/pull\/\d+)(?: (?:please|into development))?[.!?]*$/i.test(clean);
+  const match = /^(?:(?:can|could|would) you )?(?:please )?(?:go ahead and )?(?:(?:squash[- ])?merge|self[- ]merge) (?:my |the |this )?(?:(?:PR|pull request)(?:\s*#?\d+)?|#\d+|it|https:\/\/github\.com\/lakesidegamedev\/AHDGame\/pull\/\d+)(?: now)?(?: please)?(?: into development)?(?:[.!?]*$|[.!]\s+|,?\s+(?=(?:and )?then\b))/i.exec(clean);
+  if (!match) return null;
+  const rest = clean.slice(match[0].length).trim();
+  if (!rest) return { primary: match[0], next: "" };
+  const next = /^(?:(?:and )?then|after (?:it(?:['’]s| is) merged|(?:the )?merge)|once (?:it(?:['’]s| is) merged))[, ]+([\s\S]+)$/i.exec(rest);
+  if (!next) return null;
+  return { primary: match[0], next: next[1].trim() };
 }
 function mergeNumber(message) {
   return prNumber(message.content) || Number(/#(\d{1,8})\b/.exec(message.content)?.[1]) || referencedPr(message);
@@ -157,7 +163,7 @@ function requiredChecks(checks) {
   return { latest, pending, failed };
 }
 
-function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assertLive, readRampConfig, authorForMerge = () => null, prepareMergeConflict, now = Date.now }) {
+function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assertLive, readRampConfig, authorForMerge = () => null, prepareMergeConflict, afterMerge, now = Date.now }) {
   const repository = cfg.gameRepoSlug;
   const pulls = `repos/${repository}/pulls`;
   const active = new Map();
@@ -246,10 +252,11 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
       });
       return [...rows, deployExplanation].join("\n\n");
     }
-    if (mergeCommand(message)) {
+    const command = mergeCommand(message);
+    if (command) {
       const author = authorForMerge(message);
       if (!author) return "Merging through Keir requires a linked operator account in a development channel.";
-      const number = mergeNumber(message);
+      const number = mergeNumber({ ...message, content: command.primary }) || await prInReplyChain(message, discord);
       if (!number) return "Which AHDGame PR should I merge? Send its number or link.";
       const pr = await adapters.githubGet(`${pulls}/${number}`);
       const expectedAuthor = String(pr.user?.id);
@@ -258,20 +265,25 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
         if (!admins.some(user => String(user.id) === author && user.role_name === "admin")) return "Merging another author’s PR requires repository Admin access.";
       }
       if (pr.base?.ref !== "development") return "I can self-merge a contributor PR into development.";
-      if (pr.merged) return `AHDGame #${number} is already merged. ${pr.html_url}`;
+      const finish = async summary => {
+        if (!command.next) return summary;
+        const result = await afterMerge({ message, number, instruction: command.next, progress });
+        return summary + " " + result;
+      };
+      if (pr.merged) return finish(`AHDGame #${number} is already merged. ${pr.html_url}`);
       if (pr.state !== "open" || pr.draft) return `AHDGame #${number} must be open and ready for review.`;
       const head = pr.head?.sha;
       if (!/^[a-f0-9]{40}$/.test(head || "")) throw new Error("GitHub did not return the PR revision.");
       if (message.mergeHead && message.mergeHead !== head) return `AHDGame #${number} changed after your merge request. Confirm the new revision ${head.slice(0, 10)} before merging.`;
       if (mergeConflict(pr)) {
         const conflict = `AHDGame #${number} conflicts with development.`;
-        const task = await prepareMergeConflict(message, `Prepare a reviewed conflict resolution for ${pr.html_url} at ${head}. Compare the PR with current development, preserve both sides' intended behavior, run the relevant checks, and post the verified update in the original channel. Obtain confirmation of the revised head before merging.`);
+        const task = await prepareMergeConflict(message, `Prepare a reviewed conflict resolution for ${pr.html_url} at ${head}. Compare the PR with current development, preserve both sides' intended behavior, run the relevant checks, and post the verified update in the original channel. Obtain confirmation of the revised head before merging.${command.next ? " Preserve the operator’s post-merge instruction: " + command.next : ""}`);
         if (!task?.id) throw new Error("The project coordinator did not confirm the conflict-resolution assignment.");
         return `${conflict} I’ve queued the conflict resolution and will report back here with the revised commit for confirmation. ${pr.html_url}`;
       }
       message.mergeHead = head;
       const result = await adapters.mergeToDevelopment({ pr: pr.html_url, author: expectedAuthor, head, assertLive });
-      if (result.merged) return `I squash-merged AHDGame #${number} into development at ${result.sha.slice(0, 10)}. ${pr.html_url}`;
+      if (result.merged) return finish(`I squash-merged AHDGame #${number} into development at ${result.sha.slice(0, 10)}. ${pr.html_url}`);
       if (result.retry && progress && now() - Date.parse(message.at) < CI_FOLLOW_MS) {
         await progress("merge-wait", result.note + " I’ll recheck this revision.");
         throw Object.assign(new Error(result.note), { waitingForChecks: true, retryMs: CI_RECHECK_MS });
@@ -501,4 +513,4 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
   }
 }
 
-module.exports = { createPrReviewer, prNumber, wantsReview };
+module.exports = { createPrReviewer, mergeCommand, prNumber, wantsReview };
