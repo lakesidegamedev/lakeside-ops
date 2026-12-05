@@ -24,6 +24,26 @@ function createDeveloperAccess({ guildId, discord, projectChannel }) {
   };
 }
 
+// Production membership is pinned to the Discord role ID, independently of
+// the broader engineering roles used for diagnostics and draft changes.
+function createProductionRoleAccess({ guildId, roleId, projectChannel, discord }) {
+  return async function productionRole(channel, actor) {
+    if (!roleId || !projectChannel(channel) || !/^\d{17,20}$/.test(actor)) return false;
+    try {
+      const [member, destination] = await Promise.all([
+        discord("GET", `/guilds/${guildId}/members/${actor}`),
+        discord("GET", `/channels/${channel}`),
+      ]);
+      return destination.id === channel && destination.guild_id === guildId &&
+        destination.type === 0 && /^(?:dev-bot|dev-chat(?:-\d+)?)$/.test(destination.name) &&
+        member.user?.id === actor && !member.user.bot && member.roles?.includes(roleId) === true;
+    } catch (error) {
+      if (error.status === 403 || error.status === 404) return false;
+      throw error;
+    }
+  };
+}
+
 // These services publish read-only engine telemetry. Discover the live schemas so new
 // diagnostics are usable as soon as the service exposes them.
 function developerDiagnostics({ adapters, check }) {
@@ -75,4 +95,4 @@ function developerDiagnostics({ adapters, check }) {
   ];
 }
 
-module.exports = { createDeveloperAccess, developerDiagnostics };
+module.exports = { createDeveloperAccess, createProductionRoleAccess, developerDiagnostics };

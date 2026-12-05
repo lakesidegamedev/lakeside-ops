@@ -46,11 +46,11 @@ function createOwnerOperations({ authorized, canInspect = authorized, mayAct, di
   async function inspect() { return display(await snapshot()); }
 
   async function request(m) {
-    if (!canInspect(m)) return null;
+    if (!await canInspect(m)) return null;
     const text = clean(m.content);
     let intent = parse(text);
     if (!intent) {
-      if (!authorized(m) || !assent.test(text)) return null;
+      if (!assent.test(text) || !await authorized(m)) return null;
       if (m.replyContext) {
         intent = parse(clean(m.replyContext));
       } else {
@@ -63,15 +63,15 @@ function createOwnerOperations({ authorized, canInspect = authorized, mayAct, di
       if (!intent) return null;
     }
     const previous = db.prepare("SELECT reply FROM operations WHERE message=?").get(m.messageId);
-    if (previous?.reply && authorized(m)) return previous.reply;
+    if (previous?.reply && await authorized(m)) return previous.reply;
     const records = await snapshot();
     const before = display(records);
     const verb = intent.on ? "enable" : "disable";
     if (!intent.scope && (!intent.on || !before.extractionIssuanceEnabled || before.defenceProcurementPaused)) {
-      return `Government contracts are ${before.governmentContractsEnabled ? "on" : "off"}, extraction issuance is ${before.extractionIssuanceEnabled ? "on" : "off"}, and defence procurement is ${before.defenceProcurementPaused ? "paused" : "open"}. Do you want to ${verb} government contracts, extraction issuance, or defence procurement? ${authorized(m) ? "Name the switch here and I can apply it." : "A trusted operator can confirm here by mentioning me with the exact switch and direction."}`;
+      return `Government contracts are ${before.governmentContractsEnabled ? "on" : "off"}, extraction issuance is ${before.extractionIssuanceEnabled ? "on" : "off"}, and defence procurement is ${before.defenceProcurementPaused ? "paused" : "open"}. Do you want to ${verb} government contracts, extraction issuance, or defence procurement? ${await authorized(m) ? "Name the switch here and I can apply it." : "A trusted operator can confirm here by mentioning me with the exact switch and direction."}`;
     }
     const target = switches[intent.scope || "government"];
-    if (!authorized(m)) return `I can ${verb} ${target.label.toLowerCase()} here with operator approval. A trusted operator can confirm by mentioning me with “${verb} ${target.label.toLowerCase()}”.`;
+    if (!await authorized(m)) return `I can ${verb} ${target.label.toLowerCase()} here with operator approval. A trusted operator can confirm by mentioning me with “${verb} ${target.label.toLowerCase()}”.`;
     if (!mayAct()) throw new Error("Owner operations are paused.");
     const raw = records[target.collection][target.field];
     if (raw !== undefined && typeof raw !== "boolean") throw new Error("Unexpected production switch value.");
@@ -85,6 +85,7 @@ function createOwnerOperations({ authorized, canInspect = authorized, mayAct, di
       if (!plan.ok || !plan.token?.id || plan.plan?.affected !== 1 || touched?.length !== 1 ||
           touched[0].collection !== target.collection || touched[0].ids?.length !== 1 || touched[0].ids[0] !== target.id)
         throw new Error("Contract switch plan did not match the game configuration singleton.");
+      if (!await authorized(m)) throw new Error("Production authority changed before the contract update.");
       if (!mayAct()) throw new Error("Owner operations are paused.");
       const reserved = db.prepare("INSERT OR IGNORE INTO operations VALUES(?,NULL)").run(m.messageId);
       if (reserved.changes) await mcp.call("heal-ops", "heal_adhoc_apply", {

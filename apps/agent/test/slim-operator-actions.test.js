@@ -11,7 +11,7 @@ const guildId = "100000000000000000",
   messageId = "100000000000000004",
   player = "100000000000000005",
   ticketChannel = "100000000000000006";
-function setup(t, development) {
+async function setup(t, development, options = {}) {
   const request = {
     id: messageId,
     channel_id: channelId,
@@ -39,6 +39,7 @@ function setup(t, development) {
     operatorIds: [authorId],
     ownerOrigin: (c) => development && c === channelId,
     supportChannel: (c) => c === channelId,
+    ...options,
     file: ":memory:",
     mayAct: () => active,
     token: "fixture",
@@ -101,7 +102,7 @@ function setup(t, development) {
     content: request.content,
   };
   const tools = Object.fromEntries(
-    actions.forMessage(message).map((tool) => [tool.name, tool.handler]),
+    (await actions.forMessage(message)).map((tool) => [tool.name, tool.handler]),
   );
   return {
     actions,
@@ -118,7 +119,7 @@ function setup(t, development) {
   };
 }
 test("a control introduced at runtime is discovered, changed, independently read back and deduplicated", async (t) => {
-  const { tools, controls, writes } = setup(t, true);
+  const { tools, controls, writes } = await setup(t, true);
   const flag = "feature" + randomBytes(8).toString("hex");
   controls[flag] = false;
   const args = {
@@ -134,7 +135,7 @@ test("a control introduced at runtime is discovered, changed, independently read
   assert.deepEqual(writes, [{ [flag]: true }]);
 });
 test("public intake preserves original author, words and image, and deduplicates concurrent deliveries", async (t) => {
-  const { tools, tickets, report } = setup(t, false);
+  const { tools, tickets, report } = await setup(t, false);
   assert.deepEqual(Object.keys(tools), ["open_player_ticket"]);
   const args = {
     reportMessageId: reportId,
@@ -153,9 +154,9 @@ test("public intake preserves original author, words and image, and deduplicates
   assert(tickets[0].description.includes(report.content));
 });
 test("ordinary players, a different guild, edited and paused requests cannot use operator authority", async (t) => {
-  const { actions, tools, message, request, pause } = setup(t, true);
-  assert.deepEqual(actions.forMessage({ ...message, authorId: player }), []);
-  assert.deepEqual(actions.forMessage({ ...message, guildId: player }), []);
+  const { actions, tools, message, request, pause } = await setup(t, true);
+  assert.deepEqual(await actions.forMessage({ ...message, authorId: player }), []);
+  assert.deepEqual(await actions.forMessage({ ...message, guildId: player }), []);
   request.content = "Different instruction";
   await assert.rejects(
     tools.discover_game_controls({}),
@@ -164,4 +165,25 @@ test("ordinary players, a different guild, edited and paused requests cannot use
   request.content = message.content;
   pause();
   await assert.rejects(tools.discover_game_controls({}), /paused/);
+});
+
+test("a role-only operator can apply a new control and loses write access on revocation", async t => {
+  let allowed = true;
+  const { tools, controls, writes } = await setup(t, true, {
+    operatorIds: [],
+    productionRole: async (channel, actor) => allowed && channel === channelId && actor === authorId,
+  });
+  assert.equal(tools.open_player_ticket, undefined);
+  const flag = "futureSetting" + randomBytes(4).toString("hex");
+  controls[flag] = false;
+  await tools.discover_game_controls({});
+  const command = value => ({
+    surface: "fixture",
+    changeJson: JSON.stringify({ [flag]: value }),
+    expectedStateJson: JSON.stringify({ [flag]: value }),
+  });
+  assert.equal((await tools.apply_game_control(command(true))).verified, true);
+  allowed = false;
+  await assert.rejects(tools.apply_game_control(command(false)), /could not be verified/);
+  assert.deepEqual(writes, [{ [flag]: true }]);
 });

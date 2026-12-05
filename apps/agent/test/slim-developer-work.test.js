@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const { createBridge } = require("../lib/slim/coordination");
 const {
   createDeveloperAccess,
+  createProductionRoleAccess,
   developerDiagnostics,
 } = require("../lib/slim/developer-work");
 
@@ -98,4 +99,26 @@ test("developer diagnostics execute new advertised reads and check access on eac
     /revoked/,
   );
   assert.equal(reads.length, 1);
+});
+
+test("production requires the configured Discord role on a current human member in a developer channel", async () => {
+  const guildId = "100000000000000001";
+  const member = { user: { id: actor }, roles: [role] };
+  const destination = { id: channel, guild_id: guildId, type: 0, name: "dev-chat-4" };
+  const access = createProductionRoleAccess({
+    guildId, roleId: role, projectChannel: c => c === channel,
+    discord: async (_, path) => path === "/channels/" + channel ? destination : member,
+  });
+  assert.equal(await access(channel, actor), true);
+  member.roles = ["junior", "administrator", "different-developer-role"];
+  assert.equal(await access(channel, actor), false);
+  member.roles = [role];
+  member.user.bot = true;
+  assert.equal(await access(channel, actor), false);
+  member.user.bot = false;
+  destination.name = "mod-tickets";
+  assert.equal(await access(channel, actor), false);
+  destination.name = "dev-bot";
+  destination.guild_id = "another-guild";
+  assert.equal(await access(channel, actor), false);
 });

@@ -37,7 +37,7 @@ function parseConfigHeal(content) {
   return { settings, cap: baseline ? Number(baseline[1]) : null, follow: Boolean(rest) };
 }
 
-function createConfigHeals({ file, mcp, operationsIds, mayAct, post, now = Date.now }) {
+function createConfigHeals({ file, mcp, operationsIds, productionRole = () => false, mayAct, post, now = Date.now }) {
   const readState = () => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
   const entries = readState();
   const running = new Set();
@@ -57,10 +57,11 @@ function createConfigHeals({ file, mcp, operationsIds, mayAct, post, now = Date.
   const state = () => one("gameState", { _id: "current" }, { currentTurn: 1, worldEpochId: 1, isProcessing: 1 });
   const matches = (settings, row) => Boolean(row) && Object.entries(settings).every(([key, value]) => row[key] === value);
 
+  const authorized = m => operationsIds.includes(m.authorId) || productionRole(m.channelId, m.authorId);
   async function request(message) {
     const parsed = parseConfigHeal(message.content);
     if (!parsed) return null;
-    if (!message.developmentChannel || message.access !== "engineering" || !operationsIds.includes(message.authorId)) {
+    if (!message.developmentChannel || message.access !== "engineering" || !await authorized(message)) {
       return "Production ramp changes can be requested by an authorized operator in #dev-bot.";
     }
     if (!parsed.settings) return "Send the exact ramp settings as a JSON object. I can set max rise (0.005 to 0.25), max lead (0 to 1), and glide share (0 to 1).";
@@ -97,6 +98,7 @@ function createConfigHeals({ file, mcp, operationsIds, mayAct, post, now = Date.
         if (latest?.isProcessing !== false || latest.worldEpochId !== world.worldEpochId || latest.currentTurn !== world.currentTurn) {
           return "The game turn changed while I was checking the request. Send it again after the turn settles.";
         }
+        if (!await authorized(message)) return "Production authority changed before the update.";
         if (!mayAct() || now() - sentAt > 10 * 60000) return "Keir paused or the request expired during verification. The change was held.";
         entries[messageId] = entry;
         save();

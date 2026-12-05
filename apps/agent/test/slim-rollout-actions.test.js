@@ -69,3 +69,26 @@ test("an externally activated stage records the first active turn for follow-up"
   await rollouts.tick();
   assert.match(posts[0], /Stage 2 stayed on through turn 365.*Workers or resources limited how much producers could supply/);
 });
+
+test("a delayed rollout rechecks the approving developer after restart", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "keir-rollout-"));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  let allowed = true;
+  const posts = [];
+  const options = {
+    file: path.join(dir, "rollouts.json"), ownerIds: [], mayAct: () => true,
+    productionRole: async (channel, actor) => allowed && channel === message.channelId && actor === message.authorId,
+    promotionStatus: async () => ({live: true}), post: async (_, text) => posts.push(text),
+    mcp: { call: async (_, action, {collection}) => {
+      assert.equal(action, "heal_query");
+      const docs = collection === "gameState" ? [{worldEpochId: "world", currentTurn: 366}]
+        : collection === "gameConfig" ? [{[flag]: 1}]
+        : [364, 365, 366].map(turn => ({turn, demandScaleRamp: {US: {}}}));
+      return {ok: true, docs};
+    } },
+  };
+  await createRollouts(options).request(message);
+  allowed = false;
+  await createRollouts(options).tick();
+  assert.match(posts[0], /Production authority changed/);
+});

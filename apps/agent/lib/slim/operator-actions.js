@@ -19,6 +19,7 @@ function createOperatorActions({
   guildId,
   operatorIds,
   ownerOrigin,
+  productionRole = () => false,
   supportChannel,
   mayAct,
   discord,
@@ -58,15 +59,17 @@ function createOperatorActions({
     }
     return response.json();
   }
-  function forMessage(m, assertActive = () => {}) {
+  async function forMessage(m, assertActive = () => {}) {
     if (
       m.guildId !== guildId ||
-      !operatorIds.includes(m.authorId) ||
       ![m.messageId, m.channelId, m.authorId].every((v) => id.test(v))
     )
       return [];
-    const development = ownerOrigin(m.channelId, m.authorId);
-    if (!development && !supportChannel(m.channelId)) return [];
+    const named = operatorIds.includes(m.authorId);
+    const canUseGame = async () => (named && ownerOrigin(m.channelId, m.authorId)) || await productionRole(m.channelId, m.authorId);
+    const canUseSupport = () => named && (supportChannel(m.channelId) || ownerOrigin(m.channelId, m.authorId));
+    const development = await canUseGame();
+    if (!development && !canUseSupport()) return [];
     async function verifySource(scope) {
       assertActive();
       if (!mayAct()) throw new Error("Operator actions are paused.");
@@ -86,11 +89,8 @@ function createOperatorActions({
         request.webhook_id ||
         request.content !== m.content ||
         (scope === "game"
-          ? !ownerOrigin(m.channelId, m.authorId)
-          : !(
-              supportChannel(m.channelId) ||
-              ownerOrigin(m.channelId, m.authorId)
-            ))
+          ? !(await canUseGame())
+          : !canUseSupport())
       )
         throw new Error(
           "The original operator instruction or channel could not be verified.",
@@ -101,7 +101,7 @@ function createOperatorActions({
       assertActive();
       if (!mayAct()) throw new Error("Operator actions are paused.");
     }
-    const tools = [
+    const tools = canUseSupport() ? [
       {
         name: "open_player_ticket",
         description:
@@ -219,7 +219,7 @@ function createOperatorActions({
           return receipt;
         },
       },
-    ];
+    ] : [];
     if (!development) return tools;
     let catalog;
     async function discover() {
@@ -384,6 +384,7 @@ function createOperatorActions({
               "A previous write was attempted and its requested state is unverified. Inspect the live settings before retrying.",
             );
           }
+          await verifySource("game");
           writable();
           if (!reserve.run(key).changes)
             throw new Error("Another worker has claimed this change.");
