@@ -85,13 +85,23 @@ function serviceRelease(kind, status) {
   return `${kind} \`${status.sha}\`${Number.isFinite(at) ? ` deployed <t:${Math.floor(at / 1000)}:f>` : ""}${status.contains ? " includes the PR" : " is still on an earlier revision"}`;
 }
 
+// A question about permission must never be treated as an instruction to merge.
+function mergeCommand(message) {
+  const clean = String(message.content || "").replace(/^\s*<@!?\d+>\s*/, "").trim();
+  return /^(?:(?:please|can you|could you) )?(?:(?:squash[- ])?merge|self[- ]merge) (?:my |the |this )?(?:(?:PR|pull request)(?:\s*#?\d+)?|#\d+|it|https:\/\/github\.com\/lakesidegamedev\/AHDGame\/pull\/\d+)(?: (?:please|into development))?[.!?]*$/i.test(clean);
+}
+function mergeNumber(message) {
+  return prNumber(message.content) || Number(/#(\d{1,8})\b/.exec(message.content)?.[1]) || referencedPr(message);
+}
+
 function approvalQuestion(content) {
-  return /\b(?:approv(?:e|al)|sign[ -]?off)\b/i.test(content) &&
+  return /\b(?:approv(?:e|al)|sign[ -]?off|(?:self[- ])?merge)\b/i.test(content) &&
     /\?|\b(?:can I|can we|can you|who|why|don't think I can|cannot|can't)\b/i.test(content) &&
     !/\b(?:can|could|would) you (?:please )?(?:approve|review|sign off)\b/i.test(content);
 }
 
 function wantsReview(message) {
+  if (mergeCommand(message)) return true;
   if (approvalQuestion(message.content) && (referencedPr(message) || prNumber(message.content) || (message.developmentChannel && /#\d+/.test(message.content)))) return true;
   if (comparedReleases(message).length) return true;
   const directPr = prNumber(message.content) || (message.developmentChannel &&
@@ -142,7 +152,7 @@ function requiredChecks(checks) {
   return { latest, pending, failed };
 }
 
-function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assertLive, readRampConfig, now = Date.now }) {
+function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assertLive, readRampConfig, authorForMerge = () => null, now = Date.now }) {
   const repository = cfg.gameRepoSlug;
   const pulls = `repos/${repository}/pulls`;
   const active = new Map();
@@ -228,6 +238,30 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
       });
       return [...rows, deployExplanation].join("\n\n");
     }
+    if (mergeCommand(message)) {
+      const author = authorForMerge(message);
+      if (!author) return "Merging through Keir requires a linked operator account in a development channel.";
+      const number = mergeNumber(message);
+      if (!number) return "Which AHDGame PR should I merge? Send its number or link.";
+      const pr = await adapters.githubGet(`${pulls}/${number}`);
+      if (String(pr.user?.id) !== author) return "This PR belongs to another GitHub account. Its author can request the merge.";
+      if (pr.base?.ref !== "development") return "I can self-merge a contributor PR into development.";
+      if (pr.merged) return `AHDGame #${number} is already merged. ${pr.html_url}`;
+      if (pr.state !== "open" || pr.draft) return `AHDGame #${number} must be open and ready for review.`;
+      if (pr.mergeable === false || pr.mergeable_state === "dirty") return `AHDGame #${number} conflicts with development. Resolve the conflicts and push the updated branch before merging. ${pr.html_url}`;
+      const head = pr.head?.sha;
+      if (!/^[a-f0-9]{40}$/.test(head || "")) throw new Error("GitHub did not return the PR revision.");
+      if (message.mergeHead && message.mergeHead !== head) return `AHDGame #${number} changed after your merge request. Confirm the new revision ${head.slice(0, 10)} before merging.`;
+      message.mergeHead = head;
+      const result = await adapters.mergeToDevelopment({ pr: pr.html_url, author, head, assertLive });
+      if (result.merged) return `I squash-merged AHDGame #${number} into development at ${result.sha.slice(0, 10)}. ${pr.html_url}`;
+      if (result.retry && progress && now() - Date.parse(message.at) < CI_FOLLOW_MS) {
+        await progress("merge-wait", result.note + " I’ll recheck this revision.");
+        throw Object.assign(new Error(result.note), { waitingForChecks: true, retryMs: CI_RECHECK_MS });
+      }
+      return result.note + " " + pr.html_url;
+    }
+
     let number = prNumber(message.content) || (message.developmentChannel && approvalQuestion(message.content) && Number(/#(\d{1,8})\b/.exec(message.content)?.[1])) || releaseReference(message) || (message.developmentChannel && Number(/\breview\s+#(\d{1,8})\b/i.exec(message.content)?.[1])) || referencedPr(message);
     if (!number && message.replyParentId) number = await prInReplyChain(message, discord);
     if (!number) return asksDeploymentProcess(message) ? deployExplanation : null;
@@ -287,7 +321,13 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
           failures.push(`${name}: ${errors.join(" ").slice(0, 800) || "the job failed without a usable error annotation."}`);
         }
       }
-      const approval = approvalQuestion(message.content) ? `The PR author (${pr.user.login}) can’t approve their own PR. ` : "";
+      const conflict = pr.mergeable === false || pr.mergeable_state === "dirty";
+      const linked = authorForMerge(message);
+      const own = Boolean(linked && String(pr.user?.id) === linked && pr.base?.ref === "development");
+      const approval = approvalQuestion(message.content) ? own
+        ? "You can merge your own eligible PR into development once the required checks pass. "
+        : `The PR author (${pr.user.login}) can’t approve their own PR. ` : "";
+      if (conflict) failures.unshift("GitHub reports merge conflicts. Bring the branch up to date with development so CI can evaluate the current rules. The recorded checks below are for the existing head.");
       const result = [approval + `I checked ${label} at ${head.slice(0, 10)}.`, ...failures];
       if (pending.length) {
         result.push(`Pending checks: ${pending.join(", ")}.`);
@@ -297,7 +337,7 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
         }
       }
       if (!failed.length && !pending.length) result.push("All required checks passed.");
-      if (failures.some(text => text.includes("This changes economy or turn code") && text.includes("approving review"))) {
+      if (!conflict && failures.some(text => text.includes("This changes economy or turn code") && text.includes("approving review"))) {
         result.push("I can independently review this economy change for approval here.");
       }
       return result.join(" ") + "\n\n" + pr.html_url;

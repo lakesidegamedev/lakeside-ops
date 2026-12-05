@@ -367,6 +367,7 @@ async function startPublic() {
   const reviewPullRequest = require("../lib/slim/pr-review").createPrReviewer({
     cfg, adapters: rt.adaptersFor(0), sessions: rt.sessions, toolServer: rt.toolServer, discord,
     readRampConfig: configHeals.readRampConfig,
+    authorForMerge: m => authorized(m) ? cfg.githubAuthorIds[m.authorId] : null,
     assertLive: () => killSwitch.assertClear("Post GitHub review"),
   });
   const rollouts = require("../lib/slim/rollout-actions").createRollouts({

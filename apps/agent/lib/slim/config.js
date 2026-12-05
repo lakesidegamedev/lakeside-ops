@@ -56,6 +56,10 @@ function slimConfig(env = process.env) {
     ownerIds,
     operationsIds,
     fullOperatorIds,
+    githubAuthorIds: Object.fromEntries(list(env.KEIR_SLIM_GITHUB_AUTHORS).map(pair => {
+      if (!/^\d{17,20}:\d+$/.test(pair)) throw new Error("Invalid Discord to GitHub author mapping.");
+      return pair.split(":");
+    })),
     // Discord handles of the owner, used only when a message has no author id.
     ownerHandles: list(env.KEIR_SLIM_OWNER_HANDLES),
     // The owner's direct-message channel with Keir's bot: approval cards go here.
