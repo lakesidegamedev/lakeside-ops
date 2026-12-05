@@ -26,6 +26,9 @@ test("Keir claims an attachment request, opens a draft and finishes that assignm
     readFile: async () => "Use recent price movement to measure the brake.",
     adapters: {
       projectPullRequest: async () => null,
+      githubGet: async route => route.includes("check-runs") ? {check_runs:[]} : {
+        head:{sha:"a".repeat(40),ref:"feature"},base:{ref:"development"},state:"open",draft:true,html_url:draft,
+      },
       openPr: async input => { assert.equal(input.draft, true); return { url: draft }; },
     },
     toolServer: { open: async args => { tools = args.tools; return { close() {} }; } },
@@ -33,6 +36,9 @@ test("Keir claims an attachment request, opens a draft and finishes that assignm
       assert.match(args.prompt, /Use recent price movement/);
       assert(tools.find(tool => tool.name === "workspace_command"));
       await tools.find(tool => tool.name === "publish_patch").handler({ title: "fix: use price momentum", body: "Patch", tests: "Focused tests passed." });
+      await assert.rejects(tools.find(t=>t.name==="finish_project").handler({summary:"Done."}),/Inspect the current PR/);
+      await tools.find(t=>t.name==="read_project_pr").handler({number:42});
+      await tools.find(t=>t.name==="finish_project").handler({summary:"Opened and verified the requested draft."});
     } },
     log: error => assert.fail(error),
   });

@@ -1,0 +1,204 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
+const { execFileSync } = require("node:child_process");
+const { projectBranch } = require("../lib/slim/project-github");
+const { unsupportedPr } = require("../lib/slim/pr-target");
+const { fingerprint } = require("../lib/slim/project-reconsider");
+const { developerDiagnostics } = require("../lib/slim/developer-work");
+
+test("a qualified repository survives a shorthand follow-up", () => {
+  const quote = "https://github.com/other/product/pull/42";
+  assert.match(unsupportedPr("review #42", quote), /other\/product#42/);
+  assert.match(
+    unsupportedPr("commit these changes", quote),
+    /other\/product#42/,
+  );
+  assert.equal(unsupportedPr("review AHDGame PR #12", quote), null);
+});
+
+test("discovered economy records use a bounded active-world query and fresh authority", async () => {
+  let authorized = true;
+  const calls = [];
+  const adapters = {
+    mcpCall: async (s, n, a) => {
+      calls.push(a);
+      return {
+        ok: true,
+        docs:
+          a.collection === "gameState"
+            ? [{ worldEpochId: "active", currentTurn: 439 }]
+            : [{ turn: 435 }],
+      };
+    },
+  };
+  const tools = developerDiagnostics({
+    adapters,
+    check: async () => {},
+    productionCheck: async () => {
+      if (!authorized) throw Error("role revoked");
+    },
+  });
+  assert.equal(
+    (
+      await tools[0].handler({ server: "heal-ops", tool: "heal_query" })
+    )[0].inputSchema.properties.collection.enum.includes(
+      "producerMarketOutcomes",
+    ),
+    true,
+  );
+  const read = (args) =>
+    tools[1].handler({ server: "heal-ops", tool: "heal_query", args });
+  assert.deepEqual(
+    await read({
+      collection: "producerMarketOutcomes",
+      fields: ["turn"],
+      fromTurn: 435,
+      toTurn: 439,
+    }),
+    [{ turn: 435 }],
+  );
+  assert.deepEqual(calls.at(-1).filter, {
+    worldEpoch: "active",
+    turn: { $gte: 435, $lte: 439 },
+  });
+  await assert.rejects(read({ collection: "players" }), /listed/);
+  await assert.rejects(
+    read({ collection: "gameState", fields: ["password"] }),
+    /fields/,
+  );
+  authorized = false;
+  await assert.rejects(read({ collection: "gameConfig" }), /revoked/);
+});
+
+test("merged PRs supersede stale GitHub waits, but personal choices remain parked", async () => {
+  const cfg = { gameRepoSlug: "game/repo" };
+  const a = {
+    githubGet: async (route) =>
+      route.includes("check-runs")
+        ? { check_runs: [] }
+        : {
+            merged: true,
+            base: { ref: "development" },
+            head: { sha: "a", ref: "b" },
+          },
+  };
+  const wait = {
+    outcome: "Fix PR #8238",
+    body: "This worker has no GitHub PR or branch tools.",
+  };
+  assert.ok(await fingerprint(wait, cfg, a));
+  assert.equal(
+    await fingerprint(
+      { ...wait, body: "Which conflict of interest should the author select?" },
+      cfg,
+      a,
+    ),
+    null,
+  );
+});
+
+test("a project commit updates only the requested existing fork head and verifies the new revision", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "keir-fixture-pr-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const src = path.join(dir, "source"),
+    remote = path.join(dir, "remote.git");
+  const run = (args) =>
+    execFileSync("git", args, {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  run(["init", "-b", "development", src]);
+  fs.writeFileSync(path.join(src, "file"), "before\n");
+  run(["-C", src, "add", "file"]);
+  run([
+    "-C",
+    src,
+    "-c",
+    "user.name=test",
+    "-c",
+    "user.email=t@example.org",
+    "commit",
+    "-m",
+    "initial",
+  ]);
+  run(["clone", "--bare", src, remote]);
+  const head = run(["-C", src, "rev-parse", "HEAD"]);
+  for (const ref of ["refs/pull/9/head", "refs/heads/feature"])
+    run(["--git-dir=" + remote, "update-ref", ref, head]);
+  let writable = true;
+  const repo = "game/repo",
+    fork = "author/repo";
+  const gh = async () =>
+    JSON.stringify({
+      html_url: "https://github.com/game/repo/pull/9",
+      state: "open",
+      maintainer_can_modify: writable,
+      base: { ref: "development", repo: { full_name: repo } },
+      head: {
+        ref: "feature",
+        repo: { full_name: fork, default_branch: "development" },
+        sha: run(["--git-dir=" + remote, "rev-parse", "feature"]),
+      },
+    });
+  const git = async (args, options) =>
+    execFileSync(
+      "git",
+      args.map((a) =>
+        [repo, fork].some((s) => a === "https://github.com/" + s + ".git")
+          ? remote
+          : a,
+      ),
+      {
+        cwd: options?.cwd,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+  const broker = projectBranch({
+    cfg: { gameRepoSlug: repo, worktreeRoot: dir, gameRepo: src },
+    gh,
+    git,
+    credentials: async () => ({}),
+  });
+  const input = {
+    ticket: 2 ** 52 + 12,
+    number: 9,
+    head,
+    title: "fix: requested change",
+  };
+  const view = await broker.prepare(input);
+  assert.equal(
+    fs.readFileSync(path.join(view.tree, "file"), "utf8"),
+    "before\n",
+  );
+  fs.writeFileSync(path.join(view.tree, "file"), "after\n");
+  writable = false;
+  await assert.rejects(
+    broker.publish(input, async () => {}),
+    /disabled maintainer edits/,
+  );
+  writable = true;
+  await assert.rejects(
+    broker.publish(input, async () => {
+      throw Error("role revoked");
+    }),
+    /role revoked/,
+  );
+  const receipt = await broker.publish(input, async () => {});
+  assert.equal(run(["--git-dir=" + remote, "rev-parse", "feature^"]), head);
+  assert.equal(
+    run(["--git-dir=" + remote, "rev-parse", "feature"]),
+    receipt.commit,
+  );
+  assert.equal(run(["--git-dir=" + remote, "show", "feature:file"]), "after");
+  assert.equal(run(["--git-dir=" + remote, "rev-parse", "development"]), head);
+  await assert.rejects(
+    broker.publish(input, async () => {}),
+    /revision changed/,
+  );
+});

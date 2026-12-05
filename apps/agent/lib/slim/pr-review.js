@@ -113,6 +113,7 @@ function approvalQuestion(content) {
 
 function wantsReview(message) {
   if (mergeCommand(message)) return true;
+  if (/\b(?:fix|resolve|address|implement|commit|push|patch|edit|amend|rebase)\b/i.test(message.content) && !/\b(?:how|who|why)\b/i.test(message.content)) return false;
   if (approvalQuestion(message.content) && (referencedPr(message) || prNumber(message.content) || (message.developmentChannel && /#\d+/.test(message.content)))) return true;
   if (comparedReleases(message).length) return true;
   const directPr = prNumber(message.content) || (message.developmentChannel &&
@@ -237,6 +238,8 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
 
   return async function review(message, progress) {
     if (message.access !== "engineering") throw new Error("Developer access is required.");
+    const foreign = require("./pr-target").unsupportedPr(message.content,message.replyContext,repository);
+    if (foreign) return foreign.trim();
     const technical = asksTechnicalDetails(message.content);
     const deployExplanation = technical ? `${DEPLOY_PROCESS}\n\n${TECHNICAL_DEPLOY}` : DEPLOY_PROCESS;
     const command = mergeCommand(message);

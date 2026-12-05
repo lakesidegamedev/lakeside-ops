@@ -42,6 +42,13 @@ function openStore(file, { now = Date.now, leaseMs = 15 * 60_000 } = {}) {
     );
     CREATE INDEX IF NOT EXISTS notices_by_task ON notice(task);
     CREATE UNIQUE INDEX IF NOT EXISTS notices_by_post ON notice(posted) WHERE posted IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS notice_watch (
+      notice TEXT PRIMARY KEY, target TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS reconsideration (
+      task TEXT NOT NULL, fingerprint TEXT NOT NULL, notice TEXT NOT NULL,
+      PRIMARY KEY(task, fingerprint)
+    );
     CREATE TABLE IF NOT EXISTS receipt (
       project TEXT NOT NULL, actor TEXT NOT NULL, key TEXT NOT NULL,
       digest TEXT NOT NULL, response TEXT NOT NULL, PRIMARY KEY(project, actor, key)
@@ -140,10 +147,34 @@ function openStore(file, { now = Date.now, leaseMs = 15 * 60_000 } = {}) {
       const recipient = input.to == null ? null : field(input.to, "recipient", 100);
       requireThat(!recipient || (recipient !== actor.id && actor.recipients.includes(recipient)), "Unknown project recipient", 404);
       const id = addNotice(task, "question", body, recipient);
+      if (input.waitFor) {
+        requireThat(!recipient && ["github","human"].includes(input.waitFor),"Invalid wait condition");
+        sql("INSERT INTO notice_watch VALUES(?,?)").run(id,input.waitFor);
+      }
       if (recipient) sql("INSERT INTO message(project,sender,recipient,body,created) VALUES(?,?,?,?,?)")
         .run(actor.project, actor.id, recipient, JSON.stringify({ question: id, body }), now());
       sql("UPDATE task SET state='waiting',claim=NULL,expires=NULL WHERE id=?").run(task.id);
       return { id };
+    },
+    waiting(actor) {
+      requireThat(actor.role === "worker", "Worker credential required", 403);
+      return sql(`SELECT t.id,t.origin,t.outcome,n.id AS notice,n.body,w.target AS waitFor FROM task t JOIN notice n ON n.task=t.id LEFT JOIN notice_watch w ON w.notice=n.id
+        WHERE t.project=? AND t.agent=? AND t.state='waiting' AND n.kind='question'
+        AND n.answer IS NULL AND n.recipient IS NULL ORDER BY t.created`)
+        .all(actor.project,actor.id).map(t=>({...t,origin:JSON.parse(t.origin)}));
+    },
+    reconsider(actor,input) {
+      const task = visibleTask(actor,input.task);
+      requireThat(actor.role === "worker" && task.agent === actor.id,"Worker credential required",403);
+      const fingerprint = field(input.fingerprint,"evidence fingerprint",100);
+      const notice = field(input.notice,"notice",100);
+      if (sql("SELECT 1 FROM reconsideration WHERE task=? AND fingerprint=?").get(task.id,fingerprint)) return {ready:false};
+      requireThat(task.state === "waiting","No longer waiting",409);
+      const changed = sql("UPDATE notice SET kind='superseded' WHERE id=? AND task=? AND kind='question' AND recipient IS NULL AND answer IS NULL").run(notice,task.id);
+      requireThat(changed.changes,"Question already answered or superseded",409);
+      sql("INSERT INTO reconsideration VALUES(?,?,?)").run(task.id,fingerprint,notice);
+      sql("UPDATE task SET state='ready' WHERE id=?").run(task.id);
+      return {ready:true};
     },
     reply(actor, input) {
       const notice = sql("SELECT n.*,t.state FROM notice n JOIN task t ON t.id=n.task WHERE n.id=? AND n.recipient=? AND t.project=? AND n.kind='question'")
@@ -196,7 +227,7 @@ function openStore(file, { now = Date.now, leaseMs = 15 * 60_000 } = {}) {
     },
     notices(actor) {
       requireThat(actor.role === "keir", "Keir credential required", 403);
-      return sql("SELECT n.*,t.origin FROM notice n JOIN task t ON t.id=n.task WHERE t.project=? AND n.posted IS NULL AND n.recipient IS NULL ORDER BY n.rowid LIMIT 20")
+      return sql("SELECT n.*,t.origin FROM notice n JOIN task t ON t.id=n.task WHERE t.project=? AND n.posted IS NULL AND n.recipient IS NULL AND n.kind IN ('question','result') ORDER BY n.rowid LIMIT 20")
         .all(actor.project).map(row => ({ ...row, origin: JSON.parse(row.origin) }));
     },
     posted(actor, input) {
@@ -221,7 +252,7 @@ function openStore(file, { now = Date.now, leaseMs = 15 * 60_000 } = {}) {
       return { task: notice.task };
     },
   };
-  const reads = new Set(["status", "inbox", "notices"]);
+  const reads = new Set(["status", "inbox", "notices", "waiting"]);
   return {
     close: () => db.close(),
     execute(actor, op, input = {}, key) {

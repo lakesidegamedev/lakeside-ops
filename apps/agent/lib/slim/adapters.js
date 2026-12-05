@@ -37,7 +37,7 @@ async function discordApi(method, route, body) {
   return r.status === 204 ? null : r.json();
 }
 
-function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args, o) => run("gh", args, o), git = (args, o) => run("git", args, o), ssh = (args, o) => run("ssh", args, o) }) {
+function createLiveAdapters({ mcp, cfg = {}, ticketCheckout, notifyOwner, gh = (args, o) => run("gh", args, o), git = (args, o) => run("git", args, o), ssh = (args, o) => run("ssh", args, o) }) {
   async function writableTicket(ticket) {
     const record = await mcp.call("support", "support_get", { kind: "ticket", number: Number(ticket) }, false);
     if (Number(record?.number) !== Number(ticket) || !record.category) throw new Error("Could not verify ticket category before delivery.");
@@ -106,6 +106,10 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       const turns = raw.trim() ? JSON.parse(raw) : [];
       return { status: turns.length ? "found" : "no_linked_turns", turns };
     },
+    async githubUser(id) {
+      if (!/^\d+$/.test(id)) throw Error("Invalid GitHub user ID.");
+      return JSON.parse(await gh(["api","user/"+id]));
+    },
     async githubGet(apiPath) {
       if (!/^repos\/[A-Za-z0-9._/?=&,-]+$/.test(apiPath)) throw new Error("GET paths under repos/ only");
       return JSON.parse(await gh(["api", "-X", "GET", apiPath], { timeoutMs: 30000 }));
@@ -123,6 +127,7 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       if (repository !== cfg.gameRepoSlug || !/^\d+$/.test(String(job))) throw new Error("Unknown check");
       return JSON.parse(await gh(["api", `repos/${repository}/actions/jobs/${job}`], { timeoutMs: 30000 })).steps || [];
     },
+    projectBranch: require("./project-github").projectBranch({ cfg, gh, git, credentials: keirGitHubOptions }),
     async projectPullRequest(ticket) {
       if (!Number.isSafeInteger(ticket) || ticket < 2 ** 52) throw new Error("Invalid project checkout");
       const [pr] = JSON.parse(await gh(["pr", "list", "-R", cfg.gameRepoSlug, "--head",
