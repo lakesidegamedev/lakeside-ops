@@ -34,6 +34,9 @@ function noticeText(notice) {
       content: "**Assignment complete**\n" + notice.body,
       question: null,
     };
+  if (notice.body.startsWith("Waiting for GitHub workflow ")) {
+    return {content:notice.body,question:null};
+  }
   if (credentialNeed(notice.body))
     return {
       content:
