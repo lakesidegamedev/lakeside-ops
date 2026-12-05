@@ -134,6 +134,7 @@ test("post-merge ramp checks both releases, matches the PR, and verifies a singl
     mcp: { call: async (_, tool, spec) => {
       assert.equal(live, true);
       if (tool === "heal_query") return { ok: true, docs: [spec.collection === "gameState" ? { _id: "current", worldEpochId: "world", currentTurn: 424, isProcessing: false } : { ...row }] };
+      assert.equal(spec.touchesMoney, true, "the production ledger classifies rebalance field names as money-shaped");
       if (tool === "heal_adhoc_plan") return { ok: true, token: { id: "plan" }, plan: { affected: 1, touched: [{ collection: "gameConfig", ids: ["default"] }] } };
       assert.equal(tool, "heal_adhoc_apply");
       applies++; Object.assign(row, spec.action.set);
