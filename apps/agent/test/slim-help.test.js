@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { createHelp, HELP_CHANNEL } = require("../lib/slim/new-player-help");
-function fixture(t) {
+function fixture(t, options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "keir-help-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   let clock = 1800000000000;
@@ -21,6 +21,7 @@ function fixture(t) {
     post: async (m) => posted.push(m.messageId),
     log: () => {},
     judge: async (m, reply) => reply("verified answer"),
+    ...options,
   };
   let help = createHelp(opts);
   return {
@@ -51,7 +52,11 @@ function fixture(t) {
   };
 }
 test("archived gameplay question, off-topic chatter and human handoff", async (t) => {
-  const f = fixture(t);
+  const judged = [];
+  const f = fixture(t, { judge: async (m, reply) => {
+    judged.push(m.content);
+    if (/sectors|company/.test(m.content)) await reply("verified answer");
+  } });
   f.send("p", "How do you grow sectors now?");
   await f.flush();
   f.send("p", "who built this game developer team?");
@@ -59,7 +64,10 @@ test("archived gameplay question, off-topic chatter and human handoff", async (t
   await f.flush();
   f.send("p", "How do I bake bread?");
   await f.flush();
-  assert.equal(f.posted.length, 1);
+  f.send("p", "is there a way to sabotage another persons company");
+  await f.flush();
+  assert.deepEqual(judged, ["How do you grow sectors now?", "I can take this one.", "How do I bake bread?", "is there a way to sabotage another persons company"]);
+  assert.deepEqual(f.posted, ["1", "5"]);
 });
 test("burst suppression, moderator pause and caps survive restart", async (t) => {
   const f = fixture(t),
