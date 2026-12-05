@@ -20,7 +20,9 @@ async function snapshot(adapters, repository, number) {
   return {
     number,
     url: pr.html_url,
-    state: pr.merged ? "merged" : pr.state,
+    state: pr.merged || pr.merged_at ? "merged" : pr.state,
+    mergedAt: pr.merged_at || null,
+    mergeCommit: pr.merged || pr.merged_at ? pr.merge_commit_sha : null,
     draft: pr.draft,
     head,
     base: pr.base.ref,
