@@ -537,3 +537,13 @@ test("a completed disclosure triggers a fresh check and the original question fo
   assert.match(await reviewer(m, async () => {}), /All required checks passed/);
   assert.equal(reruns, 1);
 });
+
+test("a repeat review reports live merge conflicts before an older governance check", async () => {
+  const sha = "1".repeat(40);
+  const review = createPrReviewer({ cfg: { gameRepoSlug: "lakesidegamedev/AHDGame" }, adapters: {
+    githubGet: async route => route.includes("check-runs") ? { check_runs: [{ name: "custom-rules", status: "completed", conclusion: "failure" }] } :
+      { head: { sha }, state: "open", base: { ref: "development" }, mergeable: false },
+    githubPages: async () => [{ user: { login: "keir-bot" }, commit_id: sha, body: `<!-- keir-review:${sha} -->`, html_url: "review-receipt" }],
+  } });
+  assert.match(await review({ ...request, content: "Review PR #42" }), /conflicts with development.*current rules.*custom-rules.*review-receipt/);
+});

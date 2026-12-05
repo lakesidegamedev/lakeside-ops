@@ -23,6 +23,7 @@ test("Discord self-merge matches both identities, checks the newest runs, and ve
   const checks = REQUIRED_CHECKS.map((name, id) => ({ id, name, status: "completed", conclusion: "success" }));
   const writes = [];
   let liveChecks = 0;
+  const assignments = [];
   const adapters = createLiveAdapters({ cfg, gh: async (args, options) => {
     if (args[1] === "user") {
       assert.equal(options.env.GH_TOKEN, "test-fixture");
@@ -40,7 +41,9 @@ test("Discord self-merge matches both identities, checks the newest runs, and ve
     if (route.includes("/pulls?state=open&base=staging")) return "[]";
     assert.fail(route);
   } });
-  const reviewer = createPrReviewer({ cfg, adapters, assertLive: () => { liveChecks++; },
+  const reviewer = createPrReviewer({ cfg, adapters,
+    prepareMergeConflict: async (message, outcome) => { assignments.push([message.authorId, outcome]); return { id: "job" }; },
+    assertLive: () => { liveChecks++; },
     authorForMerge: m => m.guildId === "guild" && m.channelId === "dev" ? full[m.authorId] : undefined });
   const staff = createStaffReply({ ticketForChannel: () => 0, reviewPullRequest: reviewer });
   const route = createMentionRouter({ guildId: "guild", botId: "123", ownerIds: Object.keys(full),
@@ -60,13 +63,17 @@ test("Discord self-merge matches both identities, checks the newest runs, and ve
   assert.match(await send(second), /into development/);
   pr.base.ref = "development";
   pr.mergeable = false;
-  assert.match(await send(second), /conflicts with development/);
+  assert.match(await send(second), /queued the conflict resolution/);
+  assert.equal(assignments.length, 1);
+  assert.equal(assignments[0][0], second);
+  assert.ok(assignments[0][1].includes(pr.head.sha));
   pr.mergeable = true;
   pr.user.login = "contributor";
   assert.match(await send(second, "<@123> Can I self-merge PR #42?"), /You can merge your own/);
   assert.equal(await send(first, undefined, { webhook_id: "external" }), undefined);
   assert.deepEqual(writes, [101, 102]);
   assert.equal(liveChecks, 2);
+  assert.equal(assignments.length, 1);
 });
 
 test("a pending merge request only follows the originally requested commit", async () => {
