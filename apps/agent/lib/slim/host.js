@@ -156,7 +156,8 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
     writeEvents(inflightFile(n), queued);
     savePending(n, []);
 
-    const ctx = { ticket: n, cfg, store, adapters: adaptersFor(n), killSwitch, now, effects: [], ruleHits: [], finished: null, playerNames: () => store.load(n).playerNames || [], ownerSpoke: queued.some((e) => e.role === "owner"), onEffect: (e) => onEffect(n, e) };
+    const operatorMessages = queued.filter(e => ["staff", "participant"].includes(e.role) && cfg.fullOperatorIds?.includes(String(e.authorId)));
+    const ctx = { operatorMessages, ticket: n, cfg, store, adapters: adaptersFor(n), killSwitch, now, effects: [], ruleHits: [], finished: null, playerNames: () => store.load(n).playerNames || [], ownerSpoke: queued.some((e) => e.role === "owner"), onEffect: (e) => onEffect(n, e) };
     const tools = buildTools(ctx);
     const provider = cfg.provider || "codex";
     const usesBrokerWorkspace = provider !== "codex";
@@ -273,7 +274,7 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
     {
       const s2 = store.load(n);
       const lastPost = Math.max(0, ...s2.posts.filter((p) => p.delivered !== false).map((p) => Date.parse(p.at)));
-      const newest = [...queued].reverse().find((e) => e.role === "owner" && addressedToKeir(e.text));
+      const newest = [...queued].reverse().find((e) => (e.role === "owner" || operatorMessages.includes(e)) && addressedToKeir(e.text));
       if (newest && (!s2.ownerAsk || Date.parse(newest.at) > Date.parse(s2.ownerAsk.at))) s2.ownerAsk = { at: newest.at, text: String(newest.text).slice(0, 500) };
       const ask = s2.ownerAsk && Date.parse(s2.ownerAsk.at) > lastPost ? s2.ownerAsk : null;
       if (!ask && s2.ownerAsk) { s2.ownerAsk = null; store.save(s2); }
@@ -281,7 +282,7 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
         const tries = s2.ownerRetryFor === ask.at ? s2.ownerRetries || 0 : 0;
         if (tries < 2) {
           s2.ownerRetryFor = ask.at; s2.ownerRetries = tries + 1; store.save(s2);
-          setImmediate(() => deliver(n, [{ role: "system", at: new Date(now()).toISOString(), text: `The owner asked you directly (${ask.at}): "${String(ask.text).slice(0, 500)}". You have not answered. Answer the owner now with post_reply in this ticket, with the answer and any specific evidence they asked for. Never record the answer only in ticket state; do not finish without posting.` }]));
+          setImmediate(() => deliver(n, [{ role: "system", at: new Date(now()).toISOString(), text: `The authorized requester asked you directly (${ask.at}): "${String(ask.text).slice(0, 500)}". You have not answered. Answer them now with post_reply in this ticket, with the answer and any specific evidence they asked for. Never record the answer only in ticket state; do not finish without posting.` }]));
         } else log(`[keir-slim] ticket ${n}: owner question still unanswered after 2 retries`);
       }
     }

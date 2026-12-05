@@ -417,6 +417,19 @@ test("record_owner_answer only when the owner wrote this wake", async () => {
   assert.equal(f.store.load(7).approvals[0].status, "approved");
 });
 
+test("full operator ticket answers require the original decision and retain the actor", async () => {
+  const f = fakeCtx();
+  const r = await f.tools.request_compensation.handler({ amount: "CA$1", recipient: "x", basis: "b", evidence: "e" });
+  const a = { approval_id: r.id, status: "approved", answer: "approved" };
+  const msg = { authorId: "operator", at: f.store.load(7).approvals[0].at, text: "declined" };
+  f.ctx.operatorMessages = [msg];
+  await assert.rejects(f.tools.record_owner_answer.handler(a), /verified full operator/);
+  msg.text = "approved";
+  await f.tools.record_owner_answer.handler(a);
+  assert.equal(f.store.load(7).approvals[0].answeredBy, "operator");
+  await assert.rejects(f.tools.record_owner_answer.handler(a), /no longer pending/);
+});
+
 test("request_decision: an owner or staff decision already on the ticket is used, not asked again", async () => {
   const f = fakeCtx();
   f.ctx.adapters.historyRead = async () => ({ events: [{ at: "2026-11-25T15:00:00Z", kind: "staff_message", who: "staff egg3901", text: "we can remove that arbitrary restriction, if it's been researched it should be added" }] });
@@ -1142,7 +1155,7 @@ test("an owner question is always answered: up to two re-wakes, never for an asi
   for (let i = 0; i < 20 && f.sessions.calls.length < 3; i++) await new Promise((r) => setTimeout(r, 20));
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(f.sessions.calls.length, 3, "the first wake plus two re-wakes, no more");
-  assert.match(f.sessions.calls[1].prompt, /The owner asked you directly.*Does Canada have no industry laws/);
+  assert.match(f.sessions.calls[1].prompt, /The authorized requester asked you directly.*Does Canada have no industry laws/);
   assert.match(f.sessions.calls[1].prompt, /Never record the answer only in ticket state/);
   const g = hostFixture({ script: () => [["finish", { next_step: "x", waits_on: "nothing" }]] });
   await g.host.deliver(1914, [{ role: "owner", name: "egg3901", at: "2026-11-27T06:00:00Z", text: "yeah" }]);
