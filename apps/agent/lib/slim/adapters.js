@@ -385,20 +385,36 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       const q = (collection, filter, projection, limit = 50) => mcp.call("heal-ops", "heal_query", { env: "prod", collection, filter, projection, limit }, false);
       return partyRolesFrom(q, character);
     },
-    async mergeToDevelopment({ pr }) {
+    async mergeToDevelopment({ pr, author, head, assertLive }) {
       const n = Number(String(pr).match(/\/pull\/(\d+)/)?.[1]);
       if (!n) throw new Error("Not a pull request url");
       const info = JSON.parse(await gh(["api", `repos/${cfg.gameRepoSlug}/pulls/${n}`]));
       if (info.base?.ref !== "development") throw new Error("Only pull requests into development can be merged here.");
+      if (author && (String(info.user?.id) !== author || info.head?.sha !== head || info.state !== "open" || info.draft)) {
+        return { merged: false, note: "The PR changed since the request. Confirm its current revision before merging." };
+      }
       const runs = JSON.parse(await gh(["api", `repos/${cfg.gameRepoSlug}/commits/${info.head.sha}/check-runs?per_page=100`])).check_runs || [];
-      const missing = REQUIRED_CHECKS.filter((c) => !runs.some((r) => r.name === c && r.status === "completed" && r.conclusion === "success"));
-      if (missing.length) return { merged: false, waiting: missing, note: "Required checks are not green yet. Set a reminder and come back." };
+      const latest = new Map(runs.slice().sort((a, b) => a.id - b.id).map(run => [run.name, run]));
+      const missing = REQUIRED_CHECKS.filter(name => latest.get(name)?.conclusion !== "success" || latest.get(name)?.status !== "completed");
+      if (missing.length) {
+        const failed = missing.some(name => latest.get(name)?.status === "completed");
+        return { merged: false, retry: !failed, waiting: missing, note: `Required checks ${failed ? "need attention" : "are pending"}: ${missing.join(", ")}.` };
+      }
+      if (author && (info.mergeable !== true || info.mergeable_state !== "clean")) {
+        const state = info.mergeable_state || "unknown";
+        return { merged: false, retry: state === "unknown", note: `GitHub reports the merge state as ${state}.` };
+      }
       const owner = cfg.gameRepoSlug.split("/")[0];
       const promotions = JSON.parse(await gh(["api", `repos/${cfg.gameRepoSlug}/pulls?state=open&base=staging&head=${owner}:development`]));
       if (!Array.isArray(promotions)) throw new Error("Could not verify the development promotion queue.");
-      if (promotions.length) return { merged: false, waiting: ["development to staging"], promotion: promotions[0].number, note: "Development is being promoted. Set a reminder and retry once the promotion closes." };
-      await gh(["api", "-X", "PUT", `repos/${cfg.gameRepoSlug}/pulls/${n}/merge`, "-f", "merge_method=squash", "-f", `sha=${info.head.sha}`]);
-      return { merged: true };
+      if (promotions.length) return { merged: false, retry: true, waiting: ["development to staging"], promotion: promotions[0].number, note: "Development is being promoted. Set a reminder and retry once the promotion closes." };
+      const options = author ? await keirGitHubOptions() : undefined;
+      if (author) assertLive();
+      const raw = await gh(["api", "-X", "PUT", `repos/${cfg.gameRepoSlug}/pulls/${n}/merge`, "-f", "merge_method=squash", "-f", `sha=${info.head.sha}`], options);
+      if (!author) return { merged: true };
+      const receipt = JSON.parse(raw);
+      if (!receipt.merged || !/^[a-f0-9]{40}$/.test(receipt.sha || "")) throw new Error("GitHub did not confirm the requested merge.");
+      return { merged: true, sha: receipt.sha };
     },
   };
 }
