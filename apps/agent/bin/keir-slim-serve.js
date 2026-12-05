@@ -31,7 +31,7 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 const killSwitch = createKillSwitch({ file: cfg.killSwitchFile });
 const mcp = createSlimMcp({ configFile: cfg.mcpConfig, readToken: readAgentToken(cfg.agentEnvFile), gate: (what) => killSwitch.assertClear(what) });
-const ownerDm = createOwnerDm({ token: process.env.DISCORD_BOT_TOKEN, channel: cfg.ownerDmChannel, ownerIds: cfg.ownerIds, delegateId: cfg.decisionDelegateId, stateFile: path.join(cfg.stateDir, "owner-dm.json") });
+const ownerDm = createOwnerDm({ token: process.env.DISCORD_BOT_TOKEN, channel: cfg.ownerDmChannel, ownerIds: cfg.ownerIds, mirrorOperatorIds: cfg.fullOperatorIds, delegateId: cfg.decisionDelegateId, stateFile: path.join(cfg.stateDir, "owner-dm.json") });
 const approvalOf = (ticket, id) => rt.store.load(ticket).approvals.find((approval) => approval.id === id) || null;
 const pendingAnswers = new Set();
 function approvalTicketClosed(ticket) {
@@ -318,7 +318,7 @@ function startFeedback() {
       const release = post && releaseHistory.find((entry) => Date.parse(entry.at) <= Date.parse(post.at));
       return post ? { source: "slim", release: release?.sha || null } : { source: "support", release: null };
     },
-    staffIds: [...cfg.staffIds, ...cfg.ownerIds],
+    staffIds: [...cfg.staffIds, ...cfg.fullOperatorIds],
     log,
   });
   server.on("error", (err) => log(`Discord feedback server: ${err.code || "listener error"}`));
@@ -342,10 +342,13 @@ async function startPublic() {
     ownerChannels.delete(c.id);
     if (c.type === 0 && /^(?:dev-bot|dev-chat(?:-\d+)?)$/.test(c.name)) ownerChannels.add(c.id);
   }
-  const ownerOrigin = (channel, actor) => ownerChannels.has(channel) && cfg.ownerIds.includes(actor);
+  const ownerOrigin = (channel, actor) => ownerChannels.has(channel) && cfg.fullOperatorIds.includes(actor);
   const authorized = m => m.guildId === guildId && m.access === "engineering" && ownerOrigin(m.channelId, m.authorId);
   const ownerOps = require("../lib/slim/owner-operations").createOwnerOperations({
-    authorized, mayAct: approvalsLive, discord, mcp, file: path.join(cfg.stateDir, "owner-operations.sqlite"),
+    authorized: m => m.guildId === guildId && m.access === "engineering" &&
+      ownerChannels.has(m.channelId) && cfg.operationsIds.includes(m.authorId),
+    canInspect: m => m.guildId === guildId && m.access === "engineering" && ownerChannels.has(m.channelId),
+    mayAct: () => cfg.mode === "live" && approvalsLive(), discord, mcp, file: path.join(cfg.stateDir, "owner-operations.sqlite"),
   });
   function assignOwnerWork(m, outcome) {
     if (!coordination) throw new Error("The project coordinator is unavailable.");
@@ -358,7 +361,7 @@ async function startPublic() {
   });
   const moderationActions = require("../lib/slim/moderation-actions").createModerationActions({
     file: path.join(cfg.stateDir, "moderation-actions.json"),
-    mcp, ownerIds: cfg.ownerIds, ownerNames: [...cfg.ownerHandles, ...cfg.ownerNames],
+    mcp, ownerIds: cfg.fullOperatorIds, ownerNames: [...cfg.ownerHandles, ...cfg.ownerNames],
     mayAct: () => cfg.mode === "live" && approvalsLive(),
   });
   const reviewPullRequest = require("../lib/slim/pr-review").createPrReviewer({
@@ -422,7 +425,7 @@ async function startPublic() {
     const recent = () => discord("GET", `/channels/${HELP_CHANNEL}/messages?limit=50`);
     const help = createHelp({
       file: path.join(cfg.stateDir, "new-player-help.json"), active: () => cfg.mode === "live" && !killSwitch.state().engaged,
-      staff: [...cfg.ownerIds, ...cfg.staffIds], log, post, recent, judge: makeJudge({ help: true }),
+      staff: [...cfg.fullOperatorIds, ...cfg.staffIds], log, post, recent, judge: makeJudge({ help: true }),
       replyTimeoutMs: cfg.wakeTimeoutMs,
     });
     const helpWatch = createHelpWatcher({ recent, ingest: help.ingest, log });

@@ -62,7 +62,7 @@ function choiceFor(approval, answer, test) {
   return option ? `${letter}. ${option}` : null;
 }
 
-function createOwnerDm({ token, channel, ownerIds, delegateId, stateFile, fetchImpl = fetch, now = Date.now }) {
+function createOwnerDm({ token, channel, ownerIds, mirrorOperatorIds = ownerIds, delegateId, stateFile, fetchImpl = fetch, now = Date.now }) {
   const headers = { Authorization: `Bot ${token}`, "Content-Type": "application/json" };
   let data = { cards: {}, after: null };
   let repliesCurrent = false;
@@ -159,7 +159,7 @@ function createOwnerDm({ token, channel, ownerIds, delegateId, stateFile, fetchI
     if (!card || buttonId(card.id) !== match[2]) return respond("This approval card is unavailable.");
     if (!canSend()) return respond("Keir is paused. Try again when it resumes.");
     if (!user?.id || user.bot) return respond("Developer access is required.");
-    if (accessFor({ authorId: user.id, memberRoleIds: event.member.roles, roles: mirror.roles, ownerIds }) !== "engineering") return respond("Developer access is required.");
+    if (accessFor({ authorId: user.id, memberRoleIds: event.member.roles, roles: mirror.roles, ownerIds: mirrorOperatorIds }) !== "engineering") return respond("Developer access is required.");
     if (!card.test && !ticketAvailable(card.ticket)) return respond("This ticket is closed or paused.");
     const approval = card.test ? { status: "pending" } : approvalOf(card.ticket, card.id);
     if (!card.open || card.vote || approval?.status !== "pending") return respond("This card has already been answered.");

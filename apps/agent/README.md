@@ -45,6 +45,17 @@ channel. For example, mention Keir and send
 Keir uses the configured heal-ops writer to dry-run and audit the change, then
 reads the live setting back. Stage 2 must be active and unpaused.
 
+Trusted operators can also name the production contract switch and direction in
+a development chat. The three switches are government contracts, extraction
+issuance, and defence procurement. Keir reads back the result. A generic
+disable request asks which switch to change.
+
+Set `KEIR_SLIM_FULL_OPERATOR_IDS` to grant named Discord accounts the full
+operator command set, including project intake in development chats, live
+operations and moderation commands in the development bot channel. Full
+operators can also answer approval cards in that channel. Owner identity and
+the private approval inbox are configured separately.
+
 ## FOMC channel access
 
 Set `KEIR_SLIM_FOMC_ACCESS_CHANNEL` to the private `central-banks` channel and
