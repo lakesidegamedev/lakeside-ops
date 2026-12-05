@@ -24,7 +24,8 @@ function slimConfig(env = process.env) {
   if (provider !== "codex" && !Object.hasOwn(defaults, provider)) throw new Error(`Unknown KEIR_SLIM_PROVIDER: ${provider}`);
   const route = defaults[provider] || { model: "gpt-6.2-sol", effort: "low" };
   const ownerIds = list(env.KEIR_OWNER_ID);
-  const operationsIds = [...new Set([...ownerIds, ...list(env.KEIR_SLIM_TRUSTED_OPERATIONS_IDS)])];
+  const fullOperatorIds = [...new Set([...ownerIds, ...list(env.KEIR_SLIM_FULL_OPERATOR_IDS)])];
+  const operationsIds = [...new Set([...fullOperatorIds, ...list(env.KEIR_SLIM_TRUSTED_OPERATIONS_IDS)])];
   return {
     mode,
     provider,
@@ -54,6 +55,7 @@ function slimConfig(env = process.env) {
     worktreeRoot: env.KEIR_SLIM_WORKTREE_ROOT || path.join(stateDir, "worktrees"),
     ownerIds,
     operationsIds,
+    fullOperatorIds,
     // Discord handles of the owner, used only when a message has no author id.
     ownerHandles: list(env.KEIR_SLIM_OWNER_HANDLES),
     // The owner's direct-message channel with Keir's bot: approval cards go here.

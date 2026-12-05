@@ -427,7 +427,9 @@ test("the developer conversation reads the Discord text attachment before answer
 test("an authorized merge-prep review can approve when sign-off is the only failed gate", async () => {
   const repository = "lakesidegamedev/AHDGame";
   const head = "b".repeat(40);
-  const receipts = [];
+  const receipts = [{ id: 1, state: "COMMENTED", user: { login: "keir-bot" }, commit_id: head,
+    body: `Previously blocked on disclosure.\nVerdict: blocking issue\n<!-- keir-review:${head} -->`,
+    html_url: "prior-review" }];
   let tools;
   const reviewer = createPrReviewer({
     cfg: { gameRepoSlug: repository },
@@ -459,7 +461,9 @@ test("an authorized merge-prep review can approve when sign-off is the only fail
     } },
   });
   assert.match(await reviewer({ ...request, content: "Review PR 7929 and prepare it for merging" }), /pullrequestreview-1/);
-  assert.equal(receipts.length, 1);
+  assert.equal(receipts.length, 2);
+  await reviewer({ ...request, content: "Review PR 7929 and prepare it for merging" });
+  assert.equal(receipts.length, 2);
 });
 
 test("staff updates can be acknowledged without a source lookup after an unanswered wake", async () => {
@@ -483,4 +487,53 @@ test("staff updates can be acknowledged without a source lookup after an unanswe
   const reply = createStaffReply({ ticketForChannel: () => 0, answerGameplay: judge });
   assert.equal(await reply({ access: "engineering", content: "I’m adding you and Ben as maintainers." }), "Understood.");
   assert.equal(opens, 2);
+});
+
+test("a self-approval question in a Discord reply reads the failed check without publishing a review", async () => {
+  const { wantsReview } = require("../lib/slim/pr-review");
+  const head = "c".repeat(40);
+  const m = { ...request, content: "I still don't think I can approve it <@123> ?", replyToKeir: true, replyContext: "#1234 now has the disclosure." };
+  assert.equal(wantsReview(m), true);
+  const reviewer = createPrReviewer({ cfg: { gameRepoSlug: "game/repo" }, adapters: {
+    githubGet: async route => route.includes("check-runs") ? { check_runs: [
+      { id: 8, name: "custom-rules", conclusion: "failure" },
+      { id: 9, name: "verify", conclusion: "success" },
+      { id: 10, name: "dependency-review", conclusion: "success" },
+    ] } : { head: { sha: head }, state: "open", user: { login: "contributor" }, html_url: "pr-link" },
+    githubJobFailure: async (_repo, job) => { assert.equal(job, 8); return "##[error]This changes economy or turn code. It needs an approving review."; },
+  } });
+  assert.match(await reviewer(m), /contributor.*custom-rules.*economy or turn code.*independently review/s);
+});
+
+test("a reply containing only a reaction GIF is silent and a captioned request is delivered", () => {
+  const { createMentionRouter } = require("../lib/slim/public");
+  let calls = 0;
+  const dispatch = createMentionRouter({ guildId: "g", botId: "b", ownerIds: ["u"], onMention: () => ++calls });
+  const event = { guild_id: "g", channel_id: "d", author: { id: "u" }, referenced_message: { author: { id: "b" } }, content: "https://klipy.com/gifs/reaction" };
+  dispatch("MESSAGE_CREATE", event);
+  assert.equal(calls, 0);
+  dispatch("MESSAGE_CREATE", { ...event, content: event.content + " Can you check this?" });
+  assert.equal(calls, 1);
+});
+
+test("a completed disclosure triggers a fresh check and the original question follows pending CI", async () => {
+  const head = "b".repeat(40);
+  const completed = "2030-01-01T10:00:00Z";
+  const updated = "2030-01-01T10:10:00Z";
+  let reruns = 0;
+  let state = "failure";
+  const reviewer = createPrReviewer({ cfg: { gameRepoSlug: "game/repo" }, now: () => Date.parse(updated), assertLive() {}, adapters: {
+    githubGet: async route => route.includes("check-runs") ? { check_runs: [
+      { id: 8, name: "custom-rules", completed_at: completed, status: state ? "completed" : "in_progress", conclusion: state },
+      { id: 9, name: "verify", conclusion: "success" }, { id: 10, name: "dependency-review", conclusion: "success" },
+    ] } : { body: "## Conflict of interest", head: { sha: head }, state: "open", updated_at: updated, html_url: "pr-link" },
+    githubJobFailure: async () => '##[error]The PR description is missing its "Conflict of interest" section.',
+    rerunCheck: async () => { reruns++; state = null; },
+  } });
+  const m = { ...request, at: updated, content: "https://github.com/lakesidegamedev/AHDGame/pull/12\n\nDone" };
+  await assert.rejects(reviewer(m, async () => {}), { waitingForChecks: true });
+  await assert.rejects(reviewer(m, async () => {}), { waitingForChecks: true });
+  state = "success";
+  assert.match(await reviewer(m, async () => {}), /All required checks passed/);
+  assert.equal(reruns, 1);
 });

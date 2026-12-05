@@ -115,6 +115,10 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       const rows = await gh(["api", "--paginate", "--jq", ".[]", "-X", "GET", apiPath], { timeoutMs: 30000 });
       return rows.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
     },
+    async rerunCheck(repository, job) {
+      if (repository !== cfg.gameRepoSlug || !/^\d+$/.test(String(job))) throw new Error("Unknown check");
+      await gh(["api", "-X", "POST", `repos/${repository}/actions/jobs/${job}/rerun`], { timeoutMs: 30000 });
+    },
     async githubJobSteps(repository, job) {
       if (repository !== cfg.gameRepoSlug || !/^\d+$/.test(String(job))) throw new Error("Unknown check");
       return JSON.parse(await gh(["api", `repos/${repository}/actions/jobs/${job}`], { timeoutMs: 30000 })).steps || [];

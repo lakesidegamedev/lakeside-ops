@@ -235,6 +235,11 @@ function createMentionRouter({ guildId, botId, staffIds, ownerIds, developmentCh
       const replyToKeir = data.referenced_message?.author?.id === botId;
       const direct = (data.mentions || []).some((u) => u.id === botId) || replyToKeir;
       if (!direct) return;
+      // Discord includes the replied-to author in mentions even for a reaction GIF.
+      const content = String(data.content || "").trim();
+      const embeddedGif = (data.embeds || []).some(embed => embed.type === "gifv" && embed.url === content);
+      const gifLink = /^https:\/\/(?:www\.)?(?:klipy\.com\/gifs|tenor\.com\/view|giphy\.com\/gifs)\/[^\s]+$/i.test(content);
+      if (replyToKeir && (embeddedGif || gifLink || (!content && data.sticker_items?.length && !data.attachments?.length))) return;
       const access = accessFor({ authorId: data.author.id, memberRoleIds: data.member?.roles, roles, ownerIds, staffIds });
       if (access === "player") return;
       const parentId = channels.get(data.channel_id)?.parent_id;

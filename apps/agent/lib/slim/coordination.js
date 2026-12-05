@@ -48,7 +48,7 @@ function createBridge({ call, discord, file, channel, developers, ownerOrigin = 
     const existing = await lookup();
     if (existing?.id && existing.origin.developer === m.authorId) return existing;
     const result = await call("submit", { origin, outcome,
-      constraints: "Investigate the authenticated owner request. Design a solution at the shared cause. Use the existing approval path for any live change. The original owner message controls scope.",
+      constraints: "Investigate the authenticated operator request. Design a solution at the shared cause. Use the existing approval path for any live change. The original operator message controls scope.",
       acceptance: "Verify the requested outcome or publish a reviewable change. If a necessary operation is unavailable, identify the implementation and verification steps and keep the assignment open for the outstanding action.",
     }, `discord:${m.messageId}`).catch(async error => {
       if (error.status !== 409) throw error;

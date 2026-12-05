@@ -85,13 +85,21 @@ function serviceRelease(kind, status) {
   return `${kind} \`${status.sha}\`${Number.isFinite(at) ? ` deployed <t:${Math.floor(at / 1000)}:f>` : ""}${status.contains ? " includes the PR" : " is still on an earlier revision"}`;
 }
 
+function approvalQuestion(content) {
+  return /\b(?:approv(?:e|al)|sign[ -]?off)\b/i.test(content) &&
+    /\?|\b(?:can I|can we|can you|who|why|don't think I can|cannot|can't)\b/i.test(content) &&
+    !/\b(?:can|could|would) you (?:please )?(?:approve|review|sign off)\b/i.test(content);
+}
+
 function wantsReview(message) {
+  if (approvalQuestion(message.content) && (referencedPr(message) || prNumber(message.content) || (message.developmentChannel && /#\d+/.test(message.content)))) return true;
   if (comparedReleases(message).length) return true;
   const directPr = prNumber(message.content) || (message.developmentChannel &&
     /\breview\s+#\d{1,8}\b/i.test(message.content));
-  if (directPr) return wantsReleaseStatus(message) || REVIEW_REQUEST.test(message.content);
+  if (directPr) return wantsReleaseStatus(message) || REVIEW_REQUEST.test(message.content) || /\bapprove\b/i.test(message.content) || /\b(?:done|updated|fixed)\b/i.test(message.content);
   if (message.attachments?.length || message.replyAttachments?.length ||
       /\b(?:markdown|proposal)\b|\bno (?:link|pull request|pr)\b/i.test(message.content)) return false;
+  if (referencedPr(message) && /\bapprove\b/i.test(message.content)) return true;
   return wantsReleaseStatus(message) || asksDeploymentProcess(message) || REVIEW_REQUEST.test(message.content) && Boolean(
     referencedPr(message) || (message.replyParentId && PR_REFERENCE.test(message.content))
   );
@@ -117,7 +125,7 @@ async function prInReplyChain(message, discord) {
 }
 
 function existingReview(reviews, head) {
-  return reviews.find((r) => r.user?.login === "keir-bot" && r.commit_id === head &&
+  return reviews.findLast((r) => r.user?.login === "keir-bot" && r.commit_id === head &&
     r.body?.includes(`<!-- keir-review:${head} -->`));
 }
 
@@ -220,7 +228,7 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
       });
       return [...rows, deployExplanation].join("\n\n");
     }
-    let number = prNumber(message.content) || releaseReference(message) || (message.developmentChannel && Number(/\breview\s+#(\d{1,8})\b/i.exec(message.content)?.[1])) || referencedPr(message);
+    let number = prNumber(message.content) || (message.developmentChannel && approvalQuestion(message.content) && Number(/#(\d{1,8})\b/.exec(message.content)?.[1])) || releaseReference(message) || (message.developmentChannel && Number(/\breview\s+#(\d{1,8})\b/i.exec(message.content)?.[1])) || referencedPr(message);
     if (!number && message.replyParentId) number = await prInReplyChain(message, discord);
     if (!number) return asksDeploymentProcess(message) ? deployExplanation : null;
 
@@ -254,6 +262,46 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
       return details.join("\n\n");
     }
     if (pr.state !== "open") return `${label} is ${pr.merged_at ? "merged" : "closed"}.`;
+    if (approvalQuestion(message.content) || /^(?:https?:\/\/\S+\s+)?(?:done|updated|fixed)[.!]*$/i.test(message.content.trim())) {
+      const { failed, pending, latest } = await checksFor(head);
+      const failures = [];
+      const canFollow = progress && now() - Date.parse(message.at) < CI_FOLLOW_MS;
+      for (const name of failed) {
+        const job = latest.get(name);
+        const logs = await adapters.githubJobFailure(repository, job.id);
+        const errors = String(logs).split("\n").filter(line => line.includes("##[error]"))
+          .map(line => line.split("##[error]").at(-1).trim())
+          .filter(line => line && !/^process (?:completed|exited)/i.test(line) && !checkPublicText(line).length);
+        const missing = errors.some(line => line.includes('missing its "Conflict of interest" section'));
+        if (name === "custom-rules" && missing && require("../operator/prdisclosure").hasDisclosure(pr.body) &&
+            Date.parse(pr.updated_at) > Date.parse(job.completed_at)) {
+          assertLive();
+          await adapters.rerunCheck(repository, job.id);
+          const text = `The disclosure is now present on ${label}. I requested a fresh governance check for ${head.slice(0, 10)}.`;
+          if (canFollow) {
+            await progress("review-refresh", text);
+            throw Object.assign(new Error("Waiting for the refreshed governance check"), { waitingForChecks: true, retryMs: CI_RECHECK_MS });
+          }
+          failures.push(text);
+        } else {
+          failures.push(`${name}: ${errors.join(" ").slice(0, 800) || "the job failed without a usable error annotation."}`);
+        }
+      }
+      const approval = approvalQuestion(message.content) ? `The PR author (${pr.user.login}) can’t approve their own PR. ` : "";
+      const result = [approval + `I checked ${label} at ${head.slice(0, 10)}.`, ...failures];
+      if (pending.length) {
+        result.push(`Pending checks: ${pending.join(", ")}.`);
+        if (canFollow) {
+          await progress("approval-ci", result.join(" ") + " I’ll check again when GitHub finishes.");
+          throw Object.assign(new Error("Waiting on required GitHub checks"), { waitingForChecks: true, retryMs: CI_RECHECK_MS });
+        }
+      }
+      if (!failed.length && !pending.length) result.push("All required checks passed.");
+      if (failures.some(text => text.includes("This changes economy or turn code") && text.includes("approving review"))) {
+        result.push("I can independently review this economy change for approval here.");
+      }
+      return result.join(" ") + "\n\n" + pr.html_url;
+    }
     const reviews = () => adapters.githubPages(`${pulls}/${number}/reviews?per_page=100`);
     const key = `${number}:${head}`;
     const finish = (review) => typeof review === "string" ? review : finishReview({ review, number, pr, head, label, progress, message });
@@ -262,16 +310,19 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
     const previous = existingReview(await reviews(), head);
     const started = active.get(key);
     if (started) return finish(await follow({ promise: started, label, progress, alreadyRunning: true }));
-    if (previous) return finish(previous);
+    const wantsApproval = /\b(?:approv(?:e|al)|merg(?:e|ing)|staging)\b/i.test(message.content);
+    const reconsider = previous && previous.state === "COMMENTED" && wantsApproval &&
+      !previous.body.includes(`<!-- keir-request:${message.messageId} -->`);
+    if (previous && !reconsider) return finish(previous);
 
-    const job = Promise.resolve().then(() => run({ message, number, pr, head, label, reviews }))
+    const job = Promise.resolve().then(() => run({ message, number, pr, head, label, reviews, previous }))
       .finally(() => active.delete(key));
     active.set(key, job);
     const [result] = await Promise.all([job, follow({ promise: job, label, progress, alreadyRunning: false })]);
     return finish(result);
   };
 
-  async function run({ message, number, pr, head, label, reviews }) {
+  async function run({ message, number, pr, head, label, reviews, previous }) {
     let blocked = [];
     let mayApprove = false;
     let published;
@@ -349,10 +400,12 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
               throw new Error("The pull request changed during review.");
             }
             published = existingReview(await reviews(), head);
-            if (!published) {
+            const newVerdict = previous && published && published.id === previous.id && published.state === "COMMENTED" &&
+              (mayApprove && verdict === "looks good" || LEGACY_VERDICT.exec(published.body)?.[1]?.toLowerCase() !== verdict);
+            if (!published || newVerdict) {
               assertLive();
               published = await adapters.githubReview({ repository, number, head,
-                body: `${body}\n\n<!-- keir-review:${head} -->`, approve: (mayApprove && verdict === "looks good") || undefined });
+                body: `${body}\n\n<!-- keir-review:${head} -->\n<!-- keir-request:${message.messageId} -->`, approve: (mayApprove && verdict === "looks good") || undefined });
             }
             if (!published?.html_url) throw new Error("GitHub did not confirm the review.");
             ctx.finished = { state: "done", summary: published.html_url };
