@@ -239,7 +239,8 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
     if (message.access !== "engineering") throw new Error("Developer access is required.");
     const technical = asksTechnicalDetails(message.content);
     const deployExplanation = technical ? `${DEPLOY_PROCESS}\n\n${TECHNICAL_DEPLOY}` : DEPLOY_PROCESS;
-    const compared = comparedReleases(message);
+    const command = mergeCommand(message);
+    const compared = command ? [] : comparedReleases(message);
     if (compared.length) {
       const releases = await Promise.allSettled(compared.map(pr => adapters.promotionStatus({ pr })));
       const rows = releases.map((result, index) => {
@@ -252,7 +253,6 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
       });
       return [...rows, deployExplanation].join("\n\n");
     }
-    const command = mergeCommand(message);
     if (command) {
       const author = authorForMerge(message);
       if (!author) return "Merging through Keir requires a linked operator account in a development channel.";

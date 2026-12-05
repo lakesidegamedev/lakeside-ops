@@ -148,3 +148,12 @@ test("post-merge ramp checks both releases, matches the PR, and verifies a singl
   assert.match(await handler({ ...task, instruction: "check the exports" }), /assigned/);
   assert.equal(applies, 1);
 });
+
+test("Discord can deliver the CI wait, deployment wait and verified result for one request", async () => {
+  const { createMentionPoster } = require("../lib/slim/public");
+  const nonces = [];
+  const post = createMentionPoster({ assertLive() {}, discord: async (_, __, payload) => nonces.push(payload.nonce) });
+  const message = { channelId: "dev", messageId: "1234567890123456789" };
+  for (const phase of ["merge-wait", "post-merge-deploy", undefined]) await post(message, "receipt", phase);
+  assert.equal(new Set(nonces).size, 3);
+});
