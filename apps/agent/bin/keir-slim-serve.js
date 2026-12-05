@@ -25,6 +25,8 @@ const { createFastWatch, createLimiter, createResponseClock } = require("../lib/
 const { createPresence } = require("../lib/operator/presence");
 const { createFeedbackServer } = require("../lib/slim/feedback");
 
+const gameControlToken = process.env.KEIR_GAME_CONTROL_TOKEN;
+delete process.env.KEIR_GAME_CONTROL_TOKEN; // Keep the service credential out of provider and workspace children.
 const cfg = slimConfig();
 if (cfg.mode !== "live") { console.error(`keir-slim-serve: KEIR_SLIM_MODE is ${cfg.mode}; it only runs live. Nothing started.`); process.exit(2); }
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -354,7 +356,13 @@ async function startPublic() {
     if (!coordination) throw new Error("The project coordinator is unavailable.");
     return coordination.submitOwnerWork(m, outcome);
   }
-  const gameplayJudge = makeJudge({ analysis: true, ownerAccess: authorized, inspectOperations: ownerOps.inspect, assignOwnerWork });
+  const operatorActions = require("../lib/slim/operator-actions").createOperatorActions({
+    guildId, operatorIds: cfg.fullOperatorIds, ownerOrigin, supportChannel: channelId => publicIntakeChannels.has(channelId),
+    mayAct: () => cfg.mode === "live" && approvalsLive(), discord, mcp, token: gameControlToken,
+    file: path.join(cfg.stateDir, "operator-actions.sqlite"),
+  });
+  const publicIntakeChannels = new Set();
+  const gameplayJudge = makeJudge({ analysis: true, operatorActions, ownerAccess: authorized, inspectOperations: ownerOps.inspect, assignOwnerWork });
   const configHeals = require("../lib/slim/config-heals").createConfigHeals({
     file: path.join(cfg.stateDir, "config-heals.json"),
     mcp, operationsIds: cfg.operationsIds, mayAct: () => cfg.mode === "live" && approvalsLive(), post,
@@ -448,6 +456,13 @@ async function startPublic() {
   if (developmentChannel && application?.id) {
     await ownerDm.configureMirror({ guildId, channelId: developmentChannel, applicationId: application.id, roles });
   }
+  const intakeChannels = new Map(channels.map(c => [c.id, c]));
+  const intakeRoles = new Map(roles.map(r => [r.id, r]));
+  function refreshIntakeChannels() {
+    publicIntakeChannels.clear();
+    pub.publicChannels([...intakeChannels.values()], [...intakeRoles.values()], { guildId }).forEach(c => publicIntakeChannels.add(c.id));
+  }
+  refreshIntakeChannels();
   channels.forEach(trackOwnerChannel);
   if (process.env.KEIR_COORD_URL) {
     try {
@@ -470,7 +485,7 @@ async function startPublic() {
         const worker = createProjectWorker({
           call: createClient({ url: process.env.KEIR_COORD_URL, token: fs.readFileSync(workerTokenFile, "utf8").trim() }),
           cfg, sessions: rt.sessions, toolServer: rt.toolServer, adapters: rt.adaptersFor(0),
-          discord, channel, developers, ownerOrigin, mayAct: approvalsLive, log, listCapabilities: server => mcp.list(server),
+          discord, channel, developers, ownerOrigin, operatorActions, mayAct: approvalsLive, log, listCapabilities: server => mcp.list(server),
           progress: (origin, text, phase) => post({ channelId: origin.channel, messageId: origin.message }, text, phase),
         });
         setInterval(() => worker.tick(), 15_000);
@@ -500,10 +515,20 @@ async function startPublic() {
     token: process.env.DISCORD_BOT_TOKEN, stateFile: path.join(cfg.stateDir, "discord-event-session.json"),
     onEvent: (type, event) => {
       if (type === "GUILD_CREATE" && event.id === guildId) {
+        intakeChannels.clear();
+        intakeRoles.clear();
+        (event.roles || []).forEach(r => intakeRoles.set(r.id, r));
+        (event.channels || []).forEach(c => intakeChannels.set(c.id, c));
+        refreshIntakeChannels();
         ownerChannels.clear();
         (event.channels || []).forEach(trackOwnerChannel);
       }
       if (event.guild_id === guildId) {
+        if (type === "CHANNEL_DELETE") intakeChannels.delete(event.id);
+        else if (["CHANNEL_CREATE","CHANNEL_UPDATE"].includes(type)) intakeChannels.set(event.id,event);
+        else if (type === "GUILD_ROLE_DELETE") intakeRoles.delete(event.role_id);
+        else if (["GUILD_ROLE_CREATE","GUILD_ROLE_UPDATE"].includes(type)) intakeRoles.set(event.role.id,event.role);
+        if (/^(?:CHANNEL|GUILD_ROLE)_(?:CREATE|UPDATE|DELETE)$/.test(type)) refreshIntakeChannels();
         if (type === "CHANNEL_DELETE") ownerChannels.delete(event.id);
         else if (type === "CHANNEL_CREATE" || type === "CHANNEL_UPDATE") trackOwnerChannel(event);
       }
