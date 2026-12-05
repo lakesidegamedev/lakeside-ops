@@ -39,7 +39,7 @@ function explainWarnings(warnings) {
     explanation[0].toUpperCase() + explanation.slice(1) + ".").join(" ");
 }
 
-function createRollouts({ file, mcp, ownerIds, promotionStatus, mayAct, post }) {
+function createRollouts({ file, mcp, ownerIds, productionRole = () => false, promotionStatus, mayAct, post }) {
   let plans = {};
   try { plans = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
   const save = () => {
@@ -67,13 +67,16 @@ function createRollouts({ file, mcp, ownerIds, promotionStatus, mayAct, post }) 
       paused: config[policy.pause] === true, telemetry: telemetry.filter(row => Object.keys(row[policy.telemetry] || {}).length > 0) };
   }
 
-  async function apply(flag, target, state, policy) {
+  const authorized = origin => ownerIds.includes(origin.authorId) || productionRole(origin.channelId, origin.authorId);
+  async function apply(flag, target, state, policy, origin) {
+    if (origin && !await authorized(origin)) throw new Error("Production authority changed before the rollout.");
     if (!mayAct()) throw new Error("Keir is paused.");
     const spec = { env: "prod", description: `Keir rollout: set ${flag} to ${target}`, collection: "gameConfig",
       filter: { _id: "default", [flag]: state.explicit ? state.stage : { $exists: false }, [policy.pause]: { $ne: true } },
       action: { kind: "set", set: { [flag]: target } }, expectedMax: 1, operator: "keir-rollout" };
     const plan = await mcp.call("heal-ops", "heal_adhoc_plan", spec, true);
     if (!plan.ok || !plan.token?.id) throw new Error("The production dry run withheld its approval token.");
+    if (origin && !await authorized(origin)) throw new Error("Production authority changed before the rollout.");
     if (!mayAct()) throw new Error("Keir is paused.");
     const result = await mcp.call("heal-ops", "heal_adhoc_apply", { ...spec, confirmProd: true, confirmAdminApply: true, token: plan.token.id }, true);
     if (!result.ok || (await snapshot(flag, policy)).stage !== target) throw new Error("The new stage could not be verified in production.");
@@ -84,13 +87,15 @@ function createRollouts({ file, mcp, ownerIds, promotionStatus, mayAct, post }) 
     if (!action) return null;
     const { flag, stage, sampleCount, target } = action;
     const policy = POLICIES.get(flag);
-    const owner = ownerIds.includes(message.authorId);
+    const owner = await authorized(message);
+    const approval = { channelId: message.channelId, authorId: message.authorId };
     if (sampleCount !== null && (sampleCount < 1 || sampleCount > 10)) return "Give me a measurement window between one and ten completed turns.";
     if (stage === 2) {
       const plan = plans[flag];
       if (!plan) return "There’s no active shadow measurement plan to validate yet. Give me the Stage 1 measurement window first.";
-      if (!owner) return "The shadow review is recorded. Moving to Stage 2 changes live spending and procurement and needs the owner’s approval.";
+      if (!owner) return "The shadow review is recorded. Moving to Stage 2 changes live spending and procurement and needs a production operator’s approval.";
       plan.authorized = true;
+      plan.approval = approval;
       save();
       return "I recorded your approval for Stage 2. I’ll apply it once the planned shadow review passes and verify the resulting stage.";
     }
@@ -109,7 +114,8 @@ function createRollouts({ file, mcp, ownerIds, promotionStatus, mayAct, post }) 
     if (state.paused) return "The operator pause is on. The rollout stays paused until that hold is lifted.";
     const already = state.stage === 1;
     if (!already) {
-      try { await apply(flag, 1, state, policy); }
+      if (!owner) return "A production operator must request the Stage 1 change.";
+      try { await apply(flag, 1, state, policy, approval); }
       catch (error) { return `I apologise. I tried to enable Stage 1, but the live change could not be completed. ${error.message}`; }
       state = await snapshot(flag, policy, state.world.currentTurn + 1);
     }
@@ -118,7 +124,7 @@ function createRollouts({ file, mcp, ownerIds, promotionStatus, mayAct, post }) 
     const start = previous?.id === message.messageId && previous.world === state.world.worldEpochId
       ? previous.start : state.telemetry[0]?.turn ?? state.world.currentTurn + 1;
     plans[flag] = { id: message.messageId, channelId: message.channelId, world: state.world.worldEpochId,
-      start, sampleCount, target, authorized: (target && owner) || (previous?.id === message.messageId && previous.world === state.world.worldEpochId && previous.authorized === true) };
+      start, sampleCount, target, approval: target && owner ? approval : previous?.approval, authorized: (target && owner) || (previous?.id === message.messageId && previous.world === state.world.worldEpochId && previous.authorized === true) };
     save();
     const seen = state.telemetry.filter(row => row.turn >= start).slice(0, sampleCount);
     const alarms = tripwires(seen, policy.telemetry);
@@ -127,7 +133,7 @@ function createRollouts({ file, mcp, ownerIds, promotionStatus, mayAct, post }) 
       `I’ve recorded a ${sampleCount}-turn shadow review from turn ${start}. ${seen.length} of ${sampleCount} turns are complete.`,
       alarms.length ? explainWarnings(alarms) : "",
       "I’ll report what the completed window shows here.",
-      target && !plans[flag].authorized ? "Stage 2 changes live spending and procurement. It needs the owner’s approval as well as a clear shadow review." : "",
+      target && !plans[flag].authorized ? "Stage 2 changes live spending and procurement. It needs a production operator’s approval as well as a clear shadow review." : "",
     ].filter(Boolean).join(" ");
   }
 
@@ -168,12 +174,12 @@ function createRollouts({ file, mcp, ownerIds, promotionStatus, mayAct, post }) 
           const prefix = `The trial is complete for turns ${samples.map(row => row.turn).join(", ")}.`;
           if (alarms.length) text = `${prefix} I’m keeping Stage 2 off. ${explainWarnings(alarms)}`;
           else if (!plan.target) text = `${prefix} The game recorded no market warnings. Stage 1 is still on.`;
-          else if (!plan.authorized) text = `${prefix} The game recorded no market warnings. Stage 1 stays on pending the owner’s Stage 2 approval.`;
+          else if (!plan.authorized) text = `${prefix} The game recorded no market warnings. Stage 1 stays on pending a production operator’s Stage 2 approval.`;
           else {
             const release = await promotionStatus({ pr: policy.pr });
             if (!release.live) { text = `${prefix} Stage 2 is held because the production deployment is no longer verified.`; }
             else {
-              try { await apply(flag, 2, state, policy); text = `${prefix} Stage 2 is active. I verified the new production setting.`; }
+              try { await apply(flag, 2, state, policy, plan.approval); text = `${prefix} Stage 2 is active. I verified the new production setting.`; }
               catch (error) { text = `${prefix} I apologise. I could not complete the Stage 2 change. ${error.message}`; }
             }
           }
@@ -183,7 +189,7 @@ function createRollouts({ file, mcp, ownerIds, promotionStatus, mayAct, post }) 
         save();
         await post({ channelId: plan.channelId, messageId: plan.id }, text, "rollout-result");
         if (plans[flag] !== plan) continue;
-        if (text.includes("pending the owner’s")) { plan.reported = true; delete plan.outcome; }
+        if (text.includes("pending a production operator’s")) { plan.reported = true; delete plan.outcome; }
         else delete plans[flag];
         save();
       }

@@ -346,13 +346,16 @@ async function startPublic() {
   }
   const ownerOrigin = (channel, actor) => ownerChannels.has(channel) && cfg.fullOperatorIds.includes(actor);
   const projectChannel = channel => ownerChannels.has(channel);
+  const productionRole = require("../lib/slim/developer-work").createProductionRoleAccess({
+    guildId, discord, projectChannel, roleId: cfg.productionDeveloperRoleId,
+  });
   const developerOrigin = require("../lib/slim/developer-work").createDeveloperAccess({ guildId, discord, projectChannel });
   const developerAccess = async m => m.guildId === guildId && m.access === "engineering" &&
     (ownerOrigin(m.channelId, m.authorId) || await developerOrigin(m.channelId, m.authorId));
   const authorized = m => m.guildId === guildId && m.access === "engineering" && ownerOrigin(m.channelId, m.authorId);
   const ownerOps = require("../lib/slim/owner-operations").createOwnerOperations({
-    authorized: m => m.guildId === guildId && m.access === "engineering" &&
-      ownerChannels.has(m.channelId) && cfg.operationsIds.includes(m.authorId),
+    authorized: async m => m.guildId === guildId && m.access === "engineering" &&
+      ownerChannels.has(m.channelId) && (cfg.operationsIds.includes(m.authorId) || await productionRole(m.channelId, m.authorId)),
     canInspect: m => m.guildId === guildId && m.access === "engineering" && ownerChannels.has(m.channelId),
     mayAct: () => cfg.mode === "live" && approvalsLive(), discord, mcp, file: path.join(cfg.stateDir, "owner-operations.sqlite"),
   });
@@ -361,7 +364,7 @@ async function startPublic() {
     return coordination.submitOwnerWork(m, outcome);
   }
   const operatorActions = require("../lib/slim/operator-actions").createOperatorActions({
-    guildId, operatorIds: cfg.fullOperatorIds, ownerOrigin, supportChannel: channelId => publicIntakeChannels.has(channelId),
+    guildId, operatorIds: cfg.fullOperatorIds, ownerOrigin, productionRole, supportChannel: channelId => publicIntakeChannels.has(channelId),
     mayAct: () => cfg.mode === "live" && approvalsLive(), discord, mcp, token: gameControlToken,
     file: path.join(cfg.stateDir, "operator-actions.sqlite"),
   });
@@ -369,7 +372,7 @@ async function startPublic() {
   const gameplayJudge = makeJudge({ analysis: true, operatorActions, developerAccess, ownerAccess: authorized, inspectOperations: ownerOps.inspect, assignOwnerWork });
   const configHeals = require("../lib/slim/config-heals").createConfigHeals({
     file: path.join(cfg.stateDir, "config-heals.json"),
-    mcp, operationsIds: cfg.operationsIds, mayAct: () => cfg.mode === "live" && approvalsLive(), post,
+    mcp, operationsIds: cfg.operationsIds, productionRole, mayAct: () => cfg.mode === "live" && approvalsLive(), post,
   });
   const moderationActions = require("../lib/slim/moderation-actions").createModerationActions({
     file: path.join(cfg.stateDir, "moderation-actions.json"),
@@ -389,7 +392,7 @@ async function startPublic() {
   });
   const rollouts = require("../lib/slim/rollout-actions").createRollouts({
     file: path.join(cfg.stateDir, "rollout-plans.json"),
-    mcp, ownerIds: cfg.operationsIds, promotionStatus: rt.adaptersFor(0).promotionStatus, mayAct: approvalsLive, post,
+    mcp, ownerIds: cfg.operationsIds, productionRole, promotionStatus: rt.adaptersFor(0).promotionStatus, mayAct: approvalsLive, post,
   });
   setInterval(() => rollouts.tick().catch((e) => log(`Rollout follow-up: ${e.message}`)), 60000);
   setInterval(() => configHeals.tick().catch((e) => log(`Config heal follow-up: ${e.message}`)), 60000);
@@ -399,7 +402,7 @@ async function startPublic() {
     ownerOperation: async m => {
       try { return await ownerOps.request(m); }
       catch (error) {
-        if (!authorized(m) || !approvalsLive()) throw error;
+        if (!approvalsLive() || !(authorized(m) || await productionRole(m.channelId, m.authorId))) throw error;
         log(`Owner operation ${m.messageId}: ${error.message}`);
         await assignOwnerWork(m, "Trace the owner's operational request. Check the original conversation, verify the live settings and diagnose the failed operation. Report the verified result or the precise next decision.");
         return "I couldn’t verify the change. I’ve queued an investigation and will report back here.";
@@ -489,7 +492,7 @@ async function startPublic() {
         const worker = createProjectWorker({
           call: createClient({ url: process.env.KEIR_COORD_URL, token: fs.readFileSync(workerTokenFile, "utf8").trim() }),
           cfg, sessions: rt.sessions, toolServer: rt.toolServer, adapters: rt.adaptersFor(0),
-          discord, channel, developers, ownerOrigin, developerOrigin, operatorActions, mayAct: approvalsLive, log, listCapabilities: server => mcp.list(server),
+          discord, channel, developers, ownerOrigin, developerOrigin, productionRole, operatorActions, mayAct: approvalsLive, log, listCapabilities: server => mcp.list(server),
           progress: (origin, text, phase) => post({ channelId: origin.channel, messageId: origin.message }, text, phase),
         });
         setInterval(() => worker.tick(), 15_000);

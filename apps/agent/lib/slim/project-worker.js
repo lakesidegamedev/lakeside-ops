@@ -14,7 +14,7 @@ const schema = (properties, required) => ({ type: "object", properties, required
 const text = (maxLength) => ({ type: "string", minLength: 1, maxLength });
 
 function createProjectWorker({ call, cfg, sessions, toolServer, adapters, discord, channel, developers, ownerOrigin = () => false,
-  developerOrigin = () => false, mayAct, progress, log, listCapabilities, operatorActions, readFile = readDiscussionFile, checkout = liveCheckout(cfg) }) {
+  developerOrigin = () => false, productionRole = () => false, mayAct, progress, log, listCapabilities, operatorActions, readFile = readDiscussionFile, checkout = liveCheckout(cfg) }) {
   const stateFile = path.join(cfg.stateDir, "coordination-worker.json");
   let running = false;
   let retryAfter = 0;
@@ -59,10 +59,10 @@ function createProjectWorker({ call, cfg, sessions, toolServer, adapters, discor
     }
     const tools = [
       ...require("./developer-work").developerDiagnostics({ adapters, check: checkDeveloper }),
-      ...(ownerOrigin(origin.channel, origin.developer) ? operatorActions?.forMessage({
+      ...(await operatorActions?.forMessage({
         guildId: cfg.guildId, channelId: origin.channel, authorId: origin.developer, messageId: origin.message, content: message.content,
-      }, assertActive) || [] : []),
-      ...(ownerOrigin(origin.channel, origin.developer) && listCapabilities ? [{
+      }, assertActive) || []),
+      ...((ownerOrigin(origin.channel, origin.developer) || await productionRole(origin.channel, origin.developer)) && listCapabilities ? [{
         name: "inspect_operational_capabilities",
         description: "Discover the configured operational integrations and their actual tool descriptions when designing a solution or tracing a permission boundary.",
         input_schema: schema({ server: { type: "string", enum: ["heal-ops", "ops-knowledge", "support", "engine", "gamestate"] },
