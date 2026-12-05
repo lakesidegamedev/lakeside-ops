@@ -1531,8 +1531,6 @@ const APPS = [
   { name: "Event Recovery", desc: "Inspect failed platform events and replay them after repair.", icon: "activity", href: "/events", minRole: "admin" },
   { name: "Credentials", desc: "Send approved credentials to production deployments.", icon: "lock", href: "/settings/credentials", minRole: "admin" },
   { name: "Kanban", desc: "Product kanban: now, next, blocked, backlog, owner decisions and stale work. Agents use the same board over MCP.", icon: "check-square", href: "/kanban", minRole: "admin" },
-  { name: "Keir hub", desc: "Live Keir workers, tickets with fix progress, pull requests and CI, issues, kanban and decisions waiting on you.", icon: "activity", href: "/keir", minRole: "admin" },
-  { name: "Keir inbox", desc: "Keir conversations across DMs, tickets, channels and threads, with staff replies and reward claims.", icon: "message-square", href: "/inbox", minRole: "admin" },
   { name: "Tracker", desc: "Long-running projects, goals and checklists across every game and realm of work.", icon: "check-square", href: "/tracker", minRole: "admin" },
   { name: "2027 world program", desc: "Workstreams, delivery and branch health for the 2027 world reset and its run to 2050.", icon: "git-branch", href: "/programs/reset-2027", minRole: "admin" },
   { name: "Tickets", desc: "Triage community bug reports with read-only AI assessments.", icon: "life-buoy", href: "/tickets", minRole: "admin" },
