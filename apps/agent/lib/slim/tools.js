@@ -363,12 +363,25 @@ function buildTools(ctx) {
         capture("reminder", s.reminder);
         return { ok: true };
       }),
-    tool("record_owner_answer", "Record the owner's answer to one of your pending approval requests, when the owner gave it in this ticket's channel during this wake. Use their words; never infer an answer they did not give.",
+    tool("record_owner_answer", "Record an explicit answer from the owner or a configured full operator in this ticket during this wake. For an operator, quote their entire answer verbatim.",
       obj({ approval_id: str("the pending approval id"), status: str("approved, declined or answered", { enum: ["approved", "declined", "answered"] }), answer: str("the owner's answer in their words") }, ["approval_id", "status", "answer"]),
       async (a) => {
-        if (!ctx.ownerSpoke) throw new Error("Only when the owner wrote in this ticket during this wake. Otherwise the answer comes from their reply to the approval card.");
+        const current = st();
+        const pending = current.approvals.filter(item => item.status === "pending");
+        const target = pending.find(item => item.id === a.approval_id);
+        if (!target) throw new Error("This approval is no longer pending.");
+        const operator = ctx.operatorMessages?.findLast(message => {
+          const text = (message.text || "").trim();
+          if (!text || text !== a.answer.trim() || !(Date.parse(message.at) >= Date.parse(target.at))) return false;
+          const refs = text.match(/\b(?:decision|promote|compensation)-[0-9a-f]{10}\b/gi) || [];
+          if (refs.length ? refs.some(ref => ref !== target.id) : pending.length !== 1) return false;
+          const parsed = require("./owner-dm").parseAnswer(text, target);
+          return parsed.status === a.status && (a.status === "answered" || !text.includes("?"));
+        });
+        if (!ctx.ownerSpoke && !operator) throw new Error("Only when the owner or a verified full operator answered this approval in this ticket during this wake.");
         const { state, approval: ap } = S.answerApproval(st(), a.approval_id, { status: a.status, text: a.answer }, ctx.now());
         if (!ap) throw new Error(`no approval ${a.approval_id} on this ticket`);
+        if (operator) ap.answeredBy = operator.authorId;
         save(state);
         capture("owner_answer", { id: ap.id, status: ap.status, answer: ap.answer });
         return { ok: true, approval: { id: ap.id, status: ap.status, answer: ap.answer } };
