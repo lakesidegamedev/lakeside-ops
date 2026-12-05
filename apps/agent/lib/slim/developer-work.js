@@ -1,0 +1,78 @@
+"use strict";
+
+const { accessFor } = require("./public");
+
+function createDeveloperAccess({ guildId, discord, projectChannel }) {
+  return async function developerOrigin(channel, actor) {
+    if (!projectChannel(channel) || !/^\d{17,20}$/.test(actor)) return false;
+    let member;
+    try {
+      member = await discord("GET", `/guilds/${guildId}/members/${actor}`);
+    } catch (error) {
+      if (error.status === 404) return false;
+      throw error;
+    }
+    if (member.user?.id !== actor || member.user.bot) return false;
+    const roles = await discord("GET", `/guilds/${guildId}/roles`);
+    return (
+      accessFor({
+        authorId: actor,
+        memberRoleIds: member.roles,
+        roles: new Map(roles.map((role) => [role.id, role])),
+      }) === "engineering"
+    );
+  };
+}
+
+// These services publish read-only engine telemetry. Discover the live schemas so new
+// diagnostics are usable as soon as the service exposes them.
+function developerDiagnostics({ adapters, check }) {
+  const sources = ["turndiag", "engine"];
+  const object = (properties, required) => ({
+    type: "object",
+    properties,
+    required,
+    additionalProperties: false,
+  });
+  const server = { type: "string", enum: sources };
+  const tool = { type: "string" };
+  async function catalog(server) {
+    await check();
+    if (!sources.includes(server))
+      throw new Error("Choose a developer diagnostics service.");
+    return adapters.mcpList(server);
+  }
+  return [
+    {
+      name: "discover_diagnostics",
+      description:
+        "Find live turn and engine diagnostics. Select a tool to see its complete argument schema.",
+      input_schema: object({ server, tool }, ["server"]),
+      async handler({ server, tool }) {
+        return (await catalog(server))
+          .filter((entry) => !tool || entry.name === tool)
+          .map((entry) => ({
+            name: entry.name,
+            description: entry.description,
+            ...(tool ? { inputSchema: entry.inputSchema } : {}),
+          }));
+      },
+    },
+    {
+      name: "read_diagnostic",
+      description:
+        "Run an advertised diagnostic with Keir's read-only service credential.",
+      input_schema: object({ server, tool, args: { type: "object" } }, [
+        "server",
+        "tool",
+      ]),
+      async handler({ server, tool, args }) {
+        if (!(await catalog(server)).some((entry) => entry.name === tool))
+          throw new Error("Unknown diagnostic on this service.");
+        return adapters.mcpCall(server, tool, args || {});
+      },
+    },
+  ];
+}
+
+module.exports = { createDeveloperAccess, developerDiagnostics };

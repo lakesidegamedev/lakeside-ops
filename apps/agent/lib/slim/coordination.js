@@ -25,7 +25,7 @@ function assignmentFrom(text) {
   };
 }
 
-function createBridge({ call, discord, file, channel, developers, ownerOrigin = () => false, mayAct, log }) {
+function createBridge({ call, discord, file, channel, developers, ownerOrigin = () => false, projectChannel = () => false, developerOrigin = () => false, mayAct, log }) {
   const db = new DatabaseSync(file);
   db.exec(`
     CREATE TABLE IF NOT EXISTS ingress(id TEXT PRIMARY KEY, message TEXT NOT NULL);
@@ -41,8 +41,9 @@ function createBridge({ call, discord, file, channel, developers, ownerOrigin = 
   const marker = notice => `[project-question ${notice}]`;
 
   const allowed = (source, actor) => (source === channel && developers.has(actor)) || ownerOrigin(source, actor);
+  const canWork = async (source, actor) => allowed(source, actor) || await developerOrigin(source, actor);
   async function submitOwnerWork(m, outcome) {
-    if (!mayAct() || m.access !== "engineering" || !ownerOrigin(m.channelId, m.authorId)) throw new Error("Owner project intake unavailable.");
+    if (!mayAct() || m.access !== "engineering" || !(await canWork(m.channelId, m.authorId))) throw new Error("Developer project intake unavailable.");
     const origin = { channel: m.channelId, developer: m.authorId, message: m.messageId };
     const lookup = () => call("status", { channel: origin.channel, originMessage: origin.message });
     const existing = await lookup();
@@ -61,17 +62,18 @@ function createBridge({ call, discord, file, channel, developers, ownerOrigin = 
   }
 
   function accept(message) {
-    if ((message.channelId !== channel && !ownerOrigin(message.channelId, message.authorId)) || message.access !== "engineering") return false;
+    const roleChannel = projectChannel(message.channelId);
+    if ((!roleChannel && message.channelId !== channel && !ownerOrigin(message.channelId, message.authorId)) || message.access !== "engineering") return false;
     const text = message.content.replace(/<@!?\d+>/g, "").trim();
     const isCommand = START.test(text) || /^project (?:start|status)(?:\s|$)/i.test(text) || PROJECT_STATUS.test(text);
-    const patchRequest = PATCH_REQUEST.test(text) && allowed(message.channelId, message.authorId);
+    const patchRequest = PATCH_REQUEST.test(text) && (roleChannel || allowed(message.channelId, message.authorId));
     const attachedPatchRequest = patchRequest && textFiles(message.attachments).length > 0;
     const isFollowUp = message.replyToKeir && FOLLOW_UP.test(text);
     const task = isFollowUp && message.coordinationReference ? findContext.get(message.coordinationReference)?.task : undefined;
     const context = isFollowUp && ACKNOWLEDGMENT.test(message.replyContext) ? message.replyParentId : undefined;
     const question = !isFollowUp && message.replyToKeir && /^\[project-question ([\da-f-]{36})\]/.exec(message.replyContext);
     if (!isCommand && !patchRequest && !question && !context && !task) return false;
-    if (mayAct() && allowed(message.channelId, message.authorId)) {
+    if (mayAct() && (roleChannel || allowed(message.channelId, message.authorId))) {
       ingress.run(message.messageId, JSON.stringify({
         id: message.messageId, channel: message.channelId, developer: message.authorId, text, context, task, patchRequest, attachedPatchRequest,
         notice: question?.[1], reference: question ? message.coordinationReference : null,
@@ -102,7 +104,7 @@ function createBridge({ call, discord, file, channel, developers, ownerOrigin = 
     const key = `discord:${message.id}`;
     const destination = message.channel || channel;
     const origin = { channel: destination, developer: message.developer, message: message.id };
-    if (!allowed(destination, message.developer)) return;
+    if (!(await canWork(destination, message.developer))) return;
     if (message.notice) {
       const answer = await call("answer", { ...origin, notice: message.notice, reference: message.reference, body: message.text }, key);
       if (answer) await post(destination, key, message.id, `Answer saved. The assignment is ready to resume.`);
@@ -159,7 +161,7 @@ function createBridge({ call, discord, file, channel, developers, ownerOrigin = 
       }
       for (const notice of await call("notices")) {
         if (!mayAct()) return;
-        if (!allowed(notice.origin.channel, notice.origin.developer)) continue;
+        if (!(await canWork(notice.origin.channel, notice.origin.developer))) continue;
         const question = notice.kind === "question";
         const message = await post(notice.origin.channel, `notice:${notice.id}`, notice.origin.message,
           `**${question ? "A question before I continue" : "Assignment complete"}**\n${notice.body}${question ? "\nReply to this message to continue." : ""}`,

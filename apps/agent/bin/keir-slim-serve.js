@@ -345,6 +345,10 @@ async function startPublic() {
     if (c.type === 0 && /^(?:dev-bot|dev-chat(?:-\d+)?)$/.test(c.name)) ownerChannels.add(c.id);
   }
   const ownerOrigin = (channel, actor) => ownerChannels.has(channel) && cfg.fullOperatorIds.includes(actor);
+  const projectChannel = channel => ownerChannels.has(channel);
+  const developerOrigin = require("../lib/slim/developer-work").createDeveloperAccess({ guildId, discord, projectChannel });
+  const developerAccess = async m => m.guildId === guildId && m.access === "engineering" &&
+    (ownerOrigin(m.channelId, m.authorId) || await developerOrigin(m.channelId, m.authorId));
   const authorized = m => m.guildId === guildId && m.access === "engineering" && ownerOrigin(m.channelId, m.authorId);
   const ownerOps = require("../lib/slim/owner-operations").createOwnerOperations({
     authorized: m => m.guildId === guildId && m.access === "engineering" &&
@@ -362,7 +366,7 @@ async function startPublic() {
     file: path.join(cfg.stateDir, "operator-actions.sqlite"),
   });
   const publicIntakeChannels = new Set();
-  const gameplayJudge = makeJudge({ analysis: true, operatorActions, ownerAccess: authorized, inspectOperations: ownerOps.inspect, assignOwnerWork });
+  const gameplayJudge = makeJudge({ analysis: true, operatorActions, developerAccess, ownerAccess: authorized, inspectOperations: ownerOps.inspect, assignOwnerWork });
   const configHeals = require("../lib/slim/config-heals").createConfigHeals({
     file: path.join(cfg.stateDir, "config-heals.json"),
     mcp, operationsIds: cfg.operationsIds, mayAct: () => cfg.mode === "live" && approvalsLive(), post,
@@ -476,7 +480,7 @@ async function startPublic() {
       const call = createClient({ url: process.env.KEIR_COORD_URL, token: process.env.KEIR_COORD_TOKEN });
       coordination = createBridge({
         call, discord, file: path.join(cfg.stateDir, "coordination.sqlite"),
-        channel, developers, ownerOrigin, mayAct: approvalsLive, log,
+        channel, developers, ownerOrigin, projectChannel, developerOrigin, mayAct: approvalsLive, log,
       });
       setInterval(() => coordination.tick(), 15_000);
       const workerTokenFile = process.env.KEIR_COORD_WORKER_TOKEN_FILE;
@@ -485,7 +489,7 @@ async function startPublic() {
         const worker = createProjectWorker({
           call: createClient({ url: process.env.KEIR_COORD_URL, token: fs.readFileSync(workerTokenFile, "utf8").trim() }),
           cfg, sessions: rt.sessions, toolServer: rt.toolServer, adapters: rt.adaptersFor(0),
-          discord, channel, developers, ownerOrigin, operatorActions, mayAct: approvalsLive, log, listCapabilities: server => mcp.list(server),
+          discord, channel, developers, ownerOrigin, developerOrigin, operatorActions, mayAct: approvalsLive, log, listCapabilities: server => mcp.list(server),
           progress: (origin, text, phase) => post({ channelId: origin.channel, messageId: origin.message }, text, phase),
         });
         setInterval(() => worker.tick(), 15_000);
