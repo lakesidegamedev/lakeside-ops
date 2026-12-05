@@ -44,10 +44,26 @@ function repositoryTarget(content, quote, cfg) {
         s.replace(/\.$/, ""),
       ),
     );
-    if (!explicit.length)
-      explicit.push(
-        ...known.filter((slug) => names.has(slug.split("/")[1].toLowerCase())),
-      );
+    if (!explicit.length) {
+      for (const slug of known) {
+        const name = slug.split("/")[1].toLowerCase();
+        if (!names.has(name)) continue;
+        // Common words such as “ask” name a repository only in repository context.
+        if (
+          /^[a-z]{1,4}$/.test(name) &&
+          !new RegExp(
+            "\\b(?:repo(?:sitory)?|in|for)\\s+" +
+              name +
+              "\\b|\\b" +
+              name +
+              "\\s+(?:repo(?:sitory)?|PR)\\b",
+            "i",
+          ).test(prose)
+        )
+          continue;
+        explicit.push(slug);
+      }
+    }
     if (!explicit.length) explicit.push(...links);
     return [
       ...new Set(
@@ -83,6 +99,40 @@ function repositoryTarget(content, quote, cfg) {
   return {
     explicit: !!candidates.length,
     slug: slug.toLowerCase() === fallback.toLowerCase() ? fallback : slug,
+  };
+}
+
+// Keep short names current as repositories are created or renamed. A qualified
+// target still resolves when GitHub is unavailable.
+function repositoryResolver(cfg, list, log) {
+  let known = cfg.projectRepositories || [];
+  let refreshAt = 0;
+  let refreshing;
+  return async (text, quote) => {
+    if (Date.now() >= refreshAt) {
+      refreshing ||= Promise.resolve()
+        .then(list)
+        .then(
+          (names) => {
+            known = [
+              ...new Set([...(cfg.projectRepositories || []), ...names]),
+            ];
+            refreshAt = Date.now() + 300000;
+          },
+          (error) => {
+            refreshAt = Date.now() + 30000;
+            log?.("Repository catalog refresh failed: " + error.message);
+          },
+        )
+        .finally(() => {
+          refreshing = null;
+        });
+      await refreshing;
+    }
+    return repositoryTarget(text, quote, {
+      ...cfg,
+      projectRepositories: known,
+    });
   };
 }
 
@@ -300,4 +350,9 @@ async function scopedProject({
     gitView: () => ({ tree, meta, objects: path.join(meta, "objects") }),
   };
 }
-module.exports = { repositoryTarget, repositoryNames, scopedProject };
+module.exports = {
+  repositoryTarget,
+  repositoryNames,
+  repositoryResolver,
+  scopedProject,
+};

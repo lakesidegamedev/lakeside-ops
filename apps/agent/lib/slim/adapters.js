@@ -128,6 +128,12 @@ function createLiveAdapters({ mcp, cfg = {}, ticketCheckout, notifyOwner, gh = (
       return JSON.parse(await gh(["api", `repos/${repository}/actions/jobs/${job}`], { timeoutMs: 30000 })).steps || [];
     },
     projectBranch: require("./project-github").projectBranch({ cfg, gh, git, credentials: keirGitHubOptions }),
+    async organizationRepositories() {
+      const org = cfg.gameRepoSlug.split("/")[0];
+      const options = await keirGitHubOptions();
+      const names = await gh(["api","--paginate","orgs/"+org+"/repos?per_page=100","--jq",".[] | select(.archived == false and .disabled == false) | .full_name"],options);
+      return names.split(/\r?\n/).filter(Boolean);
+    },
     forProjectRepository(repository,ticket) {
       return require("./project-repository").scopedProject({repository,ticket,cfg,gh,git,credentials:keirGitHubOptions,
         makeAdapters:options=>createLiveAdapters({mcp,notifyOwner,ssh,...options})});

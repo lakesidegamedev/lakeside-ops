@@ -284,3 +284,24 @@ test("only an explicit merge request can merge a scoped repository PR", async ()
     assert.equal(count, Number(permitted));
   }
 });
+
+test("the live catalog resolves repositories without a host checkout and coalesces lookups", async () => {
+  let count = 0;
+  const resolve = require("../lib/slim/project-repository").repositoryResolver(
+    cfg,
+    async () => {
+      count++;
+      return ["studio/new-dashboard", "studio/ask"];
+    },
+  );
+  const result = await Promise.all([
+    resolve("maintain new-dashboard"),
+    resolve("Can I ask you a question?"),
+    resolve("review the ask repo"),
+  ]);
+  assert.deepEqual(
+    result.map((x) => x.slug),
+    ["studio/new-dashboard", "studio/game", "studio/ask"],
+  );
+  assert.equal(count, 1);
+});

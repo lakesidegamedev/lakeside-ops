@@ -14,7 +14,7 @@ const schema = (properties, required) => ({ type: "object", properties, required
 const text = (maxLength) => ({ type: "string", minLength: 1, maxLength });
 
 function createProjectWorker({ call, cfg, sessions, toolServer, adapters, discord, channel, developers, ownerOrigin = () => false,
-  developerOrigin = () => false, productionRole = () => false, mayAct, progress, log, listCapabilities, operatorActions, readFile = readDiscussionFile, checkout = liveCheckout(cfg) }) {
+  resolveRepository, developerOrigin = () => false, productionRole = () => false, mayAct, progress, log, listCapabilities, operatorActions, readFile = readDiscussionFile, checkout = liveCheckout(cfg) }) {
   const stateFile = path.join(cfg.stateDir, "coordination-worker.json");
   let running = false;
   let retryAfter = 0;
@@ -59,12 +59,13 @@ function createProjectWorker({ call, cfg, sessions, toolServer, adapters, discor
     const ticket = Number.parseInt(task.id.replaceAll("-", "").slice(0, 13), 16) + 2 ** 52;
     const {repositoryTarget} = require("./project-repository");
     const answer = task.answers?.at(-1)?.answer;
-    let target = repositoryTarget(message.content, quote?.content, cfg);
-    if (target.error && answer) target = repositoryTarget(answer, message.content, cfg);
+    const resolve = resolveRepository || ((text, reply) => repositoryTarget(text, reply, cfg));
+    let target = await resolve(message.content, quote?.content);
+    if (target.error && answer) target = await resolve(answer, message.content);
     if (!target.explicit && !target.error) {
       const expected = repositoryTarget(task.outcome, null, cfg);
       if (expected.explicit && expected.slug !== target.slug) return {question:"Please confirm the repository for this assignment by its owner/name."};
-      if (answer) target = repositoryTarget(answer,quote?.content,cfg);
+      if (answer) target = await resolve(answer,quote?.content);
     }
     if (target.error) return {question:target.error};
     let projectView;
