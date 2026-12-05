@@ -82,17 +82,28 @@ function createBridge({ call, discord, file, channel, developers, ownerOrigin = 
     return true;
   }
 
-  async function post(destination, key, source, content, { question, task } = {}) {
+  async function post(destination, key, source, content, { question, task, replaceMessage } = {}) {
     const saved = delivered.get(key);
     if (saved) {
       if (task) saveContext.run(saved.message, task);
       return saved.message;
     }
     const nonce = createHash("sha256").update(key).digest("hex").slice(0, 24);
-    const message = await discord("POST", `/channels/${destination}/messages`, {
+    const payload = {
       content: question ? `${marker(question)}\n${content}` : content,
-      message_reference: { message_id: source, fail_if_not_exists: true },
       allowed_mentions: { parse: [], replied_user: false },
+    };
+    let message;
+    if (replaceMessage) {
+      try {
+        message = await discord("PATCH", `/channels/${destination}/messages/${replaceMessage}`, payload);
+        if (message?.id !== replaceMessage) throw Error("Discord did not confirm the status edit.");
+      } catch (error) {
+        if (error.status !== 404) throw error;
+      }
+    }
+    if (!message) message = await discord("POST", `/channels/${destination}/messages`, {
+      ...payload, message_reference: { message_id: source, fail_if_not_exists: true },
       nonce, enforce_nonce: true,
     });
     remember.run(key, message.id);
@@ -165,7 +176,7 @@ function createBridge({ call, discord, file, channel, developers, ownerOrigin = 
         const question = notice.kind === "question";
         const message = await post(notice.origin.channel, `notice:${notice.id}`, notice.origin.message,
           `**${question ? "A question before I continue" : "Assignment complete"}**\n${notice.body}${question ? "\nReply to this message to continue." : ""}`,
-          { question: question ? notice.id : null, task: notice.task });
+          { question: question ? notice.id : null, task: notice.task, replaceMessage: notice.replaceMessage });
         await call("posted", { notice: notice.id, message }, `posted:${notice.id}`);
       }
     } catch (error) {

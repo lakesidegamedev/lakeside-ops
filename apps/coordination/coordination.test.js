@@ -263,3 +263,33 @@ test("only the assigned worker can reconsider a machine blocker once per evidenc
   assert.equal(call(worker,"reconsider",{...wake,notice:next,fingerprint:"revision-two"}).ready,true);
   assert.deepEqual(call(worker,"claim").answers,[]);
 });
+
+test("automatic rechecks edit their prior status, including after a delivery retry",async t=>{
+  const dir=mkdtempSync(join(tmpdir(),"quiet-rechecks-"));
+  const store=openStore(join(dir,"tasks.sqlite"));
+  const keir={role:"keir",id:"keir",project:"game"},worker={role:"worker",id:"worker",project:"game"};
+  let seq=0,failReceipt=false;
+  const call=(actor,op,args,key)=>store.execute(actor,op,args,key || String(++seq));
+  const origin={channel:"1".repeat(18),developer:"2".repeat(18),message:"3".repeat(18)};
+  const {id}=call(keir,"submit",{origin,outcome:"Check PR",acceptance:"Verify",constraints:"Scoped"});
+  const claim=call(worker,"claim").claim;
+  call(worker,"checkpoint",{task:id,claim,artifact:"PR",progress:"Read",next:"Wait"});
+  const {id:notice}=call(worker,"question",{task:id,claim,body:"Waiting for checks."});
+  const changes=[],discordId="4".repeat(18);
+  const bridge=createBridge({file:join(dir,"bridge.sqlite"),channel:origin.channel,developers:new Set([origin.developer]),mayAct:()=>true,log:()=>{},
+    call:(op,args,key)=>{if(op==="posted" && failReceipt){failReceipt=false;throw Error("transient");}return call(keir,op,args,key);},
+    discord:async(method,route,body)=>{changes.push({method,route,body});return {id:discordId};}});
+  t.after(()=>{bridge.close();store.close();rmSync(dir,{recursive:true,force:true});});
+  await bridge.tick();
+  call(worker,"reconsider",{task:id,notice,fingerprint:"updated"});
+  const recovered=call(worker,"claim");
+  assert.equal(recovered.reconsidered,true);
+  call(worker,"finish",{task:id,claim:recovered.claim,summary:"GitHub verified the merge.",evidence:"PR link"});
+  failReceipt=true;
+  await bridge.tick();
+  await bridge.tick();
+  assert.deepEqual(changes.map(c=>c.method),["POST","PATCH"]);
+  assert.equal(changes[1].route,"/channels/"+origin.channel+"/messages/"+discordId);
+  assert.deepEqual(changes[1].body.allowed_mentions,{parse:[],replied_user:false});
+  assert.equal(call(keir,"notices").length,0);
+});
