@@ -33,6 +33,14 @@ function createProjectWorker({ call, cfg, sessions, toolServer, adapters, discor
     if (!allowed(origin) || !/^\d{17,22}$/.test(origin.message)) throw new Error("The requester no longer has project access.");
     const message = await discord("GET", `/channels/${origin.channel}/messages/${origin.message}`);
     if (message.author?.id !== origin.developer) throw new Error("The original request could not be verified.");
+    // A resumed Discord assignment can have been opened before the PR route was deployed.
+    if (ownerOrigin(origin.channel, origin.developer)) {
+      const { prNumber } = require("./pr-review");
+      const { authorApprovalStatus } = require("./pr-authority");
+      const authority = await authorApprovalStatus({ message, linkedId: cfg.githubAuthorIds?.[origin.developer],
+        repository: cfg.gameRepoSlug, adapters, number: prNumber(message.content) });
+      if (authority) return authority;
+    }
     const quote = message.referenced_message;
     const files = [...textFiles(message.attachments), ...textFiles(quote?.attachments)].slice(0, 3);
     const history = await discord("GET", `/channels/${origin.channel}/messages?before=${origin.message}&limit=12`);

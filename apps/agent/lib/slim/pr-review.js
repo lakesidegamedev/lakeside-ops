@@ -1,5 +1,6 @@
 "use strict";
 
+const { authorApprovalStatus } = require("./pr-authority");
 const { checkPublicText } = require("./tools");
 const { DEFAULT_WAKE_TIMEOUT_MS } = require("./config");
 
@@ -251,7 +252,11 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
       const number = mergeNumber(message);
       if (!number) return "Which AHDGame PR should I merge? Send its number or link.";
       const pr = await adapters.githubGet(`${pulls}/${number}`);
-      if (String(pr.user?.id) !== author) return "This PR belongs to another GitHub account. Its author can request the merge.";
+      const expectedAuthor = String(pr.user?.id);
+      if (expectedAuthor !== author) {
+        const admins = await adapters.githubPages(`repos/${repository}/collaborators?permission=admin&per_page=100`);
+        if (!admins.some(user => String(user.id) === author && user.role_name === "admin")) return "Merging another author’s PR requires repository Admin access.";
+      }
       if (pr.base?.ref !== "development") return "I can self-merge a contributor PR into development.";
       if (pr.merged) return `AHDGame #${number} is already merged. ${pr.html_url}`;
       if (pr.state !== "open" || pr.draft) return `AHDGame #${number} must be open and ready for review.`;
@@ -265,7 +270,7 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
         return `${conflict} I’ve queued the conflict resolution and will report back here with the revised commit for confirmation. ${pr.html_url}`;
       }
       message.mergeHead = head;
-      const result = await adapters.mergeToDevelopment({ pr: pr.html_url, author, head, assertLive });
+      const result = await adapters.mergeToDevelopment({ pr: pr.html_url, author: expectedAuthor, head, assertLive });
       if (result.merged) return `I squash-merged AHDGame #${number} into development at ${result.sha.slice(0, 10)}. ${pr.html_url}`;
       if (result.retry && progress && now() - Date.parse(message.at) < CI_FOLLOW_MS) {
         await progress("merge-wait", result.note + " I’ll recheck this revision.");
@@ -308,6 +313,8 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
       return details.join("\n\n");
     }
     if (pr.state !== "open") return `${label} is ${pr.merged_at ? "merged" : "closed"}.`;
+    const authority = await authorApprovalStatus({ message, linkedId: authorForMerge(message), repository, adapters, number, pr });
+    if (authority) return authority.summary + "\n\n" + authority.evidence;
     if (approvalQuestion(message.content) || /^(?:https?:\/\/\S+\s+)?(?:done|updated|fixed)[.!]*$/i.test(message.content.trim())) {
       const { failed, pending, latest } = await checksFor(head);
       const failures = [];

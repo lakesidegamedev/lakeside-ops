@@ -23,6 +23,7 @@ test("Discord self-merge matches both identities, checks the newest runs, and ve
   const checks = REQUIRED_CHECKS.map((name, id) => ({ id, name, status: "completed", conclusion: "success" }));
   const writes = [];
   let liveChecks = 0;
+  let otherAdmin = false;
   const assignments = [];
   const adapters = createLiveAdapters({ cfg, gh: async (args, options) => {
     if (args[1] === "user") {
@@ -35,7 +36,10 @@ test("Discord self-merge matches both identities, checks the newest runs, and ve
       writes.push(pr.user.id);
       return JSON.stringify({ merged: true, sha: "a".repeat(40) });
     }
+    if (args.some(arg => arg.includes("/collaborators?permission=admin"))) return otherAdmin ? JSON.stringify({ id: 102, role_name: "admin" }) : "";
+    if (args.some(arg => arg.includes("/issues/42/comments"))) return JSON.stringify({ user: { id: 102 }, body: "/approve " + pr.head.sha.slice(0, 9) });
     const route = args.at(-1);
+    if (route.includes("/collaborators/contributor/permission")) return JSON.stringify({ user: { id: 102 }, role_name: "admin" });
     if (route.endsWith("/pulls/42")) return JSON.stringify(pr);
     if (route.includes("/check-runs?")) return JSON.stringify({ check_runs: checks });
     if (route.includes("/pulls?state=open&base=staging")) return "[]";
@@ -52,7 +56,9 @@ test("Discord self-merge matches both identities, checks the newest runs, and ve
     id: "message", author: { id: actor }, content, mentions: [{ id: "123" }], channel_id: "dev", guild_id: "guild", ...extra,
   });
   assert.match(await send(first), /squash-merged.*aaaaaaaaaa/);
-  assert.match(await send(second), /another GitHub account/);
+  assert.match(await send(second), /requires repository Admin/);
+  otherAdmin = true;
+  assert.match(await send(second), /squash-merged/);
   assert.match(await send(first, undefined, { channel_id: "outside" }), /development channel/);
   pr.user.id = 102;
   assert.match(await send(second), /squash-merged/);
@@ -70,9 +76,10 @@ test("Discord self-merge matches both identities, checks the newest runs, and ve
   pr.mergeable = true;
   pr.user.login = "contributor";
   assert.match(await send(second, "<@123> Can I self-merge PR #42?"), /You can merge your own/);
+  assert.match(await send(second, "<@123> Can you approve this PR now https://github.com/lakesidegamedev/AHDGame/pull/42. According to the screenshot I am supposed to be able to approve these now"), /GitHub disables Approve.*Admin access.*found your \/approve comment/s);
   assert.equal(await send(first, undefined, { webhook_id: "external" }), undefined);
-  assert.deepEqual(writes, [101, 102]);
-  assert.equal(liveChecks, 2);
+  assert.deepEqual(writes, [101, 101, 102]);
+  assert.equal(liveChecks, 3);
   assert.equal(assignments.length, 1);
 });
 
