@@ -305,3 +305,38 @@ test("the live catalog resolves repositories without a host checkout and coalesc
   );
   assert.equal(count, 1);
 });
+
+test("the project worker can trace arbitrary workflows and their real analysis receipts in the selected repo", async () => {
+  const calls = [];
+  const tool = require("../lib/slim/project-records").projectRecords({
+    repository: "studio/other",
+    check: async () => {},
+    read: async (...a) => {
+      calls.push(a);
+      return { total_count: 1 };
+    },
+  });
+  const sha = "f".repeat(40);
+  await tool.handler({
+    resource: "actions/workflows/future-check.yml/runs",
+    filters: { head_sha: sha },
+  });
+  await tool.handler({ resource: "actions/runs/123/jobs" });
+  await tool.handler({
+    resource: "code-scanning/analyses",
+    filters: { ref: "refs/heads/trunk" },
+  });
+  for (const invalid of [
+    "../other",
+    "actions/secrets",
+    "actions/runs/123/rerun",
+    "//another.host",
+  ])
+    await assert.rejects(tool.handler({ resource: invalid }));
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[0], [
+    "studio/other",
+    "actions/workflows/future-check.yml/runs",
+    { head_sha: sha, per_page: "5" },
+  ]);
+});

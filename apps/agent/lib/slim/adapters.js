@@ -128,6 +128,12 @@ function createLiveAdapters({ mcp, cfg = {}, ticketCheckout, notifyOwner, gh = (
       return JSON.parse(await gh(["api", `repos/${repository}/actions/jobs/${job}`], { timeoutMs: 30000 })).steps || [];
     },
     projectBranch: require("./project-github").projectBranch({ cfg, gh, git, credentials: keirGitHubOptions }),
+    async readRepositoryRecords(repository, resource, filters) {
+      if (repository !== cfg.gameRepoSlug) throw Error("Unexpected repository.");
+      const options = await keirGitHubOptions();
+      const fields = Object.entries(filters).flatMap(([key,value]) => ["-f", key+"="+value]);
+      return JSON.parse(await gh(["api","-X","GET","repos/"+repository+"/"+resource,...fields],options));
+    },
     async organizationRepositories() {
       const org = cfg.gameRepoSlug.split("/")[0];
       const options = await keirGitHubOptions();
