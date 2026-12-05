@@ -233,11 +233,35 @@ function createOperatorActions({
         name: "discover_game_controls",
         description:
           "Read live game-owned control schemas and effective production values. Discover a new feature here before considering a code change.",
-        input_schema: input({}),
-        async handler() {
+        input_schema: input({ surface: string, field: string }, []),
+        async handler({ surface, field } = {}) {
           await verifySource("game");
           catalog = await discover();
-          return catalog;
+          const selected = catalog.filter(
+            (s) => !surface || s.name === surface,
+          );
+          if (!field) return selected;
+          return selected.map((s) => {
+            const properties = s.inputSchema.properties;
+            if (!properties) return s;
+            const keys = Object.keys(properties).filter((k) =>
+              k.toLowerCase().includes(field.toLowerCase()),
+            );
+            return {
+              name: s.name,
+              inputSchema: {
+                ...s.inputSchema,
+                properties: Object.fromEntries(
+                  keys.map((k) => [k, properties[k]]),
+                ),
+              },
+              state: Object.fromEntries(
+                keys
+                  .filter((k) => Object.hasOwn(s.state, k))
+                  .map((k) => [k, s.state[k]]),
+              ),
+            };
+          });
         },
       },
       {
@@ -300,6 +324,7 @@ function createOperatorActions({
           const fields = Object.entries(change)
             .filter(([k]) => Object.hasOwn(before, k))
             .map(([k, v]) => [[k], v]);
+          let keyedValue = false;
           if (
             typeof change.key === "string" &&
             Object.hasOwn(change, "value")
@@ -307,7 +332,12 @@ function createOperatorActions({
             const paths = leaves(before).filter(
               ([path]) => path.at(-1) === change.key,
             );
-            if (paths.length === 1) fields.push([paths[0][0], change.value]);
+            if (paths.length === 1) {
+              fields.push([paths[0][0], change.value]);
+              keyedValue = Object.keys(change).every((k) =>
+                ["kind", "key", "value"].includes(k),
+              );
+            }
           }
           if (
             fields.some(
@@ -337,7 +367,7 @@ function createOperatorActions({
           ]);
           if (
             fields.length &&
-            fields.length === Object.keys(change).length &&
+            (keyedValue || fields.length === Object.keys(change).length) &&
             matches(before)
           ) {
             return {
