@@ -178,7 +178,7 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
           }
         }
         const workdir = fs.mkdtempSync(path.join(os.tmpdir(), "keir-page-"));
-        const file = path.join(workdir, "page.png");
+        const file = path.join(workdir, visual.preview ? "design-preview.png" : "page.png");
         const key = `keir-${visual.id.slice(0, 24)}`;
         try {
           fs.writeFileSync(file, Buffer.from(visual.image.data, "base64"), { mode: 0o600 });

@@ -176,6 +176,26 @@ test("visual replies carry the inspected page image without logging it", async (
   } finally { endpoint.close(); server.close(); }
 });
 
+test("a requested design is staged as a PNG and delivered only to the originating ticket", async t => {
+  const { ctx, tools } = fakeCtx();
+  const png = Buffer.from("preview PNG");
+  t.mock.method(require("../lib/operator/preview"), "render", async ({ html }) => {
+    assert.match(html, /Preview fixture/);
+    return { png };
+  });
+  const result = await tools.render_preview.handler({ html: "<h1>Preview fixture</h1>" });
+  assert.equal(result.image.data, png.toString("base64"));
+  let outgoing;
+  ctx.adapters.post = async args => { outgoing = args; return { delivered: true, visualAttached: true }; };
+  const msg = { text: "Here is the proposed layout with example prices.", kind: "answer", basis: "design preview", visual_example: true };
+  const reply = await tools.post_reply.handler(msg);
+  assert.equal(reply.delivery.visualAttached, true);
+  assert.equal(outgoing.ticket, ctx.ticket);
+  assert.equal(outgoing.visual.preview, true);
+  assert.deepEqual(outgoing.visual.image, result.image);
+  await assert.rejects(tools.post_reply.handler(msg), /render_preview/);
+});
+
 test("the verified owner panel is available to attach only through its ticket context", async () => {
   const { tools, ctx } = fakeCtx();
   ctx.adapters.siteView = async () => ({ privateSupportView: true, image: { data: "AA==", media_type: "image/png" } });

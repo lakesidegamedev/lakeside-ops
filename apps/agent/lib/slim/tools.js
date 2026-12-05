@@ -151,9 +151,9 @@ function buildTools(ctx) {
         return { ok: true };
       }),
     tool("post_reply", "Post a message to the player in this ticket's channel. Check the draft against the style guide first. basis: where each fact in the post comes from. If refused, every problem is listed; fix them all and post again.",
-      obj({ text: str("the message, as the player will read it"), kind: str("answer, update or question", { enum: ["answer", "update", "question"] }), basis: str("self-review: the reads behind each fact, or 'no facts'"), visual_example: { type: "boolean", description: "attach the verified site_view screenshot to this reply in its original ticket" } }, ["text", "kind", "basis"]),
+      obj({ text: str("the message, as the player will read it"), kind: str("answer, update or question", { enum: ["answer", "update", "question"] }), basis: str("self-review: the reads behind each fact, or 'no facts'"), visual_example: { type: "boolean", description: "attach the most recently inspected site_view screenshot or render_preview design in this ticket" } }, ["text", "kind", "basis"]),
       async ({ text, kind, basis, visual_example }) => {
-        if (visual_example && !visual) throw new Error("Call site_view and inspect the after screenshot first.");
+        if (visual_example && !visual) throw new Error("Call site_view or render_preview and inspect its image first.");
         if (String(basis || "").trim().length < 4) throw new Error("basis is your self-review: list the reads behind each fact in the post, or say 'no facts'.");
         const shaped = rules.shape(text);
         const check = rules.checkPost(shaped, ruleCtx(kind));
@@ -171,7 +171,7 @@ function buildTools(ctx) {
           return refuse(check.problems);
         }
         const delivered = await ctx.adapters.post({ ticket: ctx.ticket, text: shaped, kind, ...(visual_example ? { visual } : {}) });
-        if (visual_example && delivered?.delivered !== false) visual = null;
+        if (visual_example && delivered?.visualAttached) visual = null;
         save(S.recordPost(st(), { text: shaped, kind, delivered: delivered?.delivered !== false, channelId: delivered?.channelId, messageIds: delivered?.messageIds }, ctx.now()));
         capture("post", { text: shaped, postKind: kind, basis: String(basis).slice(0, 1000), delivery: delivered });
         return { posted: true, delivery: delivered };
@@ -293,6 +293,9 @@ function buildTools(ctx) {
     tool("site_read", "Open a public page of the game (ahousedividedgame.com) as a logged-out visitor sees it, and read its text. Use it to check a fix on the real page. Your shell has no network; use this instead of curl.",
       obj({ path: str("page path, for example /corporation/126"), device: str("desktop, iphone or android", { enum: ["desktop", "iphone", "android"] }) }, ["path"]),
       async (a) => { const result = await ctx.adapters.siteRead(a); recordComparisonRead("site_read", result); return result; }),
+    require("./design-preview").designPreviewTool(image => {
+      visual = { id: crypto.randomBytes(16).toString("hex"), image, preview: true };
+    }),
     tool("site_view", "Visually inspect the released page. For a corporate sector linked by the reporter in an open bug ticket, provide panel to inspect the reporter’s actual CEO data. Read each affected panel yourself before asking for a screenshot. Pass settlement_turn to match regional orders, seller receipts and prices. Omit panel for a public comparison page.",
       obj({ path: str("game page path"), panel: str("linked reporter sector panel", { enum: ["overview", "market", "operations", "build"] }), settlement_turn: { type: "integer", minimum: 0 }, device: str("player device", { enum: ["desktop", "iphone", "android"] }), focus_text: str("exact visible text to bring into view"), darkMode: { type: "boolean" }, reducedMotion: { type: "boolean" } }, ["path"]),
       async (a) => {

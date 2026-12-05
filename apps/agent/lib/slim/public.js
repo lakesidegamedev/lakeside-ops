@@ -71,7 +71,7 @@ function createPublicLog(file) {
 function createMentionPoster({ discord, assertLive }) {
   return async (m, reply, phase) => {
     assertLive();
-    const { text, chart } = typeof reply === "string" ? { text: reply } : reply;
+    const { text, chart, preview } = typeof reply === "string" ? { text: reply } : reply;
     const route = `/channels/${m.channelId}/messages`;
     const progressNonce = { "review-start": "rs", "review-check": "rc", "review-ci": "ri", "rollout-result": "rr", "post-merge-deploy": "pd", "merge-wait": "mw", "merge-conflict": "mc", "patch-start": "ps", "patch-check": "pc" }[phase];
     const payload = {
@@ -79,15 +79,16 @@ function createMentionPoster({ discord, assertLive }) {
       message_reference: { message_id: m.messageId, fail_if_not_exists: false },
       allowed_mentions: { parse: [], replied_user: !phase || phase === "rollout-result" },
     };
-    if (!chart) return discord("POST", route, payload);
-    const filename = "gameplay-chart.png";
+    const image = preview || chart;
+    if (!image) return discord("POST", route, payload);
+    const filename = preview ? "design-preview.png" : "gameplay-chart.png";
     const form = new FormData();
     form.set("payload_json", JSON.stringify({ ...payload,
-      attachments: [{ id: 0, filename, description: chart.description.slice(0, 1024) }],
+      attachments: [{ id: 0, filename, description: image.description.slice(0, 1024) }],
     }));
-    form.set("files[0]", new Blob([Buffer.from(chart.png, "base64")], { type: "image/png" }), filename);
+    form.set("files[0]", new Blob([Buffer.from(image.png, "base64")], { type: "image/png" }), filename);
     const result = await discord("POST", route, form);
-    if (!result?.attachments?.some((attachment) => attachment.filename === filename)) throw new Error("Discord did not confirm the chart attachment.");
+    if (!result?.attachments?.some((attachment) => attachment.filename === filename)) throw new Error("Discord did not confirm the " + (preview ? "preview" : "chart") + " attachment.");
     return result;
   };
 }
