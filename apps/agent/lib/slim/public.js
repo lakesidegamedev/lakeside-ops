@@ -245,10 +245,12 @@ function createMentionRouter({ guildId, botId, staffIds, ownerIds, developmentCh
       if (access === "player") return;
       const parentId = channels.get(data.channel_id)?.parent_id;
       if ([channels.get(data.channel_id), channels.get(parentId)].some(c => moderationChannel(c?.name))) return;
-      const dev = Boolean(developmentChannel && (data.channel_id === developmentChannel || parentId === developmentChannel));
+      const configuredDevelopmentChannel = Boolean(developmentChannel && (data.channel_id === developmentChannel || parentId === developmentChannel));
+      const room = channels.get(data.channel_id);
+      const dev = configuredDevelopmentChannel || (room?.type === 0 && /^dev-chat(?:-\d+)?$/.test(room.name));
       const quotedReference = data.referenced_message?.message_reference;
       const replyParentId = quotedReference?.channel_id && quotedReference.channel_id !== data.channel_id ? undefined : quotedReference?.message_id;
-      return onMention({ staff: true, access, guildId, developmentChannel: dev, replyToKeir, keirId: botId, replyParentId,
+      return onMention({ staff: true, access, guildId, developmentChannel: dev, configuredDevelopmentChannel, replyToKeir, keirId: botId, replyParentId,
         coordinationReference: replyToKeir ? data.referenced_message.id : undefined,
         replyMessageId: data.referenced_message?.id, attachments: data.attachments, replyAttachments: data.referenced_message?.attachments,
         replyContext: String(data.referenced_message?.content || "").slice(0, 1700), channelId: data.channel_id, parentId: channels.get(data.channel_id)?.parent_id, channelName: channels.get(data.channel_id)?.name || "Discord",

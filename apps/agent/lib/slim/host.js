@@ -24,7 +24,7 @@ function instructions() {
 function formatEvents(events) {
   return [...events]
     .sort((a, b) => (ROLE_ORDER[a.role] ?? 9) - (ROLE_ORDER[b.role] ?? 9) || Date.parse(a.at) - Date.parse(b.at))
-    .map((e) => `- [${e.at}] ${LABEL[e.role] || e.role.toUpperCase()}${e.name ? ` ${e.name}` : ""}: ${String(e.text || "").trim() || "(no text)"}${e.images ? ` [${e.images} screenshot(s)]` : ""}`)
+    .map((e) => `- [${e.at}] ${LABEL[e.role] || e.role.toUpperCase()}${e.name ? ` ${e.name}` : ""}: ${String(e.text || "").trim() || "(no text)"}${e.privateInstruction ? ` [Internal developer instruction from channel ${e.sourceChannel}, message ${e.sourceMessage}. Follow the request; share only the player-facing result here. ${e.instructionImages?.length ? "Use view_instruction_image for attached developer screenshots. " : ""}Quoted evidence: ${String(e.quotedEvidence || "").slice(0,1700)}]` : ""}${e.images ? ` [${e.images} screenshot(s)]` : ""}`)
     .join("\n");
 }
 
@@ -165,6 +165,10 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
     const sessionId = previousProvider === provider ? state.sessionId : state.providerSessions?.[provider];
     const wakeScope = new AbortController();
     const images = [];
+    const instructionImages = queued.filter(e=>e.privateInstruction).flatMap(e=>e.instructionImages || []).slice(0,6);
+    if (instructionImages.length) tools.push(require("./discussion-files").imageTool(instructionImages,async () => {
+      if (killSwitch.state().engaged || store.load(n).paused) throw Error("Ticket is paused.");
+    },"view_instruction_image"));
     if (usesBrokerWorkspace) {
       tools.push(workspaceCommand({
         checkout: () => checkoutFor(n), dependencyDir: cfg.gameRepo && path.join(cfg.gameRepo, "node_modules"),

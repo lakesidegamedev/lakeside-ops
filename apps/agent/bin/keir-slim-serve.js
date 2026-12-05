@@ -509,7 +509,9 @@ async function startPublic() {
     guild: { roles, channels },
     onMention: (m) => {
       try {
-        if (coordination?.accept(m)) return;
+        m.gameRepoSlug = cfg.gameRepoSlug;
+        const unsupported = require("../lib/slim/pr-target").unsupportedPr(m.content, m.replyContext, cfg.gameRepoSlug);
+        if (!unsupported && coordination?.accept(m)) return;
       } catch (error) {
         log(`Coordination intake failed: ${error.message}`);
         return;

@@ -236,3 +236,30 @@ test("an owner investigation survives redelivery, parks on a real decision and r
   assert.equal(store.execute(broker, "status", { task: task.id }).state, "ready");
   assert(question.id);
 });
+
+test("only the assigned worker can reconsider a machine blocker once per evidence change", t => {
+  const store = openStore(":memory:");
+  t.after(() => store.close());
+  const worker = {role:"worker",id:"worker",project:"game"};
+  const keir = {role:"keir",id:"keir",project:"game"};
+  let key = 0;
+  const call = (actor,op,args={})=>store.execute(actor,op,args,String(++key));
+  const origin={channel:"1".repeat(18),developer:"2".repeat(18),message:"3".repeat(18)};
+  const {id} = call(keir,"submit",{outcome:"Check PR",constraints:"Original request",acceptance:"Verify checks",origin});
+  const park = () => {
+    const {claim}=call(worker,"claim");
+    call(worker,"checkpoint",{task:id,claim,artifact:"PR",progress:"Read",next:"Check"});
+    return call(worker,"question",{task:id,claim,body:"Waiting for CI"}).id;
+  };
+  const notice=park();
+  const wake={task:id,notice,fingerprint:"revision-one"};
+  assert.equal(call(worker,"waiting")[0].notice,notice);
+  assert.throws(()=>call({...worker,id:"other"},"reconsider",wake),/Unknown assignment/);
+  assert.equal(call(worker,"reconsider",wake).ready,true);
+  assert.equal(call(keir,"notices").length,0);
+  assert.throws(()=>call(keir,"answer",{notice}),/Unknown question/);
+  const next=park();
+  assert.equal(call(worker,"reconsider",{...wake,notice:next}).ready,false);
+  assert.equal(call(worker,"reconsider",{...wake,notice:next,fingerprint:"revision-two"}).ready,true);
+  assert.deepEqual(call(worker,"claim").answers,[]);
+});

@@ -9,7 +9,7 @@ const run = promisify(execFile);
 
 // The provider runs outside this sandbox to reach its API. Commands supplied
 // by the model run here with a separate network and just the ticket checkout.
-function workspaceCommand({ checkout, dependencyDir, canWrite, signal }) {
+function workspaceCommand({ checkout, dependencyDir, canWrite, signal, gitView }) {
   return {
     name: "workspace_command",
     description: "Run a focused shell command in this ticket's game checkout. Use it to inspect code, edit the live ticket checkout and run focused checks. No network or Git credentials. Open or merge pull requests through Keir's tools.",
@@ -33,6 +33,11 @@ function workspaceCommand({ checkout, dependencyDir, canWrite, signal }) {
           fs.lstatSync(modules).isSymbolicLink() && fs.readlinkSync(modules) === dependencyDir) {
         args.push("--ro-bind", dependencyDir, dependencyDir);
       }
+      const view = gitView?.();
+      if (view) args.push("--ro-bind", view.meta, view.meta, "--ro-bind", view.objects, view.objects,
+        "--setenv", "GIT_DIR", view.meta, "--setenv","GIT_WORK_TREE","/work",
+        "--setenv","GIT_CONFIG_COUNT","2","--setenv","GIT_CONFIG_KEY_0","safe.directory",
+        "--setenv","GIT_CONFIG_VALUE_0","*","--setenv","GIT_CONFIG_KEY_1","core.bare","--setenv","GIT_CONFIG_VALUE_1","false");
       const npm = host.bin("npm");
       if (path.isAbsolute(npm)) {
         const npmCli = fs.realpathSync(npm);

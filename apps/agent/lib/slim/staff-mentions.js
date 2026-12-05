@@ -8,9 +8,11 @@ const ASK_FOR_QUESTION = "What would you like me to check?";
 /** A staff ping checks the ticket's progress in the normal ticket session. */
 function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGameplay, reviewPullRequest, rolloutAction, configHeal, moderationAction, ownerOperation, ownerIds = [] }) {
   return async (message, progress) => {
+    const unsupported = require("./pr-target").unsupportedPr(message.content, message.replyContext, message.gameRepoSlug);
+    if (message.access === "engineering" && unsupported) return unsupported.trim();
     const { channelId, parentId, channelName, content, messageId, authorId, authorName, at } = message;
     if (moderationAction) {
-      const modResult = await moderationAction(message);
+      const modResult = await moderationAction({ ...message, developmentChannel: message.configuredDevelopmentChannel ?? message.developmentChannel });
       if (modResult) return modResult;
     }
     const knownTicket = ticketForChannel(channelId) || (parentId && ticketForChannel(parentId));
@@ -21,7 +23,8 @@ function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGamepla
     const namedTicket = /\b(?:ticket|case)\s*#?(\d{3,6})\b/i.exec(content)?.[1];
     const withoutDevRefs = content.replace(/\b(?:AHDGame|pr|pull request|work (?:card|item)|kanban(?: card)?|card|issue)\s*#?\d+\b/gi, "");
     const shorthandTicket = /(?:^|\s)#(\d{3,5})\b/.exec(withoutDevRefs)?.[1];
-    const requested = Number(namedTicket || shorthandTicket || 0);
+    const developerPR = message.developmentChannel && message.access === "engineering" && /#\d+/.test(content);
+    const requested = Number(namedTicket || (!developerPR && shorthandTicket) || 0);
     const explicitTicket = linkedTicket || Number(namedTicket || 0) || knownTicket || channelTicket;
     // A dependent operation must never run ahead of its requested merge.
     if (!explicitTicket && mergeCommand(message) && reviewPullRequest && message.access === "engineering") {
@@ -71,7 +74,10 @@ function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGamepla
       role: ownerIds.includes(authorId) ? "owner" : "staff",
       id: `discord-staff:${messageId}`, authorId, at, name: authorName,
       ...(sameChannel ? { text: content, sourceAt: at } : {
-        text: "Staff asked for a progress check on this ticket. Read its recent history and follow through here.",
+        text: message.access === "engineering" ? content : "Staff asked for a progress check on this ticket. Read its recent history and follow through here.",
+        ...(message.access === "engineering" ? { sourceChannel: channelId, sourceMessage: messageId, quotedEvidence: message.replyContext,
+          instructionImages: require("./discussion-files").discussionImages([...(message.attachments || []), ...(message.replyAttachments || [])]),
+          privateInstruction: true } : {}),
       }),
     }, record);
     if (result === "queued") return sameChannel ? `I’ve picked up ticket #${ticket}. I’ll follow through here.` : `I queued ticket #${ticket} and will follow through there.`;

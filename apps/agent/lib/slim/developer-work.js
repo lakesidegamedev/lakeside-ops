@@ -46,8 +46,8 @@ function createProductionRoleAccess({ guildId, roleId, projectChannel, discord }
 
 // These services publish read-only engine telemetry. Discover the live schemas so new
 // diagnostics are usable as soon as the service exposes them.
-function developerDiagnostics({ adapters, check }) {
-  const sources = ["turndiag", "engine"];
+function developerDiagnostics({ adapters, check, productionCheck }) {
+  const sources = ["turndiag", "engine", ...(productionCheck ? ["heal-ops"] : [])];
   const object = (properties, required) => ({
     type: "object",
     properties,
@@ -60,6 +60,10 @@ function developerDiagnostics({ adapters, check }) {
     await check();
     if (!sources.includes(server))
       throw new Error("Choose a developer diagnostics service.");
+    if (server === "heal-ops") {
+      await productionCheck();
+      return [require("./economy-records").descriptor];
+    }
     return adapters.mcpList(server);
   }
   return [
@@ -89,6 +93,7 @@ function developerDiagnostics({ adapters, check }) {
       async handler({ server, tool, args }) {
         if (!(await catalog(server)).some((entry) => entry.name === tool))
           throw new Error("Unknown diagnostic on this service.");
+        if (server === "heal-ops") return require("./economy-records").read(adapters, args || {});
         return adapters.mcpCall(server, tool, args || {});
       },
     },

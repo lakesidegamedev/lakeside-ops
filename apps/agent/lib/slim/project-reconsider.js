@@ -1,0 +1,50 @@
+"use strict";
+
+const { createHash } = require("node:crypto");
+const { prTargets, unsupportedPr } = require("./pr-target");
+const { snapshot } = require("./project-pr-tools");
+
+// Human decisions and actual permission denials remain parked. Revisit machine
+// blockers once per observed revision or diagnostic capability.
+async function fingerprint(wait, cfg, adapters) {
+  const repository = cfg.gameRepoSlug;
+  const question = wait.body;
+  if (
+    !repository ||
+    wait.waitFor === "human" ||
+    /(?:token lacks|lacks the .*scope|disabled maintainer edits|author must (?:select|disclose))/i.test(
+      question,
+    )
+  )
+    return null;
+  let evidence;
+  if (
+    /\b(?:heal_query|demand_scale_ramp)\b/i.test(question) &&
+    /producerMarketOutcomes|demand.scale.ramp/i.test(wait.outcome)
+  ) {
+    // The diagnostic reads the active world via the same broker the worker uses.
+    const world = await require("./economy-records").read(adapters, {
+      collection: "gameState",
+      fields: ["currentTurn"],
+    });
+    if (world.length) evidence = ["aggregate-economy-v1"];
+  } else if (
+    wait.waitFor === "github" ||
+    /(?:no .*?(?:GitHub|network|credentials)|missing GitHub|checks? (?:are |is )?(?:pending|running)|waiting (?:for|on).*?(?:CI|checks?)|cannot .*?(?:PR|checks?)|no tool to poll)/is.test(
+      question,
+    )
+  ) {
+    if (unsupportedPr(wait.outcome, null, repository)) return null;
+    const targets = prTargets(wait.outcome, repository);
+    if (!targets.length) return null;
+    evidence = [];
+    for (const { number } of targets) {
+      const pr = await snapshot(adapters, repository, number);
+      evidence.push([number, pr.state, pr.head, pr.bodyHash, pr.required]);
+    }
+  }
+  return evidence
+    ? createHash("sha256").update(JSON.stringify(evidence)).digest("hex")
+    : null;
+}
+module.exports = { fingerprint };

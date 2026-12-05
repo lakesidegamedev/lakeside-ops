@@ -522,7 +522,7 @@ test("a completed disclosure triggers a fresh check and the original question fo
   const updated = "2030-01-01T10:10:00Z";
   let reruns = 0;
   let state = "failure";
-  const reviewer = createPrReviewer({ cfg: { gameRepoSlug: "game/repo" }, now: () => Date.parse(updated), assertLive() {}, adapters: {
+  const reviewer = createPrReviewer({ cfg: { gameRepoSlug: "lakesidegamedev/AHDGame" }, now: () => Date.parse(updated), assertLive() {}, adapters: {
     githubGet: async route => route.includes("check-runs") ? { check_runs: [
       { id: 8, name: "custom-rules", completed_at: completed, status: state ? "completed" : "in_progress", conclusion: state },
       { id: 9, name: "verify", conclusion: "success" }, { id: 10, name: "dependency-review", conclusion: "success" },
