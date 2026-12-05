@@ -245,8 +245,9 @@ function createProjectWorker({ call, cfg, sessions, toolServer, adapters, discor
           catch { controller.abort(); }
         }, LEASE_INTERVAL);
         const notify = (phase, message) => Promise.resolve(progress?.(task.origin, message, phase)).catch(() => {});
-        await notify("patch-start", "I’ve picked this up and will report what I verify here.");
-        checkIn = setInterval(() => void notify("patch-check", "I’m still investigating and will post the result here."), PROGRESS_INTERVAL);
+        // Intake already acknowledged the assignment. A background recheck is silent
+        // until it has a result, and a fresh long-running request gets one check-in.
+        if (!task.reconsidered && !task.checkpoint) checkIn = setTimeout(() => void notify("patch-check", "I’m still investigating and will post the result here."), PROGRESS_INTERVAL);
         const result = await execute(task, assertActive, controller.signal);
         assertActive();
         task.result = result;
@@ -270,7 +271,7 @@ function createProjectWorker({ call, cfg, sessions, toolServer, adapters, discor
       log(`Keir project worker: ${error.message}`);
     } finally {
       clearInterval(renewal);
-      clearInterval(checkIn);
+      clearTimeout(checkIn);
       controller.abort();
       running = false;
     }

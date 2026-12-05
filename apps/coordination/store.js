@@ -45,6 +45,9 @@ function openStore(file, { now = Date.now, leaseMs = 15 * 60_000 } = {}) {
     CREATE TABLE IF NOT EXISTS notice_watch (
       notice TEXT PRIMARY KEY, target TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS archived_notice_post (
+      notice TEXT PRIMARY KEY, message TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS reconsideration (
       task TEXT NOT NULL, fingerprint TEXT NOT NULL, notice TEXT NOT NULL,
       PRIMARY KEY(task, fingerprint)
@@ -114,7 +117,8 @@ function openStore(file, { now = Date.now, leaseMs = 15 * 60_000 } = {}) {
       const expires = now() + leaseMs;
       sql("UPDATE task SET agent=?,offered_to=NULL,claim=?,expires=?,state='running' WHERE id=?").run(actor.id, claim, expires, task.id);
       const answers = sql("SELECT id,body AS question,answer FROM notice WHERE task=? AND kind='question' AND answer IS NOT NULL").all(task.id);
-      return { ...summary(task), state: "running", agent: actor.id, offered_to: null, claim, expires, answers };
+      const previous = sql("SELECT kind FROM notice WHERE task=? ORDER BY rowid DESC LIMIT 1").get(task.id);
+      return { ...summary(task), reconsidered: previous?.kind === "superseded", state: "running", agent: actor.id, offered_to: null, claim, expires, answers };
     },
     renew(actor, input) {
       const task = ownedTask(actor, input);
@@ -172,6 +176,10 @@ function openStore(file, { now = Date.now, leaseMs = 15 * 60_000 } = {}) {
       requireThat(task.state === "waiting","No longer waiting",409);
       const changed = sql("UPDATE notice SET kind='superseded' WHERE id=? AND task=? AND kind='question' AND recipient IS NULL AND answer IS NULL").run(notice,task.id);
       requireThat(changed.changes,"Question already answered or superseded",409);
+      // Keep Discord's original receipt for audit and edit that same message when
+      // the recheck finishes. Only the current notice may accept a reply to it.
+      sql("INSERT INTO archived_notice_post SELECT id,posted FROM notice WHERE id=? AND posted IS NOT NULL").run(notice);
+      sql("UPDATE notice SET posted=NULL WHERE id=?").run(notice);
       sql("INSERT INTO reconsideration VALUES(?,?,?)").run(task.id,fingerprint,notice);
       sql("UPDATE task SET state='ready' WHERE id=?").run(task.id);
       return {ready:true};
@@ -227,7 +235,11 @@ function openStore(file, { now = Date.now, leaseMs = 15 * 60_000 } = {}) {
     },
     notices(actor) {
       requireThat(actor.role === "keir", "Keir credential required", 403);
-      return sql("SELECT n.*,t.origin FROM notice n JOIN task t ON t.id=n.task WHERE t.project=? AND n.posted IS NULL AND n.recipient IS NULL AND n.kind IN ('question','result') ORDER BY n.rowid LIMIT 20")
+      return sql(`SELECT n.*,t.origin,(
+        SELECT archived.message FROM notice prior LEFT JOIN archived_notice_post archived ON archived.notice=prior.id
+        WHERE prior.task=n.task AND prior.rowid<n.rowid ORDER BY prior.rowid DESC LIMIT 1
+      ) AS replaceMessage FROM notice n JOIN task t ON t.id=n.task WHERE t.project=?
+      AND n.posted IS NULL AND n.recipient IS NULL AND n.kind IN ('question','result') ORDER BY n.rowid LIMIT 20`)
         .all(actor.project).map(row => ({ ...row, origin: JSON.parse(row.origin) }));
     },
     posted(actor, input) {
