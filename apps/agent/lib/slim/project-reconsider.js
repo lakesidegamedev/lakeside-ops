@@ -6,12 +6,15 @@ const { snapshot } = require("./project-pr-tools");
 
 // Human decisions and actual permission denials remain parked. Revisit machine
 // blockers once per observed revision or diagnostic capability.
+function asksForMerge(question) {
+  return /(?:please|need(?:s)?(?: to)?|(?:cannot|can.t)|confirm|directly|manually).{0,180}?\bmerg(?:e|ing)\b|\bmerge (?:PR|it) .{0,30}directly/i.test(question);
+}
 async function fingerprint(wait, cfg, adapters) {
   const repository = cfg.gameRepoSlug;
   const question = wait.body;
   if (
     !repository ||
-    wait.waitFor === "human" ||
+    (wait.waitFor === "human" && !asksForMerge(question)) ||
     /(?:token lacks|lacks the .*scope|disabled maintainer edits|author must (?:select|disclose))/i.test(
       question,
     )
@@ -29,7 +32,7 @@ async function fingerprint(wait, cfg, adapters) {
     });
     if (world.length) evidence = ["aggregate-economy-v1"];
   } else if (
-    wait.waitFor === "github" ||
+    asksForMerge(question) || wait.waitFor === "github" ||
     /(?:no .*?(?:GitHub|network|credentials)|missing GitHub|checks? (?:are |is )?(?:pending|running)|waiting (?:for|on).*?(?:CI|checks?)|cannot .*?(?:PR|checks?)|no tool to poll)/is.test(
       question,
     )
@@ -40,11 +43,12 @@ async function fingerprint(wait, cfg, adapters) {
     evidence = [];
     for (const { number } of targets) {
       const pr = await snapshot(adapters, repository, number);
-      evidence.push([number, pr.state, pr.head, pr.bodyHash, pr.required]);
+      if (wait.waitFor === "human" && pr.state !== "merged") return null;
+      evidence.push([number, pr.state, pr.head, pr.bodyHash, pr.required,pr.mergeCommit]);
     }
   }
   return evidence
     ? createHash("sha256").update(JSON.stringify(evidence)).digest("hex")
     : null;
 }
-module.exports = { fingerprint };
+module.exports = { fingerprint, asksForMerge };

@@ -45,3 +45,21 @@ test("Keir claims an attachment request, opens a draft and finishes that assignm
   await worker.tick();
   assert.deepEqual(methods, ["claim", "checkpoint", "finish"]);
 });
+
+test("an already merged standalone request returns the GitHub receipt before requesting confirmation again", async t => {
+  const stateDir=fs.mkdtempSync(path.join(os.tmpdir(),"keir-merged-"));
+  t.after(()=>fs.rmSync(stateDir,{recursive:true,force:true}));
+  const origin={channel:"dev",developer:"ben",message:"1578621917420724396"};
+  let result;
+  const worker=createProjectWorker({
+    cfg:{stateDir,gameRepo:stateDir,gameRepoSlug:"game/repo"},channel:"dev",developers:new Set(["ben"]),mayAct:()=>true,
+    discord:async()=>({author:{id:"ben"},content:"Go ahead and merge PR #8087"}),
+    adapters:{githubGet:async route=>route.includes("check-runs")?{check_runs:[]}:{merged:true,merged_at:"2026-12-05T10:00:00Z",merge_commit_sha:"b".repeat(40),state:"closed",base:{ref:"development"},head:{sha:"a".repeat(40),ref:"feature"},html_url:"https://github.com/game/repo/pull/8087"}},
+    call:async(method,args)=>{if(method==="claim") return {id:"1ddd905b-a487-44b0-a10d-ea6c64aa5d4e",claim:"ok",expires:Date.now()+60000,origin}; if(method==="finish") result=args;},
+    log:e=>assert.fail(e),
+  });
+  await worker.tick();
+  assert.match(result.summary,/merged into development/);
+  assert.match(result.summary,/bbbbbbbb/);
+  assert.equal(result.evidence,"https://github.com/game/repo/pull/8087");
+});
