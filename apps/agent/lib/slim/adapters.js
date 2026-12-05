@@ -128,6 +128,22 @@ function createLiveAdapters({ mcp, cfg = {}, ticketCheckout, notifyOwner, gh = (
       return JSON.parse(await gh(["api", `repos/${repository}/actions/jobs/${job}`], { timeoutMs: 30000 })).steps || [];
     },
     projectBranch: require("./project-github").projectBranch({ cfg, gh, git, credentials: keirGitHubOptions }),
+    async readRepositoryRecords(repository, resource, filters) {
+      if (repository !== cfg.gameRepoSlug) throw Error("Unexpected repository.");
+      const options = await keirGitHubOptions();
+      const fields = Object.entries(filters).flatMap(([key,value]) => ["-f", key+"="+value]);
+      return JSON.parse(await gh(["api","-X","GET","repos/"+repository+"/"+resource,...fields],options));
+    },
+    async organizationRepositories() {
+      const org = cfg.gameRepoSlug.split("/")[0];
+      const options = await keirGitHubOptions();
+      const names = await gh(["api","--paginate","orgs/"+org+"/repos?per_page=100","--jq",".[] | select(.archived == false and .disabled == false) | .full_name"],options);
+      return names.split(/\r?\n/).filter(Boolean);
+    },
+    forProjectRepository(repository,ticket) {
+      return require("./project-repository").scopedProject({repository,ticket,cfg,gh,git,credentials:keirGitHubOptions,
+        makeAdapters:options=>createLiveAdapters({mcp,notifyOwner,ssh,...options})});
+    },
     async projectPullRequest(ticket) {
       if (!Number.isSafeInteger(ticket) || ticket < 2 ** 52) throw new Error("Invalid project checkout");
       const [pr] = JSON.parse(await gh(["pr", "list", "-R", cfg.gameRepoSlug, "--head",
@@ -239,21 +255,22 @@ function createLiveAdapters({ mcp, cfg = {}, ticketCheckout, notifyOwner, gh = (
       const staged = (await checkoutGit(["diff", "--cached", "--name-only"])).split("\n").filter(Boolean);
       if (staged.some((f) => f === "node_modules" || f.startsWith("node_modules/"))) throw new Error("node_modules must not be committed.");
       if (staged.length) await checkoutGit(["commit", "-m", `${title}\n\n${body}\n\nTests: ${tests}`]);
-      const changes = await checkoutGit(["diff", "--name-only", "origin/development...HEAD"]);
+      const base = cfg.projectBase || "development";
+      const changes = await checkoutGit(["diff", "--name-only", "origin/"+base+"...HEAD"]);
       if (!changes.trim()) throw new Error("Nothing to publish: the branch has no changes against development.");
       // A normal push recreates deleted branches and refuses to overwrite divergent remote work.
       const credentials = draft ? await keirGitHubOptions() : {};
       if (draft) {
-        const { protocol, hostname } = new URL((await checkoutGit(["remote", "get-url", "origin"])).trim());
-        if (protocol !== "https:" || hostname !== "github.com") throw new Error("Keir draft PRs require the HTTPS GitHub origin.");
+        const origin = new URL((await checkoutGit(["remote", "get-url", "origin"])).trim());
+        if (origin.protocol !== "https:" || origin.hostname !== "github.com" || origin.pathname.replace(/^\//,"").replace(/\.git$/,"").toLowerCase() !== cfg.gameRepoSlug.toLowerCase()) throw new Error("Keir draft PRs require the HTTPS GitHub origin.");
         await git(["-C", cwd, "-c", "core.hooksPath=/dev/null", "-c", "credential.helper=",
           "-c", "credential.helper=!gh auth git-credential", "push", "-u", "origin", branch], credentials);
       } else {
         await checkoutGit(["push", "-u", "origin", branch]);
       }
-      const existing = JSON.parse(await gh(["pr", "list", "-R", cfg.gameRepoSlug, "--base", "development", "--head", branch, "--state", "open", "--limit", "1", "--json", "url"], { cwd }));
+      const existing = JSON.parse(await gh(["pr", "list", "-R", cfg.gameRepoSlug, "--base", base, "--head", branch, "--state", "open", "--limit", "1", "--json", "url"], { cwd }));
       if (existing.length) return { opened: true, url: existing[0].url };
-      const url = (await gh(["pr", "create", "-R", cfg.gameRepoSlug, "--base", "development", "--head", branch, "--title", title, "--body", `${body}\n\nTests: ${tests}`, ...(draft ? ["--draft"] : [])], { cwd, ...credentials })).trim().split("\n").pop();
+      const url = (await gh(["pr", "create", "-R", cfg.gameRepoSlug, "--base", base, "--head", branch, "--title", title, "--body", `${body}\n\nTests: ${tests}`, ...(draft ? ["--draft"] : [])], { cwd, ...credentials })).trim().split("\n").pop();
       return { opened: true, url };
     },
     /**

@@ -16,7 +16,7 @@ function workspaceCommand({ checkout, dependencyDir, canWrite, signal, gitView }
     input_schema: { type: "object", properties: { command: { type: "string", maxLength: 16000 } }, required: ["command"], additionalProperties: false },
     async handler({ command }) {
       if (typeof command !== "string" || !command.trim() || command.length > 16000) throw new Error("Supply one shell command.");
-      const cwd = fs.realpathSync(checkout());
+      const cwd = fs.realpathSync(await checkout());
       const writable = canWrite();
       const args = ["--die-with-parent", "--unshare-all", "--new-session", "--cap-drop", "ALL", "--uid", "65534", "--gid", "65534",
         "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin",

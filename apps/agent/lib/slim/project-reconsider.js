@@ -9,8 +9,8 @@ const { snapshot } = require("./project-pr-tools");
 function asksForMerge(question) {
   return /(?:please|need(?:s)?(?: to)?|(?:cannot|can.t)|confirm|directly|manually).{0,180}?\bmerg(?:e|ing)\b|\bmerge (?:PR|it) .{0,30}directly/i.test(question);
 }
-async function fingerprint(wait, cfg, adapters) {
-  const repository = cfg.gameRepoSlug;
+async function fingerprint(wait, cfg, adapters, scopedAdapters) {
+  let repository = cfg.gameRepoSlug;
   const question = wait.body;
   if (
     !repository ||
@@ -37,6 +37,13 @@ async function fingerprint(wait, cfg, adapters) {
       question,
     )
   ) {
+    const target = require("./project-repository").repositoryTarget(wait.outcome,null,cfg);
+    if (target.error) return null;
+    if (target.slug.toLowerCase() !== repository.toLowerCase()) {
+      adapters = await scopedAdapters?.(target.slug);
+      if (!adapters) return null;
+      repository = target.slug;
+    }
     if (unsupportedPr(wait.outcome, null, repository)) return null;
     const targets = prTargets(wait.outcome, repository);
     if (!targets.length) return null;

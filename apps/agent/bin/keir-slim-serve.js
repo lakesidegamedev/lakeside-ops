@@ -396,7 +396,16 @@ async function startPublic() {
   });
   setInterval(() => rollouts.tick().catch((e) => log(`Rollout follow-up: ${e.message}`)), 60000);
   setInterval(() => configHeals.tick().catch((e) => log(`Config heal follow-up: ${e.message}`)), 60000);
+  const resolveRepository = require("../lib/slim/project-repository").repositoryResolver(cfg, rt.adaptersFor(0).organizationRepositories, log);
   const staffReply = require("../lib/slim/staff-mentions").createStaffReply({
+    async assignRepositoryWork(m) {
+      if (!(ownerOrigin(m.channelId,m.authorId) || await productionRole(m.channelId,m.authorId))) return null;
+      const target = await resolveRepository(m.content,m.replyContext);
+      if (target.error) return target.error;
+      if (target.slug.toLowerCase() === cfg.gameRepoSlug.toLowerCase()) return null;
+      await assignOwnerWork(m,`In ${target.slug}: ${m.content}`.slice(0,1200));
+      return `I’ve queued the request for ${target.slug}.`;
+    },
     ownerIds: cfg.ownerIds, reviewPullRequest, rolloutAction: rollouts.request, configHeal: configHeals.request,
     moderationAction: moderationActions.request,
     ownerOperation: async m => {
@@ -492,7 +501,7 @@ async function startPublic() {
         const worker = createProjectWorker({
           call: createClient({ url: process.env.KEIR_COORD_URL, token: fs.readFileSync(workerTokenFile, "utf8").trim() }),
           cfg, sessions: rt.sessions, toolServer: rt.toolServer, adapters: rt.adaptersFor(0),
-          discord, channel, developers, ownerOrigin, developerOrigin, productionRole, operatorActions, mayAct: approvalsLive, log, listCapabilities: server => mcp.list(server),
+          discord, channel, developers, ownerOrigin, developerOrigin, productionRole, resolveRepository, operatorActions, mayAct: approvalsLive, log, listCapabilities: server => mcp.list(server),
           progress: (origin, text, phase) => post({ channelId: origin.channel, messageId: origin.message }, text, phase),
         });
         setInterval(() => worker.tick(), 15_000);

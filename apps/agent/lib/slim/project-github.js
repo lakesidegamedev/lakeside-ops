@@ -35,7 +35,7 @@ function projectBranch({ cfg, gh, git, credentials }) {
       branch = pr.head.ref;
     if (
       pr.state !== "open" ||
-      pr.base.ref !== "development" ||
+      pr.base.ref !== (cfg.projectBase || "development") ||
       !slug.test(dest || "") ||
       !branch ||
       ["main", "master", "development", "staging", "production"].includes(
@@ -43,7 +43,7 @@ function projectBranch({ cfg, gh, git, credentials }) {
       ) ||
       /^(?:refs\/|turn-worker\/|release\/)/.test(branch)
     )
-      throw Error("The target is not an open feature branch into development.");
+      throw Error("The target is not an open feature branch into the configured base.");
     if (dest !== repository && !pr.maintainer_can_modify)
       throw Error("The fork author has disabled maintainer edits.");
     if (pr.head.repo.default_branch === branch)
@@ -126,7 +126,7 @@ function projectBranch({ cfg, gh, git, credentials }) {
         );
         const modules = path.join(cfg.gameRepo, "node_modules");
         if (
-          fs.existsSync(modules) &&
+          !cfg.projectBase && fs.existsSync(modules) &&
           !fs.existsSync(path.join(working.tree, "node_modules"))
         )
           fs.symlinkSync(modules, path.join(working.tree, "node_modules"));

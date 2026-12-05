@@ -17,6 +17,20 @@ async function snapshot(adapters, repository, number) {
       status: run.status,
       conclusion: run.conclusion,
     });
+  const requiredNames = adapters.projectCheckNames
+    ? await adapters.projectCheckNames(pr.base.ref)
+    : REQUIRED_CHECKS;
+  if (adapters.projectCheckNames) {
+    const combined = await adapters.githubGet(
+      `repos/${repository}/commits/${head}/status`,
+    );
+    for (const status of combined.statuses || [])
+      if (!latest.has(status.context))
+        latest.set(status.context, {
+          status: status.state === "pending" ? "in_progress" : "completed",
+          conclusion: status.state,
+        });
+  }
   return {
     number,
     url: pr.html_url,
@@ -28,7 +42,7 @@ async function snapshot(adapters, repository, number) {
     base: pr.base.ref,
     branch: pr.head.ref,
     required: Object.fromEntries(
-      REQUIRED_CHECKS.map((name) => [
+      requiredNames.map((name) => [
         name,
         latest.get(name) || { status: "missing" },
       ]),
@@ -110,13 +124,11 @@ function projectPrTools({
       return {
         head: pr.head,
         items: items.slice(-50),
-        inline: inline
-          .slice(-35)
-          .map((c) => ({
-            path: c.path,
-            line: c.line,
-            body: c.body?.slice(0, 1500),
-          })),
+        inline: inline.slice(-35).map((c) => ({
+          path: c.path,
+          line: c.line,
+          body: c.body?.slice(0, 1500),
+        })),
       };
     }
     if (detail === "log") {
@@ -173,7 +185,7 @@ function projectPrTools({
     tools: [
       tool(
         "read_project_pr",
-        "Read the named game PR at its current revision, including checks, review text, changed files or a current job log.",
+        "Read the named repository PR at its current revision, including checks, review text, changed files or a current job log.",
         {
           number: numberField,
           detail: {
@@ -185,6 +197,45 @@ function projectPrTools({
         ["number"],
         read,
       ),
+      ...(adapters.mergeProjectPr
+        ? [
+            tool(
+              "merge_project_pr",
+              "Merge the explicitly requested current revision under this repository's branch rules.",
+              { number: numberField, head: string },
+              ["number", "head"],
+              async ({ number, head }) => {
+                if (
+                  !targets.has(number) ||
+                  inspected.get(number)?.head !== head
+                )
+                  throw Error("Inspect the requested PR revision first.");
+                const command = message.content.replace(
+                  /https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)|\b[\w.-]+\/[\w.-]+(?:\s+(?:PR|pull request)\s*#?\s*|#)(\d+)/gi,
+                  (_, urlNumber, shortNumber) =>
+                    "PR #" + (urlNumber || shortNumber),
+                );
+                const qualified = command.replace(
+                  /\s+(?:in|of)\s+(?:the\s+)?[\w.-]+\/[\w.-]+(?=[?.!]?\s*$)/i,
+                  "",
+                );
+                if (
+                  !require("./pr-review").mergeCommand({ content: qualified })
+                )
+                  throw Error("An explicit merge instruction is required.");
+                const verify = () => checkWrite("merge");
+                await verify();
+                const receipt = await adapters.mergeProjectPr(
+                  number,
+                  head,
+                  verify,
+                );
+                inspected.delete(number);
+                return receipt;
+              },
+            ),
+          ]
+        : []),
       tool(
         "checkout_project_pr",
         "Select the requested PR revision as the workspace for inspection, edits and tests.",
