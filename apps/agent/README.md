@@ -59,7 +59,7 @@ the private approval inbox are configured separately.
 For self-merge requests, map each full operator’s Discord account ID to its
 GitHub numeric user ID in `KEIR_SLIM_GITHUB_AUTHORS` as comma-separated
 `discord_id:github_id` pairs. In a development channel, an explicit
-`@Keir merge PR #1234` requests a squash merge of the requester’s own PR into
+`@Keir merge PR #1234` requests a squash merge of the requester’s PR, or another author’s PR for a verified repository admin, into
 development. Keir waits for required checks on the requested revision and
 reports the merge commit returned by GitHub.
 
