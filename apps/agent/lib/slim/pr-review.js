@@ -89,7 +89,7 @@ function serviceRelease(kind, status) {
 // A question about permission must never be treated as an instruction to merge.
 function mergeCommand(message) {
   const clean = String(message.content || "").replace(/^\s*<@!?\d+>\s*/, "").trim();
-  return /^(?:(?:please|can you|could you) )?(?:(?:squash[- ])?merge|self[- ]merge) (?:my |the |this )?(?:(?:PR|pull request)(?:\s*#?\d+)?|#\d+|it|https:\/\/github\.com\/lakesidegamedev\/AHDGame\/pull\/\d+)(?: (?:please|into development))?[.!?]*$/i.test(clean);
+  return /^(?:(?:can|could|would) you )?(?:please )?(?:go ahead and )?(?:(?:squash[- ])?merge|self[- ]merge) (?:my |the |this )?(?:(?:PR|pull request)(?:\s*#?\d+)?|#\d+|it|https:\/\/github\.com\/lakesidegamedev\/AHDGame\/pull\/\d+)(?: (?:please|into development))?[.!?]*$/i.test(clean);
 }
 function mergeNumber(message) {
   return prNumber(message.content) || Number(/#(\d{1,8})\b/.exec(message.content)?.[1]) || referencedPr(message);

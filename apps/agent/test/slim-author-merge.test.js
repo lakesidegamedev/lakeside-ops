@@ -69,7 +69,7 @@ test("Discord self-merge matches both identities, checks the newest runs, and ve
   assert.match(await send(second), /into development/);
   pr.base.ref = "development";
   pr.mergeable = false;
-  assert.match(await send(second), /queued the conflict resolution/);
+  assert.match(await send(second, "Go ahead and merge PR #42"), /queued the conflict resolution/);
   assert.equal(assignments.length, 1);
   assert.equal(assignments[0][0], second);
   assert.ok(assignments[0][1].includes(pr.head.sha));
