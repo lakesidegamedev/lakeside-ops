@@ -249,7 +249,7 @@ function createMentionRouter({ guildId, botId, staffIds, ownerIds, developmentCh
       const replyParentId = quotedReference?.channel_id && quotedReference.channel_id !== data.channel_id ? undefined : quotedReference?.message_id;
       return onMention({ staff: true, access, guildId, developmentChannel: dev, replyToKeir, keirId: botId, replyParentId,
         coordinationReference: replyToKeir ? data.referenced_message.id : undefined,
-        attachments: data.attachments, replyAttachments: data.referenced_message?.attachments,
+        replyMessageId: data.referenced_message?.id, attachments: data.attachments, replyAttachments: data.referenced_message?.attachments,
         replyContext: String(data.referenced_message?.content || "").slice(0, 1700), channelId: data.channel_id, parentId: channels.get(data.channel_id)?.parent_id, channelName: channels.get(data.channel_id)?.name || "Discord",
         messageId: data.id, authorId: data.author.id, authorName: data.author.global_name || data.author.username,
         content: data.content || "", at: data.timestamp });
