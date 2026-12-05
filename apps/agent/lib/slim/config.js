@@ -45,6 +45,7 @@ function slimConfig(env = process.env) {
     askDbPath: env.KEIR_SLIM_ASK_DB_PATH || "",
     gameRepo: env.KEIR_SLIM_GAME_REPO || "",
     gameRepoSlug: env.KEIR_SLIM_GAME_REPO_SLUG || "lakesidegamedev/AHDGame",
+    projectRepositories: require("./project-repository").repositoryNames(env.KEIR_SLIM_PROJECT_MANIFEST || "/root/projects.manifest.json",(env.KEIR_SLIM_GAME_REPO_SLUG || "lakesidegamedev/AHDGame").split("/")[0]),
     githubReviewerEnvFile: env.KEIR_SLIM_GITHUB_REVIEWER_ENV_FILE || "/etc/keir-github.env",
     developmentChannel: env.KEIR_SLIM_DEV_BOT_CHANNEL || "",
     // The game's auto-promoter: development -> staging -> main on green.

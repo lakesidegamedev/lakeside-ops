@@ -397,6 +397,14 @@ async function startPublic() {
   setInterval(() => rollouts.tick().catch((e) => log(`Rollout follow-up: ${e.message}`)), 60000);
   setInterval(() => configHeals.tick().catch((e) => log(`Config heal follow-up: ${e.message}`)), 60000);
   const staffReply = require("../lib/slim/staff-mentions").createStaffReply({
+    async assignRepositoryWork(m) {
+      const target = require("../lib/slim/project-repository").repositoryTarget(m.content,m.replyContext,cfg);
+      if (target.error) return target.error;
+      if (target.slug.toLowerCase() === cfg.gameRepoSlug.toLowerCase()) return null;
+      if (!(ownerOrigin(m.channelId,m.authorId) || await productionRole(m.channelId,m.authorId))) return "Organization project work requires the Developer role here.";
+      await assignOwnerWork(m,`In ${target.slug}: ${m.content}`.slice(0,1200));
+      return `I’ve queued the request for ${target.slug}.`;
+    },
     ownerIds: cfg.ownerIds, reviewPullRequest, rolloutAction: rollouts.request, configHeal: configHeals.request,
     moderationAction: moderationActions.request,
     ownerOperation: async m => {
