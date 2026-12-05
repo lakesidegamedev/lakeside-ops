@@ -156,7 +156,7 @@ function requiredChecks(checks) {
   return { latest, pending, failed };
 }
 
-function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assertLive, readRampConfig, authorForMerge = () => null, now = Date.now }) {
+function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assertLive, readRampConfig, authorForMerge = () => null, prepareMergeConflict, now = Date.now }) {
   const repository = cfg.gameRepoSlug;
   const pulls = `repos/${repository}/pulls`;
   const active = new Map();
@@ -255,10 +255,15 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
       if (pr.base?.ref !== "development") return "I can self-merge a contributor PR into development.";
       if (pr.merged) return `AHDGame #${number} is already merged. ${pr.html_url}`;
       if (pr.state !== "open" || pr.draft) return `AHDGame #${number} must be open and ready for review.`;
-      if (mergeConflict(pr)) return `AHDGame #${number} conflicts with development. Resolve the conflicts and push the updated branch before merging. ${pr.html_url}`;
       const head = pr.head?.sha;
       if (!/^[a-f0-9]{40}$/.test(head || "")) throw new Error("GitHub did not return the PR revision.");
       if (message.mergeHead && message.mergeHead !== head) return `AHDGame #${number} changed after your merge request. Confirm the new revision ${head.slice(0, 10)} before merging.`;
+      if (mergeConflict(pr)) {
+        const conflict = `AHDGame #${number} conflicts with development.`;
+        const task = await prepareMergeConflict(message, `Prepare a reviewed conflict resolution for ${pr.html_url} at ${head}. Compare the PR with current development, preserve both sides' intended behavior, run the relevant checks, and post the verified update in the original channel. Obtain confirmation of the revised head before merging.`);
+        if (!task?.id) throw new Error("The project coordinator did not confirm the conflict-resolution assignment.");
+        return `${conflict} I’ve queued the conflict resolution and will report back here with the revised commit for confirmation. ${pr.html_url}`;
+      }
       message.mergeHead = head;
       const result = await adapters.mergeToDevelopment({ pr: pr.html_url, author, head, assertLive });
       if (result.merged) return `I squash-merged AHDGame #${number} into development at ${result.sha.slice(0, 10)}. ${pr.html_url}`;
