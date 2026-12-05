@@ -53,6 +53,7 @@ function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGamepla
       if (barePing && !message.developmentChannel && !message.replyContext) return ASK_FOR_QUESTION;
       if (clean && /^(?:hey|hi|hello|thanks?|thank you)[!?.]*$/i.test(clean)) return ASK_FOR_QUESTION;
       const outcome = await answerGameplay(message);
+      if (outcome.text && outcome.preview) return { text: outcome.text, preview: outcome.preview };
       if (outcome.text) return outcome.chart ? { text: outcome.text, chart: outcome.chart } : outcome.text;
       if (barePing && !outcome.timedOut) return ASK_FOR_QUESTION;
       return outcome.timedOut
