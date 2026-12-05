@@ -216,3 +216,19 @@ test("service credential failures do not ask developers to grant approval and re
   }
   assert.equal(noticeText({id:"choice",kind:"question",body:"Which release date do you prefer?"}).question,"choice");
 });
+
+test("a named post-merge workflow wakes only after its verified run finishes",async()=>{
+  const url="https://github.com/org/game/actions/runs/312";
+  const wait={waitFor:"github",body:"Waiting for GitHub workflow "+url+"\nChecking integration.",outcome:"Upgrade the repository tooling."};
+  let status="queued";
+  const a={readRepositoryRecords:async(repo,route)=>{
+    assert.equal(repo,"org/game");assert.equal(route,"actions/runs/312");
+    return {id:312,html_url:url,status,head_sha:"abc",run_attempt:1,conclusion:status==="completed"?"failure":null};
+  }};
+  const cfg={gameRepoSlug:"org/game"};
+  assert.equal(await fingerprint(wait,cfg,a),null);
+  status="completed";
+  assert.ok(await fingerprint(wait,cfg,a));
+  assert.equal(await fingerprint({...wait,body:wait.body.replace("org/game","external/repo")},cfg,a),null);
+  assert.equal(require("../lib/slim/project-access").noticeText({kind:"question",body:wait.body,id:"notice"}).question,null);
+});
