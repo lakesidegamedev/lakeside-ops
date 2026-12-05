@@ -94,6 +94,10 @@ function mergeNumber(message) {
   return prNumber(message.content) || Number(/#(\d{1,8})\b/.exec(message.content)?.[1]) || referencedPr(message);
 }
 
+function mergeConflict(pr) {
+  return pr.mergeable === false || pr.mergeable_state === "dirty";
+}
+
 function approvalQuestion(content) {
   return /\b(?:approv(?:e|al)|sign[ -]?off|(?:self[- ])?merge)\b/i.test(content) &&
     /\?|\b(?:can I|can we|can you|who|why|don't think I can|cannot|can't)\b/i.test(content) &&
@@ -162,6 +166,9 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
   async function finishReview({ review, number, pr, head, label, progress, message }) {
     const { pending, failed, latest } = await checksFor(head);
     const link = review.html_url;
+    if (mergeConflict(pr)) {
+      return `GitHub reports that ${label} conflicts with ${pr.base?.ref || "its base branch"}. Resolve those conflicts and update the branch so GitHub can test the result under the current rules.${failed.length ? ` The last checks for ${head.slice(0, 10)} failed on ${failed.join(", ")}.` : ""} The code review is available here: ${link}`;
+    }
     const expiresAt = (Date.parse(message.at) || now()) + CI_FOLLOW_MS;
     const canFollow = progress && now() < expiresAt;
     async function waitForChecks(text) {
@@ -248,7 +255,7 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
       if (pr.base?.ref !== "development") return "I can self-merge a contributor PR into development.";
       if (pr.merged) return `AHDGame #${number} is already merged. ${pr.html_url}`;
       if (pr.state !== "open" || pr.draft) return `AHDGame #${number} must be open and ready for review.`;
-      if (pr.mergeable === false || pr.mergeable_state === "dirty") return `AHDGame #${number} conflicts with development. Resolve the conflicts and push the updated branch before merging. ${pr.html_url}`;
+      if (mergeConflict(pr)) return `AHDGame #${number} conflicts with development. Resolve the conflicts and push the updated branch before merging. ${pr.html_url}`;
       const head = pr.head?.sha;
       if (!/^[a-f0-9]{40}$/.test(head || "")) throw new Error("GitHub did not return the PR revision.");
       if (message.mergeHead && message.mergeHead !== head) return `AHDGame #${number} changed after your merge request. Confirm the new revision ${head.slice(0, 10)} before merging.`;
@@ -321,7 +328,7 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
           failures.push(`${name}: ${errors.join(" ").slice(0, 800) || "the job failed without a usable error annotation."}`);
         }
       }
-      const conflict = pr.mergeable === false || pr.mergeable_state === "dirty";
+      const conflict = mergeConflict(pr);
       const linked = authorForMerge(message);
       const own = Boolean(linked && String(pr.user?.id) === linked && pr.base?.ref === "development");
       const approval = approvalQuestion(message.content) ? own
