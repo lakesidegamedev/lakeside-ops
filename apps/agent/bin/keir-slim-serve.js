@@ -369,6 +369,10 @@ async function startPublic() {
     readRampConfig: configHeals.readRampConfig,
     authorForMerge: m => authorized(m) ? cfg.githubAuthorIds[m.authorId] : null,
     prepareMergeConflict: assignOwnerWork,
+    afterMerge: require("../lib/slim/post-merge").createPostMerge({
+      adapters: rt.adaptersFor(0), repository: cfg.gameRepoSlug, mcp, assign: assignOwnerWork,
+      mayAct: () => cfg.mode === "live" && approvalsLive(),
+    }),
     assertLive: () => killSwitch.assertClear("Post GitHub review"),
   });
   const rollouts = require("../lib/slim/rollout-actions").createRollouts({

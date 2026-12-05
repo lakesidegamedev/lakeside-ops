@@ -95,3 +95,79 @@ test("a pending merge request only follows the originally requested commit", asy
   assert.match(await reviewer(JSON.parse(JSON.stringify(message)), async () => {}), /changed after your merge request/);
   assert.equal(attempts, 1);
 });
+
+test("Ben's two-part reply merges its parent PR and resumes the exact follow-up after a restart", async () => {
+  const { mergeCommand } = require("../lib/slim/pr-review");
+  const content = "Merge this PR now please.\n\nAfter it's merged please toggle on the 24-hour ramp";
+  const message = { access: "engineering", content, replyToKeir: true, replyContext: "AHDGame #42 conflicts with development." };
+  let merged = false;
+  const calls = [];
+  const reviewer = createPrReviewer({ cfg: { gameRepoSlug: "lakesidegamedev/AHDGame" }, authorForMerge: () => "123",
+    adapters: { githubGet: async path => { assert.match(path, /pulls\/42$/); return { merged, head: { sha: "1".repeat(40) }, user: { id: 123 }, base: { ref: "development" }, state: merged ? "closed" : "open" }; },
+      mergeToDevelopment: async () => { merged = true; calls.push("merge"); return { merged, sha: "a".repeat(40) }; } },
+    afterMerge: async ({ number, instruction }) => {
+      assert.equal(number, 42);
+      assert.equal(instruction, "please toggle on the 24-hour ramp");
+      calls.push("follow");
+      if (calls.length === 2) throw new Error("pending release");
+      return "verified";
+    } });
+  const staff = createStaffReply({ ticketForChannel: () => 0, reviewPullRequest: reviewer,
+    rolloutAction: () => assert.fail("no early rollout"), ownerOperation: () => assert.fail("no early operation") });
+  await assert.rejects(staff(message), /pending release/);
+  assert.match(await staff(JSON.parse(JSON.stringify(message))), /already merged.*verified/);
+  assert.deepEqual(calls, ["merge", "follow", "follow"]);
+  assert.equal(mergeCommand({ content: "Can I merge this PR now please?" }), null);
+  assert.equal(mergeCommand({ content: "Merge PR #42 only if Larry approves." }), null);
+  assert.equal(mergeCommand({ content: "Don't merge PR #42. Then start the ramp" }), null);
+  assert.equal(mergeCommand({ content: "Merge PR #42 and then check the exports" }).next, "check the exports");
+});
+
+test("post-merge ramp checks both releases, matches the PR, and verifies a single activation across retries", async () => {
+  const { createPostMerge } = require("../lib/slim/post-merge");
+  let live = false, applies = 0, supported = true;
+  const row = { _id: "default" };
+  const task = { message: { authorId: "123", messageId: "456", at: new Date().toISOString() }, number: 42, instruction: "please toggle on the 24-hour ramp" };
+  const handler = createPostMerge({ repository: "repo", mayAct: () => true,
+    adapters: { githubPages: async () => supported ? [{ filename: "src/lib/extraction/rules/extractionRebalance.ts" }] : [], deployStatus: async () => ({ merged: true, live }) },
+    assign: async (_, outcome) => { assert.match(outcome, /#42/); return { id: "worker" }; },
+    mcp: { call: async (_, tool, spec) => {
+      assert.equal(live, true);
+      if (tool === "heal_query") return { ok: true, docs: [spec.collection === "gameState" ? { _id: "current", worldEpochId: "world", currentTurn: 424, isProcessing: false } : { ...row }] };
+      if (tool === "heal_adhoc_plan") return { ok: true, token: { id: "plan" }, plan: { affected: 1, touched: [{ collection: "gameConfig", ids: ["default"] }] } };
+      assert.equal(tool, "heal_adhoc_apply");
+      applies++; Object.assign(row, spec.action.set);
+      return { ok: true };
+    } } });
+  await assert.rejects(handler(task), { retryMs: 120000 });
+  live = true;
+  assert.match(await handler(task), /turn 425.*turn 448/);
+  assert.match(await handler(task), /turn 425/);
+  supported = false;
+  assert.match(await handler(task), /assigned/);
+  assert.match(await handler({ ...task, instruction: "check the exports" }), /assigned/);
+  assert.equal(applies, 1);
+});
+
+test("Discord can deliver the CI wait, deployment wait and verified result for one request", async () => {
+  const { createMentionPoster } = require("../lib/slim/public");
+  const nonces = [];
+  const post = createMentionPoster({ assertLive() {}, discord: async (_, __, payload) => nonces.push(payload.nonce) });
+  const message = { channelId: "dev", messageId: "1234567890123456789" };
+  for (const phase of ["merge-wait", "post-merge-deploy", undefined]) await post(message, "receipt", phase);
+  assert.equal(new Set(nonces).size, 3);
+});
+
+test("conflict resolution keeps a compound request pending and checks the updated PR before continuing", async () => {
+  let conflicted = true, merged = false;
+  const reviewer = createPrReviewer({ cfg: { gameRepoSlug: "lakesidegamedev/AHDGame" }, authorForMerge: () => "123",
+    prepareMergeConflict: async (_, outcome) => { assert.match(outcome, /check the export/); return { id: "job" }; },
+    adapters: { githubGet: async () => ({ mergeable: !conflicted, head: { sha: (conflicted ? "1" : "2").repeat(40) }, user: { id: 123 }, base: { ref: "development" }, state: "open" }),
+      mergeToDevelopment: async ({ head }) => { assert.equal(head, "2".repeat(40)); merged = true; return { merged, sha: "3".repeat(40) }; } },
+    afterMerge: async ({ instruction }) => { assert.ok(merged); assert.equal(instruction, "check the export"); return "checked"; } });
+  const msg = { access: "engineering", content: "Merge PR #42 then check the export", at: new Date().toISOString() };
+  await assert.rejects(reviewer(msg, async () => {}), { waitingForChecks: true });
+  assert.equal(merged, false);
+  conflicted = false;
+  assert.match(await reviewer(JSON.parse(JSON.stringify(msg)), async () => {}), /checked/);
+});

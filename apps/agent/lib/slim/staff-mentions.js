@@ -1,6 +1,6 @@
 "use strict";
 
-const { wantsReview } = require("./pr-review");
+const { mergeCommand, wantsReview } = require("./pr-review");
 
 const ASK_FOR_TICKET = "Which ticket should I check? Send its link or number.";
 const ASK_FOR_QUESTION = "What would you like me to check?";
@@ -23,6 +23,10 @@ function createStaffReply({ ticketForChannel, readTicket, enqueue, answerGamepla
     const shorthandTicket = /(?:^|\s)#(\d{3,5})\b/.exec(withoutDevRefs)?.[1];
     const requested = Number(namedTicket || shorthandTicket || 0);
     const explicitTicket = linkedTicket || Number(namedTicket || 0) || knownTicket || channelTicket;
+    // A dependent operation must never run ahead of its requested merge.
+    if (!explicitTicket && mergeCommand(message) && reviewPullRequest && message.access === "engineering") {
+      return reviewPullRequest(message, progress);
+    }
     if (!explicitTicket && !requested && ownerOperation) {
       const result = await ownerOperation(message);
       if (result) return result;
