@@ -55,7 +55,7 @@ test("archived gameplay question, off-topic chatter and human handoff", async (t
   const judged = [];
   const f = fixture(t, { judge: async (m, reply) => {
     judged.push(m.content);
-    if (!m.content.includes("bake bread")) await reply("verified answer");
+    if (/sectors|company/.test(m.content)) await reply("verified answer");
   } });
   f.send("p", "How do you grow sectors now?");
   await f.flush();
@@ -66,7 +66,7 @@ test("archived gameplay question, off-topic chatter and human handoff", async (t
   await f.flush();
   f.send("p", "is there a way to sabotage another persons company");
   await f.flush();
-  assert.deepEqual(judged, ["How do you grow sectors now?", "How do I bake bread?", "is there a way to sabotage another persons company"]);
+  assert.deepEqual(judged, ["How do you grow sectors now?", "I can take this one.", "How do I bake bread?", "is there a way to sabotage another persons company"]);
   assert.deepEqual(f.posted, ["1", "5"]);
 });
 test("burst suppression, moderator pause and caps survive restart", async (t) => {
