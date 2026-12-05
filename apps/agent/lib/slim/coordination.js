@@ -144,7 +144,7 @@ function createBridge({ call, discord, file, channel, developers, ownerOrigin = 
       }
       if (task.origin.channel !== destination) return;
       const state = task.state === "running" && task.expires <= Date.now() ? "disconnected" : task.state;
-      const label = { ready: "Waiting for a worker", running: "In progress", waiting: "Waiting on an answer",
+      const label = { ready: "Waiting for a worker", running: "In progress", waiting: "Waiting to continue",
         done: "Complete", handoff: "Waiting for a handoff", disconnected: "Worker disconnected" }[state];
       const progress = task.result?.summary || task.checkpoint?.progress;
       await post(destination, key, message.id, `**${label}**\n${task.outcome.slice(0, 300)}${progress ? `\n${progress.slice(0, 1000)}` : ""}`, { task: task.id });
@@ -173,10 +173,9 @@ function createBridge({ call, discord, file, channel, developers, ownerOrigin = 
       for (const notice of await call("notices")) {
         if (!mayAct()) return;
         if (!(await canWork(notice.origin.channel, notice.origin.developer))) continue;
-        const question = notice.kind === "question";
-        const message = await post(notice.origin.channel, `notice:${notice.id}`, notice.origin.message,
-          `**${question ? "A question before I continue" : "Assignment complete"}**\n${notice.body}${question ? "\nReply to this message to continue." : ""}`,
-          { question: question ? notice.id : null, task: notice.task, replaceMessage: notice.replaceMessage });
+        const {content,question} = require("./project-access").noticeText(notice);
+        const message = await post(notice.origin.channel, `notice:${notice.id}`, notice.origin.message, content,
+          { question, task: notice.task, replaceMessage: notice.replaceMessage });
         await call("posted", { notice: notice.id, message }, `posted:${notice.id}`);
       }
     } catch (error) {

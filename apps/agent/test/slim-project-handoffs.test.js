@@ -202,3 +202,17 @@ test("a project commit updates only the requested existing fork head and verifie
     /revision changed/,
   );
 });
+
+test("service credential failures do not ask developers to grant approval and resume on verified capability",async()=>{
+  const {credentialNeed,noticeText}=require("../lib/slim/project-access");
+  const cfg={gameRepoSlug:"org/game"};
+  for(const body of ["Keir's PAT lacks the workflow scope. Reply to continue.","Blocked by a GitHub permission boundary: the Personal Access Token lacks the workflow scope."]) {
+    assert.equal(credentialNeed(body),"workflow");
+    assert.equal(noticeText({id:"old",kind:"question",body}).question,null);
+    assert.doesNotMatch(noticeText({kind:"question",body}).content,/reply to this message/i);
+    const wait={body,notice:"old",waitFor:"human",outcome:"Upgrade the action"};
+    assert.equal(await fingerprint(wait,cfg,{projectAccessReady:async()=>false}),null);
+    assert.ok(await fingerprint(wait,cfg,{projectAccessReady:async need=>need==="workflow"}));
+  }
+  assert.equal(noticeText({id:"choice",kind:"question",body:"Which release date do you prefer?"}).question,"choice");
+});

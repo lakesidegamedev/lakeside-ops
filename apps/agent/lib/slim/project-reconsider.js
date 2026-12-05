@@ -12,6 +12,15 @@ function asksForMerge(question) {
 async function fingerprint(wait, cfg, adapters, scopedAdapters) {
   let repository = cfg.gameRepoSlug;
   const question = wait.body;
+  const need = require("./project-access").credentialNeed(question);
+  if (need && repository) {
+    const target = require("./project-repository").repositoryTarget(wait.outcome,null,cfg);
+    if (!target.slug) return null;
+    if (target.slug.toLowerCase() !== repository.toLowerCase()) adapters = await scopedAdapters?.(target.slug);
+    const grant = await adapters?.projectAccessReady?.(need);
+    if (!grant) return null;
+    return createHash("sha256").update([target.slug,need,grant].join(":")).digest("hex");
+  }
   if (
     !repository ||
     (wait.waitFor === "human" && !asksForMerge(question)) ||
