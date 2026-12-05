@@ -127,7 +127,7 @@ function wantsReview(message) {
   );
 }
 
-async function prInReplyChain(message, discord) {
+async function prInReplyChain(message, discord, repository) {
   let parentId = message.replyParentId;
   for (let depth = 0; depth < 4 && /^\d{17,20}$/.test(parentId || ""); depth++) {
     let parent;
@@ -137,6 +137,8 @@ async function prInReplyChain(message, discord) {
       if (error.status === 404) break;
       throw error;
     }
+    const unsupported = require("./pr-target").unsupportedPr(parent?.content,null,repository);
+    if (unsupported) return unsupported.trim();
     const number = referencedPr({ replyContext: parent?.content, replyToKeir: parent?.author?.id === message.keirId });
     if (number) return number;
     const next = parent?.message_reference;
@@ -259,7 +261,8 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
     if (command) {
       const author = authorForMerge(message);
       if (!author) return "Merging through Keir requires a linked operator account in a development channel.";
-      const number = mergeNumber({ ...message, content: command.primary }) || await prInReplyChain(message, discord);
+      const number = mergeNumber({ ...message, content: command.primary }) || await prInReplyChain(message, discord, repository);
+      if (typeof number === "string") return number;
       if (!number) return "Which AHDGame PR should I merge? Send its number or link.";
       const pr = await adapters.githubGet(`${pulls}/${number}`);
       const expectedAuthor = String(pr.user?.id);
@@ -302,7 +305,8 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
     }
 
     let number = prNumber(message.content) || (message.developmentChannel && approvalQuestion(message.content) && Number(/#(\d{1,8})\b/.exec(message.content)?.[1])) || releaseReference(message) || (message.developmentChannel && Number(/\breview\s+#(\d{1,8})\b/i.exec(message.content)?.[1])) || referencedPr(message);
-    if (!number && message.replyParentId) number = await prInReplyChain(message, discord);
+    if (!number && message.replyParentId) number = await prInReplyChain(message, discord, repository);
+    if (typeof number === "string") return number;
     if (!number) return asksDeploymentProcess(message) ? deployExplanation : null;
 
     const pr = await adapters.githubGet(`${pulls}/${number}`);

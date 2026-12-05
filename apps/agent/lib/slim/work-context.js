@@ -1,6 +1,6 @@
 "use strict";
 
-const { prNumber } = require("./pr-review");
+const { prTargets } = require("./pr-target");
 
 function summarize(pr) {
   return {
@@ -15,7 +15,12 @@ function summarize(pr) {
 function createWorkLookup({ repository, adapters }) {
   const pulls = `repos/${repository}/pulls`;
   return async ({ number, query }, references) => {
+    const targets = references.flatMap(text => prTargets(text,repository));
     if (number !== undefined) {
+      const firstReference = targets.find(t => t.number === number);
+      if (firstReference && firstReference.repo.toLowerCase() !== repository.toLowerCase()) {
+        throw Error("The referenced PR belongs to " + firstReference.repo + ". This lookup covers " + repository + ".");
+      }
       if (!Number.isSafeInteger(number) || number < 1) throw new Error("Provide a pull request number.");
       const pr = await adapters.githubGet(`${pulls}/${number}`);
       const result = { ...summarize(pr), revision: pr.head?.sha, description: String(pr.body || "").slice(0, 9000) };
@@ -31,7 +36,7 @@ function createWorkLookup({ repository, adapters }) {
       return result;
     }
 
-    const named = [...new Set(references.map(prNumber).filter(Boolean))].slice(0, 5);
+    const named = [...new Set(targets.filter(t => t.repo.toLowerCase() === repository.toLowerCase()).map(t => t.number))].slice(0, 5);
     const terms = String(query || "").trim().toLowerCase().split(/\s+/).filter((term) => term.length >= 3).slice(0, 8);
     if (!terms.length) return { referencedPullRequests: named };
     const exact = terms.join(" ");
