@@ -128,6 +128,25 @@ function createLiveAdapters({ mcp, cfg = {}, ticketCheckout, notifyOwner, gh = (
       return JSON.parse(await gh(["api", `repos/${repository}/actions/jobs/${job}`], { timeoutMs: 30000 })).steps || [];
     },
     projectBranch: require("./project-github").projectBranch({ cfg, gh, git, credentials: keirGitHubOptions }),
+    async projectAccessReady(need) {
+      const options = await keirGitHubOptions();
+      const raw = await gh(["api","--include","repos/"+cfg.gameRepoSlug],options);
+      const split = /\r?\n\r?\n/.exec(raw);
+      if (!split) return false;
+      const headers = raw.slice(0,split.index);
+      const scopes = new Set((/^x-oauth-scopes:\s*([^\r\n]*)/im.exec(headers)?.[1] || "").split(",").map(s=>s.trim()));
+      const repo = JSON.parse(raw.slice(split.index+split[0].length));
+      return repo.full_name?.toLowerCase() === cfg.gameRepoSlug.toLowerCase() && repo.permissions?.push === true &&
+        (scopes.has("repo") || (!repo.private && scopes.has("public_repo"))) && (need !== "workflow" || scopes.has("workflow"));
+    },
+    async searchProjectPrs(terms) {
+      const words = String(terms || "").match(/[a-z0-9][a-z0-9_.-]*/gi) || [];
+      if (!words.length || words.length > 10) throw Error("Supply up to ten distinctive title words.");
+      const options = await keirGitHubOptions();
+      const query = "repo:"+cfg.gameRepoSlug+" is:pr in:title "+words.join(" ");
+      const result = JSON.parse(await gh(["api","-X","GET","search/issues","-f","q="+query,"-f","per_page=10","-f","sort=updated"],options));
+      return result.items.map(pr=>({number:pr.number,title:pr.title,state:pr.state,merged:!!pr.pull_request?.merged_at,url:pr.html_url}));
+    },
     async readRepositoryRecords(repository, resource, filters) {
       if (repository !== cfg.gameRepoSlug) throw Error("Unexpected repository.");
       const options = await keirGitHubOptions();
