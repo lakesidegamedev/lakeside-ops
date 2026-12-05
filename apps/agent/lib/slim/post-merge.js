@@ -40,12 +40,15 @@ function createPostMerge({ adapters, repository, mcp, mayAct, assign, now = Date
       start = state.currentTurn + 1;
       const spec = { env: "prod", collection: "gameConfig", filter: { _id: "default",
         [STAGE]: before[STAGE] ?? { $exists: false }, [START]: before[START] ?? { $exists: false } },
-        action: { kind: "set", set: { [STAGE]: 1, [START]: start } }, expectedMax: 1,
+        action: { kind: "set", set: { [STAGE]: 1, [START]: start } }, expectedMax: 1, touchesMoney: true,
         description: `Enable extraction rebalance for PR #${number}, Discord request ${message.messageId}`, operator: `keir-discord-${message.authorId}` };
       const plan = await mcp.call("heal-ops", "heal_adhoc_plan", spec, true);
       const touched = plan.plan?.touched;
       if (!plan.ok || !plan.token?.id || plan.plan?.affected !== 1 || touched?.length !== 1 ||
-        touched[0].collection !== "gameConfig" || touched[0].ids?.length !== 1 || touched[0].ids[0] !== "default") throw new Error("Extraction ramp plan did not match the live configuration.");
+        touched[0].collection !== "gameConfig" || touched[0].ids?.length !== 1 || touched[0].ids[0] !== "default") {
+        const reason = plan.problems?.map(problem => problem.detail).filter(Boolean).join(" ");
+        throw new Error(reason || "Extraction ramp plan did not match the live configuration.");
+      }
       const current = await world();
       if (current.isProcessing !== false || current.currentTurn !== state.currentTurn || current.worldEpochId !== state.worldEpochId) defer("Production turn changed during the dry run");
       if (!mayAct()) throw new Error("Operator actions are paused.");
