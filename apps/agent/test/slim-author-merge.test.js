@@ -157,3 +157,17 @@ test("Discord can deliver the CI wait, deployment wait and verified result for o
   for (const phase of ["merge-wait", "post-merge-deploy", undefined]) await post(message, "receipt", phase);
   assert.equal(new Set(nonces).size, 3);
 });
+
+test("conflict resolution keeps a compound request pending and checks the updated PR before continuing", async () => {
+  let conflicted = true, merged = false;
+  const reviewer = createPrReviewer({ cfg: { gameRepoSlug: "lakesidegamedev/AHDGame" }, authorForMerge: () => "123",
+    prepareMergeConflict: async (_, outcome) => { assert.match(outcome, /check the export/); return { id: "job" }; },
+    adapters: { githubGet: async () => ({ mergeable: !conflicted, head: { sha: (conflicted ? "1" : "2").repeat(40) }, user: { id: 123 }, base: { ref: "development" }, state: "open" }),
+      mergeToDevelopment: async ({ head }) => { assert.equal(head, "2".repeat(40)); merged = true; return { merged, sha: "3".repeat(40) }; } },
+    afterMerge: async ({ instruction }) => { assert.ok(merged); assert.equal(instruction, "check the export"); return "checked"; } });
+  const msg = { access: "engineering", content: "Merge PR #42 then check the export", at: new Date().toISOString() };
+  await assert.rejects(reviewer(msg, async () => {}), { waitingForChecks: true });
+  assert.equal(merged, false);
+  conflicted = false;
+  assert.match(await reviewer(JSON.parse(JSON.stringify(msg)), async () => {}), /checked/);
+});

@@ -277,8 +277,15 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
       if (message.mergeHead && message.mergeHead !== head) return `AHDGame #${number} changed after your merge request. Confirm the new revision ${head.slice(0, 10)} before merging.`;
       if (mergeConflict(pr)) {
         const conflict = `AHDGame #${number} conflicts with development.`;
-        const task = await prepareMergeConflict(message, `Prepare a reviewed conflict resolution for ${pr.html_url} at ${head}. Compare the PR with current development, preserve both sides' intended behavior, run the relevant checks, and post the verified update in the original channel. Obtain confirmation of the revised head before merging.${command.next ? " Preserve the operator’s post-merge instruction: " + command.next : ""}`);
+        const nextStep = command.next
+          ? "Report the resolved head. The original request will resume after conflict resolution. Preserve the post-merge instruction: " + command.next
+          : "Obtain confirmation of the revised head before merging.";
+        const task = await prepareMergeConflict(message, `Prepare a reviewed conflict resolution for ${pr.html_url} at ${head}. Compare the PR with current development, preserve both sides' intended behavior, run the relevant checks, and post the verified update in the original channel. ${nextStep}`);
         if (!task?.id) throw new Error("The project coordinator did not confirm the conflict-resolution assignment.");
+        if (command.next && progress && now() - Date.parse(message.at) < 24 * 3600000) {
+          await progress("merge-conflict", `${conflict} I’ve queued the conflict resolution. I’ll recheck the PR and keep your follow-up pending until the merge.`);
+          throw Object.assign(new Error(conflict), { waitingForChecks: true, retryMs: 120000 });
+        }
         return `${conflict} I’ve queued the conflict resolution and will report back here with the revised commit for confirmation. ${pr.html_url}`;
       }
       message.mergeHead = head;
@@ -288,7 +295,7 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
         await progress("merge-wait", result.note + " I’ll recheck this revision.");
         throw Object.assign(new Error(result.note), { waitingForChecks: true, retryMs: CI_RECHECK_MS });
       }
-      return result.note + " " + pr.html_url;
+      return result.note + (command.next ? " Your follow-up is waiting on this merge." : "") + " " + pr.html_url;
     }
 
     let number = prNumber(message.content) || (message.developmentChannel && approvalQuestion(message.content) && Number(/#(\d{1,8})\b/.exec(message.content)?.[1])) || releaseReference(message) || (message.developmentChannel && Number(/\breview\s+#(\d{1,8})\b/i.exec(message.content)?.[1])) || referencedPr(message);
