@@ -167,6 +167,14 @@ test("a new repository uses its own default branch, GitHub identity, checkout an
     "change",
   );
   assert.equal(run(["--git-dir=" + remote, "show", "trunk:file"]), "first");
+  const author = run([
+    "--git-dir=" + remote,
+    "log",
+    "-1",
+    "--format=%an <%ae>",
+    "keir/ticket-" + ticket,
+  ]);
+  assert.equal(author, "keir-bot <keir-bot@users.noreply.github.com>");
 });
 
 test("the project worker uses the selected repository for checks, delivery and its sandbox", async (t) => {
