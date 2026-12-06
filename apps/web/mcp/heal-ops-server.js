@@ -30,6 +30,7 @@ const { McpServer } = require("@modelcontextprotocol/sdk/server/mcp.js");
 const { createServer } = require("../packages/mcp-server");
 const store = require("../knowledge-store");
 const tokens = require("../agent-tokens");
+const { registerHealLookup } = require("./heal-lookup");
 const { requireAdminAuthorization } = require("./heal-authorization");
 
 const PORT = parseInt(process.env.HEAL_OPS_MCP_PORT || "9747", 10);
@@ -184,6 +185,8 @@ async function main() {
   await tokens.ensureIndexes(opsDb);
   function buildServer(auth) {
     const server = new McpServer({ name: "ops-heal", version: "1.0.0" });
+    registerHealLookup(server, runCli);
+    if (auth?.scopes?.healLookup === true) return server;
     const defaultOperator = (auth && auth.name) || "mcp";
     // The two tools that mutate a game database need a write-scoped token, not
     // just any valid one. Read tools stay open to the whole fleet.
