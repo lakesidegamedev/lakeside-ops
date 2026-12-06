@@ -411,6 +411,38 @@ test("an operator's requested rules change continues when the conversation lacks
   assert.equal(queued.length, 1);
 });
 
+test("Keir reads the linked corporation before replying to a short report", async () => {
+  const { createPublicJudge } = require("../lib/slim/public-judge");
+  const authorId = "100000000000000001";
+  let handlers;
+  const calls = [];
+  const judge = createPublicJudge({
+    cfg: {}, analysis: true, developerAccess: () => true, discord: async () => [],
+    adapters: { async mcpCall(_, tool, args) {
+      calls.push(tool);
+      if (tool === "trace_corp") {
+        assert.deepEqual(args, { corporation: "138" });
+        return { corporation: { currency: "USD", liquidCapital: 50 }, timeline: [{ turn: 8, income: -10 }] };
+      }
+      const docs = args.collection === "users" ? [{ _id: "a".repeat(24) }] : args.collection === "characters" ? [] :
+        [{ sequentialId: 138, name: "Fixture Industries", countryId: "US" }];
+      return { ok: true, docs };
+    } },
+    toolServer: { open: async ({ tools }) => {
+      handlers = Object.fromEntries(tools.map(tool => [tool.name, tool.handler]));
+      return { close() {} };
+    } },
+    sessions: { wake: async ({ prompt }) => {
+      assert.match(prompt, /Game context verified.*Fixture Industries.*"income":-10/);
+      assert.equal((await handlers.clarify({ text: "Can you send the link to your corporation?" })).posted, false);
+      assert.equal((await handlers.answer({ text: "I found Fixture Industries. Its last settled turn shows a loss.", basis: "Linked corporation timeline" })).posted, true);
+    } },
+  });
+  const result = await judge({ access: "engineering", authorId, content: "I have a problem with my corporation." });
+  assert.match(result.text, /found Fixture Industries/);
+  assert.deepEqual(calls, ["heal_query", "heal_query", "heal_query", "trace_corp"]);
+});
+
 test("the developer conversation reads the Discord text attachment before answering", async () => {
   const { createMentionRouter } = require("../lib/slim/public");
   const { createPublicJudge } = require("../lib/slim/public-judge");

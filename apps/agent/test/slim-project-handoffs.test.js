@@ -66,6 +66,13 @@ test("discovered economy records use a bounded active-world query and fresh auth
     worldEpoch: "active",
     turn: { $gte: 435, $lte: 439 },
   });
+  const corpId = "a".repeat(24);
+  await read({ collection: "financialTxLog", corporationId: corpId, transactionType: "defence_contract_payment",
+    fromTurn: 435, toTurn: 439, fields: ["turn", "meta.netMargin"] });
+  assert.deepEqual(calls.at(-1).filter, { turn: { $gte: 435, $lte: 439 }, subjectType: "corporation",
+    subjectId: { $oid: corpId }, type: "defence_contract_payment" });
+  assert.deepEqual(calls.at(-1).projection, { turn: 1, "meta.netMargin": 1, _id: 0 });
+  await assert.rejects(read({ collection: "corporationHistory" }), /corporation ID/);
   await assert.rejects(read({ collection: "players" }), /listed/);
   await assert.rejects(
     read({ collection: "gameState", fields: ["password"] }),
@@ -100,6 +107,14 @@ test("merged PRs supersede stale GitHub waits, but personal choices remain parke
     ),
     null,
   );
+});
+
+test("a restored forensic read can resume an existing developer investigation", async () => {
+  const wait = { body: "read_diagnostic cannot reach gamestate trace_corp. Let me know after deploy.", waitFor: "human" };
+  const cfg = { gameRepoSlug: "game/repo" };
+  const adapters = { mcpList: async () => [{ name: "trace_corp" }, { name: "trace_sector" }] };
+  assert.equal(await fingerprint(wait, cfg, adapters, null, async () => false), null);
+  assert.match(await fingerprint(wait, cfg, adapters, null, async () => true), /^[a-f0-9]{64}$/);
 });
 
 test("a project commit updates only the requested existing fork head and verifies the new revision", async (t) => {
