@@ -310,7 +310,9 @@ function createLiveAdapters({ mcp, cfg = {}, ticketCheckout, notifyOwner, gh = (
       }
       const existing = JSON.parse(await gh(["pr", "list", "-R", cfg.gameRepoSlug, "--base", base, "--head", branch, "--state", "open", "--limit", "1", "--json", "url"], { cwd }));
       if (existing.length) return { opened: true, url: existing[0].url };
-      const url = (await gh(["pr", "create", "-R", cfg.gameRepoSlug, "--base", base, "--head", head, "--title", title, "--body", `${body}\n\nTests: ${tests}`, ...(draft ? ["--draft"] : [])], { cwd, ...credentials })).trim().split("\n").pop();
+      const description = draft && cfg.gameRepoSlug?.toLowerCase() === "lakesidegamedev/ahdgame"
+        ? require("../operator/prdisclosure").withDisclosure(body) : body;
+      const url = (await gh(["pr", "create", "-R", cfg.gameRepoSlug, "--base", base, "--head", head, "--title", title, "--body", `${description}\n\nTests: ${tests}`, ...(draft ? ["--draft"] : [])], { cwd, ...credentials })).trim().split("\n").pop();
       return { opened: true, url };
     },
     /**

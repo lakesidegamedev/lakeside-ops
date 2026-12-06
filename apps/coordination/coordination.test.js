@@ -264,6 +264,30 @@ test("only the assigned worker can reconsider a machine blocker once per evidenc
   assert.deepEqual(call(worker,"claim").answers,[]);
 });
 
+test("the coordinator can send verified corrections back to the original worker and Discord reply", t => {
+  const store=openStore(":memory:");
+  t.after(()=>store.close());
+  const worker={role:"worker",id:"worker",project:"game"};
+  const coordinator={role:"keir",id:"keir",project:"game"};
+  let key=0;
+  const call=(actor,op,args={})=>store.execute(actor,op,args,String(++key));
+  const origin={channel:"1".repeat(18),developer:"2".repeat(18),message:"3".repeat(18)};
+  const {id}=call(coordinator,"submit",{outcome:"Release",constraints:"Original request",acceptance:"Verify",origin});
+  const {claim}=call(worker,"claim");
+  const {id:notice}=call(worker,"finish",{task:id,claim,summary:"Draft published",evidence:"PR"});
+  const message="4".repeat(18);
+  call(coordinator,"posted",{notice,message});
+  const wake={task:id,notice,fingerprint:"CI failed after publication"};
+  assert.throws(()=>call(worker,"reconsider",wake),/advanced/);
+  assert.equal(call(coordinator,"reconsider",wake).ready,true);
+  assert.equal(call(coordinator,"reconsider",wake).ready,false);
+  const resumed=call(worker,"claim");
+  assert.equal(resumed.reconsidered,true);
+  assert.equal(resumed.result,null);
+  call(worker,"finish",{task:id,claim:resumed.claim,summary:"Verified",evidence:"PR"});
+  assert.equal(call(coordinator,"notices")[0].replaceMessage,message);
+});
+
 test("automatic rechecks edit their prior status, including after a delivery retry",async t=>{
   const dir=mkdtempSync(join(tmpdir(),"quiet-rechecks-"));
   const store=openStore(join(dir,"tasks.sqlite"));

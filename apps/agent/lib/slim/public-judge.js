@@ -212,7 +212,8 @@ function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord,
         name: "acknowledge", description: "Acknowledge a staff update when there is no request left to answer. No external lookup is needed.",
         input_schema: obj({}),
         handler: async () => {
-          Object.assign(out, { posted: true, text: "Understood.", reason: "acknowledged staff update" });
+          if (developerOperations && m.developmentChannel) out.reason = "acknowledged staff update";
+          else Object.assign(out, { posted: true, text: "Understood.", reason: "acknowledged staff update" });
           ctx.finished = { state: "done", summary: "acknowledged" };
           return { ok: true };
         },

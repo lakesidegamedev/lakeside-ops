@@ -218,10 +218,14 @@ function projectBranch({ cfg, gh, git, credentials }) {
       /^##+\s+Conflict of interest[^\n]*\n([\s\S]*?)(?=^##|$(?![\s\S]))/im
         .exec(body || "")?.[1]
         ?.trim();
+    const botDisclosure = require("../operator/prdisclosure").DISCLOSURE.trim();
+    const ownDisclosure = pr.user?.login === "keir-bot" &&
+      String(input.body).includes(botDisclosure) &&
+      JSON.stringify(disclosures(input.body)) === JSON.stringify(disclosures(botDisclosure));
     if (
-      (section(pr.body) && section(pr.body) !== section(input.body)) ||
+      !ownDisclosure && ((section(pr.body) && section(pr.body) !== section(input.body)) ||
       JSON.stringify(disclosures(pr.body)) !==
-        JSON.stringify(disclosures(input.body))
+        JSON.stringify(disclosures(input.body)))
     )
       throw Error(
         "Only the author may change their personal disclosure selection.",

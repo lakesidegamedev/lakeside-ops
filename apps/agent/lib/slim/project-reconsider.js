@@ -12,6 +12,17 @@ function asksForMerge(question) {
 async function fingerprint(wait, cfg, adapters, scopedAdapters) {
   let repository = cfg.gameRepoSlug;
   const question = wait.body;
+  const watch = /^Waiting for GitHub workflow (https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/([1-9]\d*))\n/i.exec(question);
+  if (watch && wait.waitFor === "github") {
+    if (watch[2].toLowerCase() !== repository?.toLowerCase()) {
+      adapters = await scopedAdapters?.(watch[2]);
+      if (!adapters) return null;
+      repository = watch[2];
+    }
+    const run = await adapters.readRepositoryRecords(repository,"actions/runs/"+watch[3],{});
+    if (run.html_url?.toLowerCase() !== watch[1].toLowerCase() || String(run.id) !== watch[3] || run.status !== "completed" || !run.conclusion) return null;
+    return createHash("sha256").update(JSON.stringify([run.id,run.run_attempt,run.head_sha,run.conclusion])).digest("hex");
+  }
   const need = require("./project-access").credentialNeed(question);
   if (need && repository) {
     const target = require("./project-repository").repositoryTarget(wait.outcome,null,cfg);
@@ -54,13 +65,6 @@ async function fingerprint(wait, cfg, adapters, scopedAdapters) {
       repository = target.slug;
     }
     if (unsupportedPr(wait.outcome, null, repository)) return null;
-    const watch = /^Waiting for GitHub workflow (https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/([1-9]\d*))\n/i.exec(question);
-    if (watch && wait.waitFor === "github") {
-      if (watch[2].toLowerCase() !== repository.toLowerCase()) return null;
-      const run = await adapters.readRepositoryRecords(repository,"actions/runs/"+watch[3],{});
-      if (run.html_url?.toLowerCase() !== watch[1].toLowerCase() || String(run.id) !== watch[3] || run.status !== "completed" || !run.conclusion) return null;
-      return createHash("sha256").update(JSON.stringify([run.id,run.run_attempt,run.head_sha,run.conclusion])).digest("hex");
-    }
     const requested = prTargets(wait.outcome, repository);
     const targets = (requested.length ? requested : prTargets(question,repository)).filter(t=>t.repo.toLowerCase() === repository.toLowerCase());
     if (!targets.length) return null;
