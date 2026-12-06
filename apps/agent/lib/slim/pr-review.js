@@ -89,13 +89,21 @@ function serviceRelease(kind, status) {
 // A question about permission must never be treated as an instruction to merge.
 function mergeCommand(message) {
   const clean = String(message.content || "").replace(/^\s*<@!?\d+>\s*/, "").trim();
-  const match = /^(?:(?:can|could|would) you )?(?:please )?(?:go ahead and )?(?:(?:squash[- ])?merge|self[- ]merge) (?:my |the |this )?(?:(?:PR|pull request)(?:\s*#?\d+)?|#\d+|it|https:\/\/github\.com\/lakesidegamedev\/AHDGame\/pull\/\d+)(?: now)?(?: please)?(?: into development)?(?:[.!?]*$|[.!]\s+|,?\s+(?=(?:and )?then\b))/i.exec(clean);
+  // An ownership explanation and a form of address can accompany an imperative.
+  // Keep the accepted suffix narrow so timing, conditions and corrections still matter.
+  const command = clean.replace(/(?:,?\s+(?:Keir|mate|buddy|goofus))?[.!]\s+it(?:['’]s| is) your (?:PR|pull request)[.!]?$/i, "");
+  const match = /^(?:(?:can|could|would) you )?(?:please )?(?:go ahead and )?(?:(?:squash[- ])?merge|self[- ]merge) (?:my |the |this )?(?:(?:PR|pull request)(?:\s*#?\d+)?|#\d+|it|https:\/\/github\.com\/lakesidegamedev\/AHDGame\/pull\/\d+)(?: now)?(?:,? please)?(?: into development)?(?:[.!?]*$|[.!]\s+|,?\s+(?=(?:and )?then\b))/i.exec(command);
   if (!match) return null;
-  const rest = clean.slice(match[0].length).trim();
+  const rest = command.slice(match[0].length).trim();
   if (!rest) return { primary: match[0], next: "" };
   const next = /^(?:(?:and )?then|after (?:it(?:['’]s| is) merged|(?:the )?merge)|once (?:it(?:['’]s| is) merged))[, ]+([\s\S]+)$/i.exec(rest);
   if (!next) return null;
   return { primary: match[0], next: next[1].trim() };
+}
+function reviewThenMerge(message) {
+  const content = String(message.content || "").replace(/^\s*<@!?\d+>\s*/, "").trim();
+  const request = /^(?:(?:can|could|would) you\s+)?(?:please\s+)?review\s+(.+?)[.!?]?\s+(?:and\s+)?if\s+(?:it(?:['’]s| is| looks)|the review is)\s+(?:good|clean),?\s+(?:please\s+)?merge\s+(?:it|the PR)(?:\s+please)?[.!?]*$/i.exec(content);
+  return Boolean(request && /^(?:(?:this|the)\s+)?(?:(?:PR|pull request)(?:\s+(?:#?\d+|<?https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+>?))?|#\d+|<?https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+>?)$/i.test(request[1]));
 }
 function mergeNumber(message) {
   return prNumber(message.content) || Number(/#(\d{1,8})\b/.exec(message.content)?.[1]) || referencedPr(message);
@@ -112,7 +120,7 @@ function approvalQuestion(content) {
 }
 
 function wantsReview(message) {
-  if (mergeCommand(message)) return true;
+  if (mergeCommand(message) || reviewThenMerge(message)) return true;
   if (/\b(?:fix|resolve|address|implement|commit|push|patch|edit|amend|rebase)\b/i.test(message.content) && !/\b(?:how|who|why)\b/i.test(message.content)) return false;
   if (approvalQuestion(message.content) && (referencedPr(message) || prNumber(message.content) || (message.developmentChannel && /#\d+/.test(message.content)))) return true;
   if (comparedReleases(message).length) return true;
@@ -173,11 +181,11 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
 
   const checksFor = async (head) => requiredChecks(await adapters.githubGet(`repos/${repository}/commits/${head}/check-runs?per_page=100`));
 
-  async function finishReview({ review, number, pr, head, label, progress, message }) {
+  async function finishReview({ review, number, pr, head, label, progress, message, mergeReviewed }) {
     const { pending, failed, latest } = await checksFor(head);
     const link = review.html_url;
     if (mergeConflict(pr)) {
-      return `GitHub reports that ${label} conflicts with ${pr.base?.ref || "its base branch"}. Resolve those conflicts and update the branch so GitHub can test the result under the current rules.${failed.length ? ` The last checks for ${head.slice(0, 10)} failed on ${failed.join(", ")}.` : ""} The code review is available here: ${link}`;
+      return `GitHub reports that ${label} conflicts with ${pr.base?.ref || "its base branch"}. GitHub needs a conflict-free revision to check the current rules.${failed.length ? ` The last checks for ${head.slice(0, 10)} failed on ${failed.join(", ")}.` : ""} The code review is available here: ${link}`;
     }
     const expiresAt = (Date.parse(message.at) || now()) + CI_FOLLOW_MS;
     const canFollow = progress && now() < expiresAt;
@@ -221,7 +229,9 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
     }
     const clean = review.body.replace(/<!-- keir-review:[^>]+-->/g, "").trim();
     const verdict = LEGACY_VERDICT.exec(clean)?.[1]?.toLowerCase();
+    if (mergeReviewed && verdict === "looks good") return `${await mergeReviewed()}\n\n${link}`;
     const first = clean.split(/\n\s*\n/)[0].slice(0, 850);
+    if (mergeReviewed) return `The review of ${label} did not clear it for merge. ${first}\n\n${link}`;
     const noFindings = /\bNo (?:code )?(?:defects|findings|issues) (?:were )?found\b/i.test(clean);
     const code = verdict && verdict !== "looks good" && !noFindings ? ` ${first}` : "";
     return `${label} passed all required checks on ${head.slice(0, 10)}.${code}\n\n${link}`;
@@ -245,6 +255,7 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
     const technical = asksTechnicalDetails(message.content);
     const deployExplanation = technical ? `${DEPLOY_PROCESS}\n\n${TECHNICAL_DEPLOY}` : DEPLOY_PROCESS;
     const command = mergeCommand(message);
+    const mergeOnCleanReview = reviewThenMerge(message) && authorForMerge(message);
     const compared = command ? [] : comparedReleases(message);
     if (compared.length) {
       const releases = await Promise.allSettled(compared.map(pr => adapters.promotionStatus({ pr })));
@@ -261,6 +272,10 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
     if (command) {
       const author = authorForMerge(message);
       if (!author) return "Merging through Keir requires a linked operator account in a development channel.";
+      const { prTargets } = require("./pr-target");
+      const direct = prTargets(command.primary, repository);
+      const references = direct.length ? direct : prTargets(message.replyContext, repository);
+      if (references.length > 1) return "Which AHDGame PR should I merge? The request refers to more than one.";
       const number = mergeNumber({ ...message, content: command.primary }) || await prInReplyChain(message, discord, repository);
       if (typeof number === "string") return number;
       if (!number) return "Which AHDGame PR should I merge? Send its number or link.";
@@ -277,7 +292,7 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
         return summary + " " + result;
       };
       if (pr.merged) return finish(`AHDGame #${number} is already merged. ${pr.html_url}`);
-      if (pr.state !== "open" || pr.draft) return `AHDGame #${number} must be open and ready for review.`;
+      if (pr.state !== "open") return `GitHub shows AHDGame #${number} is closed. ${pr.html_url}`;
       const head = pr.head?.sha;
       if (!/^[a-f0-9]{40}$/.test(head || "")) throw new Error("GitHub did not return the PR revision.");
       if (message.mergeHead && message.mergeHead !== head) return `AHDGame #${number} changed after your merge request. Confirm the new revision ${head.slice(0, 10)} before merging.`;
@@ -341,7 +356,7 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
     if (pr.state !== "open") return `${label} is ${pr.merged_at ? "merged" : "closed"}.`;
     const authority = await authorApprovalStatus({ message, linkedId: authorForMerge(message), repository, adapters, number, pr });
     if (authority) return authority.summary + "\n\n" + authority.evidence;
-    if (approvalQuestion(message.content) || /^(?:https?:\/\/\S+\s+)?(?:done|updated|fixed)[.!]*$/i.test(message.content.trim())) {
+    if ((!mergeOnCleanReview && approvalQuestion(message.content)) || /^(?:https?:\/\/\S+\s+)?(?:done|updated|fixed)[.!]*$/i.test(message.content.trim())) {
       const { failed, pending, latest } = await checksFor(head);
       const failures = [];
       const canFollow = progress && now() - Date.parse(message.at) < CI_FOLLOW_MS;
@@ -389,7 +404,11 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
     }
     const reviews = () => adapters.githubPages(`${pulls}/${number}/reviews?per_page=100`);
     const key = `${number}:${head}`;
-    const finish = (review) => typeof review === "string" ? review : finishReview({ review, number, pr, head, label, progress, message });
+    const mergeReviewed = mergeOnCleanReview ? async () => {
+      message.mergeHead ||= head;
+      return review({ ...message, content: `Merge PR #${number}` }, progress);
+    } : undefined;
+    const finish = (review) => typeof review === "string" ? review : finishReview({ review, number, pr, head, label, progress, message, mergeReviewed });
     const running = active.get(key);
     if (running) return finish(await follow({ promise: running, label, progress, alreadyRunning: true }));
     const previous = existingReview(await reviews(), head);
@@ -527,4 +546,4 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
   }
 }
 
-module.exports = { createPrReviewer, mergeCommand, prNumber, wantsReview };
+module.exports = { createPrReviewer, mergeCommand, reviewThenMerge, prNumber, wantsReview };

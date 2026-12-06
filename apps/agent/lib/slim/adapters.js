@@ -454,8 +454,14 @@ function createLiveAdapters({ mcp, cfg = {}, ticketCheckout, notifyOwner, gh = (
       if (!n) throw new Error("Not a pull request url");
       const info = JSON.parse(await gh(["api", `repos/${cfg.gameRepoSlug}/pulls/${n}`]));
       if (info.base?.ref !== "development") throw new Error("Only pull requests into development can be merged here.");
-      if (author && (String(info.user?.id) !== author || info.head?.sha !== head || info.state !== "open" || info.draft)) {
+      if (author && (String(info.user?.id) !== author || info.head?.sha !== head || info.state !== "open")) {
         return { merged: false, note: "The PR changed since the request. Confirm its current revision before merging." };
+      }
+      if (author && info.draft) {
+        const options = await keirGitHubOptions();
+        assertLive();
+        await gh(["pr", "ready", String(n), "-R", cfg.gameRepoSlug], options);
+        return { merged: false, retry: true, note: "I marked the pull request ready for review." };
       }
       const runs = JSON.parse(await gh(["api", `repos/${cfg.gameRepoSlug}/commits/${info.head.sha}/check-runs?per_page=100`])).check_runs || [];
       const latest = new Map(runs.slice().sort((a, b) => a.id - b.id).map(run => [run.name, run]));
@@ -471,7 +477,7 @@ function createLiveAdapters({ mcp, cfg = {}, ticketCheckout, notifyOwner, gh = (
       const owner = cfg.gameRepoSlug.split("/")[0];
       const promotions = JSON.parse(await gh(["api", `repos/${cfg.gameRepoSlug}/pulls?state=open&base=staging&head=${owner}:development`]));
       if (!Array.isArray(promotions)) throw new Error("Could not verify the development promotion queue.");
-      if (promotions.length) return { merged: false, retry: true, waiting: ["development to staging"], promotion: promotions[0].number, note: "Development is being promoted. Set a reminder and retry once the promotion closes." };
+      if (promotions.length) return { merged: false, retry: true, waiting: ["development to staging"], promotion: promotions[0].number, note: "The active promotion is holding the merge." };
       const options = author ? await keirGitHubOptions() : undefined;
       if (author) assertLive();
       const raw = await gh(["api", "-X", "PUT", `repos/${cfg.gameRepoSlug}/pulls/${n}/merge`, "-f", "merge_method=squash", "-f", `sha=${info.head.sha}`], options);

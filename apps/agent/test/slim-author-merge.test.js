@@ -22,10 +22,17 @@ test("Discord self-merge matches both identities, checks the newest runs, and ve
     mergeable: true, mergeable_state: "clean", html_url: "https://github.com/lakesidegamedev/AHDGame/pull/42" };
   const checks = REQUIRED_CHECKS.map((name, id) => ({ id, name, status: "completed", conclusion: "success" }));
   const writes = [];
+  const ready = [];
   let liveChecks = 0;
   let otherAdmin = false;
   const assignments = [];
   const adapters = createLiveAdapters({ cfg, gh: async (args, options) => {
+    if (args[1] === "ready") {
+      assert.equal(options.env.GH_TOKEN, "test-fixture");
+      ready.push(args[2]);
+      pr.draft = false;
+      return "";
+    }
     if (args[1] === "user") {
       assert.equal(options.env.GH_TOKEN, "test-fixture");
       return JSON.stringify({ login: "keir-bot" });
@@ -81,6 +88,14 @@ test("Discord self-merge matches both identities, checks the newest runs, and ve
   assert.deepEqual(writes, [101, 101, 102]);
   assert.equal(liveChecks, 3);
   assert.equal(assignments.length, 1);
+  pr.draft = true;
+  const message = { access: "engineering", authorId: second, channelId: "dev", guildId: "guild",
+    content: "Merge PR #42", at: new Date().toISOString() };
+  await assert.rejects(reviewer(message, async (_, text) => assert.match(text, /marked.*ready.*recheck/)),
+    { waitingForChecks: true });
+  assert.deepEqual(ready, ["42"]);
+  assert.deepEqual(writes, [101, 101, 102]);
+  assert.match(await reviewer(message), /squash-merged/);
 });
 
 test("a pending merge request only follows the originally requested commit", async () => {
@@ -90,10 +105,64 @@ test("a pending merge request only follows the originally requested commit", asy
     adapters: { githubGet: async () => ({ head: { sha }, user: { id: 123 }, base: { ref: "development" }, state: "open" }),
       mergeToDevelopment: async () => { attempts++; return { retry: true, note: "Waiting for verify." }; } } });
   const message = { access: "engineering", content: "<@123> merge it", replyToKeir: true, replyContext: "#42 is ready.", at: new Date().toISOString() };
+  assert.match(await reviewer({ ...message, replyContext: "PR #42 and PR #43 are ready." }), /more than one/);
+  assert.equal(attempts, 0);
   await assert.rejects(reviewer(message, async () => {}), { waitingForChecks: true });
   sha = "b".repeat(40);
   assert.match(await reviewer(JSON.parse(JSON.stringify(message)), async () => {}), /changed after your merge request/);
   assert.equal(attempts, 1);
+});
+
+test("linked operators' clear merge requests go straight to the merge handler", async () => {
+  const progress = async () => {};
+  let direct = true;
+  const staff = createStaffReply({
+    directMerge: () => direct,
+    developerReply: async () => "semantic intake",
+    reviewPullRequest: async (message, notify) => {
+      assert.equal(notify, progress);
+      assert.match(message.replyContext, /PR #42/);
+      return "verified merge";
+    },
+  });
+  const request = { access: "engineering", developmentChannel: true, replyToKeir: true,
+    content: "Go ahead and merge it goofus. It's your PR", replyContext: "PR #42 is ready." };
+  assert.equal(await staff(request, progress), "verified merge");
+  assert.equal(await staff({ ...request, content: "Can I merge it?" }, progress), "semantic intake");
+  assert.equal(await staff({ ...request, replyContext: "https://github.com/studio/other/pull/42" }, progress), "semantic intake");
+  direct = false;
+  assert.equal(await staff(request, progress), "semantic intake");
+});
+
+test("review then merge follows the clean review and waits for required checks", async () => {
+  const head = "a".repeat(40);
+  const url = "https://github.com/lakesidegamedev/AHDGame/pull/42";
+  let verdict = "looks good", pending = true;
+  const merges = [];
+  const reviewer = createPrReviewer({
+    cfg: { gameRepoSlug: "lakesidegamedev/AHDGame" }, authorForMerge: () => "101",
+    adapters: {
+      githubGet: async route => route.includes("check-runs") ? {
+        check_runs: REQUIRED_CHECKS.map(name => ({ name,
+          status: pending ? "in_progress" : "completed", conclusion: pending ? null : "success" })),
+      } : { user: { id: 101 }, head: { sha: head }, state: "open", base: { ref: "development" }, html_url: url },
+      githubPages: async () => [{ user: { login: "keir-bot" }, state: "COMMENTED", commit_id: head,
+        body: `Reviewed all changed paths.\n\nVerdict: ${verdict}\n\n<!-- keir-review:${head} -->\n<!-- keir-request:request -->`, html_url: url + "#review" }],
+      mergeToDevelopment: async args => { merges.push(args.head); return { merged: true, sha: "b".repeat(40) }; },
+    },
+  });
+  const message = { access: "engineering", developmentChannel: true, at: new Date().toISOString(), messageId: "request",
+    content: `Review this PR ${url}\n\nIf it's good, merge it please` };
+  const notify = async () => {};
+  await assert.rejects(reviewer(message, notify), { waitingForChecks: true });
+  assert.deepEqual(merges, []);
+  pending = false;
+  verdict = "needs changes";
+  await reviewer(message, notify);
+  assert.deepEqual(merges, []);
+  verdict = "looks good";
+  assert.match(await reviewer(message, notify), /squash-merged/);
+  assert.deepEqual(merges, [head]);
 });
 
 test("Ben's two-part reply merges its parent PR and resumes the exact follow-up after a restart", async () => {

@@ -7,7 +7,7 @@ const { snapshot } = require("./project-pr-tools");
 // Human decisions and actual permission denials remain parked. Revisit machine
 // blockers once per observed revision or diagnostic capability.
 function asksForMerge(question) {
-  return /(?:please|need(?:s)?(?: to)?|(?:cannot|can.t)|confirm|directly|manually).{0,180}?\bmerg(?:e|ing)\b|\bmerge (?:PR|it) .{0,30}directly/i.test(question);
+  return /(?:please|need(?:s)?(?: to)?|(?:cannot|can.t)|confirm|directly|manually|(?:can|could|would) you).{0,180}?\bmerg(?:e|ing)\b|\bmerge (?:PR|it) .{0,30}directly/i.test(question);
 }
 async function fingerprint(wait, cfg, adapters, scopedAdapters) {
   let repository = cfg.gameRepoSlug;
@@ -57,21 +57,28 @@ async function fingerprint(wait, cfg, adapters, scopedAdapters) {
       question,
     )
   ) {
-    const target = require("./project-repository").repositoryTarget(wait.outcome,null,cfg);
+    const mergeWatch = /^Waiting on GitHub to merge (https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*)\.$/i.exec(question);
+    const request = mergeWatch?.[1] || wait.outcome;
+    const target = require("./project-repository").repositoryTarget(request,null,cfg);
     if (target.error) return null;
     if (target.slug.toLowerCase() !== repository.toLowerCase()) {
       adapters = await scopedAdapters?.(target.slug);
       if (!adapters) return null;
       repository = target.slug;
     }
-    if (unsupportedPr(wait.outcome, null, repository)) return null;
-    const requested = prTargets(wait.outcome, repository);
+    if (unsupportedPr(request, null, repository)) return null;
+    const requested = prTargets(request, repository);
     const targets = (requested.length ? requested : prTargets(question,repository)).filter(t=>t.repo.toLowerCase() === repository.toLowerCase());
     if (!targets.length) return null;
     evidence = [];
     for (const { number } of targets) {
       const pr = await snapshot(adapters, repository, number);
       if (wait.waitFor === "human" && pr.state !== "merged") return null;
+      if (mergeWatch && pr.state === "open" && pr.base === "development" && repository.toLowerCase() === "lakesidegamedev/ahdgame") {
+        const owner = repository.split("/")[0];
+        const promotions = await adapters.githubGet(`repos/${repository}/pulls?state=open&base=staging&head=${owner}:development`);
+        if (!Array.isArray(promotions) || promotions.length) return null;
+      }
       evidence.push([number, pr.state, pr.head,pr.mergeable,pr.mergeState,pr.bodyHash,pr.required,pr.mergeCommit]);
     }
   }

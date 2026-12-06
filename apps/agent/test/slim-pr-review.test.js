@@ -387,6 +387,30 @@ test("staff discussion reviews reach the conversation even with an older PR in t
   }), "Discussion review");
 });
 
+test("an operator's requested rules change continues when the conversation lacks a live switch", async () => {
+  const { createPublicJudge } = require("../lib/slim/public-judge");
+  let handlers;
+  const queued = [];
+  const judge = createPublicJudge({
+    cfg: {}, analysis: true, ownerAccess: m => m.authorId === "operator", discord: async () => [],
+    adapters: { mcpCall: async () => ({ policy: "set in code" }) },
+    assignOwnerWork: async (message, outcome) => { queued.push({ message, outcome }); return { id: "queued" }; },
+    toolServer: { open: async ({ tools }) => {
+      handlers = Object.fromEntries(tools.map(tool => [tool.name, tool.handler]));
+      return { close() {} };
+    } },
+    sessions: { wake: async () => {
+      await handlers.game_read({ server: "engine", tool: "game_rule" });
+      assert.equal((await handlers.answer({ text: "I cannot lift that rule. Changing it requires a decision from the owner and a game update.", basis: "Rules" })).posted, true);
+    } },
+  });
+  const request = { content: "Can you lift the rule for now?", replyContext: "The appointment rule is in code." };
+  assert.match((await judge({ ...request, authorId: "operator" })).text, /follow up/);
+  assert.equal(queued[0].message.replyContext, request.replyContext);
+  await judge({ ...request, authorId: "someone-else" });
+  assert.equal(queued.length, 1);
+});
+
 test("the developer conversation reads the Discord text attachment before answering", async () => {
   const { createMentionRouter } = require("../lib/slim/public");
   const { createPublicJudge } = require("../lib/slim/public-judge");
