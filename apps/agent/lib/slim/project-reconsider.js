@@ -72,7 +72,7 @@ async function fingerprint(wait, cfg, adapters, scopedAdapters) {
     for (const { number } of targets) {
       const pr = await snapshot(adapters, repository, number);
       if (wait.waitFor === "human" && pr.state !== "merged") return null;
-      evidence.push([number, pr.state, pr.head, pr.bodyHash, pr.required,pr.mergeCommit]);
+      evidence.push([number, pr.state, pr.head,pr.mergeable,pr.mergeState,pr.bodyHash,pr.required,pr.mergeCommit]);
     }
   }
   return evidence

@@ -40,6 +40,9 @@ async function snapshot(adapters, repository, number) {
     draft: pr.draft,
     head,
     base: pr.base.ref,
+    baseHead: pr.base.sha,
+    mergeable: pr.mergeable,
+    mergeState: pr.mergeable_state,
     branch: pr.head.ref,
     required: Object.fromEntries(
       requiredNames.map((name) => [
@@ -163,9 +166,9 @@ function projectPrTools({
     const args = { ...input, ticket };
     if (kind === "checkout") {
       const view = await adapters.projectBranch.prepare(args);
-      working = { number, head };
+      working = { number, head, baseHead:input.baseHead };
       select(view);
-      return { ready: true, number, head };
+      return { ready: true, number, head, ...(input.baseHead ? {baseHead:input.baseHead,conflicts:view.conflicts} : {}) };
     }
     if (
       kind === "commit" &&
@@ -174,7 +177,7 @@ function projectPrTools({
       throw Error("Select the target branch and revision first.");
     const result =
       kind === "commit"
-        ? await adapters.projectBranch.publish(args, verify)
+        ? await adapters.projectBranch.publish({...args,baseHead:working.baseHead}, verify)
         : await adapters.projectBranch.updateBody(args, verify);
     inspected.delete(number);
     return result;
@@ -239,8 +242,8 @@ function projectPrTools({
         : []),
       tool(
         "checkout_project_pr",
-        "Select the requested PR revision as the workspace for inspection, edits and tests.",
-        { number: numberField, head: string },
+        "Select the PR for edits and tests. To bring in its base branch, include the baseHead from read_project_pr. Resolve any listed conflicts before committing.",
+        { number: numberField, head: string,baseHead:string },
         ["number", "head"],
         (a) => edit(a, "checkout"),
       ),

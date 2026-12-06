@@ -51,13 +51,13 @@ function projectBranch({ cfg, gh, git, credentials }) {
     await git(["check-ref-format", "refs/heads/" + branch]);
     return pr;
   }
-  function paths({ ticket, number, head }) {
+  function paths({ ticket, number, head, baseHead }) {
     const root = path.join(
       cfg.worktreeRoot,
       "keir-project-branches",
       String(ticket),
       String(number),
-      head,
+      baseHead ? head + "-with-" + baseHead : head,
     );
     return {
       root,
@@ -80,7 +80,9 @@ function projectBranch({ cfg, gh, git, credentials }) {
     );
   }
   async function prepare(input) {
-    await validate(input);
+    const pr = await validate(input);
+    if (input.baseHead && (!sha.test(input.baseHead) || input.baseHead !== pr.base.sha))
+      throw Error("The base changed. Read the PR again.");
     const dest = paths(input),
       { root, meta, tree } = dest;
     if (!fs.existsSync(path.join(root, "ready"))) {
@@ -120,6 +122,19 @@ function projectBranch({ cfg, gh, git, credentials }) {
         if (fetched !== input.head)
           throw Error("The PR changed during checkout.");
         await cmd(working, ["checkout", "--detach", fetched]);
+        if (input.baseHead) {
+          await cmd(working, ["fetch","--no-tags","https://github.com/" + repository + ".git","refs/heads/" + pr.base.ref]);
+          if ((await cmd(working,["rev-parse","FETCH_HEAD"])).trim() !== input.baseHead)
+            throw Error("The base changed during checkout.");
+          try {
+            await cmd(working,["-c","user.name=keir-bot","-c","user.email=keir-bot@users.noreply.github.com",
+              "merge","--no-ff","--no-commit",input.baseHead],{cwd:working.tree});
+          } catch (error) {
+            if (!(await cmd(working,["diff","--name-only","--diff-filter=U"])).trim()) throw error;
+          }
+          if (!fs.existsSync(path.join(working.meta,"MERGE_HEAD")))
+            throw Error("The PR already includes this base. Use the ordinary checkout.");
+        }
         fs.writeFileSync(
           path.join(working.tree, ".git"),
           "gitdir: " + meta + "\n",
@@ -140,6 +155,7 @@ function projectBranch({ cfg, gh, git, credentials }) {
       tree,
       meta,
       objects: fs.readFileSync(path.join(root, "ready"), "utf8"),
+      ...(input.baseHead ? {conflicts:(await cmd(dest,["diff","--name-only","--diff-filter=U","-z"])).split("\0").filter(Boolean)} : {}),
     };
   }
   async function publish(input, check) {
@@ -149,11 +165,15 @@ function projectBranch({ cfg, gh, git, credentials }) {
       throw Error("Open this revision in the workspace first.");
     // Create a commit with the requested revision as its sole parent. Never
     // force a divergent update, including on an author-owned fork.
+    if (input.baseHead && (!sha.test(input.baseHead) ||
+        fs.readFileSync(path.join(dir.meta,"MERGE_HEAD"),"utf8").trim() !== input.baseHead))
+      throw Error("The selected merge base changed.");
     await cmd(dir, ["add", "-A", "--", ".", ":(exclude)node_modules"], {
       cwd: dir.tree,
     });
     const tree = (await cmd(dir, ["write-tree"])).trim();
-    if (tree === (await cmd(dir, ["rev-parse", input.head + "^{tree}"])).trim())
+    if (input.baseHead) await cmd(dir,["-c","core.whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab","diff","--cached","--check",input.baseHead]);
+    if (!input.baseHead && tree === (await cmd(dir, ["rev-parse", input.head + "^{tree}"])).trim())
       throw Error("There are no edits to publish.");
     const commit = (
       await cmd(dir, [
@@ -165,6 +185,7 @@ function projectBranch({ cfg, gh, git, credentials }) {
         tree,
         "-p",
         input.head,
+        ...(input.baseHead ? ["-p",input.baseHead] : []),
         "-m",
         input.title,
       ])

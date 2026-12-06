@@ -138,7 +138,7 @@ test("a project commit updates only the requested existing fork head and verifie
       html_url: "https://github.com/game/repo/pull/9",
       state: "open",
       maintainer_can_modify: writable,
-      base: { ref: "development", repo: { full_name: repo } },
+      base: { ref: "development", sha:run(["--git-dir="+remote,"rev-parse","development"]), repo: { full_name: repo } },
       head: {
         ref: "feature",
         repo: { full_name: fork, default_branch: "development" },
@@ -201,6 +201,21 @@ test("a project commit updates only the requested existing fork head and verifie
     broker.publish(input, async () => {}),
     /revision changed/,
   );
+  fs.writeFileSync(path.join(src,"file"),"new base\n");
+  run(["-C",src,"add","file"]);
+  run(["-C",src,"-c","user.name=test","-c","user.email=test@example.test","commit","-m","Base update"]);
+  run(["-C",src,"push",remote,"development"]);
+  run(["--git-dir="+remote,"update-ref","refs/pull/9/head",receipt.commit]);
+  const baseHead=run(["-C",src,"rev-parse","HEAD"]);
+  const merge={...input,head:receipt.commit,baseHead};
+  const mergedView=await broker.prepare(merge);
+  assert.deepEqual(mergedView.conflicts,["file"]);
+  await assert.rejects(broker.publish(merge,async()=>{}));
+  fs.writeFileSync(path.join(mergedView.tree,"file"),"after and new base\n");
+  const merged=await broker.publish(merge,async()=>{});
+  assert.equal(run(["--git-dir="+remote,"show","-s","--format=%P",merged.commit]),receipt.commit+" "+baseHead);
+  assert.equal(run(["--git-dir="+remote,"rev-parse","development"]),baseHead);
+
 });
 
 test("service credential failures do not ask developers to grant approval and resume on verified capability",async()=>{
