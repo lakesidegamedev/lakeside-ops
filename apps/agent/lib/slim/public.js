@@ -138,7 +138,7 @@ function createPublicResponder({ skipStaffChannel, stateFile, log, judge, post, 
         save();
       }
       if (!mayAct()) return;
-      await post(m, entry.reply);
+      if (!entry.reply?.silent) await post(m, entry.reply);
       markHandled(m.messageId);
       delete data.staffPending[m.messageId];
       save();

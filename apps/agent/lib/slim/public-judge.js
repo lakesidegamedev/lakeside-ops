@@ -13,7 +13,7 @@ const WRITE_LIKE = /(?:^|_)(?:patch|apply|write|set|update|delete|send|create|ru
 const VIEW_CHANNEL = 1024n;
 const SNOWFLAKE = /^\d{17,22}$/;
 
-function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord, help = false, analysis = false, ownerAccess, developerAccess, operatorActions, inspectOperations, assignOwnerWork, readFile = readDiscussionFile, log = () => {} }) {
+function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord, help = false, analysis = false, ownerAccess, developerAccess, operatorActions, inspectOperations, developerOperations, assignOwnerWork, readFile = readDiscussionFile, log = () => {} }) {
   const instructions = fs.readFileSync(path.join(__dirname, analysis ? "GAMEPLAY.md" : "PUBLIC.md"), "utf8") + "\n\n" + fs.readFileSync(path.join(__dirname, "STYLE.md"), "utf8");
   const lookupWork = analysis && cfg.gameRepoSlug && adapters.githubGet
     ? require("./work-context").createWorkLookup({ repository: cfg.gameRepoSlug, adapters }) : null;
@@ -112,11 +112,23 @@ function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord,
     async function assign(outcome) {
       const assignment = await assignOwnerWork(m, outcome);
       if (!assignment?.id) throw new Error("Project intake did not confirm the assignment.");
-      Object.assign(out, { posted: true, text: "I’ve queued this project. I’ll investigate and report back here.", reason: "owner assignment accepted" });
+      Object.assign(out, { posted: true, text: "I’ll follow up here.", reason: "owner assignment accepted" });
       ctx.finished = { state: "done", summary: "owner assignment accepted" };
       return { accepted: true };
     }
     const tools = [
+      ...(project && developerOperations ? [{
+        name:"developer_operation", description:"Use an existing service for a requested PR review or merge, release operation, or moderation action. If it does not apply, continue the request with the project worker.",
+        input_schema:obj({operation:{type:"string",enum:Object.keys(developerOperations)}},["operation"]),
+        handler:async ({operation}) => {
+          await checkProject();
+          if (!Object.hasOwn(developerOperations,operation)) throw Error("Unknown service.");
+          const receipt = await developerOperations[operation](m);
+          if (!receipt) return {handled:false};
+          checked = true;
+          return receipt;
+        },
+      }] : []),
       ...actions.map(tool => ({ ...tool, handler: async args => {
         const receipt = await tool.handler(args);
         checked = true;

@@ -46,6 +46,51 @@ test("Keir claims an attachment request, opens a draft and finishes that assignm
   assert.deepEqual(methods, ["claim", "checkpoint", "finish"]);
 });
 
+test("a developer can discover and publish both halves of an unfamiliar feature in one assignment", async t => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(),"keir-cross-repo-"));
+  t.after(() => fs.rmSync(stateDir,{recursive:true,force:true}));
+  const origin = {channel:"dev",developer:"larry",message:"1578921950372307005"};
+  const cfg = {stateDir,gameRepo:stateDir,gameRepoSlug:"studio/backend"};
+  let role = true, result, tools;
+  const published = [];
+  function adapters(repo) {
+    return {
+      projectPullRequest: async () => null,
+      openPr: async () => { published.push(repo); return {url:"https://github.com/"+repo+"/pull/3"}; },
+      githubGet: async route => route.includes("check-runs") ? {check_runs:[]} : {
+        head:{sha:"a".repeat(40),ref:"feature"},base:{ref:"main"},state:"open",html_url:"https://github.com/"+repo+"/pull/3",
+      },
+    };
+  }
+  const secondary = "studio/client";
+  const worker = createProjectWorker({
+    cfg, channel:"dev", developers:new Set(["larry"]), mayAct:()=>true, productionRole:async()=>role,
+    adapters:{...adapters(cfg.gameRepoSlug),organizationRepositories:async()=>[cfg.gameRepoSlug,secondary],
+      forProjectRepository:async slug=>{assert.equal(slug,secondary);return {cfg:{...cfg,gameRepoSlug:slug},adapters:adapters(slug),gitView:()=>null};}},
+    call:async(method,args)=>{
+      if(method==="claim") return {id:"7b41f6cb-5f2d-4531-a580-b13bfae08bc6",claim:"test",origin,expires:Date.now()+60000};
+      if(method==="finish") result=args;
+    },
+    discord:async(_,route)=>route.includes("?before=") ? [] : {author:{id:"larry"},content:"Show how our customers' standings change over time."},
+    toolServer:{open:async args=>{tools=Object.fromEntries(args.tools.map(t=>[t.name,t.handler]));return {close(){}};}},
+    sessions:{wake:async()=>{
+      assert.deepEqual((await tools.list_project_repositories({})).repositories,[cfg.gameRepoSlug,secondary]);
+      for(const repository of [cfg.gameRepoSlug,secondary]){
+        await tools.publish_patch({repository,title:"Show historical standings",body:"Display previous observations.",tests:"Focused checks passed."});
+        await tools.read_project_pr({repository,number:3});
+      }
+      role=false;
+      await assert.rejects(tools.read_project_pr({repository:secondary,number:3}),/authority|access/i);
+      role=true;
+      await tools.finish_project({summary:"Both drafts are ready."});
+    }},
+    log:error=>assert.fail(error),
+  });
+  await worker.tick();
+  assert.deepEqual(published,[cfg.gameRepoSlug,secondary]);
+  assert.equal(result.evidence,"https://github.com/studio/client/pull/3");
+});
+
 test("an already merged standalone request returns the GitHub receipt before requesting confirmation again", async t => {
   const stateDir=fs.mkdtempSync(path.join(os.tmpdir(),"keir-merged-"));
   t.after(()=>fs.rmSync(stateDir,{recursive:true,force:true}));

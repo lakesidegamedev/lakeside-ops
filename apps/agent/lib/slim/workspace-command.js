@@ -9,7 +9,7 @@ const run = promisify(execFile);
 
 // The provider runs outside this sandbox to reach its API. Commands supplied
 // by the model run here with a separate network and just the ticket checkout.
-function workspaceCommand({ checkout, dependencyDir, canWrite, signal, gitView }) {
+function workspaceCommand({ checkout, dependencyDir, installedModules, canWrite, signal, gitView }) {
   return {
     name: "workspace_command",
     description: "Run a focused shell command in this ticket's game checkout. Use it to inspect code, edit the live ticket checkout and run focused checks. No network or Git credentials. Open or merge pull requests through Keir's tools.",
@@ -33,6 +33,9 @@ function workspaceCommand({ checkout, dependencyDir, canWrite, signal, gitView }
           fs.lstatSync(modules).isSymbolicLink() && fs.readlinkSync(modules) === dependencyDir) {
         args.push("--ro-bind", dependencyDir, dependencyDir);
       }
+      const installed = installedModules?.(cwd);
+      if (installed && !fs.lstatSync(modules,{throwIfNoEntry:false})?.isSymbolicLink())
+        args.push("--ro-bind", installed, "/work/node_modules");
       const view = gitView?.();
       if (view) args.push("--ro-bind", view.meta, view.meta, "--ro-bind", view.objects, view.objects,
         "--setenv", "GIT_DIR", view.meta, "--setenv","GIT_WORK_TREE","/work",

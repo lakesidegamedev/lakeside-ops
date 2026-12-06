@@ -20,6 +20,20 @@ function repositoryNames(manifest, organization) {
   });
 }
 
+// A registered upstream is eligible only when GitHub also confirms the studio fork.
+function registeredUpstreams(manifest, organization) {
+  if (!manifest || !fs.existsSync(manifest)) return {};
+  const upstreams = {};
+  for (const [name, entry] of Object.entries(JSON.parse(fs.readFileSync(manifest, "utf8")).entries || {})) {
+    const remote = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(entry.remote || "")?.[1];
+    if (entry.category === "projects" && remote && remote.split("/")[0].toLowerCase() !== organization.toLowerCase() &&
+        remote.split("/")[1].toLowerCase() === name.toLowerCase()) {
+      upstreams[remote.toLowerCase()] = organization + "/" + name;
+    }
+  }
+  return upstreams;
+}
+
 function repositoryTarget(content, quote, cfg) {
   const fallback = cfg.gameRepoSlug || "lakesidegamedev/AHDGame";
   const org = fallback.split("/")[0];
@@ -152,7 +166,7 @@ async function scopedProject({
   const org = cfg.gameRepoSlug.split("/")[0].toLowerCase();
   if (
     !identifier.test(repository) ||
-    repository.split("/")[0].toLowerCase() !== org
+    (repository.split("/")[0].toLowerCase() !== org && !cfg.projectUpstreams?.[repository.toLowerCase()])
   )
     throw Error("Repository is outside the configured organization.");
   const identity = await credentials();
@@ -180,9 +194,15 @@ async function scopedProject({
       options(extra),
     );
   const repo = JSON.parse(await read(["api", "repos/" + repository]));
+  const studioFork = cfg.projectUpstreams?.[repository.toLowerCase()];
+  if (studioFork) {
+    const fork = JSON.parse(await read(["api", "repos/" + studioFork]));
+    if (fork.owner?.login?.toLowerCase() !== org || fork.parent?.id !== repo.id)
+      throw Error("GitHub did not confirm the registered studio fork.");
+  }
   if (
     repo.full_name?.toLowerCase() !== repository.toLowerCase() ||
-    repo.owner?.login?.toLowerCase() !== org ||
+    (!studioFork && repo.owner?.login?.toLowerCase() !== org) ||
     repo.archived ||
     repo.disabled
   )
@@ -241,6 +261,7 @@ async function scopedProject({
     gameRepoSlug: repo.full_name,
     gameRepo: tree,
     projectBase: base,
+    publicForkBase: repo.private === false && repo.permissions?.push === false ? { id: repo.id, network: repo.source?.id || repo.id, name: repo.name } : null,
     worktreeRoot: root,
   };
   const adapters = makeAdapters({
@@ -347,8 +368,24 @@ async function scopedProject({
       throw Error("GitHub has not confirmed the merge.");
     return { merged: true, commit: result.sha };
   };
+  const entries = cfg.projectManifest && fs.existsSync(cfg.projectManifest)
+    ? Object.values(JSON.parse(fs.readFileSync(cfg.projectManifest, "utf8")).entries || {})
+    : [];
+  const local = entries.find(entry => entry.category === "projects" &&
+    entry.remote?.replace(/\.git$/, "").toLowerCase() === ("https://github.com/" + repo.full_name).toLowerCase());
+  function installedModules(cwd) {
+    if (!local) return;
+    const modules = path.join(local.path, "node_modules");
+    if (!fs.lstatSync(modules,{throwIfNoEntry:false})?.isDirectory()) return;
+    const locks = [cwd,local.path].map(dir => path.join(dir,"package-lock.json"));
+    if (locks.every(file => {
+      const stat = fs.lstatSync(file,{throwIfNoEntry:false});
+      return stat?.isFile() && stat.size < 16 * 1024 * 1024;
+    }) && fs.readFileSync(locks[0]).equals(fs.readFileSync(locks[1]))) return modules;
+  }
   return {
     cfg: scopedCfg,
+    installedModules,
     adapters,
     checkout,
     gitView: () => ({ tree, meta, objects: path.join(meta, "objects") }),
@@ -357,6 +394,7 @@ async function scopedProject({
 module.exports = {
   repositoryTarget,
   repositoryNames,
+  registeredUpstreams,
   repositoryResolver,
   scopedProject,
 };

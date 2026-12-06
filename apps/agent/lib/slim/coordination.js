@@ -30,6 +30,7 @@ function createBridge({ call, discord, file, channel, developers, ownerOrigin = 
   db.exec(`
     CREATE TABLE IF NOT EXISTS ingress(id TEXT PRIMARY KEY, message TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS delivery(key TEXT PRIMARY KEY, message TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS project_questions(message TEXT PRIMARY KEY, notice TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS project_context(message TEXT PRIMARY KEY, task TEXT NOT NULL);
   `);
   const ingress = db.prepare("INSERT OR IGNORE INTO ingress VALUES(?,?)");
@@ -38,7 +39,9 @@ function createBridge({ call, discord, file, channel, developers, ownerOrigin = 
   const findContext = db.prepare("SELECT task FROM project_context WHERE message=?");
   const saveContext = db.prepare("INSERT OR REPLACE INTO project_context VALUES(?,?)");
   let ticking = false;
-  const marker = notice => `[project-question ${notice}]`;
+  const questionFor = db.prepare("SELECT notice FROM project_questions WHERE message=?");
+  const saveQuestion = db.prepare("INSERT OR REPLACE INTO project_questions VALUES(?,?)");
+  const clearQuestion = db.prepare("DELETE FROM project_questions WHERE message=?");
 
   const allowed = (source, actor) => (source === channel && developers.has(actor)) || ownerOrigin(source, actor);
   const canWork = async (source, actor) => allowed(source, actor) || await developerOrigin(source, actor);
@@ -61,22 +64,22 @@ function createBridge({ call, discord, file, channel, developers, ownerOrigin = 
     return result;
   }
 
-  function accept(message) {
+  function accept(message, {semanticIntake = false} = {}) {
     const roleChannel = projectChannel(message.channelId);
     if ((!roleChannel && message.channelId !== channel && !ownerOrigin(message.channelId, message.authorId)) || message.access !== "engineering") return false;
     const text = message.content.replace(/<@!?\d+>/g, "").trim();
     const isCommand = START.test(text) || /^project (?:start|status)(?:\s|$)/i.test(text) || PROJECT_STATUS.test(text);
-    const patchRequest = PATCH_REQUEST.test(text) && (roleChannel || allowed(message.channelId, message.authorId));
+    const patchRequest = !semanticIntake && PATCH_REQUEST.test(text) && (roleChannel || allowed(message.channelId, message.authorId));
     const attachedPatchRequest = patchRequest && textFiles(message.attachments).length > 0;
     const isFollowUp = message.replyToKeir && FOLLOW_UP.test(text);
     const task = isFollowUp && message.coordinationReference ? findContext.get(message.coordinationReference)?.task : undefined;
     const context = isFollowUp && ACKNOWLEDGMENT.test(message.replyContext) ? message.replyParentId : undefined;
-    const question = !isFollowUp && message.replyToKeir && /^\[project-question ([\da-f-]{36})\]/.exec(message.replyContext);
+    const question = message.replyToKeir && (questionFor.get(message.coordinationReference || "")?.notice || /^\[project-question ([\da-f-]{36})\]/.exec(message.replyContext)?.[1]);
     if (!isCommand && !patchRequest && !question && !context && !task) return false;
     if (mayAct() && (roleChannel || allowed(message.channelId, message.authorId))) {
       ingress.run(message.messageId, JSON.stringify({
         id: message.messageId, channel: message.channelId, developer: message.authorId, text, context, task, patchRequest, attachedPatchRequest,
-        notice: question?.[1], reference: question ? message.coordinationReference : null,
+        notice: question || undefined, reference: question ? message.coordinationReference : null,
       }));
     }
     return true;
@@ -90,7 +93,7 @@ function createBridge({ call, discord, file, channel, developers, ownerOrigin = 
     }
     const nonce = createHash("sha256").update(key).digest("hex").slice(0, 24);
     const payload = {
-      content: question ? `${marker(question)}\n${content}` : content,
+      content,
       allowed_mentions: { parse: [], replied_user: false },
     };
     let message;
@@ -106,6 +109,7 @@ function createBridge({ call, discord, file, channel, developers, ownerOrigin = 
       ...payload, message_reference: { message_id: source, fail_if_not_exists: true },
       nonce, enforce_nonce: true,
     });
+    if (question) saveQuestion.run(message.id, question); else clearQuestion.run(message.id);
     remember.run(key, message.id);
     if (task) saveContext.run(message.id, task);
     return message.id;
