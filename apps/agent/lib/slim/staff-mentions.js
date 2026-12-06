@@ -1,6 +1,6 @@
 "use strict";
 
-const { mergeCommand, wantsReview } = require("./pr-review");
+const { mergeCommand, reviewThenMerge, wantsReview } = require("./pr-review");
 
 const ASK_FOR_TICKET = "Which ticket should I check? Send its link or number.";
 const ASK_FOR_QUESTION = "What would you like me to check?";
@@ -10,7 +10,7 @@ function createStaffReply({ developerReply, directMerge, ticketForChannel, readT
   return async (message, progress) => {
     const unsupported = require("./pr-target").unsupportedPr(message.content, message.replyContext, message.gameRepoSlug);
     if (developerReply && message.access === "engineering" && message.developmentChannel) {
-      if (!unsupported && directMerge?.(message) && mergeCommand(message)) {
+      if (!unsupported && directMerge?.(message) && (mergeCommand(message) || reviewThenMerge(message))) {
         return reviewPullRequest(message, progress);
       }
       const handled = await developerReply(message);

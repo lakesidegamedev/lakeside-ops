@@ -287,8 +287,12 @@ function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord,
       if (!out.posted && !out.reason) out.reason = r?.timedOut ? "analysis reached its time limit" : "model returned no reply";
       if (r?.timedOut && !out.posted) out.timedOut = true;
     } finally { endpoint.close(); }
-    if (gameOperator && project && out.text && /(?:an? (?:admin(?:istrator)?|operator|developer) (?:will |would )?(?:need|ha)s? to|(?:I (?:can(?:not|’t|'t)|lack)|unavailable (?:here|in this channel)).{0,55}(?:access|toggle|from (?:here|this channel)))/i.test(out.text)) {
-      await assign("Investigate the operator’s original request and the surrounding conversation. Identify the available operational path, design the shared fix if needed, and verify the outcome.");
+    if (gameOperator && project && assignOwnerWork && out.text) {
+      const needsService = /(?:an? (?:admin(?:istrator)?|operator|developer) (?:will |would )?(?:need|ha)s? to|(?:I (?:can(?:not|’t|'t)|lack)|unavailable (?:here|in this channel)).{0,55}(?:access|toggle|from (?:here|this channel)))/i.test(out.text);
+      const requestsChange = /(?:^|[.!?]\s+)(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:lift|remove|disable|enable|change|update|fix|apply|turn on|turn off)\b/i.test(m.content.replace(/<@!?\d+>\s*/g, ""));
+      const needsRuleWork = requestsChange && /(?:requires? a (?:decision|approval) from (?:the |an? )?(?:owner|admin)|\bI (?:cannot|can['’]t) (?:lift|remove|disable|enable|change|update|fix|apply)\b)/i.test(out.text);
+      if (needsService || needsRuleWork)
+        await assign("Carry out the operator’s original request using the surrounding conversation. Check the live settings and implementation. Use the supported action or prepare and verify the change that the request requires. Report the verified outcome or the specific remaining gate.");
     }
     return out;
   };

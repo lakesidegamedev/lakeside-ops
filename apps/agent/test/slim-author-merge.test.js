@@ -132,6 +132,37 @@ test("linked operators' clear merge requests go straight to the merge handler", 
   assert.equal(await staff(request, progress), "semantic intake");
 });
 
+test("review then merge follows the clean review and waits for required checks", async () => {
+  const head = "a".repeat(40);
+  const url = "https://github.com/lakesidegamedev/AHDGame/pull/42";
+  let verdict = "looks good", pending = true;
+  const merges = [];
+  const reviewer = createPrReviewer({
+    cfg: { gameRepoSlug: "lakesidegamedev/AHDGame" }, authorForMerge: () => "101",
+    adapters: {
+      githubGet: async route => route.includes("check-runs") ? {
+        check_runs: REQUIRED_CHECKS.map(name => ({ name,
+          status: pending ? "in_progress" : "completed", conclusion: pending ? null : "success" })),
+      } : { user: { id: 101 }, head: { sha: head }, state: "open", base: { ref: "development" }, html_url: url },
+      githubPages: async () => [{ user: { login: "keir-bot" }, state: "COMMENTED", commit_id: head,
+        body: `Reviewed all changed paths.\n\nVerdict: ${verdict}\n\n<!-- keir-review:${head} -->\n<!-- keir-request:request -->`, html_url: url + "#review" }],
+      mergeToDevelopment: async args => { merges.push(args.head); return { merged: true, sha: "b".repeat(40) }; },
+    },
+  });
+  const message = { access: "engineering", developmentChannel: true, at: new Date().toISOString(), messageId: "request",
+    content: `Review this PR ${url}\n\nIf it's good, merge it please` };
+  const notify = async () => {};
+  await assert.rejects(reviewer(message, notify), { waitingForChecks: true });
+  assert.deepEqual(merges, []);
+  pending = false;
+  verdict = "needs changes";
+  await reviewer(message, notify);
+  assert.deepEqual(merges, []);
+  verdict = "looks good";
+  assert.match(await reviewer(message, notify), /squash-merged/);
+  assert.deepEqual(merges, [head]);
+});
+
 test("Ben's two-part reply merges its parent PR and resumes the exact follow-up after a restart", async () => {
   const { mergeCommand } = require("../lib/slim/pr-review");
   const content = "Merge this PR now please.\n\nAfter it's merged please toggle on the 24-hour ramp";
