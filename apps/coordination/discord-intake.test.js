@@ -1,0 +1,69 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const { createDiscordIntake } = require("./discord-intake");
+
+const now = Date.parse("2026-12-06T22:00:00Z");
+const messageId = ((BigInt(now - 1000) - 1420070400000n) << 22n).toString();
+const guildId = "111111111111111111";
+const channelId = "222222222222222222";
+const botId = "333333333333333333";
+const roleId = "444444444444444444";
+const authorId = "555555555555555555";
+const actor = { id: authorId };
+const origin = { channel: channelId, message: messageId, developer: authorId };
+
+function setup(messageFields = {}, roles = [roleId], start = now) {
+  const calls = [];
+  let active;
+  const intake = createDiscordIntake({
+    guildId, channelId, botId, roleId, now: () => start,
+    async discord(route) {
+      if (route.startsWith("/guilds/")) return { user: actor, roles };
+      return { id: messageId, channel_id: channelId, author: actor,
+        content: `<@${botId}> Repair the verified in-game record.`,
+        mentions: [{ id: botId }], ...messageFields };
+    },
+    async coordinator(kind, input, key) {
+      calls.push({ kind, input, key });
+      if (kind === "status") return active;
+      active = { id: "assignment", state: "ready", origin };
+      return { id: active.id };
+    }
+  });
+  return { intake, calls };
+}
+
+test("submits the real Developer instruction and resolves duplicate retries", async () => {
+  const { intake, calls } = setup();
+  assert.equal((await intake.submit(messageId)).id, "assignment");
+  assert.equal((await intake.submit(messageId)).id, "assignment");
+  const submits = calls.filter(item => item.kind === "submit");
+  assert.equal(submits.length, 1);
+  assert.deepEqual(submits[0].input.origin, origin);
+  assert.equal(submits[0].input.outcome, "Repair the verified in-game record.");
+  assert.equal(submits[0].key, `discord:${messageId}`);
+  assert.equal((await intake.status(messageId)).state, "ready");
+});
+
+test("rejects foreign channels, missing bot mentions, and unauthorized senders before reaching the coordinator", async () => {
+  for (const [fields, roles] of [
+    [{ channel_id: guildId }, [roleId]],
+    [{ mentions: [] }, [roleId]],
+    [{ author: { ...actor, bot: true } }, [roleId]],
+    [{}, []]
+  ]) {
+    const { intake, calls } = setup(fields, roles);
+    await assert.rejects(intake.submit(messageId));
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("refuses a first submission after edits or expiration", async () => {
+  for (const [fields, start] of [[{ edited_timestamp: "edited" }, now], [{}, now + 31 * 60_000]]) {
+    const { intake, calls } = setup(fields, [roleId], start);
+    await assert.rejects(intake.submit(messageId), /recent, unedited/);
+    assert.deepEqual(calls.map(call => call.kind), ["status"]);
+  }
+});
