@@ -120,8 +120,8 @@ function createGameRepairs({ file, mcp, now = Date.now }) {
     if (row.state === "applying") return result(context, "The repair may have started before execution was interrupted. The result is unverified and the write is fenced against retries.");
     if (now() >= review.expiresAt) return result(context, "The live repair proposal expired. The game record was left as it was.");
     const answer = context.task.answers?.findLast(item => item.question === review.question)?.answer?.trim();
-    if (/^(?:decline|reject|no)[.!]?$/i.test(answer || "")) return result(context, "The repair was declined. The live record was left as it was.");
-    if (!/^(?:approve|approved|yes)[.!]?$/i.test(answer || "")) return waiting(review.question);
+    if (/^(?:decline|reject|no|don['’]t do it)[.!]?$/i.test(answer || "")) return result(context, "The repair was declined. The live record was left as it was.");
+    if (!/^(?:approve[d]?|do it|go ahead|yes(?:,?\s+(?:please|do it|go ahead))?)[.!]?$/i.test(answer || "")) return waiting(review.question);
     await context.verify();
     const current = await snapshot(review.input);
     if (current.epoch !== review.epoch) return result(context, "The live world changed after approval. The proposal expired.");

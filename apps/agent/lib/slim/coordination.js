@@ -9,6 +9,13 @@ const PATCH_REQUEST = /(?:^|[.!?]\s+|\b(?:please|can you|could you|want you to|a
 const PROJECT_STATUS = /^(?:project status|how(?:['’]s| is) my project going|any updates? on my project)[?!.]*$/i;
 const FOLLOW_UP = /^(?:any updates?|how(?:['’]s| is) (?:it|this|the project) going|what(?:['’]s| is) the status|status update)[?!.]*$/i;
 const ACKNOWLEDGMENT = /^(?:I’ve queued (?:this project|the attached proposal for patch preparation)\.|Assignment queued\. Reference:)/;
+const UPDATE_WINDOW_MS = 15 * 60_000;
+
+function recentDiscordMessage(id, now) {
+  if (!/^\d{17,22}$/.test(id || "")) return false;
+  const age = now - Number((BigInt(id) >> 22n) + 1420070400000n);
+  return age >= 0 && age < UPDATE_WINDOW_MS;
+}
 
 function assignmentFrom(text) {
   const request = START.exec(text)?.[1]?.trim();
@@ -25,7 +32,7 @@ function assignmentFrom(text) {
   };
 }
 
-function createBridge({ call, discord, file, channel, developers, ownerOrigin = () => false, projectChannel = () => false, developerOrigin = () => false, mayAct, log }) {
+function createBridge({ call, discord, file, channel, developers, ownerOrigin = () => false, projectChannel = () => false, developerOrigin = () => false, mayAct, log, now = Date.now }) {
   const db = new DatabaseSync(file);
   db.exec(`
     CREATE TABLE IF NOT EXISTS ingress(id TEXT PRIMARY KEY, message TEXT NOT NULL);
@@ -98,7 +105,7 @@ function createBridge({ call, discord, file, channel, developers, ownerOrigin = 
       allowed_mentions: { parse: [], replied_user: false },
     };
     let message;
-    if (replaceMessage) {
+    if (recentDiscordMessage(replaceMessage, now())) {
       try {
         message = await discord("PATCH", `/channels/${destination}/messages/${replaceMessage}`, payload);
         if (message?.id !== replaceMessage) throw Error("Discord did not confirm the status edit.");
@@ -110,6 +117,7 @@ function createBridge({ call, discord, file, channel, developers, ownerOrigin = 
       ...payload, message_reference: { message_id: source, fail_if_not_exists: true },
       nonce, enforce_nonce: true,
     });
+    if (replaceMessage && replaceMessage !== message.id) clearQuestion.run(replaceMessage);
     if (question) saveQuestion.run(message.id, question); else clearQuestion.run(message.id);
     remember.run(key, message.id);
     if (task) saveContext.run(message.id, task);
