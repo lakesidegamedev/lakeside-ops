@@ -28,6 +28,11 @@ function workspaceCommand({ checkout, dependencyDir, installedModules, canWrite,
         "--setenv", "NODE_OPTIONS", "--max-old-space-size=1536", "--setenv", "VITEST_CACHE_DIR", "/tmp/vitest",
         "--setenv", "LANG", "C.UTF-8", "--setenv", "CI", "1",
         writable ? "--bind" : "--ro-bind", cwd, "/work"];
+      // Local test servers and chart renderers need loopback names and system fonts.
+      args.push("--ro-bind", path.join(__dirname, "sandbox-hosts"), "/etc/hosts");
+      if (fs.existsSync("/etc/fonts")) args.push("--ro-bind", "/etc/fonts", "/etc/fonts");
+      if (fs.existsSync("/var/cache/fontconfig"))
+        args.push("--ro-bind", "/var/cache/fontconfig", "/var/cache/fontconfig");
       const modules = path.join(cwd, "node_modules");
       if (dependencyDir && fs.existsSync(dependencyDir) && fs.existsSync(modules) &&
           fs.lstatSync(modules).isSymbolicLink() && fs.readlinkSync(modules) === dependencyDir) {
