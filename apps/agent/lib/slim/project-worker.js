@@ -245,6 +245,15 @@ function createProjectWorker({ call, cfg, sessions, toolServer, adapters, discor
               if (pr.state === "merged")
                 throw Error(`GitHub confirms #${number} already merged into ${pr.base} at ${pr.mergedAt} (${pr.mergeCommit}). Report the verified merge and continue any separate post-merge request.`);
               if (mergeTarget && pr.state === "open" && workflowRun === undefined) {
+                const merge = scope.tools.find(tool => tool.name === "merge_project_pr");
+                if (merge && pr.mergeState === "clean" && !pr.draft) {
+                  scope.prWork.inspected.set(number, pr);
+                  try {
+                    return await merge.handler({ number, head: pr.head });
+                  } catch (error) {
+                    if (!error.waitingForPromotion) throw error;
+                  }
+                }
                 result = { question: `Waiting on GitHub to merge ${pr.url}.`, waitFor: "github" };
                 ctx.finished = { state: "done", summary: "Watching the requested merge" };
                 return { recorded: true };

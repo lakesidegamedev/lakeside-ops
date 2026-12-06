@@ -346,6 +346,15 @@ async function scopedProject({
       throw Error(
         "The requested revision is not ready to merge under this repository's rules.",
       );
+    if (repo.full_name.toLowerCase() === "lakesidegamedev/ahdgame" && base === "development") {
+      const owner = repo.full_name.split("/")[0];
+      const promotions = JSON.parse(await read([
+        "api", `repos/${repo.full_name}/pulls?state=open&base=staging&head=${owner}:development`,
+      ]));
+      if (!Array.isArray(promotions)) throw Error("Could not verify the development promotion queue.");
+      if (promotions.length)
+        throw Object.assign(Error("The active promotion is holding the merge."), { waitingForPromotion: true });
+    }
     await verify();
     const method = repo.allow_squash_merge
       ? "squash"

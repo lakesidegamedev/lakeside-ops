@@ -74,6 +74,11 @@ async function fingerprint(wait, cfg, adapters, scopedAdapters) {
     for (const { number } of targets) {
       const pr = await snapshot(adapters, repository, number);
       if (wait.waitFor === "human" && pr.state !== "merged") return null;
+      if (mergeWatch && pr.state === "open" && pr.base === "development" && repository.toLowerCase() === "lakesidegamedev/ahdgame") {
+        const owner = repository.split("/")[0];
+        const promotions = await adapters.githubGet(`repos/${repository}/pulls?state=open&base=staging&head=${owner}:development`);
+        if (!Array.isArray(promotions) || promotions.length) return null;
+      }
       evidence.push([number, pr.state, pr.head,pr.mergeable,pr.mergeState,pr.bodyHash,pr.required,pr.mergeCommit]);
     }
   }

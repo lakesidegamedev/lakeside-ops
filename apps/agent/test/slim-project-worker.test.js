@@ -113,15 +113,17 @@ test("an assigned merge stays with Keir until GitHub confirms it", async t => {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "keir-merge-wait-"));
   t.after(() => fs.rmSync(stateDir, { recursive: true, force: true }));
   const url = "https://github.com/studio/repo/pull/42";
-  let tools, wait;
+  const head = "a".repeat(40), commit = "b".repeat(40);
+  let tools, wait, finish, ready = false, merged = false;
   const worker = createProjectWorker({
     cfg: { stateDir, gameRepo: stateDir, gameRepoSlug: "studio/repo" },
     channel: "dev", developers: new Set(["requester"]), mayAct: () => true,
+    productionRole: async () => true,
     call: async (method, args) => {
       if (method === "claim") return { id: "1ddd905b-a487-44b0-a10d-ea6c64aa5d4e", claim: "lease",
         origin: { channel: "dev", developer: "requester", message: "1577782906896777269" }, expires: Date.now() + 100000 };
       if (method === "question") wait = args;
-      if (method === "finish") assert.fail("An open pull request does not complete a merge request.");
+      if (method === "finish") finish = args;
     },
     discord: async (_, route) => route.includes("?before=") ? [] : {
       author: { id: "requester" }, content: "Merge it. It's your PR.", referenced_message: { content: url },
@@ -129,14 +131,27 @@ test("an assigned merge stays with Keir until GitHub confirms it", async t => {
     adapters: {
       projectPullRequest: async () => null,
       githubGet: async route => route.includes("check-runs") ? { check_runs: [] } : {
-        head: { sha: "a".repeat(40), ref: "feature" }, base: { ref: "development" }, state: "open", html_url: url,
+        head: { sha: head, ref: "feature" }, base: { ref: "development" }, state: merged ? "closed" : "open",
+        mergeable_state: ready ? "clean" : "blocked", html_url: url, merged, merge_commit_sha: merged ? commit : null,
+      },
+      mergeProjectPr: async (number, revision, verify) => {
+        assert.equal(number, 42);
+        assert.equal(revision, head);
+        await verify();
+        merged = true;
+        return { merged, commit };
       },
     },
     toolServer: { open: async args => { tools = Object.fromEntries(args.tools.map(t => [t.name, t.handler])); return { close() {} }; } },
     sessions: { wake: async () => {
       await tools.read_project_pr({ number: 42 });
       await assert.rejects(tools.finish_project({ summary: "The PR is open." }), /merge.*outstanding/i);
-      await tools.park_project({ question: "Can you merge the PR directly?", waitFor: "human" });
+      const result = await tools.park_project({ question: "Can you merge the PR directly?", waitFor: "human" });
+      if (ready) {
+        assert.deepEqual(result, { merged: true, commit });
+        await tools.read_project_pr({ number: 42 });
+        await tools.finish_project({ summary: "Merged and verified." });
+      }
     } },
     log: error => assert.fail(error),
   });
@@ -144,6 +159,8 @@ test("an assigned merge stays with Keir until GitHub confirms it", async t => {
   assert.equal(wait.waitFor, "github");
   assert.match(wait.body, /https:\/\/github\.com\/studio\/repo\/pull\/42/);
   assert.doesNotMatch(wait.body, /Can you merge/);
+  assert.equal(merged, false);
+  assert.equal(finish, undefined);
   const { fingerprint } = require("../lib/slim/project-reconsider");
   const observed = await fingerprint({ ...wait, outcome: "Merge it." }, { gameRepoSlug: "studio/repo" }, {
     githubGet: async route => route.includes("check-runs") ? { check_runs: [] } : {
@@ -151,6 +168,10 @@ test("an assigned merge stays with Keir until GitHub confirms it", async t => {
     },
   });
   assert.match(observed, /^[a-f0-9]{64}$/);
+  ready = true;
+  await worker.tick();
+  assert.equal(merged, true);
+  assert.equal(finish.summary, "Merged and verified.");
 });
 
 test("a workflow discovered in a second repository resumes the original assignment", async () => {

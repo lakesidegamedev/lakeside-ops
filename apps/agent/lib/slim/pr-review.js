@@ -272,6 +272,10 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
     if (command) {
       const author = authorForMerge(message);
       if (!author) return "Merging through Keir requires a linked operator account in a development channel.";
+      const { prTargets } = require("./pr-target");
+      const direct = prTargets(command.primary, repository);
+      const references = direct.length ? direct : prTargets(message.replyContext, repository);
+      if (references.length > 1) return "Which AHDGame PR should I merge? The request refers to more than one.";
       const number = mergeNumber({ ...message, content: command.primary }) || await prInReplyChain(message, discord, repository);
       if (typeof number === "string") return number;
       if (!number) return "Which AHDGame PR should I merge? Send its number or link.";

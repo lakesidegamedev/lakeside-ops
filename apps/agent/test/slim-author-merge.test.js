@@ -105,6 +105,8 @@ test("a pending merge request only follows the originally requested commit", asy
     adapters: { githubGet: async () => ({ head: { sha }, user: { id: 123 }, base: { ref: "development" }, state: "open" }),
       mergeToDevelopment: async () => { attempts++; return { retry: true, note: "Waiting for verify." }; } } });
   const message = { access: "engineering", content: "<@123> merge it", replyToKeir: true, replyContext: "#42 is ready.", at: new Date().toISOString() };
+  assert.match(await reviewer({ ...message, replyContext: "PR #42 and PR #43 are ready." }), /more than one/);
+  assert.equal(attempts, 0);
   await assert.rejects(reviewer(message, async () => {}), { waitingForChecks: true });
   sha = "b".repeat(40);
   assert.match(await reviewer(JSON.parse(JSON.stringify(message)), async () => {}), /changed after your merge request/);
