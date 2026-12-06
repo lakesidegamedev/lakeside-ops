@@ -169,19 +169,21 @@ function openStore(file, { now = Date.now, leaseMs = 15 * 60_000 } = {}) {
     },
     reconsider(actor,input) {
       const task = visibleTask(actor,input.task);
-      requireThat(actor.role === "worker" && task.agent === actor.id,"Worker credential required",403);
+      const reviewResult = actor.role === "keir" && actor.intake !== false;
+      requireThat(reviewResult || (actor.role === "worker" && task.agent === actor.id),"Assigned worker or coordinator required",403);
       const fingerprint = field(input.fingerprint,"evidence fingerprint",100);
       const notice = field(input.notice,"notice",100);
       if (sql("SELECT 1 FROM reconsideration WHERE task=? AND fingerprint=?").get(task.id,fingerprint)) return {ready:false};
-      requireThat(task.state === "waiting","No longer waiting",409);
-      const changed = sql("UPDATE notice SET kind='superseded' WHERE id=? AND task=? AND kind='question' AND recipient IS NULL AND answer IS NULL").run(notice,task.id);
-      requireThat(changed.changes,"Question already answered or superseded",409);
+      const kind = reviewResult ? "result" : "question";
+      requireThat(task.state === (reviewResult ? "done" : "waiting"),"Assignment already advanced",409);
+      const changed = sql("UPDATE notice SET kind='superseded' WHERE id=? AND task=? AND kind=? AND recipient IS NULL AND answer IS NULL AND rowid=(SELECT MAX(rowid) FROM notice WHERE task=?)").run(notice,task.id,kind,task.id);
+      requireThat(changed.changes,"Notice already answered or superseded",409);
       // Keep Discord's original receipt for audit and edit that same message when
       // the recheck finishes. Only the current notice may accept a reply to it.
       sql("INSERT INTO archived_notice_post SELECT id,posted FROM notice WHERE id=? AND posted IS NOT NULL").run(notice);
       sql("UPDATE notice SET posted=NULL WHERE id=?").run(notice);
       sql("INSERT INTO reconsideration VALUES(?,?,?)").run(task.id,fingerprint,notice);
-      sql("UPDATE task SET state='ready' WHERE id=?").run(task.id);
+      sql("UPDATE task SET state='ready',result='null' WHERE id=?").run(task.id);
       return {ready:true};
     },
     reply(actor, input) {
