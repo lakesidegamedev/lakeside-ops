@@ -127,3 +127,12 @@ test("a workflow discovered in a second repository resumes the original assignme
   status = "completed";
   assert.match(await fingerprint(wait,cfg,{},scoped),/^[a-f0-9]{64}$/);
 });
+
+test("Discord project notices show the result once and keep machine waits out of human questions", () => {
+  const {noticeText} = require("../lib/slim/project-access");
+  const url = "https://github.com/studio/client/pull/42";
+  assert.equal(noticeText({kind:"result",body:"Both changes are ready. "+url+"\nEvidence: "+url}).content,"Both changes are ready. "+url);
+  const waiting = noticeText({kind:"question",waitFor:"github",body:"Waiting for a check at commit aabbcc."});
+  assert.equal(waiting.question,null);
+  assert.doesNotMatch(waiting.content,/aabbcc/);
+});

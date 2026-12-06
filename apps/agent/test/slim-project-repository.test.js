@@ -175,6 +175,21 @@ test("a new repository uses its own default branch, GitHub identity, checkout an
     "keir/ticket-" + ticket,
   ]);
   assert.equal(author, "keir-bot <keir-bot@users.noreply.github.com>");
+  const prTree = fs.mkdtempSync(path.join(dir, "selected-pr-"));
+  const lock = JSON.stringify({lockfileVersion:3});
+  const lockAt = dir => path.join(dir, "package-lock.json");
+  fs.writeFileSync(lockAt(tree),lock);
+  fs.mkdirSync(path.join(tree,"node_modules"));
+  fs.writeFileSync(lockAt(prTree),lock);
+  assert.equal(scope.installedModules(prTree),path.join(tree,"node_modules"));
+  fs.writeFileSync(lockAt(prTree),"{}");
+  assert.equal(scope.installedModules(prTree),undefined);
+  const digest = require("node:crypto").createHash("sha256").update("{}").digest("hex");
+  const cached = path.join(dir,"keir-repositories","9","dependencies",digest);
+  fs.mkdirSync(path.join(cached,"node_modules"),{recursive:true});
+  fs.writeFileSync(lockAt(cached),"{}");
+  assert.equal(scope.installedModules(prTree),path.join(cached,"node_modules"));
+
 });
 
 test("the project worker uses the selected repository for checks, delivery and its sandbox", async (t) => {

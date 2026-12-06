@@ -237,10 +237,10 @@ function openStore(file, { now = Date.now, leaseMs = 15 * 60_000 } = {}) {
     },
     notices(actor) {
       requireThat(actor.role === "keir", "Keir credential required", 403);
-      return sql(`SELECT n.*,t.origin,(
+      return sql(`SELECT n.*,t.origin,w.target AS waitFor,(
         SELECT archived.message FROM notice prior LEFT JOIN archived_notice_post archived ON archived.notice=prior.id
         WHERE prior.task=n.task AND prior.rowid<n.rowid ORDER BY prior.rowid DESC LIMIT 1
-      ) AS replaceMessage FROM notice n JOIN task t ON t.id=n.task WHERE t.project=?
+      ) AS replaceMessage FROM notice n JOIN task t ON t.id=n.task LEFT JOIN notice_watch w ON w.notice=n.id WHERE t.project=?
       AND n.posted IS NULL AND n.recipient IS NULL AND n.kind IN ('question','result') ORDER BY n.rowid LIMIT 20`)
         .all(actor.project).map(row => ({ ...row, origin: JSON.parse(row.origin) }));
     },

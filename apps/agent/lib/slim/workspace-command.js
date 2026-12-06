@@ -40,7 +40,7 @@ function workspaceCommand({ checkout, dependencyDir, installedModules, canWrite,
       }
       const installed = installedModules?.(cwd);
       if (installed && !fs.lstatSync(modules,{throwIfNoEntry:false})?.isSymbolicLink())
-        args.push("--ro-bind", installed, "/work/node_modules");
+        args.push("--overlay-src", installed, "--tmp-overlay", "/work/node_modules");
       const view = gitView?.();
       if (view) args.push("--ro-bind", view.meta, view.meta, "--ro-bind", view.objects, view.objects,
         "--setenv", "GIT_DIR", view.meta, "--setenv","GIT_WORK_TREE","/work",

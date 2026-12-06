@@ -374,14 +374,21 @@ async function scopedProject({
   const local = entries.find(entry => entry.category === "projects" &&
     entry.remote?.replace(/\.git$/, "").toLowerCase() === ("https://github.com/" + repo.full_name).toLowerCase());
   function installedModules(cwd) {
-    if (!local) return;
-    const modules = path.join(local.path, "node_modules");
-    if (!fs.lstatSync(modules,{throwIfNoEntry:false})?.isDirectory()) return;
-    const locks = [cwd,local.path].map(dir => path.join(dir,"package-lock.json"));
-    if (locks.every(file => {
-      const stat = fs.lstatSync(file,{throwIfNoEntry:false});
-      return stat?.isFile() && stat.size < 16 * 1024 * 1024;
-    }) && fs.readFileSync(locks[0]).equals(fs.readFileSync(locks[1]))) return modules;
+    const lockfile = dir => {
+      const file = path.join(dir, "package-lock.json");
+      const stat = fs.lstatSync(file, {throwIfNoEntry:false});
+      if (stat?.isFile() && stat.size < 16 * 1024 * 1024) return fs.readFileSync(file);
+    };
+    const lock = lockfile(cwd);
+    if (!lock) return;
+    const digest = require("node:crypto").createHash("sha256").update(lock).digest("hex");
+    const cache = path.join(cfg.worktreeRoot,"keir-repositories",String(repo.id),"dependencies",digest);
+    for (const dir of [tree, local?.path, cache]) {
+      if (!dir || dir === cwd) continue;
+      const modules = path.join(dir, "node_modules");
+      if (fs.lstatSync(modules,{throwIfNoEntry:false})?.isDirectory() && lockfile(dir)?.equals(lock))
+        return modules;
+    }
   }
   return {
     cfg: scopedCfg,

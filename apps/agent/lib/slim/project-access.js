@@ -29,20 +29,18 @@ function credentialNeed(body) {
 }
 
 function noticeText(notice) {
-  if (notice.kind !== "question")
-    return {
-      content: notice.body,
-      question: null,
-    };
-  if (notice.body.startsWith("Waiting for GitHub workflow ")) {
-    return {content:notice.body,question:null};
+  if (notice.kind !== "question") {
+    const index = notice.body.lastIndexOf("\nEvidence: ");
+    if (index < 0) return {content:notice.body,question:null};
+    const summary = notice.body.slice(0,index);
+    const evidence = notice.body.slice(index + "\nEvidence: ".length);
+    const showLink = evidence.startsWith("https://") && !evidence.startsWith("https://discord.com/channels/") && !summary.includes(evidence);
+    return {content:showLink ? summary + "\n[View result](<" + evidence + ">)" : summary,question:null};
   }
   if (credentialNeed(notice.body))
-    return {
-      content:
-        "I’ll retry when my GitHub access is available.",
-      question: null,
-    };
+    return {content:"I’ll retry when my GitHub access is available.",question:null};
+  if (notice.waitFor === "github" || notice.body.startsWith("Waiting for GitHub workflow "))
+    return {content:"I’m checking GitHub. I’ll update this reply when the checks finish.",question:null};
   return {
     content:
       notice.body,
