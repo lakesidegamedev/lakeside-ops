@@ -28,6 +28,8 @@ const { createFeedbackServer } = require("../lib/slim/feedback");
 const gameControlToken = process.env.KEIR_GAME_CONTROL_TOKEN;
 delete process.env.KEIR_GAME_CONTROL_TOKEN; // Keep the service credential out of provider and workspace children.
 const cfg = slimConfig();
+const playerOnly = process.env.KEIR_SLIM_PLAYER_ONLY === "1";
+const staffChannels = new Set((process.env.KEIR_SLIM_STAFF_CHANNELS || "").split(",").filter(Boolean));
 if (cfg.mode !== "live") { console.error(`keir-slim-serve: KEIR_SLIM_MODE is ${cfg.mode}; it only runs live. Nothing started.`); process.exit(2); }
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
@@ -58,6 +60,10 @@ const approvalsLive = () => !killSwitch.state().engaged;
 
 // Discord, as Keir's bot: typing indicator and the fast "did a person write" reads.
 async function discord(method, route, body) {
+  const channelId = /^\/channels\/(\d+)(?:[/?]|$)/.exec(route)?.[1];
+  if (playerOnly && staffChannels.has(channelId)) {
+    throw Object.assign(new Error("Staff channel access is disabled"), { status: 403 });
+  }
   const multipart = body instanceof FormData;
   const r = await fetch(`https://discord.com/api/v10${route}`, { method, headers: { Authorization: `Bot ${process.env.DISCORD_BOT_TOKEN}`, ...(body && !multipart ? { "Content-Type": "application/json" } : {}) }, ...(body ? { body: multipart ? body : JSON.stringify(body) } : {}), signal: AbortSignal.timeout(10000) });
   if (!r.ok) {
@@ -342,7 +348,7 @@ async function startPublic() {
   const ownerChannels = new Set();
   function trackOwnerChannel(c) {
     ownerChannels.delete(c.id);
-    if (c.type === 0 && /^(?:dev-bot|dev-chat(?:-\d+)?)$/.test(c.name)) ownerChannels.add(c.id);
+    if (!playerOnly && c.type === 0 && /^(?:dev-bot|dev-chat(?:-\d+)?)$/.test(c.name)) ownerChannels.add(c.id);
   }
   const ownerOrigin = (channel, actor) => ownerChannels.has(channel) && cfg.fullOperatorIds.includes(actor);
   const projectChannel = channel => ownerChannels.has(channel);
@@ -407,8 +413,10 @@ async function startPublic() {
     file: path.join(cfg.stateDir, "rollout-plans.json"),
     mcp, ownerIds: cfg.operationsIds, productionRole, promotionStatus: rt.adaptersFor(0).promotionStatus, mayAct: approvalsLive, post,
   });
-  setInterval(() => rollouts.tick().catch((e) => log(`Rollout follow-up: ${e.message}`)), 60000);
-  setInterval(() => configHeals.tick().catch((e) => log(`Config heal follow-up: ${e.message}`)), 60000);
+  if (!playerOnly) {
+    setInterval(() => rollouts.tick().catch((e) => log(`Rollout follow-up: ${e.message}`)), 60000);
+    setInterval(() => configHeals.tick().catch((e) => log(`Config heal follow-up: ${e.message}`)), 60000);
+  }
   const resolveRepository = require("../lib/slim/project-repository").repositoryResolver(cfg, rt.adaptersFor(0).organizationRepositories, log);
   const staffReply = require("../lib/slim/staff-mentions").createStaffReply({
     directMerge: githubMergeAuthor,
@@ -485,7 +493,7 @@ async function startPublic() {
     discord("GET", "/applications/@me").catch(() => null),
   ]);
   const developmentChannel = cfg.developmentChannel || channels.find((c) => c.name === "dev-bot")?.id;
-  if (developmentChannel && application?.id) {
+  if (!playerOnly && developmentChannel && application?.id) {
     await ownerDm.configureMirror({ guildId, channelId: developmentChannel, applicationId: application.id, roles });
   }
   const intakeChannels = new Map(channels.map(c => [c.id, c]));
@@ -496,7 +504,7 @@ async function startPublic() {
   }
   refreshIntakeChannels();
   channels.forEach(trackOwnerChannel);
-  if (process.env.KEIR_COORD_URL) {
+  if (!playerOnly && process.env.KEIR_COORD_URL) {
     try {
       const { createClient } = require("../lib/coordination-client");
       const { createBridge } = require("../lib/slim/coordination");
@@ -536,6 +544,7 @@ async function startPublic() {
     developmentChannel,
     guild: { roles, channels },
     onMention: (m) => {
+      if (playerOnly) return;
       try {
         m.gameRepoSlug = cfg.gameRepoSlug;
         if (coordination?.accept(m, {semanticIntake: m.developmentChannel})) return;
@@ -576,8 +585,8 @@ async function startPublic() {
       onEvent(type, event);
     }, log, messageContent: (cfg.publicMentions || Boolean(coordination)) && Boolean(application?.flags & ((1 << 18) | (1 << 19))),
   });
-  setInterval(() => responder.retryStaff().catch((e) => log(`Staff replies: ${e.message}`)), 15000);
-  log(`Discord mentions: staff on, public ${cfg.publicMentions ? "on" : "off"} (guild ${guildId})`);
+  if (!playerOnly) setInterval(() => responder.retryStaff().catch((e) => log(`Staff replies: ${e.message}`)), 15000);
+  log(`Discord mentions: staff ${playerOnly ? "off" : "on"}, public ${cfg.publicMentions ? "on" : "off"} (guild ${guildId})`);
   if (cfg.fomcAccessChannel && cfg.fomcAccessRole) {
     try {
       const access = require("../lib/slim/fomc-discord-access").createFomcDiscordAccess({ mcp, discord, guildId,
