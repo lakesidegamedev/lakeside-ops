@@ -17,6 +17,7 @@ const datasets = {
   producerHouseholdSource: ["worldEpoch", "demandScaleRampByCountry"],
   gameConfig: configFields,
   gameState: ["worldEpochId", "currentTurn", "isProcessing"],
+  corporations: ["name", "countryId", "liquidCapital", "liquidCurrencyCode", "pendingDivestiture", "antitrustDivestiture", "antitrustCase"],
   corporationHistory: ["turn", "currencyCode", "liquidCapital", "revenue", "income", "totalCosts", "costBreakdown", "dividendPaidPerTurn", "settledBankLoanInterestPaid"],
   financialTxLog: ["turn", "type", "amount", "currencyCode", "balanceAfter", "meta.productionCost", "meta.netMargin", "meta.kind"],
 };
@@ -89,12 +90,13 @@ async function read(adapters, args) {
     return result.docs;
   };
   let filter = { _id: collection === "gameState" ? "current" : "default" };
-  const corporate = collection === "corporationHistory" || collection === "financialTxLog";
-  const byTurn = corporate || collection === "producerMarketOutcomes";
+  const corporate = ["corporations", "corporationHistory", "financialTxLog"].includes(collection);
+  const byTurn = collection === "corporationHistory" || collection === "financialTxLog" || collection === "producerMarketOutcomes";
   if (corporate ? !/^[a-f0-9]{24}$/i.test(corporationId || "") : corporationId !== undefined)
     throw Error("A verified corporation ID is required for corporate records only.");
   if (transactionType !== undefined && (collection !== "financialTxLog" || typeof transactionType !== "string" || !/^[a-z][a-z0-9_]{0,60}$/.test(transactionType)))
     throw Error("Choose an exact financial transaction type.");
+  if (collection === "corporations") filter = { _id: { $oid: corporationId } };
   if (
     !byTurn &&
     (fromTurn !== undefined || toTurn !== undefined)

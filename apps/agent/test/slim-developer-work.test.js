@@ -60,6 +60,30 @@ test("Discord developer can delegate in developer chat, and membership is rechec
   );
   assert.equal(await developerOrigin("another-channel", actor), false);
 });
+test("a delayed project result is posted as a fresh reply", async () => {
+  const { createBridge } = require("../lib/slim/coordination");
+  const now = Date.parse("2026-12-06T22:00:00Z");
+  const discordId = time => String((BigInt(time) - 1420070400000n) << 22n);
+  for (const [age, expected] of [[4 * 60 * 60_000, "POST"], [60_000, "PATCH"]]) {
+    const sent = [];
+    const original = discordId(now - 5 * 60 * 60_000);
+    const previous = discordId(now - age);
+    const fresh = discordId(now);
+    const bridge = createBridge({ file: ":memory:", channel, developers: new Set([actor]), mayAct: () => true,
+      now: () => now, log: error => assert.fail(error),
+      call: async method => method === "notices" ? [{ id: "notice", task: "task", kind: "result", body: "Verified result.",
+        origin: { channel, developer: actor, message: original }, replaceMessage: previous }] : null,
+      discord: async (method, _, payload) => { sent.push({ method, payload }); return { id: method === "POST" ? fresh : previous }; },
+    });
+    await bridge.tick();
+    assert.equal(sent[0].method, expected);
+    if (expected === "POST") assert.equal(sent[0].payload.message_reference.message_id, original);
+    await bridge.tick();
+    assert.equal(sent.length, 1);
+    bridge.close();
+  }
+});
+
 test("developer diagnostics execute new advertised reads and check access on each call", async () => {
   let authorized = true;
   const name = "new_turn_diagnostic";

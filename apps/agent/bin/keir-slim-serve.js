@@ -514,9 +514,12 @@ async function startPublic() {
       const workerTokenFile = process.env.KEIR_COORD_WORKER_TOKEN_FILE;
       if (workerTokenFile) {
         const { createProjectWorker } = require("../lib/slim/project-worker");
+        const gameRepairs = require("../lib/slim/game-repairs").createGameRepairs({
+          file: path.join(cfg.stateDir, "game-repairs.sqlite"), mcp,
+        });
         const worker = createProjectWorker({
           call: createClient({ url: process.env.KEIR_COORD_URL, token: fs.readFileSync(workerTokenFile, "utf8").trim() }),
-          cfg, sessions: rt.sessions, toolServer: rt.toolServer, adapters: rt.adaptersFor(0),
+          cfg, sessions: rt.sessions, toolServer: rt.toolServer, adapters: rt.adaptersFor(0), gameRepairs,
           discord, channel, developers, ownerOrigin, developerOrigin, productionRole, resolveRepository, operatorActions, mayAct: approvalsLive, log, listCapabilities: server => mcp.list(server),
           progress: (origin, text, phase) => post({ channelId: origin.channel, messageId: origin.message }, text, phase),
         });
