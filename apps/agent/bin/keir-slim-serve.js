@@ -369,9 +369,15 @@ async function startPublic() {
     file: path.join(cfg.stateDir, "operator-actions.sqlite"),
   });
   const publicIntakeChannels = new Set();
+  const githubMergeAuthor = m => authorized(m) ? cfg.githubAuthorIds[m.authorId] : null;
+  const { createPrReviewer, mergeCommand } = require("../lib/slim/pr-review");
   const gameplayJudge = makeJudge({ analysis: true, operatorActions, developerAccess, ownerAccess: authorized, inspectOperations: ownerOps.inspect, assignOwnerWork,
     developerOperations: {
-      review_or_merge: m => require("../lib/slim/pr-target").unsupportedPr(m.content,m.replyContext,cfg.gameRepoSlug) ? null : reviewPullRequest(m, async () => {}),
+      review_or_merge: m => {
+        if (mergeCommand(m) && !githubMergeAuthor(m)) return null;
+        if (require("../lib/slim/pr-target").unsupportedPr(m.content,m.replyContext,cfg.gameRepoSlug)) return null;
+        return reviewPullRequest(m, async () => {});
+      },
       rollout: m => rollouts.request(m),
       release_configuration: m => configHeals.request(m),
       moderation: m => moderationActions.request(m),
@@ -386,10 +392,10 @@ async function startPublic() {
     mcp, ownerIds: cfg.fullOperatorIds, ownerNames: [...cfg.ownerHandles, ...cfg.ownerNames],
     mayAct: () => cfg.mode === "live" && approvalsLive(),
   });
-  const reviewPullRequest = require("../lib/slim/pr-review").createPrReviewer({
+  const reviewPullRequest = createPrReviewer({
     cfg, adapters: rt.adaptersFor(0), sessions: rt.sessions, toolServer: rt.toolServer, discord,
     readRampConfig: configHeals.readRampConfig,
-    authorForMerge: m => authorized(m) ? cfg.githubAuthorIds[m.authorId] : null,
+    authorForMerge: githubMergeAuthor,
     prepareMergeConflict: assignOwnerWork,
     afterMerge: require("../lib/slim/post-merge").createPostMerge({
       adapters: rt.adaptersFor(0), repository: cfg.gameRepoSlug, mcp, assign: assignOwnerWork,
@@ -405,6 +411,7 @@ async function startPublic() {
   setInterval(() => configHeals.tick().catch((e) => log(`Config heal follow-up: ${e.message}`)), 60000);
   const resolveRepository = require("../lib/slim/project-repository").repositoryResolver(cfg, rt.adaptersFor(0).organizationRepositories, log);
   const staffReply = require("../lib/slim/staff-mentions").createStaffReply({
+    directMerge: githubMergeAuthor,
     async developerReply(m) {
       if (!(await developerAccess(m))) return;
       const result = await gameplayJudge(m);

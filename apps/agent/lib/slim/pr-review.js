@@ -89,9 +89,12 @@ function serviceRelease(kind, status) {
 // A question about permission must never be treated as an instruction to merge.
 function mergeCommand(message) {
   const clean = String(message.content || "").replace(/^\s*<@!?\d+>\s*/, "").trim();
-  const match = /^(?:(?:can|could|would) you )?(?:please )?(?:go ahead and )?(?:(?:squash[- ])?merge|self[- ]merge) (?:my |the |this )?(?:(?:PR|pull request)(?:\s*#?\d+)?|#\d+|it|https:\/\/github\.com\/lakesidegamedev\/AHDGame\/pull\/\d+)(?: now)?(?: please)?(?: into development)?(?:[.!?]*$|[.!]\s+|,?\s+(?=(?:and )?then\b))/i.exec(clean);
+  // An ownership explanation and a form of address can accompany an imperative.
+  // Keep the accepted suffix narrow so timing, conditions and corrections still matter.
+  const command = clean.replace(/(?:,?\s+(?:Keir|mate|buddy|goofus))?[.!]\s+it(?:['’]s| is) your (?:PR|pull request)[.!]?$/i, "");
+  const match = /^(?:(?:can|could|would) you )?(?:please )?(?:go ahead and )?(?:(?:squash[- ])?merge|self[- ]merge) (?:my |the |this )?(?:(?:PR|pull request)(?:\s*#?\d+)?|#\d+|it|https:\/\/github\.com\/lakesidegamedev\/AHDGame\/pull\/\d+)(?: now)?(?:,? please)?(?: into development)?(?:[.!?]*$|[.!]\s+|,?\s+(?=(?:and )?then\b))/i.exec(command);
   if (!match) return null;
-  const rest = clean.slice(match[0].length).trim();
+  const rest = command.slice(match[0].length).trim();
   if (!rest) return { primary: match[0], next: "" };
   const next = /^(?:(?:and )?then|after (?:it(?:['’]s| is) merged|(?:the )?merge)|once (?:it(?:['’]s| is) merged))[, ]+([\s\S]+)$/i.exec(rest);
   if (!next) return null;
@@ -277,7 +280,7 @@ function createPrReviewer({ cfg, adapters, sessions, toolServer, discord, assert
         return summary + " " + result;
       };
       if (pr.merged) return finish(`AHDGame #${number} is already merged. ${pr.html_url}`);
-      if (pr.state !== "open" || pr.draft) return `AHDGame #${number} must be open and ready for review.`;
+      if (pr.state !== "open") return `GitHub shows AHDGame #${number} is closed. ${pr.html_url}`;
       const head = pr.head?.sha;
       if (!/^[a-f0-9]{40}$/.test(head || "")) throw new Error("GitHub did not return the PR revision.");
       if (message.mergeHead && message.mergeHead !== head) return `AHDGame #${number} changed after your merge request. Confirm the new revision ${head.slice(0, 10)} before merging.`;

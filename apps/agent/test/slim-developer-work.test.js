@@ -101,6 +101,30 @@ test("developer diagnostics execute new advertised reads and check access on eac
   assert.equal(reads.length, 1);
 });
 
+test("operators can discover and run corporation and sector diagnostics", async () => {
+  const reads = [];
+  const inputSchema = { type: "object" };
+  const adapters = {
+    mcpList: async () => ["trace_corp", "trace_sector", "entity_search", "trace_account"].map(name => ({ name, inputSchema })),
+    mcpCall: async (...args) => { reads.push(args); return { currentTurn: 449 }; },
+  };
+  let allowed = true;
+  const check = async () => {};
+  const [list, read] = developerDiagnostics({ adapters, check, productionCheck: async () => {
+    if (!allowed) throw Error("operator role revoked");
+  } });
+  assert.deepEqual((await list.handler({ server: "gamestate" })).map(entry => entry.name), ["trace_corp", "trace_sector"]);
+  assert.deepEqual((await list.handler({ server: "gamestate", tool: "trace_sector" }))[0].inputSchema, inputSchema);
+  const args = { corporation: "126", state: "OR" };
+  assert.deepEqual(await read.handler({ server: "gamestate", tool: "trace_sector", args }), { currentTurn: 449 });
+  await assert.rejects(read.handler({ server: "gamestate", tool: "trace_account" }), /Unknown diagnostic/);
+  const [, withoutOperator] = developerDiagnostics({ adapters, check });
+  await assert.rejects(withoutOperator.handler({ server: "gamestate", tool: "trace_sector", args }), /Choose a developer diagnostics service/);
+  allowed = false;
+  await assert.rejects(read.handler({ server: "gamestate", tool: "trace_corp" }), /operator role revoked/);
+  assert.deepEqual(reads, [["gamestate", "trace_sector", args]]);
+});
+
 test("production requires the configured Discord role on a current human member in a developer channel", async () => {
   const guildId = "100000000000000001";
   const member = { user: { id: actor }, roles: [role] };

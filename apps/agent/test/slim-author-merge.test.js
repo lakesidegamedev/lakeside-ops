@@ -22,10 +22,17 @@ test("Discord self-merge matches both identities, checks the newest runs, and ve
     mergeable: true, mergeable_state: "clean", html_url: "https://github.com/lakesidegamedev/AHDGame/pull/42" };
   const checks = REQUIRED_CHECKS.map((name, id) => ({ id, name, status: "completed", conclusion: "success" }));
   const writes = [];
+  const ready = [];
   let liveChecks = 0;
   let otherAdmin = false;
   const assignments = [];
   const adapters = createLiveAdapters({ cfg, gh: async (args, options) => {
+    if (args[1] === "ready") {
+      assert.equal(options.env.GH_TOKEN, "test-fixture");
+      ready.push(args[2]);
+      pr.draft = false;
+      return "";
+    }
     if (args[1] === "user") {
       assert.equal(options.env.GH_TOKEN, "test-fixture");
       return JSON.stringify({ login: "keir-bot" });
@@ -81,6 +88,14 @@ test("Discord self-merge matches both identities, checks the newest runs, and ve
   assert.deepEqual(writes, [101, 101, 102]);
   assert.equal(liveChecks, 3);
   assert.equal(assignments.length, 1);
+  pr.draft = true;
+  const message = { access: "engineering", authorId: second, channelId: "dev", guildId: "guild",
+    content: "Merge PR #42", at: new Date().toISOString() };
+  await assert.rejects(reviewer(message, async (_, text) => assert.match(text, /marked.*ready.*recheck/)),
+    { waitingForChecks: true });
+  assert.deepEqual(ready, ["42"]);
+  assert.deepEqual(writes, [101, 101, 102]);
+  assert.match(await reviewer(message), /squash-merged/);
 });
 
 test("a pending merge request only follows the originally requested commit", async () => {
@@ -94,6 +109,27 @@ test("a pending merge request only follows the originally requested commit", asy
   sha = "b".repeat(40);
   assert.match(await reviewer(JSON.parse(JSON.stringify(message)), async () => {}), /changed after your merge request/);
   assert.equal(attempts, 1);
+});
+
+test("linked operators' clear merge requests go straight to the merge handler", async () => {
+  const progress = async () => {};
+  let direct = true;
+  const staff = createStaffReply({
+    directMerge: () => direct,
+    developerReply: async () => "semantic intake",
+    reviewPullRequest: async (message, notify) => {
+      assert.equal(notify, progress);
+      assert.match(message.replyContext, /PR #42/);
+      return "verified merge";
+    },
+  });
+  const request = { access: "engineering", developmentChannel: true, replyToKeir: true,
+    content: "Go ahead and merge it goofus. It's your PR", replyContext: "PR #42 is ready." };
+  assert.equal(await staff(request, progress), "verified merge");
+  assert.equal(await staff({ ...request, content: "Can I merge it?" }, progress), "semantic intake");
+  assert.equal(await staff({ ...request, replyContext: "https://github.com/studio/other/pull/42" }, progress), "semantic intake");
+  direct = false;
+  assert.equal(await staff(request, progress), "semantic intake");
 });
 
 test("Ben's two-part reply merges its parent PR and resumes the exact follow-up after a restart", async () => {

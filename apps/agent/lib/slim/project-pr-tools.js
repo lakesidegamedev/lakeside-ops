@@ -76,12 +76,20 @@ function projectPrTools({
   const repo = cfg.gameRepoSlug || "lakesidegamedev/AHDGame";
   const direct = prTargets(message.content, repo);
   const scope = direct.length ? direct : prTargets(quote?.content, repo);
-  if (existing) scope.push(...prTargets(existing, repo));
+  const requestedMerge = scope.length === 1 && scope[0].repo.toLowerCase() === repo.toLowerCase()
+    ? scope[0].number
+    : null;
+  const projectPrs = existing ? [...scope, ...prTargets(existing, repo)] : scope;
   const targets = new Set(
-    scope
+    projectPrs
       .filter((t) => t.repo.toLowerCase() === repo.toLowerCase())
       .map((t) => t.number),
   );
+  const command = String(message.content || "").replace(
+    /https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)|\b[\w.-]+\/[\w.-]+(?:\s+(?:PR|pull request)\s*#?\s*|#)(\d+)/gi,
+    (_, urlNumber, shortNumber) => "PR #" + (urlNumber || shortNumber),
+  ).replace(/\s+(?:in|of)\s+(?:the\s+)?[\w.-]+\/[\w.-]+(?=[?.!]?\s*$)/i, "");
+  const mergeTarget = require("./pr-review").mergeCommand({ content: command }) ? requestedMerge : null;
   const inspected = new Map();
   let working;
   const numberField = { type: "integer", minimum: 1 },
@@ -188,6 +196,7 @@ function projectPrTools({
   }
   return {
     targets,
+    mergeTarget,
     inspected,
     tools: [
       tool(
@@ -212,24 +221,13 @@ function projectPrTools({
               { number: numberField, head: string },
               ["number", "head"],
               async ({ number, head }) => {
+                if (!mergeTarget && requestedMerge === number)
+                  throw Error("An explicit merge instruction is required.");
                 if (
-                  !targets.has(number) ||
+                  mergeTarget !== number ||
                   inspected.get(number)?.head !== head
                 )
                   throw Error("Inspect the requested PR revision first.");
-                const command = message.content.replace(
-                  /https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)|\b[\w.-]+\/[\w.-]+(?:\s+(?:PR|pull request)\s*#?\s*|#)(\d+)/gi,
-                  (_, urlNumber, shortNumber) =>
-                    "PR #" + (urlNumber || shortNumber),
-                );
-                const qualified = command.replace(
-                  /\s+(?:in|of)\s+(?:the\s+)?[\w.-]+\/[\w.-]+(?=[?.!]?\s*$)/i,
-                  "",
-                );
-                if (
-                  !require("./pr-review").mergeCommand({ content: qualified })
-                )
-                  throw Error("An explicit merge instruction is required.");
                 const verify = () => checkWrite("merge");
                 await verify();
                 const receipt = await adapters.mergeProjectPr(

@@ -47,7 +47,7 @@ function createProductionRoleAccess({ guildId, roleId, projectChannel, discord }
 // These services publish read-only engine telemetry. Discover the live schemas so new
 // diagnostics are usable as soon as the service exposes them.
 function developerDiagnostics({ adapters, check, productionCheck }) {
-  const sources = ["turndiag", "engine", ...(productionCheck ? ["heal-ops"] : [])];
+  const sources = ["turndiag", "engine", ...(productionCheck ? ["heal-ops", "gamestate"] : [])];
   const object = (properties, required) => ({
     type: "object",
     properties,
@@ -60,17 +60,17 @@ function developerDiagnostics({ adapters, check, productionCheck }) {
     await check();
     if (!sources.includes(server))
       throw new Error("Choose a developer diagnostics service.");
-    if (server === "heal-ops") {
-      await productionCheck();
-      return [require("./economy-records").descriptor];
-    }
+    if (server === "heal-ops" || server === "gamestate") await productionCheck();
+    if (server === "heal-ops") return [require("./economy-records").descriptor];
+    if (server === "gamestate") return (await adapters.mcpList(server))
+      .filter(({ name }) => name === "trace_corp" || name === "trace_sector");
     return adapters.mcpList(server);
   }
   return [
     {
       name: "discover_diagnostics",
       description:
-        "Find live turn and engine diagnostics. Select a tool to see its complete argument schema.",
+        "Find live turn and engine diagnostics. Operators can also trace corporation and sector records in gamestate. Select a tool to see its argument schema.",
       input_schema: object({ server, tool }, ["server"]),
       async handler({ server, tool }) {
         return (await catalog(server))

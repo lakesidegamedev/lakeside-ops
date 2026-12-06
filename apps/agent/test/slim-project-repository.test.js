@@ -308,6 +308,35 @@ test("only an explicit merge request can merge a scoped repository PR", async ()
   }
 });
 
+test("a conversational merge reply authorizes only the quoted PR", async () => {
+  const head = "a".repeat(40);
+  const calls = [];
+  for (const [content, number, expectedError] of [
+    ["Go ahead and merge it goofus. It's your PR", 7],
+    ["Go ahead and merge it goofus. It's your PR", 8, /requested PR/],
+    ["Merge it, please. It's your PR.", 7],
+    ["Go ahead and merge it tomorrow. It's your PR.", 7, /explicit merge/],
+    ["Go ahead and merge it. Don't merge until tomorrow.", 7, /explicit merge/],
+    ["Can I merge it? It's your PR.", 7, /explicit merge/],
+    ["Merge it? It's your PR.", 7, /explicit merge/],
+  ]) {
+    const commands = require("../lib/slim/project-pr-tools").projectPrTools({
+      cfg: { gameRepoSlug: "studio/other" },
+      ticket: 2 ** 52 + 8,
+      message: { content },
+      quote: { content: "All required checks passed on https://github.com/studio/other/pull/7" },
+      existing: "https://github.com/studio/other/pull/8",
+      checkWrite: async () => {},
+      adapters: { mergeProjectPr: async number => calls.push(number) },
+    });
+    commands.inspected.set(number, { head });
+    const merge = commands.tools.find(t => t.name === "merge_project_pr");
+    if (expectedError) await assert.rejects(merge.handler({ number, head }), expectedError);
+    else await merge.handler({ number, head });
+  }
+  assert.deepEqual(calls, [7, 7]);
+});
+
 test("the live catalog resolves repositories without a host checkout and coalesces lookups", async () => {
   let count = 0;
   const resolve = require("../lib/slim/project-repository").repositoryResolver(
