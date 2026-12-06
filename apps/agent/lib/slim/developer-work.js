@@ -47,7 +47,7 @@ function createProductionRoleAccess({ guildId, roleId, projectChannel, discord }
 // These services publish read-only engine telemetry. Discover the live schemas so new
 // diagnostics are usable as soon as the service exposes them.
 function developerDiagnostics({ adapters, check, productionCheck }) {
-  const sources = ["turndiag", "engine", ...(productionCheck ? ["heal-ops"] : [])];
+  const sources = ["turndiag", "engine", "gamestate", ...(productionCheck ? ["heal-ops"] : [])];
   const object = (properties, required) => ({
     type: "object",
     properties,
@@ -70,7 +70,7 @@ function developerDiagnostics({ adapters, check, productionCheck }) {
     {
       name: "discover_diagnostics",
       description:
-        "Find live turn and engine diagnostics. Select a tool to see its complete argument schema.",
+        "Find live turn, engine, and gamestate diagnostics. Select a tool to see its complete argument schema.",
       input_schema: object({ server, tool }, ["server"]),
       async handler({ server, tool }) {
         return (await catalog(server))
