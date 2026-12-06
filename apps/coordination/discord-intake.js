@@ -50,7 +50,8 @@ function createDiscordIntake({ guildId, channelId, botId, roleId, discord, coord
 
       const age = now() - Number((BigInt(messageId) >> 22n) + DISCORD_EPOCH);
       const outcome = String(message.content || "").replaceAll(`<@${botId}>`, "").replaceAll(`<@!${botId}>`, "").trim();
-      if (age < 0 || age > REQUEST_WINDOW || message.edited_timestamp || outcome.length < 12 || outcome.length > 2000) {
+      const confirmation = /^(?:yes|approved?|go ahead|do it)[.!]?$/i.test(outcome);
+      if (age < 0 || age > REQUEST_WINDOW || message.edited_timestamp || !outcome || confirmation || outcome.length > 2000) {
         throw new Error("A recent, unedited Developer request with its full instruction is required");
       }
 

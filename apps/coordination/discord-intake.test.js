@@ -67,3 +67,12 @@ test("refuses a first submission after edits or expiration", async () => {
     assert.deepEqual(calls.map(call => call.kind), ["status"]);
   }
 });
+
+test("accepts a short Developer action and treats a bare approval as part of its existing workflow", async () => {
+  const fix = setup({ content: "Fix em", message_reference: { message_id: "666666666666666666" } });
+  assert.equal((await fix.intake.submit(messageId)).state, "ready");
+  assert.equal(fix.calls.at(-1).input.outcome, "Fix em");
+  const approve = setup({ content: "yes" });
+  await assert.rejects(approve.intake.submit(messageId));
+  assert.deepEqual(approve.calls.map(call => call.kind), ["status"]);
+});
