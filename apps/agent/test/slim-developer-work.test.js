@@ -6,6 +6,7 @@ const {
   createDeveloperAccess,
   createProductionRoleAccess,
   developerDiagnostics,
+  requesterCorporations,
 } = require("../lib/slim/developer-work");
 
 const channel = "100000000000000011",
@@ -99,6 +100,26 @@ test("developer diagnostics execute new advertised reads and check access on eac
     /revoked/,
   );
   assert.equal(reads.length, 1);
+});
+
+test("the requester's corporation is resolved using the authenticated Discord link", async () => {
+  const account = "a".repeat(24), character = "b".repeat(24);
+  const calls = [];
+  const adapters = { async mcpCall(server, tool, args) {
+    calls.push(args);
+    assert.equal(server, "heal-ops");
+    assert.equal(tool, "heal_query");
+    if (args.collection === "users") return { ok: true, docs: [{ _id: account }] };
+    if (args.collection === "characters") return { ok: true, docs: [{ _id: character }] };
+    return { ok: true, docs: [{ sequentialId: 138, name: "Fixture Industries", countryId: "US", userId: account }] };
+  } };
+  assert.deepEqual(await requesterCorporations(adapters, actor), [{ corporation: "138", name: "Fixture Industries", country: "US" }]);
+  assert.deepEqual(calls[0].filter, { discordId: actor });
+  assert.deepEqual(calls[0].projection, { _id: 1 });
+  assert.deepEqual(calls[1].filter, { userId: { $oid: account } });
+  assert.deepEqual(calls[2].projection, { _id: 0, sequentialId: 1, name: 1, countryId: 1 });
+  assert.equal(await requesterCorporations(adapters, "unverified mention"), undefined);
+  assert.equal(calls.length, 3);
 });
 
 test("operators can discover and run corporation and sector diagnostics", async () => {

@@ -17,11 +17,13 @@ const datasets = {
   producerHouseholdSource: ["worldEpoch", "demandScaleRampByCountry"],
   gameConfig: configFields,
   gameState: ["worldEpochId", "currentTurn", "isProcessing"],
+  corporationHistory: ["turn", "currencyCode", "liquidCapital", "revenue", "income", "totalCosts", "costBreakdown", "dividendPaidPerTurn", "settledBankLoanInterestPaid"],
+  financialTxLog: ["turn", "type", "amount", "currencyCode", "balanceAfter", "meta.productionCost", "meta.netMargin", "meta.kind"],
 };
 const descriptor = {
   name: "heal_query",
   description:
-    "Read approved aggregate game records in the active world. See fields in the collection description. The turn range applies to producerMarketOutcomes.",
+    "Read approved live game records. Select listed fields and a window up to 30 turns. Compare settled corporation income with transaction margins for cash changes.",
   inputSchema: {
     type: "object",
     properties: {
@@ -35,6 +37,8 @@ const descriptor = {
         pattern: "^[A-Z]{2,3}$",
         description: "Limit the aggregate ramp fields to a country code.",
       },
+      corporationId: { type: "string", pattern: "^[a-fA-F0-9]{24}$", description: "Required for corporate records. Use the corporation ID from trace_corp." },
+      transactionType: { type: "string", pattern: "^[a-z][a-z0-9_]{0,60}$", description: "Optional exact transaction type for financialTxLog." },
       fields: { type: "array", items: { type: "string" }, maxItems: 20 },
       fromTurn: { type: "integer", minimum: 0 },
       toTurn: { type: "integer", minimum: 0 },
@@ -44,7 +48,7 @@ const descriptor = {
   },
 };
 async function read(adapters, args) {
-  const { collection, fields, fromTurn, toTurn, country } = args || {};
+  const { collection, fields, fromTurn, toTurn, country, corporationId, transactionType } = args || {};
   if (
     !Object.hasOwn(datasets, collection) ||
     Object.keys(args).some(
@@ -85,12 +89,18 @@ async function read(adapters, args) {
     return result.docs;
   };
   let filter = { _id: collection === "gameState" ? "current" : "default" };
+  const corporate = collection === "corporationHistory" || collection === "financialTxLog";
+  const byTurn = corporate || collection === "producerMarketOutcomes";
+  if (corporate ? !/^[a-f0-9]{24}$/i.test(corporationId || "") : corporationId !== undefined)
+    throw Error("A verified corporation ID is required for corporate records only.");
+  if (transactionType !== undefined && (collection !== "financialTxLog" || typeof transactionType !== "string" || !/^[a-z][a-z0-9_]{0,60}$/.test(transactionType)))
+    throw Error("Choose an exact financial transaction type.");
   if (
-    collection !== "producerMarketOutcomes" &&
+    !byTurn &&
     (fromTurn !== undefined || toTurn !== undefined)
   )
-    throw Error("Turn windows apply to market outcomes.");
-  if (collection.startsWith("producer")) {
+    throw Error("Turn windows apply to market outcomes and corporate records.");
+  if (byTurn || collection === "producerHouseholdSource") {
     const [world] = await q(
       "gameState",
       { _id: "current" },
@@ -112,9 +122,12 @@ async function read(adapters, args) {
       )
         throw Error("Choose a window of 1 to 30 turns.");
       filter = {
-        worldEpoch: world.worldEpochId,
         turn: { $gte: start, $lte: end },
       };
+      if (collection === "corporationHistory") filter.corporationId = { $oid: corporationId };
+      else if (collection === "financialTxLog") Object.assign(filter, { subjectType: "corporation", subjectId: { $oid: corporationId } });
+      else filter.worldEpoch = world.worldEpochId;
+      if (transactionType) filter.type = transactionType;
     }
   }
   return q(
@@ -128,8 +141,8 @@ async function read(adapters, args) {
         1,
       ]),
     ),
-    collection === "producerMarketOutcomes" ? 30 : 1,
-    collection === "producerMarketOutcomes" ? { turn: 1 } : null,
+    collection === "financialTxLog" ? 200 : byTurn ? 30 : 1,
+    byTurn ? { turn: 1 } : null,
   );
 }
 module.exports = { descriptor, read };

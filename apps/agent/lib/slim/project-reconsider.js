@@ -9,9 +9,15 @@ const { snapshot } = require("./project-pr-tools");
 function asksForMerge(question) {
   return /(?:please|need(?:s)?(?: to)?|(?:cannot|can.t)|confirm|directly|manually|(?:can|could|would) you).{0,180}?\bmerg(?:e|ing)\b|\bmerge (?:PR|it) .{0,30}directly/i.test(question);
 }
-async function fingerprint(wait, cfg, adapters, scopedAdapters) {
+async function fingerprint(wait, cfg, adapters, scopedAdapters, productionCheck) {
   let repository = cfg.gameRepoSlug;
   const question = wait.body;
+  if (/\b(?:read_diagnostic|gamestate)\b/i.test(question) && /\btrace_(?:corp|sector)\b/i.test(question) && await productionCheck?.()) {
+    const [discover] = require("./developer-work").developerDiagnostics({ adapters, check: async () => {}, productionCheck: async () => {} });
+    const live = await discover.handler({ server: "gamestate" });
+    if (["trace_corp", "trace_sector"].every(name => live.some(tool => tool.name === name)))
+      return createHash("sha256").update("corporation-and-sector-diagnostics-available").digest("hex");
+  }
   const watch = /^Waiting for GitHub workflow (https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/([1-9]\d*))\n/i.exec(question);
   if (watch && wait.waitFor === "github") {
     if (watch[2].toLowerCase() !== repository?.toLowerCase()) {
