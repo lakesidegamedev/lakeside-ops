@@ -7,6 +7,10 @@ const { prTargets } = require("./pr-target");
 async function snapshot(adapters, repository, number) {
   const pr = await adapters.githubGet(`repos/${repository}/pulls/${number}`);
   const head = pr.head.sha;
+  // GitHub can retain the base SHA from the last PR update after the branch advances.
+  const baseHead = pr.mergeable === false
+    ? (await adapters.githubGet(`repos/${repository}/git/ref/heads/${pr.base.ref}`)).object.sha
+    : pr.base.sha;
   const checks = await adapters.githubGet(
     `repos/${repository}/commits/${head}/check-runs?per_page=100`,
   );
@@ -40,7 +44,7 @@ async function snapshot(adapters, repository, number) {
     draft: pr.draft,
     head,
     base: pr.base.ref,
-    baseHead: pr.base.sha,
+    baseHead,
     mergeable: pr.mergeable,
     mergeState: pr.mergeable_state,
     branch: pr.head.ref,

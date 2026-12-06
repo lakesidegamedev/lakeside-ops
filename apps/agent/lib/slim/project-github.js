@@ -81,8 +81,7 @@ function projectBranch({ cfg, gh, git, credentials }) {
   }
   async function prepare(input) {
     const pr = await validate(input);
-    if (input.baseHead && (!sha.test(input.baseHead) || input.baseHead !== pr.base.sha))
-      throw Error("The base changed. Read the PR again.");
+    if (input.baseHead && !sha.test(input.baseHead)) throw Error("Invalid base revision.");
     const dest = paths(input),
       { root, meta, tree } = dest;
     if (!fs.existsSync(path.join(root, "ready"))) {
