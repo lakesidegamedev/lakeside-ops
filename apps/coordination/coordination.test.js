@@ -288,7 +288,7 @@ test("the coordinator can send verified corrections back to the original worker 
   assert.equal(call(coordinator,"notices")[0].replaceMessage,message);
 });
 
-test("automatic rechecks edit their prior status, including after a delivery retry",async t=>{
+test("automatic rechecks can edit a recent status after a delivery retry",async t=>{
   const dir=mkdtempSync(join(tmpdir(),"quiet-rechecks-"));
   const store=openStore(join(dir,"tasks.sqlite"));
   const keir={role:"keir",id:"keir",project:"game"},worker={role:"worker",id:"worker",project:"game"};
@@ -299,8 +299,9 @@ test("automatic rechecks edit their prior status, including after a delivery ret
   const claim=call(worker,"claim").claim;
   call(worker,"checkpoint",{task:id,claim,artifact:"PR",progress:"Read",next:"Wait"});
   const {id:notice}=call(worker,"question",{task:id,claim,body:"Waiting for checks."});
-  const changes=[],discordId="4".repeat(18);
-  const bridge=createBridge({file:join(dir,"bridge.sqlite"),channel:origin.channel,developers:new Set([origin.developer]),mayAct:()=>true,log:()=>{},
+  const now=Date.parse("2026-12-06T22:00:00Z");
+  const changes=[],discordId=String((BigInt(now - 60_000)-1420070400000n)<<22n);
+  const bridge=createBridge({file:join(dir,"bridge.sqlite"),channel:origin.channel,developers:new Set([origin.developer]),mayAct:()=>true,log:()=>{},now:()=>now,
     call:(op,args,key)=>{if(op==="posted" && failReceipt){failReceipt=false;throw Error("transient");}return call(keir,op,args,key);},
     discord:async(method,route,body)=>{changes.push({method,route,body});return {id:discordId};}});
   t.after(()=>{bridge.close();store.close();rmSync(dir,{recursive:true,force:true});});
