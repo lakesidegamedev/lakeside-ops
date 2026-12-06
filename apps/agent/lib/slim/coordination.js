@@ -94,6 +94,7 @@ function createBridge({ call, discord, file, channel, developers, ownerOrigin = 
     const nonce = createHash("sha256").update(key).digest("hex").slice(0, 24);
     const payload = {
       content,
+      ...(task ? {flags:4} : {}), // Suppress automatic link previews in project updates.
       allowed_mentions: { parse: [], replied_user: false },
     };
     let message;

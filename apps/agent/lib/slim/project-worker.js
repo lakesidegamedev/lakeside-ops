@@ -228,8 +228,8 @@ function createProjectWorker({ call, cfg, sessions, toolServer, adapters, discor
         },
       }] : []),
       {
-        name: "park_project", description: "Keep an unfinished assignment open. Give the concrete dependency, the proposed solution and the one decision or access needed to proceed.",
-        input_schema: schema({ question: text(850), repository:text(160), workflowRun: {type:"integer",minimum:1,description:"For pending GitHub Actions, pass the verified run ID. Keir follows it automatically."}, waitFor: {type:"string",enum:["github","github-workflow-access","github-write-access","human"],description:"Choose github for CI, github-workflow-access or github-write-access for Keir credential failures, and human for a developer decision."} }, ["question"]),
+        name: "park_project", description: "Keep unfinished work open. For a human decision, ask the one question they can answer in plain language. For a service wait, describe the pending result in one sentence.",
+        input_schema: schema({ question: text(320), repository:text(160), workflowRun: {type:"integer",minimum:1,description:"For pending GitHub Actions, pass the verified run ID. Keir follows it automatically."}, waitFor: {type:"string",enum:["github","github-workflow-access","github-write-access","human"],description:"Choose github for CI, github-workflow-access or github-write-access for Keir credential failures, and human for a developer decision."} }, ["question"]),
         async handler({ question, waitFor, workflowRun, repository:requestedRepo }) {
           assertActive();
           if (checkPublicText(question, cfg.ownerPrivateNames).length) throw new Error("Remove private material from the question.");
@@ -258,7 +258,7 @@ function createProjectWorker({ call, cfg, sessions, toolServer, adapters, discor
       },
       {
         name: "finish_project", description: "Return the verified answer when it fully resolves the request without a patch. Use park_project for unfinished work.",
-        input_schema: schema({ summary: text(850) }, ["summary"]),
+        input_schema: schema({ summary: text(320) }, ["summary"]),
         async handler({ summary }) {
           assertActive();
           if (checkPublicText(summary, cfg.ownerPrivateNames).length) throw new Error("Remove private material from the reply.");
