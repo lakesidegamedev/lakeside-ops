@@ -29,8 +29,6 @@ function createProjectWorker({ call, cfg, sessions, toolServer, adapters, discor
           if (!(ownerOrigin(wait.origin.channel,wait.origin.developer) || await productionRole(wait.origin.channel,wait.origin.developer))) return null;
           const original = await discord("GET",`/channels/${wait.origin.channel}/messages/${wait.origin.message}`);
           if (original.author?.id !== wait.origin.developer || original.author.bot || original.webhook_id) return null;
-          const target = require("./project-repository").repositoryTarget(original.content,original.referenced_message?.content,cfg);
-          if (target.slug?.toLowerCase() !== slug.toLowerCase()) return null;
           const id = Number.parseInt(wait.id.replaceAll("-","").slice(0,13),16) + 2 ** 52;
           return (await adapters.forProjectRepository(slug,id)).adapters;
         });
@@ -171,7 +169,7 @@ function createProjectWorker({ call, cfg, sessions, toolServer, adapters, discor
         }
         return evidence;
       }
-      return {prWork, existing, tools, verify, repository};
+      return {prWork, existing, tools, verify, repository, adapters};
     }
     const primary = await repositoryWork({cfg,adapters,checkout,gitView:projectView,installedModules});
     const {prWork,existing} = primary;
@@ -231,8 +229,8 @@ function createProjectWorker({ call, cfg, sessions, toolServer, adapters, discor
       }] : []),
       {
         name: "park_project", description: "Keep an unfinished assignment open. Give the concrete dependency, the proposed solution and the one decision or access needed to proceed.",
-        input_schema: schema({ question: text(850), workflowRun: {type:"integer",minimum:1,description:"For pending GitHub Actions, pass the verified run ID. Keir follows it automatically."}, waitFor: {type:"string",enum:["github","github-workflow-access","github-write-access","human"],description:"Choose github for CI, github-workflow-access or github-write-access for Keir credential failures, and human for a developer decision."} }, ["question"]),
-        async handler({ question, waitFor, workflowRun }) {
+        input_schema: schema({ question: text(850), repository:text(160), workflowRun: {type:"integer",minimum:1,description:"For pending GitHub Actions, pass the verified run ID. Keir follows it automatically."}, waitFor: {type:"string",enum:["github","github-workflow-access","github-write-access","human"],description:"Choose github for CI, github-workflow-access or github-write-access for Keir credential failures, and human for a developer decision."} }, ["question"]),
+        async handler({ question, waitFor, workflowRun, repository:requestedRepo }) {
           assertActive();
           if (checkPublicText(question, cfg.ownerPrivateNames).length) throw new Error("Remove private material from the question.");
           if (require("./project-reconsider").asksForMerge(question)) {
@@ -246,8 +244,9 @@ function createProjectWorker({ call, cfg, sessions, toolServer, adapters, discor
           if (workflowRun !== undefined) {
             if (!Number.isSafeInteger(workflowRun) || workflowRun < 1 || waitFor !== "github") throw Error("Select a GitHub run to watch.");
             await checkDeveloper();
-            const run=await adapters.readRepositoryRecords(repository,"actions/runs/"+workflowRun,{});
-            const url="https://github.com/"+repository+"/actions/runs/"+workflowRun;
+            const scope = await openRepository(requestedRepo);
+            const run = await scope.adapters.readRepositoryRecords(scope.repository,"actions/runs/"+workflowRun,{});
+            const url = "https://github.com/"+scope.repository+"/actions/runs/"+workflowRun;
             if (run.html_url?.toLowerCase() !== url.toLowerCase() || run.id !== workflowRun || run.status === "completed") throw Error("Read the current run. Only a verified pending run can be watched.");
             result = {question:"Waiting for GitHub workflow "+url+"\n"+question,waitFor:"github"};
           } else {

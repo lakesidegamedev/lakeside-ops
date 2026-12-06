@@ -108,3 +108,22 @@ test("an already merged standalone request returns the GitHub receipt before req
   assert.match(result.summary,/bbbbbbbb/);
   assert.equal(result.evidence,"https://github.com/game/repo/pull/8087");
 });
+
+test("a workflow discovered in a second repository resumes the original assignment", async () => {
+  const {fingerprint} = require("../lib/slim/project-reconsider");
+  const url = "https://github.com/studio/client/actions/runs/24";
+  const wait = {waitFor:"github",outcome:"Show what changed between turns",body:"Waiting for GitHub workflow "+url+"\nVerifying the chart build."};
+  let status = "in_progress";
+  const scoped = async slug => {
+    assert.equal(slug,"studio/client");
+    return {readRepositoryRecords:async(repo,route)=>{
+      assert.equal(repo,slug);
+      assert.equal(route,"actions/runs/24");
+      return {id:24,html_url:url,status,head_sha:"a".repeat(40),conclusion:status==="completed"?"success":null};
+    }};
+  };
+  const cfg = {gameRepoSlug:"studio/api"};
+  assert.equal(await fingerprint(wait,cfg,{},scoped),null);
+  status = "completed";
+  assert.match(await fingerprint(wait,cfg,{},scoped),/^[a-f0-9]{64}$/);
+});
