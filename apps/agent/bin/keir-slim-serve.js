@@ -369,7 +369,14 @@ async function startPublic() {
     file: path.join(cfg.stateDir, "operator-actions.sqlite"),
   });
   const publicIntakeChannels = new Set();
-  const gameplayJudge = makeJudge({ analysis: true, operatorActions, developerAccess, ownerAccess: authorized, inspectOperations: ownerOps.inspect, assignOwnerWork });
+  const gameplayJudge = makeJudge({ analysis: true, operatorActions, developerAccess, ownerAccess: authorized, inspectOperations: ownerOps.inspect, assignOwnerWork,
+    developerOperations: {
+      review_or_merge: m => require("../lib/slim/pr-target").unsupportedPr(m.content,m.replyContext,cfg.gameRepoSlug) ? null : reviewPullRequest(m, async () => {}),
+      rollout: m => rollouts.request(m),
+      release_configuration: m => configHeals.request(m),
+      moderation: m => moderationActions.request(m),
+    },
+  });
   const configHeals = require("../lib/slim/config-heals").createConfigHeals({
     file: path.join(cfg.stateDir, "config-heals.json"),
     mcp, operationsIds: cfg.operationsIds, productionRole, mayAct: () => cfg.mode === "live" && approvalsLive(), post,
@@ -398,13 +405,15 @@ async function startPublic() {
   setInterval(() => configHeals.tick().catch((e) => log(`Config heal follow-up: ${e.message}`)), 60000);
   const resolveRepository = require("../lib/slim/project-repository").repositoryResolver(cfg, rt.adaptersFor(0).organizationRepositories, log);
   const staffReply = require("../lib/slim/staff-mentions").createStaffReply({
-    async assignRepositoryWork(m) {
-      if (!(ownerOrigin(m.channelId,m.authorId) || await productionRole(m.channelId,m.authorId))) return null;
-      const target = await resolveRepository(m.content,m.replyContext);
-      if (target.error) return target.error;
-      if (target.slug.toLowerCase() === cfg.gameRepoSlug.toLowerCase()) return null;
-      await assignOwnerWork(m,`In ${target.slug}: ${m.content}`.slice(0,1200));
-      return `I’ve queued the request for ${target.slug}.`;
+    async developerReply(m) {
+      if (!(await developerAccess(m))) return;
+      const result = await gameplayJudge(m);
+      if (result.text) return result.preview || result.chart ? {text:result.text, preview:result.preview, chart:result.chart} : result.text;
+      if (result.timedOut) {
+        await assignOwnerWork(m, m.content.slice(0,1200));
+        return "I’ll follow up here.";
+      }
+      return {silent:true};
     },
     ownerIds: cfg.ownerIds, reviewPullRequest, rolloutAction: rollouts.request, configHeal: configHeals.request,
     moderationAction: moderationActions.request,
@@ -519,8 +528,7 @@ async function startPublic() {
     onMention: (m) => {
       try {
         m.gameRepoSlug = cfg.gameRepoSlug;
-        const unsupported = require("../lib/slim/pr-target").unsupportedPr(m.content, m.replyContext, cfg.gameRepoSlug);
-        if (!unsupported && coordination?.accept(m)) return;
+        if (coordination?.accept(m, {semanticIntake: m.developmentChannel})) return;
       } catch (error) {
         log(`Coordination intake failed: ${error.message}`);
         return;

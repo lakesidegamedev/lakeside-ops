@@ -6,10 +6,10 @@ const ASK_FOR_TICKET = "Which ticket should I check? Send its link or number.";
 const ASK_FOR_QUESTION = "What would you like me to check?";
 
 /** A staff ping checks the ticket's progress in the normal ticket session. */
-function createStaffReply({ assignRepositoryWork, ticketForChannel, readTicket, enqueue, answerGameplay, reviewPullRequest, rolloutAction, configHeal, moderationAction, ownerOperation, ownerIds = [] }) {
+function createStaffReply({ developerReply, ticketForChannel, readTicket, enqueue, answerGameplay, reviewPullRequest, rolloutAction, configHeal, moderationAction, ownerOperation, ownerIds = [] }) {
   return async (message, progress) => {
-    if (assignRepositoryWork && message.access === "engineering" && message.developmentChannel) {
-      const handled = await assignRepositoryWork(message);
+    if (developerReply && message.access === "engineering" && message.developmentChannel) {
+      const handled = await developerReply(message);
       if (handled) return handled;
     }
     const unsupported = require("./pr-target").unsupportedPr(message.content, message.replyContext, message.gameRepoSlug);

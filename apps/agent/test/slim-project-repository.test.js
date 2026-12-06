@@ -51,7 +51,7 @@ test("repository selection keeps direct requests and developer replies bound to 
 
 test("engineering requests in numbered development channels reach the repository worker before the game reviewer", async () => {
   const reply = createStaffReply({
-    assignRepositoryWork: async (m) =>
+    developerReply: async (m) =>
       repositoryTarget(m.content, m.replyContext, cfg).slug,
     reviewPullRequest: () => assert.fail("wrong game review"),
     ticketForChannel: () => 0,

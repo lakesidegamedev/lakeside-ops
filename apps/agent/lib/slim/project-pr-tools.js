@@ -229,6 +229,7 @@ function projectPrTools({
                   number,
                   head,
                   verify,
+                  ticket,
                 );
                 inspected.delete(number);
                 return receipt;

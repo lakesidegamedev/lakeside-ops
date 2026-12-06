@@ -163,6 +163,10 @@ function createLiveAdapters({ mcp, cfg = {}, ticketCheckout, notifyOwner, gh = (
       return require("./project-repository").scopedProject({repository,ticket,cfg,gh,git,credentials:keirGitHubOptions,
         makeAdapters:options=>createLiveAdapters({mcp,notifyOwner,ssh,...options})});
     },
+    async mergeProjectPr(number, head, verify, ticket) {
+      const repository = await this.forProjectRepository(cfg.gameRepoSlug, ticket);
+      return repository.adapters.mergeProjectPr(number, head, verify);
+    },
     async projectPullRequest(ticket) {
       if (!Number.isSafeInteger(ticket) || ticket < 2 ** 52) throw new Error("Invalid project checkout");
       const [pr] = JSON.parse(await gh(["pr", "list", "-R", cfg.gameRepoSlug, "--head",
@@ -279,17 +283,34 @@ function createLiveAdapters({ mcp, cfg = {}, ticketCheckout, notifyOwner, gh = (
       if (!changes.trim()) throw new Error("Nothing to publish: the branch has no changes against development.");
       // A normal push recreates deleted branches and refuses to overwrite divergent remote work.
       const credentials = draft ? await keirGitHubOptions() : {};
+      let head = branch;
       if (draft) {
+        let destination = "origin";
         const origin = new URL((await checkoutGit(["remote", "get-url", "origin"])).trim());
         if (origin.protocol !== "https:" || origin.hostname !== "github.com" || origin.pathname.replace(/^\//,"").replace(/\.git$/,"").toLowerCase() !== cfg.gameRepoSlug.toLowerCase()) throw new Error("Keir draft PRs require the HTTPS GitHub origin.");
+        if (cfg.publicForkBase) {
+          const base = cfg.publicForkBase;
+          const forkName = "keir-bot/" + base.name;
+          let fork;
+          try { fork = JSON.parse(await gh(["api","repos/" + forkName], credentials)); }
+          catch (error) {
+            if (!/404|Not Found/i.test(error.message)) throw error;
+            fork = JSON.parse(await gh(["api","-X","POST","repos/" + cfg.gameRepoSlug + "/forks"], credentials));
+          }
+          if (fork.full_name?.toLowerCase() !== forkName.toLowerCase() || !fork.fork ||
+              (fork.parent?.id !== base.id && fork.source?.id !== base.network))
+            throw Error("GitHub did not confirm Keir's fork belongs to this project.");
+          destination = "https://github.com/" + fork.full_name + ".git";
+          head = "keir-bot:" + branch;
+        }
         await git(["-C", cwd, "-c", "core.hooksPath=/dev/null", "-c", "credential.helper=",
-          "-c", "credential.helper=!gh auth git-credential", "push", "-u", "origin", branch], credentials);
+          "-c", "credential.helper=!gh auth git-credential", "push", destination, "HEAD:refs/heads/" + branch], credentials);
       } else {
         await checkoutGit(["push", "-u", "origin", branch]);
       }
       const existing = JSON.parse(await gh(["pr", "list", "-R", cfg.gameRepoSlug, "--base", base, "--head", branch, "--state", "open", "--limit", "1", "--json", "url"], { cwd }));
       if (existing.length) return { opened: true, url: existing[0].url };
-      const url = (await gh(["pr", "create", "-R", cfg.gameRepoSlug, "--base", base, "--head", branch, "--title", title, "--body", `${body}\n\nTests: ${tests}`, ...(draft ? ["--draft"] : [])], { cwd, ...credentials })).trim().split("\n").pop();
+      const url = (await gh(["pr", "create", "-R", cfg.gameRepoSlug, "--base", base, "--head", head, "--title", title, "--body", `${body}\n\nTests: ${tests}`, ...(draft ? ["--draft"] : [])], { cwd, ...credentials })).trim().split("\n").pop();
       return { opened: true, url };
     },
     /**

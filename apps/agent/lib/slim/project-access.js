@@ -31,7 +31,7 @@ function credentialNeed(body) {
 function noticeText(notice) {
   if (notice.kind !== "question")
     return {
-      content: "**Assignment complete**\n" + notice.body,
+      content: notice.body,
       question: null,
     };
   if (notice.body.startsWith("Waiting for GitHub workflow ")) {
@@ -40,14 +40,12 @@ function noticeText(notice) {
   if (credentialNeed(notice.body))
     return {
       content:
-        "**Waiting for Keir’s GitHub access**\nI’ve kept the assignment open and will retry when my repository access is available. You don’t need to approve this or reply.",
+        "I’ll retry when my GitHub access is available.",
       question: null,
     };
   return {
     content:
-      "**A question before I continue**\n" +
-      notice.body +
-      "\nReply to this message to continue.",
+      notice.body,
     question: notice.id,
   };
 }
