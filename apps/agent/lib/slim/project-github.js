@@ -167,7 +167,8 @@ function projectBranch({ cfg, gh, git, credentials }) {
     if (input.baseHead && (!sha.test(input.baseHead) ||
         fs.readFileSync(path.join(dir.meta,"MERGE_HEAD"),"utf8").trim() !== input.baseHead))
       throw Error("The selected merge base changed.");
-    await cmd(dir, ["add", "-A", "--", ".", ":(exclude)node_modules"], {
+    // Glob exclusions also skip the ignored dependency symlink on newer Git.
+    await cmd(dir, ["add", "-A", "--", ".", ":(exclude,glob)**/node_modules", ":(exclude,glob)**/node_modules/**"], {
       cwd: dir.tree,
     });
     const tree = (await cmd(dir, ["write-tree"])).trim();
