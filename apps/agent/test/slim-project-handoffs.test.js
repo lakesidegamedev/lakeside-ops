@@ -113,8 +113,10 @@ test("a project commit updates only the requested existing fork head and verifie
       stdio: ["ignore", "pipe", "pipe"],
     }).trim();
   run(["init", "-b", "development", src]);
+  fs.mkdirSync(path.join(src, "node_modules"));
+  fs.writeFileSync(path.join(src, ".gitignore"), "node_modules\n");
   fs.writeFileSync(path.join(src, "file"), "before\n");
-  run(["-C", src, "add", "file"]);
+  run(["-C", src, "add", "file", ".gitignore"]);
   run([
     "-C",
     src,
