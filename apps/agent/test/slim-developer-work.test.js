@@ -85,6 +85,15 @@ test("developer diagnostics execute new advertised reads and check access on eac
     await read.handler({ server: "turndiag", tool: name, args: { turn: 20 } }),
     { phase: "complete" },
   );
+  assert.equal(
+    (await list.handler({ server: "gamestate", tool: name }))[0].inputSchema
+      .type,
+    "object",
+  );
+  assert.deepEqual(
+    await read.handler({ server: "gamestate", tool: name, args: { corporation: "FSI" } }),
+    { phase: "complete" },
+  );
   await assert.rejects(
     read.handler({ server: "support", tool: name }),
     /Choose/,
@@ -98,7 +107,7 @@ test("developer diagnostics execute new advertised reads and check access on eac
     read.handler({ server: "turndiag", tool: name }),
     /revoked/,
   );
-  assert.equal(reads.length, 1);
+  assert.equal(reads.length, 2);
 });
 
 test("production requires the configured Discord role on a current human member in a developer channel", async () => {
