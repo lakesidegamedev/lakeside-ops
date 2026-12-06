@@ -193,6 +193,43 @@ test("a workflow discovered in a second repository resumes the original assignme
   assert.match(await fingerprint(wait,cfg,{},scoped),/^[a-f0-9]{64}$/);
 });
 
+test("Discord approval resumes a developer's repair without another model session", async t => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "keir-game-repair-"));
+  t.after(() => fs.rmSync(stateDir, { recursive: true, force: true }));
+  const origin = { channel: "dev", developer: "developer", message: "1577782906896777269" };
+  const question = "Approve this exact live repair?";
+  let answers = [], tools, parked, finished, wakes = 0;
+  const worker = createProjectWorker({
+    cfg: { stateDir, gameRepo: stateDir, gameRepoSlug: "studio/game" }, channel: "dev", developers: new Set(),
+    developerOrigin: async () => true, productionRole: async () => true, mayAct: () => true,
+    discord: async (_, route) => route.includes("?before=") ? [] : { author: { id: origin.developer }, content: "Clear the obsolete divestiture order." },
+    call: async (method, args) => {
+      if (method === "claim") return { id: "1ddd905b-a487-44b0-a10d-ea6c64aa5d4e", claim: "lease", origin, answers, expires: Date.now() + 100000 };
+      if (method === "question") parked = args;
+      if (method === "finish") finished = args;
+    },
+    adapters: { projectPullRequest: async () => null },
+    gameRepairs: {
+      prepare: async context => { await context.verify(); return { question, waitFor: "human" }; },
+      resume: async context => {
+        if (!context.task.answers.length) return null;
+        await context.verify();
+        assert.deepEqual(context.task.answers, [{ question, answer: "Approve" }]);
+        return { summary: "Verified the repaired record.", evidence: context.source };
+      },
+    },
+    toolServer: { open: async args => { tools = Object.fromEntries(args.tools.map(tool => [tool.name, tool.handler])); return { close() {} }; } },
+    sessions: { wake: async () => { wakes++; await tools.prepare_game_repair({}); } },
+    log: error => assert.fail(error),
+  });
+  await worker.tick();
+  assert.equal(parked.body, question);
+  answers = [{ question, answer: "Approve" }];
+  await worker.tick();
+  assert.equal(wakes, 1);
+  assert.equal(finished.summary, "Verified the repaired record.");
+});
+
 test("Discord project notices show the result once and keep machine waits out of human questions", () => {
   const {noticeText} = require("../lib/slim/project-access");
   const url = "https://github.com/studio/client/pull/42";
