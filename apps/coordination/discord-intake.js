@@ -4,17 +4,19 @@ const snowflake = /^\d{17,22}$/;
 const DISCORD_EPOCH = 1420070400000n;
 const REQUEST_WINDOW = 30 * 60_000;
 
-function createDiscordIntake({ guildId, channelId, botId, roleId, discord, coordinator, now = Date.now }) {
+function createDiscordOriginVerifier({ guildId, channelId, botId, roleId, discord, allowReply = false }) {
   if (![guildId, channelId, botId, roleId].every(value => snowflake.test(value))) {
     throw new Error("Configure the staff guild, channel, bot, and Developer role");
   }
 
-  async function verifiedOrigin(messageId) {
+  return async function verifiedOrigin(messageId) {
     if (!snowflake.test(messageId)) throw new Error("Use the original Discord message ID");
     const message = await discord(`/channels/${channelId}/messages/${messageId}`);
     const author = message?.author;
+    const addressed = message?.mentions?.some(mention => mention.id === botId) ||
+      (allowReply && message?.referenced_message?.author?.id === botId);
     if (message?.id !== messageId || message.channel_id !== channelId || !snowflake.test(author?.id) ||
-        author.bot || message.webhook_id || !message.mentions?.some(mention => mention.id === botId)) {
+        author.bot || message.webhook_id || !addressed) {
       throw new Error("Use the original Developer message addressed to this bot");
     }
 
@@ -23,7 +25,15 @@ function createDiscordIntake({ guildId, channelId, botId, roleId, discord, coord
       throw new Error("A current Developer role is required for this request");
     }
     return { origin: { channel: channelId, message: messageId, developer: author.id }, message };
-  }
+  };
+}
+
+function requestAge(messageId, now) {
+  return now - Number((BigInt(messageId) >> 22n) + DISCORD_EPOCH);
+}
+
+function createDiscordIntake({ guildId, channelId, botId, roleId, discord, coordinator, now = Date.now }) {
+  const verifiedOrigin = createDiscordOriginVerifier({ guildId, channelId, botId, roleId, discord });
 
   function verifiedTask(task, origin) {
     if (!task) return null;
@@ -48,7 +58,7 @@ function createDiscordIntake({ guildId, channelId, botId, roleId, discord, coord
       const existing = await lookup(origin);
       if (existing) return existing;
 
-      const age = now() - Number((BigInt(messageId) >> 22n) + DISCORD_EPOCH);
+      const age = requestAge(messageId, now());
       const outcome = String(message.content || "").replaceAll(`<@${botId}>`, "").replaceAll(`<@!${botId}>`, "").trim();
       const confirmation = /^(?:yes|approved?|go ahead|do it)[.!]?$/i.test(outcome);
       if (age < 0 || age > REQUEST_WINDOW || message.edited_timestamp || !outcome || confirmation || outcome.length > 2000) {
@@ -77,4 +87,4 @@ function createDiscordIntake({ guildId, channelId, botId, roleId, discord, coord
   };
 }
 
-module.exports = { createDiscordIntake };
+module.exports = { createDiscordIntake, createDiscordOriginVerifier, requestAge, REQUEST_WINDOW };
