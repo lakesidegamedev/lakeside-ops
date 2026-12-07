@@ -166,9 +166,18 @@ test("a reply approves the exact PR from Andy's merge proposal after a long CI r
   await assert.rejects(authorize({ url, head: receipt, message_id: messageId }), /does not authorize/);
 });
 
-test("rejects role failures, edited requests, and review text describing a merge", async () => {
+test("accepts a Developer's edited follow-up that explicitly carries a merge instruction forward", async () => {
+  const authorize = discord({ fields: {
+    edited_timestamp: "edited",
+    content: `what about this one “<@${botId}> review, grade, if fixes are needed fix them yourself, then merge. ${url}`
+  } });
+  assert.equal((await authorize({ url, head, message_id: messageId })).reviewRequired, true);
+  await assert.rejects(authorize({ url: url.replace(/42$/, "420"), head, message_id: messageId }), /does not authorize/);
+});
+
+test("rejects role failures and review text describing a merge", async () => {
   for (const options of [
-    { roles: [] }, { fields: { edited_timestamp: "edited" } },
+    { roles: [] }, { fields: { content: `“<@${botId}> merge ${url}”` } },
     { fields: { content: `Review this text: merge ${url}` } }
   ]) {
     await assert.rejects(discord(options)({ url, head, message_id: messageId }));
