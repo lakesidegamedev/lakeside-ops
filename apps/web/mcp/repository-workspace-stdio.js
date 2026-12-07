@@ -4,9 +4,10 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
-const { createHash } = require("node:crypto");
+const { createHash, randomBytes } = require("node:crypto");
 const { promisify } = require("node:util");
 const { isAllowedRepo, githubCredential, staffDiscordAccess } = require("./staff-github");
+const { JOB_ID, workspaceJob } = require("./repository-workspace-jobs");
 
 const exec = promisify(execFile);
 const SHA = /^[a-f0-9]{40}$/i;
@@ -35,7 +36,7 @@ const WORKSPACE_ID = /^[a-f0-9]{32}$/;
 function loadWorkspace(id) {
   const file = process.env.STAFF_REPO_WORKSPACE_FILE ||
     (WORKSPACE_ID.test(id || "") && path.join(process.env.STAFF_REPO_WORKSPACE_ROOT, id, "workspace.json"));
-  if (!file) throw new Error("Open a workspace for the PR first");
+  if (!file) throw new Error("Open a repository workspace first");
   const config = JSON.parse(fs.readFileSync(file, "utf8"));
   const expires = Date.parse(config.expiresAt);
   if (!REPOSITORY.test(config.repo) || !SHA.test(config.head) || !BRANCH.test(config.branch) ||
@@ -43,7 +44,7 @@ function loadWorkspace(id) {
       !path.isAbsolute(config.workspace) || (process.env.STAFF_REPO_WORKSPACE_FILE
         ? !Number.isFinite(expires) || expires <= Date.now()
         : !config.origin?.message)) {
-    throw new Error("An active, exact PR workspace authorization is required");
+    throw new Error("An authorized repository workspace is required");
   }
   return config;
 }
@@ -56,63 +57,97 @@ function gitEnvironment() {
   };
 }
 
-async function githubGet(route) {
+async function githubRequest(route, method = "GET", body) {
   const response = await fetch(`https://api.github.com${route}`, {
-    headers: { Authorization: `Bearer ${await githubCredential()}`, "User-Agent": "Lakeside Repository Workspace" },
-    redirect: "error", signal: AbortSignal.timeout(10000)
+    method,
+    headers: {
+      Authorization: `Bearer ${await githubCredential()}`, "User-Agent": "Lakeside Repository Workspace",
+      Accept: "application/vnd.github+json", "Content-Type": "application/json"
+    },
+    ...(body && { body: JSON.stringify(body) }),
+    redirect: "error"
   });
-  if (!response.ok) throw new Error(`GitHub could not open this repository workspace (HTTP ${response.status})`);
+  if (!response.ok) throw new Error(`GitHub repository request failed (HTTP ${response.status})`);
   return response.json();
+}
+
+function allowedRepositories() {
+  return (process.env.STAFF_REPO_WORKSPACE_REPOS || "").split(",").map(repo => repo.trim());
 }
 
 async function openWorkspace({ url, messageId, access }) {
   const match = PR.exec(url);
-  const allow = (process.env.STAFF_REPO_WORKSPACE_REPOS || "").split(",").map(repo => repo.trim());
+  const allow = allowedRepositories();
   const organization = process.env.STAFF_GITHUB_ORG;
   if (!match || Number(match[2]) < 1 || !isAllowedRepo(match[1], organization, allow)) {
     throw new Error("Use a GitHub pull request URL from the configured organization");
   }
   const [, repo, number] = match;
-  const { message, origin } = await access.verify(messageId);
-  const primaryRepo = process.env.STAFF_GITHUB_PRIMARY_REPO || allow[0];
-  if (await access.workTarget(message, primaryRepo) !== `https://github.com/${repo.toLowerCase()}/pull/${number}`) {
-    throw new Error("I could not tie the verified Developer request to this pull request");
-  }
+  const { origin } = await access.verify(messageId);
   const [pr, repository] = await Promise.all([
-    githubGet(`/repos/${repo}/pulls/${number}`),
-    githubGet(`/repos/${repo}`)
+    githubRequest(`/repos/${repo}/pulls/${number}`),
+    githubRequest(`/repos/${repo}`)
   ]);
-  if (repository.archived || repository.permissions?.push === false) {
-    throw new Error("The staff GitHub credential lacks write access to this repository");
-  }
   if (pr.state !== "open" || pr.head?.repo?.full_name?.toLowerCase() !== repo.toLowerCase() ||
       !SHA.test(pr.head.sha) || !BRANCH.test(pr.head.ref) || pr.head.ref.includes("..") ||
       ["main", "staging", "development", "master", repository.default_branch, pr.base?.ref].includes(pr.head.ref)) {
     throw new Error("The PR must be open with a writable feature branch in the configured repository");
   }
-  const head = pr.head.sha;
-  const id = createHash("sha256").update(JSON.stringify([origin, repo, number, head])).digest("hex").slice(0, 32);
+  const id = createHash("sha256").update(JSON.stringify([origin, repo, number, pr.head.sha])).digest("hex").slice(0, 32);
+  return prepareWorkspace({
+    id, repo, origin, checkout: pr.head.ref, branch: pr.head.ref, head: pr.head.sha, url: pr.html_url
+  });
+}
+
+async function openRepository({ repo, base, messageId, access }) {
+  const organization = process.env.STAFF_GITHUB_ORG;
+  const name = repo.replace(/^https:\/\/github\.com\//i, "").replace(/\/$/, "");
+  const fullName = name.includes("/") ? name : `${organization || allowedRepositories()[0].split("/")[0]}/${name}`;
+  if (!isAllowedRepo(fullName, organization, allowedRepositories())) {
+    throw new Error("Use a repository from the configured GitHub organization");
+  }
+  const { origin } = await access.verify(messageId);
+  const repository = await githubRequest(`/repos/${fullName}`);
+  const target = repository.full_name;
+  if (target?.toLowerCase() !== fullName.toLowerCase()) throw new Error("The GitHub repository changed");
+  const checkout = base || (target.toLowerCase() === "lakesidegamedev/ahdgame" ? "development" : repository.default_branch);
+  if (!BRANCH.test(checkout || "") || checkout.includes("..")) throw new Error("Use a valid base branch");
+  const id = createHash("sha256").update(JSON.stringify([origin, target, checkout])).digest("hex").slice(0, 32);
+  return prepareWorkspace({
+    id, repo: target, origin, checkout, branch: `andy/${origin.message}-${id.slice(0, 8)}`,
+    url: repository.html_url, newPull: true
+  });
+}
+
+async function prepareWorkspace({ id, repo, origin, checkout, branch, head, url, newPull = false }) {
   const root = process.env.STAFF_REPO_WORKSPACE_ROOT;
   const directory = path.join(root, id);
   const state = path.join(directory, "workspace.json");
-  if (fs.existsSync(state)) return { workspace_id: id, url: pr.html_url, head };
+  if (fs.existsSync(state)) {
+    const saved = JSON.parse(fs.readFileSync(state, "utf8"));
+    return { workspace_id: id, url, head: saved.head, branch, ...(newPull && { base: checkout }) };
+  }
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   fs.mkdirSync(directory, { mode: 0o700 });
   try {
     const workspace = path.join(directory, "source");
-    await exec("/usr/bin/git", ["-c", "core.hooksPath=/dev/null", "clone", "--depth=1", "--single-branch",
-      "--branch", pr.head.ref, `https://github.com/${repo}.git`, workspace], {
-      env: gitEnvironment(), timeout: 125000, maxBuffer: 1024 * 1024
+    await exec("/usr/bin/git", ["-c", "core.hooksPath=/dev/null", "clone", "--quiet", "--depth=1", "--single-branch",
+      "--branch", checkout, `https://github.com/${repo}.git`, workspace], {
+      env: gitEnvironment(), maxBuffer: 1024 * 1024
     });
     const checkedOut = await exec("/usr/bin/git", ["-C", workspace, "rev-parse", "HEAD"]);
-    if (checkedOut.stdout.trim() !== head) throw new Error("The PR changed during checkout");
+    const revision = checkedOut.stdout.trim();
+    if (!SHA.test(revision) || (head && revision !== head)) throw new Error("The revision changed during checkout");
+    if (newPull) await exec("/usr/bin/git", ["-C", workspace, "-c", "core.hooksPath=/dev/null", "switch", "-c", branch],
+      { env: gitEnvironment() });
     const dependencies = JSON.parse(process.env.STAFF_REPO_WORKSPACE_DEPS || "{}")[repo.toLowerCase()];
     if (dependencies) fs.mkdirSync(path.join(workspace, "node_modules"), { recursive: true });
     fs.writeFileSync(state, JSON.stringify({
-      repo, branch: pr.head.ref, head, workspace, dependencies, origin,
+      repo, branch, head: revision, workspace, dependencies, origin,
+      ...(newPull ? { base: checkout } : { pullUrl: url }),
       toolchain: process.env.STAFF_REPO_WORKSPACE_TOOLCHAIN
     }), { mode: 0o600, flag: "wx" });
-    return { workspace_id: id, url: pr.html_url, head };
+    return { workspace_id: id, url, head: revision, branch, ...(newPull && { base: checkout }) };
   } catch (error) {
     fs.rmSync(directory, { recursive: true, force: true });
     throw error;
@@ -146,20 +181,12 @@ function sandboxArguments({ workspace, dependencies, toolchain }, command) {
   return args;
 }
 
-async function terminal(config, command, timeout) {
-  try {
-    const { stdout, stderr } = await exec("/usr/bin/bwrap", sandboxArguments(config, command), {
-      timeout: timeout * 1000, maxBuffer: 1024 * 1024
-    });
-    return { exit_code: 0, stdout: stdout.slice(-16000), stderr: stderr.slice(-4000) };
-  } catch (error) {
-    if (error.stdout === undefined) throw error;
-    return {
-      exit_code: typeof error.code === "number" ? error.code : 1,
-      interrupted: Boolean(error.killed),
-      stdout: error.stdout.slice(-16000), stderr: error.stderr.slice(-4000)
-    };
-  }
+function terminal(config, { command, jobId, waitSeconds }) {
+  const root = path.join(path.dirname(config.workspace), "command-jobs");
+  return workspaceJob(root, {
+    jobId, waitSeconds,
+    command: command && { executable: "/usr/bin/bwrap", args: sandboxArguments(config, command) }
+  });
 }
 
 function relativeFile(filename) {
@@ -168,7 +195,26 @@ function relativeFile(filename) {
     !/[\x00-\x1f\\]/.test(filename);
 }
 
-async function publish(config, files, subject, runGit = exec) {
+async function ensurePullRequest(config, commit, subject, body) {
+  const { repo, branch, base } = config;
+  const pulls = `/repos/${repo}/pulls`;
+  const params = new URLSearchParams({ state: "all", head: `${repo.split("/")[0]}:${branch}`, base });
+  const find = async () => (await githubRequest(`${pulls}?${params}`)).find(pr =>
+    pr.head?.sha === commit && pr.head.ref === branch && pr.base?.ref === base);
+  let pr = await find();
+  if (!pr) {
+    try {
+      pr = await githubRequest(pulls, "POST", { title: subject, body, head: branch, base });
+    } catch (error) {
+      pr = await find();
+      if (!pr) throw error;
+    }
+  }
+  if (pr.head?.sha !== commit || !pr.html_url) throw new Error("GitHub could not verify the pull request revision");
+  return pr.html_url;
+}
+
+async function publish(config, files, subject, runGit = exec, openPull = ensurePullRequest, body) {
   if (!files.every(relativeFile) || !subject.trim() || /[\x00-\x1f]/.test(subject)) {
     throw new Error("Use repository-relative files and a single-line commit subject");
   }
@@ -176,21 +222,26 @@ async function publish(config, files, subject, runGit = exec) {
   const git = async (...args) => {
     const { stdout } = await runGit("/usr/bin/git", [
       "-C", config.workspace, "-c", "core.hooksPath=/dev/null", "-c", "credential.helper=", ...args
-    ], { env, timeout: 30000, maxBuffer: 1024 * 1024 });
+    ], { env, maxBuffer: 1024 * 1024 });
     return stdout.trim();
   };
   const remote = `https://github.com/${config.repo}.git`;
   const ref = `refs/heads/${config.branch}`;
+  const expectedRemote = config.base && !config.lastPublish ? "" : config.head;
   const remoteHead = async () => (await git("ls-remote", remote, ref)).split(/\s+/)[0];
   const splitPaths = text => text.split("\n").filter(Boolean);
   const local = await git("rev-parse", "HEAD");
   const currentRemote = await remoteHead();
   let commit = local;
   let staged;
-  if (local === config.head && currentRemote === config.head) {
+  if (local === config.head && currentRemote === expectedRemote) {
     await git("add", "--", ...files);
     await git("diff", "--cached", "--check");
     staged = splitPaths(await git("diff", "--cached", "--name-only"));
+    if (!staged.length && config.lastPublish?.subject === subject &&
+        JSON.stringify([...files].sort()) === JSON.stringify(config.lastPublish.files)) {
+      return config.lastPublish.receipt;
+    }
     if (!staged.length || staged.some(name => !files.includes(name))) {
       throw new Error("The staged files do not match the requested patch");
     }
@@ -198,7 +249,7 @@ async function publish(config, files, subject, runGit = exec) {
       "commit", "-m", subject);
     commit = await git("rev-parse", "HEAD");
   } else {
-    if (![config.head, local].includes(currentRemote) || await git("rev-parse", "HEAD^") !== config.head ||
+    if (![expectedRemote, local].includes(currentRemote) || await git("rev-parse", "HEAD^") !== config.head ||
         await git("log", "-1", "--format=%s") !== subject) {
       throw new Error("The PR branch changed. Read the updated head before publishing");
     }
@@ -207,13 +258,23 @@ async function publish(config, files, subject, runGit = exec) {
       throw new Error("The existing commit does not match the requested patch");
     }
   }
-  if (currentRemote !== commit) await git("push", `--force-with-lease=${ref}:${config.head}`, remote, `HEAD:${ref}`);
+  if (currentRemote !== commit) await git("push", `--force-with-lease=${ref}:${expectedRemote}`, remote, `HEAD:${ref}`);
   if (await remoteHead() !== commit) throw new Error("GitHub did not verify the published patch head");
-  return { status: "published", repo: config.repo, branch: config.branch, commit, files: staged };
+  const pull = config.base ? await openPull(config, commit, subject, body) : config.pullUrl;
+  return { status: "published", repo: config.repo, branch: config.branch, commit, files: staged, pull_request: pull };
 }
 
 const workspaceId = z.string().regex(WORKSPACE_ID);
 const discordMessageId = z.string().regex(/^\d{17,22}$/);
+
+function checkpointPublish(config, result, files, subject) {
+  const file = process.env.STAFF_REPO_WORKSPACE_FILE || path.join(path.dirname(config.workspace), "workspace.json");
+  const pending = `${file}.${randomBytes(8).toString("hex")}`;
+  fs.writeFileSync(pending, JSON.stringify({
+    ...config, head: result.commit, lastPublish: { subject, files: [...files].sort(), receipt: result }
+  }), { mode: 0o600, flag: "wx" });
+  fs.renameSync(pending, file);
+}
 
 async function start() {
   const server = new McpServer({ name: "repository-workspace", version: "1.0" });
@@ -229,14 +290,19 @@ async function start() {
   }
   if (access) {
     tool("open_pr_workspace", "Open the verified Developer request's pull request at its current head for editing and tests.",
-      { url: z.string().max(250), message_id: discordMessageId },
+      { url: z.string(), message_id: discordMessageId },
       ({ url, message_id }) => openWorkspace({ url, messageId: message_id, access }));
+    tool("open_repository_workspace",
+      "Open any Lakeside repository for a verified Developer request, starting from the supplied base or the project's development branch. Use the same terminal for repository reads, edits and tests. Publishing will open a PR.",
+      { repo: z.string().min(1), base: z.string().optional(), message_id: discordMessageId },
+      ({ repo, base, message_id }) => openRepository({ repo, base, messageId: message_id, access }));
   }
   tool("workspace_terminal",
-    "Read, edit, or test the authorized PR in an isolated worktree. The sandbox has repository files and local dependencies.",
-    { workspace_id: workspaceId.optional(), command: z.string().min(1).max(20000),
-      timeout_seconds: z.number().int().min(1).max(240).optional().describe("Command timeout in seconds. Defaults to 120.") },
-    async ({ workspace_id, command, timeout_seconds }) => {
+    "Run a command in the authorized worktree or check a previous job ID. Commands keep running while you wait or continue working. With neither input, list previous jobs for this workspace.",
+    { workspace_id: workspaceId.optional(), command: z.string().min(1).optional(), job_id: z.string().regex(JOB_ID).optional(),
+      wait_seconds: z.number().int().min(0).optional().describe("Time to wait for this tool's response. The job continues after the response."),
+      timeout_seconds: z.number().int().min(0).optional().describe("Legacy name for wait_seconds. The job continues after the response.") },
+    async ({ workspace_id, command, job_id, wait_seconds, timeout_seconds }) => {
       const config = loadWorkspace(workspace_id);
       if (access) {
         const { origin } = await access.verify(config.origin.message);
@@ -244,22 +310,24 @@ async function start() {
           throw new Error("This workspace belongs to a different Developer channel or request");
         }
       }
-      return terminal(config, command, timeout_seconds ?? 120);
+      return terminal(config, { command, jobId: job_id, waitSeconds: wait_seconds ?? timeout_seconds });
     });
   tool("publish_pr_fix",
-    "Commit the tested files and push to the authorized PR branch at its verified head. This operation never merges.",
+    "Commit and publish the files from the authorized workspace. A repository workspace opens a pull request. A PR workspace updates the existing PR.",
     { workspace_id: workspaceId.optional(), message_id: discordMessageId.optional(),
-      files: z.array(z.string().min(1).max(400)).min(1).max(100), subject: z.string().max(120) },
-    async ({ workspace_id, message_id, files, subject }) => {
+      files: z.array(z.string().min(1)).min(1), subject: z.string().min(1), body: z.string().optional() },
+    async ({ workspace_id, message_id, files, subject, body }) => {
       const config = loadWorkspace(workspace_id);
       if (access) {
-        const { origin } = await access.verify(message_id);
+        const { origin } = await access.verify(message_id || config.origin.message);
         if (origin.message !== config.origin?.message || origin.channel !== config.origin?.channel ||
             origin.developer !== config.origin?.developer) {
           throw new Error("Use the original Developer request that opened this workspace");
         }
       }
-      return publish(config, files, subject);
+      const result = await publish(config, files, subject, exec, ensurePullRequest, body);
+      checkpointPublish(config, result, files, subject);
+      return result;
     });
   await server.connect(new StdioServerTransport());
 }

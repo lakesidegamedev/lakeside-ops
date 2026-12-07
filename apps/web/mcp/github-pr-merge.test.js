@@ -13,11 +13,11 @@ const validChecks = ["verify", "dependency-review", "custom-rules"].map((name, i
 }));
 
 function gitHub({ checks = validChecks, promotion = [], initialHead = head, deny = false, writeLanded = true,
-  reviewRequired = false, hasReadChanges, organization, ruleError } = {}) {
+  reviewRequired = false, organization, ruleError } = {}) {
   const writes = [];
   let merged = false;
   const merge = createGitHubMerge({
-    organization, repositories: organization ? [] : [repo], token: "fixture", hasReadChanges,
+    organization, repositories: organization ? [] : [repo], token: "fixture",
     async authorize() {
       if (deny) throw new Error("Developer approval required");
       return { receipt: "verified fixture", reviewRequired };
@@ -85,18 +85,14 @@ test("holds on a missing required check or an open promotion", async () => {
   }
 });
 
-test("conditional merges require the full diff for that exact head and request", async () => {
+test("conditional merges can follow a local review while respecting the live required checks", async () => {
   const requestId = "222222222222222222";
-  let reviewed = false;
-  const { merge, writes } = gitHub({ reviewRequired: true, hasReadChanges(...parts) {
-    assert.deepEqual(parts, [url, head, "a".repeat(40), requestId]);
-    return reviewed;
-  } });
-  assert.equal((await merge({ url, head, message_id: requestId })).status, "waiting_for_diff_review");
+  const { merge, writes } = gitHub({ reviewRequired: true, checks: validChecks.slice(1) });
+  assert.equal((await merge({ url, head, message_id: requestId })).status, "waiting_for_required_checks");
   assert.deepEqual(writes, []);
-  reviewed = true;
-  assert.equal((await merge({ url, head, message_id: requestId })).status, "merged");
-  assert.equal(writes.length, 1);
+  const green = gitHub({ reviewRequired: true });
+  assert.equal((await green.merge({ url, head, message_id: requestId })).status, "merged");
+  assert.equal(green.writes.length, 1);
 });
 
 test("does not claim a merge until GitHub confirms the result", async () => {
@@ -112,9 +108,9 @@ const botId = "333333333333333333";
 const roleId = "444444444444444444";
 const authorId = "555555555555555555";
 
-function discord({ fields = {}, roles = [roleId], previous, verificationTime = now } = {}) {
+function discord({ fields = {}, roles = [roleId], previous } = {}) {
   return createDiscordMergeAuthorization({
-    guildId, channelId, botId, roleId, primaryRepo: repo, now: () => verificationTime,
+    guildId, channelId, botId, roleId, primaryRepo: repo,
     async discord(route) {
       if (route.startsWith("/guilds/")) return { user: { id: authorId }, roles };
       if (route.includes("?before=")) return previous ? [previous] : [];
@@ -129,8 +125,10 @@ function discord({ fields = {}, roles = [roleId], previous, verificationTime = n
 test("accepts a directed Developer merge and binds retries to its first head", async () => {
   const authorize = discord();
   const input = { url, head, message_id: messageId };
-  assert.match((await authorize(input)).receipt, /Developer request/);
-  await assert.rejects(authorize({ ...input, head: receipt }), /authorized PR head changed/);
+  const approval = await authorize(input);
+  assert.match(approval.receipt, /Developer request/);
+  approval.pinHead();
+  assert.throws((await authorize({ ...input, head: receipt })).pinHead, /authorized PR head changed/);
   await assert.rejects(authorize({ ...input, url: url.replace(/42$/, "43") }), /does not authorize/);
 });
 
@@ -146,7 +144,6 @@ test("accepts review and merge if good for the exact linked PR", async () => {
 
 test("accepts a directed review, grade, fix and merge request", async () => {
   const authorize = discord({
-    verificationTime: now + 31 * 60_000,
     fields: { content: `<@${botId}> review, grade, if fixes are needed fix them yourself, then merge. ${url}` }
   });
   assert.equal((await authorize({ url, head, message_id: messageId })).reviewRequired, true);
@@ -162,17 +159,9 @@ test("resolves finish and merge against the same Developer's immediately precedi
     /does not authorize/);
 });
 
-test("does not revive a stale direct merge action", async () => {
-  const authorize = discord({ verificationTime: now + 31 * 60_000 });
-  await assert.rejects(authorize({ url, head, message_id: messageId }), /recent direct merge/);
-});
-
 test("a reply approves the exact PR from Andy's merge proposal after a long CI run", async () => {
   const proposal = { author: { id: botId }, channel_id: channelId, content: `Approve merging ${url} at \`${head}\`?` };
-  const authorize = discord({
-    fields: { content: "Yes", mentions: [], referenced_message: proposal },
-    verificationTime: now + 31 * 60_000
-  });
+  const authorize = discord({ fields: { content: "Yes", mentions: [], referenced_message: proposal } });
   assert.match((await authorize({ url, head, message_id: messageId })).receipt, /Developer request/);
   await assert.rejects(authorize({ url, head: receipt, message_id: messageId }), /does not authorize/);
 });

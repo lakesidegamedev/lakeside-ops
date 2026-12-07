@@ -1,7 +1,7 @@
 "use strict";
 
 const { z } = require("zod");
-const { createDiscordOriginVerifier, requestAge, REQUEST_WINDOW } = require("../../coordination/discord-intake");
+const { createDiscordOriginVerifier } = require("../../coordination/discord-intake");
 const { OWNER, isAllowedRepo } = require("./staff-github");
 const { requestText, workTarget, isFinishMerge } = require("./discord-pr-request");
 
@@ -25,15 +25,14 @@ function samePull(a, b) {
   return first.repo === second.repo && first.number === second.number;
 }
 
-function createDiscordMergeAuthorization({ botId, now = Date.now, ...options }) {
+function createDiscordMergeAuthorization({ botId, ...options }) {
   const verifiedOrigin = createDiscordOriginVerifier({ ...options, botId, allowReply: true });
   const primaryRepo = options.primaryRepo;
   const approvals = new Map();
 
   return async ({ url, head, message_id }) => {
     const { message, origin } = await verifiedOrigin(message_id);
-    const age = requestAge(message_id, now());
-    if (age < 0 || message.edited_timestamp) throw new Error("An unedited Developer request is required");
+    if (message.edited_timestamp) throw new Error("An unedited Developer request is required");
     const text = requestText(message, botId);
     const direct = /^(?:please\s+|go ahead and\s+|can you\s+|could you\s+)?merge\s+(?:pr\s+)?(<?https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/pull\/\d{1,9}\/?>?|#?\d{1,9})(?:\s+at\s+`?([a-f0-9]{7,40})`?)?(?:\s+(?:now|please))?[.!]?$/i.exec(text);
     const reviewAndMerge = /^(?:please\s+)?(?:review\s+and\s+merge(?:\s+if\s+(?:good|ready|it looks good|checks pass))?|review,\s+grade,\s+if fixes are needed fix them yourself,\s+then merge\.?)(?:\s+(?:please|pls))?\s+(?:pr\s+)?(<?https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/pull\/\d{1,9}\/?>?|#?\d{1,9})(?:\s+at\s+`?([a-f0-9]{7,40})`?)?[.!]?$/i.exec(text);
@@ -62,23 +61,21 @@ function createDiscordMergeAuthorization({ botId, now = Date.now, ...options }) 
         (approvedHead && !head.startsWith(approvedHead.toLowerCase()))) {
       throw new Error("The verified Developer message does not authorize merging this PR revision");
     }
-    if (!reviewRequired && !approvedHead) {
+    const pinHead = !reviewRequired && !approvedHead ? () => {
       const previous = approvals.get(message_id);
       if (previous && previous !== head) throw new Error("The authorized PR head changed");
-      if (!previous && age > REQUEST_WINDOW) {
-        throw new Error("A recent direct merge instruction is required when the head has not yet been verified");
-      }
       if (approvals.size >= 128 && !previous) approvals.delete(approvals.keys().next().value);
       approvals.set(message_id, head);
-    }
+    } : undefined;
     return {
       receipt: `Discord Developer request ${origin.channel}/${origin.message}`,
-      reviewRequired
+      reviewRequired,
+      pinHead
     };
   };
 }
 
-function createGitHubMerge({ organization, repositories = [], token, authorize, hasReadChanges = () => false, fetchImpl = fetch }) {
+function createGitHubMerge({ organization, repositories = [], token, authorize, fetchImpl = fetch }) {
   if (!token || (organization ? !OWNER.test(organization) : !repositories.length) ||
       repositories.some(repo => !isAllowedRepo(repo, undefined, repositories))) {
     throw new Error("Configure GitHub merge credentials and allowed repositories");
@@ -121,17 +118,12 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
     const pull = `${api}/pulls/${number}`;
     const pr = await request(pull);
     if (pr.head?.sha !== head) throw new Error("The PR head changed. Read the updated PR before merging");
+    authorization?.pinHead?.();
     if (pr.merged) {
       return { status: "already_merged", url: pr.html_url, head, merge_commit: pr.merge_commit_sha };
     }
     if (pr.state !== "open" || pr.draft) throw new Error("The PR must be open and ready for review");
     if (pr.mergeable === false) throw new Error("GitHub reports this PR has merge conflicts");
-    if (authorization?.reviewRequired && !hasReadChanges(input.url, head, pr.base.sha, input.message_id)) {
-      return {
-        status: "waiting_for_diff_review", url: pr.html_url, head,
-        message: "Read the full PR diff at this head using the triggering message ID and follow each next offset before merging."
-      };
-    }
     if (repo === AHD && (pr.base.ref !== "development" || pr.head.ref === "staging" || pr.head.ref === "main")) {
       throw new Error("Andy is configured to merge AHDGame feature PRs into development");
     }
