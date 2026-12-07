@@ -13,7 +13,7 @@ const validChecks = ["verify", "dependency-review", "custom-rules"].map((name, i
 }));
 
 function gitHub({ checks = validChecks, promotion = [], initialHead = head, deny = false, writeLanded = true,
-  reviewRequired = false, hasReadChanges, organization } = {}) {
+  reviewRequired = false, hasReadChanges, organization, ruleError } = {}) {
   const writes = [];
   let merged = false;
   const merge = createGitHubMerge({
@@ -28,7 +28,9 @@ function gitHub({ checks = validChecks, promotion = [], initialHead = head, deny
         return Response.json({ allow_squash_merge: false, allow_merge_commit: true, permissions: { push: true } });
       }
       if (route.pathname.endsWith("/check-runs")) return Response.json({ check_runs: checks });
-      if (route.pathname.includes("/rules/branches/")) return Response.json([]);
+      if (route.pathname.includes("/rules/branches/")) {
+        return ruleError ? Response.json({ message: ruleError }, { status: 403 }) : Response.json([]);
+      }
       if (route.searchParams.has("base")) return Response.json(promotion);
       if (options.method === "PUT") {
         assert.match(route.pathname, /\/pulls\/42\/merge$/);
@@ -54,7 +56,10 @@ test("merges the authorized exact head and verifies the commit", async () => {
 });
 
 test("enables another organization repository and honors its merge settings", async () => {
-  const { merge, writes } = gitHub({ organization: "lakesidegamedev" });
+  const { merge, writes } = gitHub({
+    organization: "lakesidegamedev",
+    ruleError: "Upgrade to GitHub Pro or make this repository public to enable this feature."
+  });
   const platform = url.replace("AHDGame", "lakeside-platform");
   await assert.rejects(merge({ url: platform.replace("lakesidegamedev", "another-org"), head }), /allowed PR/);
   assert.equal((await merge({ url: platform, head })).status, "merged");

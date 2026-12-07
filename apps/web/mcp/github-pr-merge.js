@@ -93,6 +93,10 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
     });
     const data = await response.json();
     if (!response.ok) {
+      if (response.status === 403 && route.includes("/rules/branches/") &&
+          data.message === "Upgrade to GitHub Pro or make this repository public to enable this feature.") {
+        return [];
+      }
       const detail = typeof data.message === "string" ? `: ${data.message.slice(0, 400)}` : "";
       throw new Error(`GitHub returned HTTP ${response.status}${detail}`);
     }
