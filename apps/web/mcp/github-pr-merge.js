@@ -38,14 +38,16 @@ function createDiscordMergeAuthorization({ botId, now = Date.now, ...options }) 
     }
     const text = String(message.content).replaceAll(`<@${botId}>`, "").replaceAll(`<@!${botId}>`, "").trim();
     const direct = /^(?:please\s+|go ahead and\s+|can you\s+|could you\s+)?merge\s+(?:pr\s+)?(<?https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/pull\/\d{1,9}\/?>?|#?\d{1,9})(?:\s+at\s+`?([a-f0-9]{7,40})`?)?(?:\s+(?:now|please))?[.!]?$/i.exec(text);
+    const reviewAndMerge = /^(?:please\s+)?review\s+and\s+merge(?:\s+if\s+(?:good|ready|it looks good|checks pass))?(?:\s+(?:please|pls))?\s+(?:pr\s+)?(<?https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/pull\/\d{1,9}\/?>?|#?\d{1,9})(?:\s+at\s+`?([a-f0-9]{7,40})`?)?[.!]?$/i.exec(text);
+    const instruction = direct || reviewAndMerge;
     let authorizedUrl;
     let approvedHead;
-    if (direct) {
-      const target = direct[1].replace(/^<|>$/g, "");
+    if (instruction) {
+      const target = instruction[1].replace(/^<|>$/g, "");
       authorizedUrl = /^#?\d+$/.test(target)
         ? `https://github.com/${primaryRepo}/pull/${target.replace("#", "")}`
         : target;
-      approvedHead = direct[2];
+      approvedHead = instruction[2];
     } else if (/^(?:yes|approved?|approve it|go ahead|merge it|do it)[.!]?$/i.test(text)) {
       const reply = message.referenced_message;
       if (reply?.author?.id === botId && reply.channel_id === options.channelId) {

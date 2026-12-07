@@ -102,6 +102,15 @@ test("accepts a directed Developer merge and binds retries to its first head", a
   await assert.rejects(authorize({ ...input, url: url.replace(/42$/, "43") }), /does not authorize/);
 });
 
+test("accepts review and merge if good for the exact linked PR", async () => {
+  const authorize = discord({
+    fields: { content: `<@${botId}> review and merge if good pls\n\n${url}` }
+  });
+  const input = { url, head, message_id: messageId };
+  assert.match(await authorize(input), /Developer request/);
+  await assert.rejects(authorize({ ...input, url: url.replace(/42$/, "43") }), /does not authorize/);
+});
+
 test("a reply approves the exact PR from Andy's merge proposal", async () => {
   const proposal = { author: { id: botId }, channel_id: channelId, content: `Approve merging ${url} at \`${head}\`?` };
   const authorize = discord({ fields: { content: "Yes", mentions: [], referenced_message: proposal } });
