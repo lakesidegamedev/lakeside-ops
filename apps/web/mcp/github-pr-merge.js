@@ -2,11 +2,10 @@
 
 const { z } = require("zod");
 const { createDiscordOriginVerifier, requestAge, REQUEST_WINDOW } = require("../../coordination/discord-intake");
+const { OWNER, isAllowedRepo } = require("./staff-github");
 
 const SHA = /^[a-f0-9]{40}$/i;
 const PR = /^https:\/\/github\.com\/([a-z0-9-]+)\/([a-z0-9_.-]+)\/pull\/(\d{1,9})\/?$/i;
-const OWNER = /^[a-z0-9-]+$/i;
-const REPOSITORY = /^[a-z0-9_.-]+$/i;
 const SNOWFLAKE = /^\d{17,22}$/;
 const AHD = "lakesidegamedev/ahdgame";
 const AHD_CHECKS = ["verify", "dependency-review", "custom-rules"];
@@ -38,7 +37,7 @@ function createDiscordMergeAuthorization({ botId, now = Date.now, ...options }) 
     }
     const text = String(message.content).replaceAll(`<@${botId}>`, "").replaceAll(`<@!${botId}>`, "").trim();
     const direct = /^(?:please\s+|go ahead and\s+|can you\s+|could you\s+)?merge\s+(?:pr\s+)?(<?https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/pull\/\d{1,9}\/?>?|#?\d{1,9})(?:\s+at\s+`?([a-f0-9]{7,40})`?)?(?:\s+(?:now|please))?[.!]?$/i.exec(text);
-    const reviewAndMerge = /^(?:please\s+)?review\s+and\s+merge(?:\s+if\s+(?:good|ready|it looks good|checks pass))?(?:\s+(?:please|pls))?\s+(?:pr\s+)?(<?https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/pull\/\d{1,9}\/?>?|#?\d{1,9})(?:\s+at\s+`?([a-f0-9]{7,40})`?)?[.!]?$/i.exec(text);
+    const reviewAndMerge = /^(?:please\s+)?(?:review\s+and\s+merge(?:\s+if\s+(?:good|ready|it looks good|checks pass))?|review,\s+grade,\s+if fixes are needed fix them yourself,\s+then merge\.?)(?:\s+(?:please|pls))?\s+(?:pr\s+)?(<?https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/pull\/\d{1,9}\/?>?|#?\d{1,9})(?:\s+at\s+`?([a-f0-9]{7,40})`?)?[.!]?$/i.exec(text);
     const instruction = direct || reviewAndMerge;
     let authorizedUrl;
     let approvedHead;
@@ -73,18 +72,18 @@ function createDiscordMergeAuthorization({ botId, now = Date.now, ...options }) 
   };
 }
 
-function createGitHubMerge({ repositories, token, authorize, hasReadChanges = () => false, fetchImpl = fetch }) {
-  if (!token || !repositories.length || repositories.some(repo => {
-    const [owner, name, extra] = repo.split("/");
-    return extra || !OWNER.test(owner) || !REPOSITORY.test(name || "") || [".", ".."].includes(name);
-  })) throw new Error("Configure GitHub merge credentials and allowed repositories");
+function createGitHubMerge({ organization, repositories = [], token, authorize, hasReadChanges = () => false, fetchImpl = fetch }) {
+  if (!token || (organization ? !OWNER.test(organization) : !repositories.length) ||
+      repositories.some(repo => !isAllowedRepo(repo, undefined, repositories))) {
+    throw new Error("Configure GitHub merge credentials and allowed repositories");
+  }
 
   async function request(route, method = "GET", body) {
     const response = await fetchImpl("https://api.github.com" + route, {
       method,
       headers: {
         Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${typeof token === "function" ? await token() : token}`,
         "Content-Type": "application/json",
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "Lakeside Staff GitHub MCP"
@@ -94,6 +93,10 @@ function createGitHubMerge({ repositories, token, authorize, hasReadChanges = ()
     });
     const data = await response.json();
     if (!response.ok) {
+      if (response.status === 403 && route.includes("/rules/branches/") &&
+          data.message === "Upgrade to GitHub Pro or make this repository public to enable this feature.") {
+        return [];
+      }
       const detail = typeof data.message === "string" ? `: ${data.message.slice(0, 400)}` : "";
       throw new Error(`GitHub returned HTTP ${response.status}${detail}`);
     }
@@ -103,7 +106,7 @@ function createGitHubMerge({ repositories, token, authorize, hasReadChanges = ()
   return async (input) => {
     const head = input.head.toLowerCase();
     const { repo, number } = identify(input.url);
-    if (!SHA.test(head) || !repositories.some(name => name.toLowerCase() === repo)) {
+    if (!SHA.test(head) || !isAllowedRepo(repo, organization, repositories)) {
       throw new Error("Use an allowed PR and its exact 40-character head");
     }
     const authorization = await authorize({ ...input, head });
@@ -127,10 +130,15 @@ function createGitHubMerge({ repositories, token, authorize, hasReadChanges = ()
       throw new Error("Andy is configured to merge AHDGame feature PRs into development");
     }
 
-    const [rules, checks] = await Promise.all([
+    const [rules, checks, repository] = await Promise.all([
       request(`${api}/rules/branches/${encodeURIComponent(pr.base.ref)}`),
-      request(`${api}/commits/${head}/check-runs?per_page=100`)
+      request(`${api}/commits/${head}/check-runs?per_page=100`),
+      organization ? request(api) : null
     ]);
+    if (repository?.permissions?.push === false) throw new Error("The staff GitHub credential lacks write access to this repository");
+    const mergeMethod = !repository || repository.allow_squash_merge ? "squash"
+      : repository.allow_merge_commit ? "merge"
+        : repository.allow_rebase_merge ? "rebase" : "squash";
     const required = new Set(repo === AHD ? AHD_CHECKS : []);
     for (const rule of rules) {
       if (rule.type === "required_status_checks") {
@@ -154,7 +162,7 @@ function createGitHubMerge({ repositories, token, authorize, hasReadChanges = ()
     }
     let mergeError;
     try {
-      const merged = await request(`${pull}/merge`, "PUT", { sha: head, merge_method: "squash" });
+      const merged = await request(`${pull}/merge`, "PUT", { sha: head, merge_method: mergeMethod });
       if (!merged.merged) mergeError = new Error("GitHub did not accept the merge");
     } catch (error) {
       mergeError = error;
