@@ -4,7 +4,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { sign } = require("node:crypto");
 const { parse } = require("dotenv");
-const { createDiscordOriginVerifier, requestAge, REQUEST_WINDOW } = require("../../coordination/discord-intake");
+const { createDiscordOriginVerifier } = require("../../coordination/discord-intake");
+const { workTarget } = require("./discord-pr-request");
 
 const OWNER = /^[a-z0-9][a-z0-9-]{0,38}$/i;
 const REPOSITORY = /^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9_.-]+$/i;
@@ -78,13 +79,10 @@ function staffDiscordOptions() {
 function staffDiscordAccess(options = staffDiscordOptions()) {
   const verifyOrigin = createDiscordOriginVerifier({ ...options, allowReply: true });
   return {
-    botId: options.botId,
+    workTarget: (message, primaryRepo) => workTarget(message, { ...options, primaryRepo }),
     async verify(messageId) {
       const result = await verifyOrigin(messageId);
-      const age = requestAge(messageId, Date.now());
-      if (result.message.edited_timestamp || age < 0 || age > REQUEST_WINDOW) {
-        throw new Error("Use a recent, unedited Developer request");
-      }
+      if (result.message.edited_timestamp) throw new Error("Use the original, unedited Developer request");
       return result;
     }
   };

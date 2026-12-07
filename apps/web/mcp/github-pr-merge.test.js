@@ -112,11 +112,12 @@ const botId = "333333333333333333";
 const roleId = "444444444444444444";
 const authorId = "555555555555555555";
 
-function discord({ fields = {}, roles = [roleId] } = {}) {
+function discord({ fields = {}, roles = [roleId], previous, verificationTime = now } = {}) {
   return createDiscordMergeAuthorization({
-    guildId, channelId, botId, roleId, primaryRepo: repo, now: () => now,
+    guildId, channelId, botId, roleId, primaryRepo: repo, now: () => verificationTime,
     async discord(route) {
       if (route.startsWith("/guilds/")) return { user: { id: authorId }, roles };
+      if (route.includes("?before=")) return previous ? [previous] : [];
       return {
         id: messageId, channel_id: channelId, author: { id: authorId }, mentions: [{ id: botId }],
         content: `<@${botId}> please merge PR #42`, ...fields
@@ -144,9 +145,25 @@ test("accepts review and merge if good for the exact linked PR", async () => {
 
 test("accepts a directed review, grade, fix and merge request", async () => {
   const authorize = discord({
+    verificationTime: now + 31 * 60_000,
     fields: { content: `<@${botId}> review, grade, if fixes are needed fix them yourself, then merge. ${url}` }
   });
   assert.equal((await authorize({ url, head, message_id: messageId })).reviewRequired, true);
+});
+
+test("resolves finish and merge against the same Developer's immediately preceding PR number", async () => {
+  const fields = { content: `finish and merge <@${botId}>` };
+  const previous = { channel_id: channelId, author: { id: authorId }, content: "42" };
+  const input = { url, head, message_id: messageId };
+  assert.equal((await discord({ fields, previous })(input)).reviewRequired, true);
+  await assert.rejects(discord({ fields, previous })( { ...input, url: url.replace(/42$/, "43") } ), /does not authorize/);
+  await assert.rejects(discord({ fields, previous: { ...previous, author: { id: botId, bot: true } } })(input),
+    /does not authorize/);
+});
+
+test("does not revive a stale direct merge action", async () => {
+  const authorize = discord({ verificationTime: now + 31 * 60_000 });
+  await assert.rejects(authorize({ url, head, message_id: messageId }), /recent direct merge/);
 });
 
 test("a reply approves the exact PR from Andy's merge proposal", async () => {
