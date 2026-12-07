@@ -4,7 +4,7 @@ const snowflake = /^\d{17,22}$/;
 const DISCORD_EPOCH = 1420070400000n;
 const REQUEST_WINDOW = 30 * 60_000;
 
-function createDiscordOriginVerifier({ guildId, channelId, botId, roleId, discord, allowReply = false }) {
+function createDiscordOriginVerifier({ guildId, channelId, botId, roleId, discord, allowReply = false, requireAddress = true }) {
   if (![guildId, channelId, botId, roleId].every(value => snowflake.test(value))) {
     throw new Error("Configure the staff guild, channel, bot, and Developer role");
   }
@@ -16,7 +16,7 @@ function createDiscordOriginVerifier({ guildId, channelId, botId, roleId, discor
     const addressed = message?.mentions?.some(mention => mention.id === botId) ||
       (allowReply && message?.referenced_message?.author?.id === botId);
     if (message?.id !== messageId || message.channel_id !== channelId || !snowflake.test(author?.id) ||
-        author.bot || message.webhook_id || !addressed) {
+        author.bot || message.webhook_id || (requireAddress && !addressed)) {
       throw new Error("Use the original Developer message addressed to this bot");
     }
 

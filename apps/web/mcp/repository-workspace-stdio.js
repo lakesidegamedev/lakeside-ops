@@ -8,6 +8,7 @@ const { createHash, randomBytes } = require("node:crypto");
 const { promisify } = require("node:util");
 const { isAllowedRepo, githubCredential, staffDiscordAccess } = require("./staff-github");
 const { JOB_ID, workspaceJob } = require("./repository-workspace-jobs");
+const { repositoryDirectory, npmSetup } = require("./repository-workspace-npm");
 
 const exec = promisify(execFile);
 const SHA = /^[a-f0-9]{40}$/i;
@@ -158,7 +159,7 @@ function present(result) {
   return { content: [{ type: "text", text: JSON.stringify(result) }] };
 }
 
-function sandboxArguments({ workspace, dependencies, toolchain }, command) {
+function sandboxArguments({ workspace, dependencies, toolchain }, command, workdir = "", npmCache) {
   const args = [
     "--unshare-all", "--die-with-parent", "--new-session", "--clearenv",
     "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin",
@@ -171,22 +172,31 @@ function sandboxArguments({ workspace, dependencies, toolchain }, command) {
     args.push("--ro-bind", dependencies, "/workspace/node_modules");
   }
   if (toolchain) args.push("--ro-bind", toolchain, "/toolchain");
+  if (npmCache) {
+    args.push("--bind", npmCache, "/npm-cache", "--setenv", "npm_config_cache", "/npm-cache",
+      "--setenv", "npm_config_offline", "true");
+  }
   args.push(
     "--setenv", "PATH", toolchain ? "/toolchain/bin:/usr/bin:/bin" : "/usr/bin:/bin",
     "--setenv", "HOME", "/tmp",
     "--setenv", "CI", "1",
-    "--chdir", "/workspace",
+    "--chdir", path.posix.join("/workspace", workdir),
     "--", "/bin/bash", "-o", "pipefail", "-c", command
   );
   return args;
 }
 
-function terminal(config, { command, jobId, waitSeconds }) {
+function terminal(config, { command, jobId, waitSeconds, workdir }) {
   const root = path.join(path.dirname(config.workspace), "command-jobs");
-  return workspaceJob(root, {
-    jobId, waitSeconds,
-    command: command && { executable: "/usr/bin/bwrap", args: sandboxArguments(config, command) }
-  });
+  if (!command) return workspaceJob(root, { jobId, waitSeconds });
+  const directory = repositoryDirectory(config.workspace, workdir);
+  const useNpm = /(?:^|[;&|\n])\s*(?:[a-z_][a-z0-9_]*=\S+\s+)*(?:npm|npx|node)(?:\s|$)/i.test(command);
+  const npm = useNpm && npmSetup(config, directory);
+  const args = sandboxArguments(config, command, directory.relative, npm?.cache);
+  if (npm) {
+    npm.installArgs = sandboxArguments(config, "npm ci --offline --no-audit --no-fund", npm.relative, npm.cache);
+  }
+  return workspaceJob(root, { jobId, waitSeconds, command: { executable: "/usr/bin/bwrap", args, npm } });
 }
 
 function relativeFile(filename) {
@@ -300,9 +310,10 @@ async function start() {
   tool("workspace_terminal",
     "Run a command in the authorized worktree or check a previous job ID. Commands keep running while you wait or continue working. With neither input, list previous jobs for this workspace.",
     { workspace_id: workspaceId.optional(), command: z.string().min(1).optional(), job_id: z.string().regex(JOB_ID).optional(),
+      workdir: z.string().optional().describe("Repository-relative working directory for the command and its package lock."),
       wait_seconds: z.number().int().min(0).optional().describe("Time to wait for this tool's response. The job continues after the response."),
       timeout_seconds: z.number().int().min(0).optional().describe("Legacy name for wait_seconds. The job continues after the response.") },
-    async ({ workspace_id, command, job_id, wait_seconds, timeout_seconds }) => {
+    async ({ workspace_id, command, job_id, wait_seconds, timeout_seconds, workdir }) => {
       const config = loadWorkspace(workspace_id);
       if (access) {
         const { origin } = await access.verify(config.origin.message);
@@ -310,7 +321,7 @@ async function start() {
           throw new Error("This workspace belongs to a different Developer channel or request");
         }
       }
-      return terminal(config, { command, jobId: job_id, waitSeconds: wait_seconds ?? timeout_seconds });
+      return terminal(config, { command, jobId: job_id, waitSeconds: wait_seconds ?? timeout_seconds, workdir });
     });
   tool("publish_pr_fix",
     "Commit and publish the files from the authorized workspace. A repository workspace opens a pull request. A PR workspace updates the existing PR.",

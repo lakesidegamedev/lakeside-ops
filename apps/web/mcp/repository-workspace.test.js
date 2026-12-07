@@ -7,6 +7,7 @@ const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { publish, sandboxArguments } = require("./repository-workspace-stdio");
 const { workspaceJob } = require("./repository-workspace-jobs");
+const { npmTarballs } = require("./repository-workspace-npm");
 
 const head = "a".repeat(40);
 const patch = "b".repeat(40);
@@ -98,4 +99,14 @@ test("a workspace command continues after the first response and preserves its r
   assert.equal(end.status, "completed");
   assert.equal(end.exit_code, 7);
   assert.equal(end.stdout, "finished\n");
+});
+
+test("hydrates the public npm lock without forwarding credentials or reaching private hosts", () => {
+  const url = "https://registry.npmjs.org/example/-/example-1.0.0.tgz";
+  assert.deepEqual(npmTarballs({ packages: {
+    "node_modules/example": { resolved: url, integrity: "sha512-fixture" },
+    "node_modules/workspace": { resolved: "apps/workspace", link: true },
+    "node_modules/private": { resolved: "https://host.example/package.tgz", integrity: "sha512-private" },
+    "node_modules/auth": { resolved: "https://user:password@registry.npmjs.org/package.tgz", integrity: "sha512-auth" }
+  } }), [{ url, integrity: "sha512-fixture" }]);
 });
