@@ -1,0 +1,143 @@
+"use strict";
+
+const { randomBytes } = require("node:crypto");
+const { DatabaseSync } = require("node:sqlite");
+const { requestAge, REQUEST_WINDOW } = require("../../coordination/discord-intake");
+
+const APPLY_FOR = new Map([
+  ["heal_plan", "heal_apply"],
+  ["heal_adhoc_plan", "heal_adhoc_apply"],
+  ["heal_compensate_plan", "heal_compensate_apply"]
+]);
+const APPLY = new Set([...APPLY_FOR.values(), "heal_rollback"]);
+const READ = new Set([
+  "heal_lookup", "heal_list", "heal_status", "heal_detect", "heal_verify", "heal_history",
+  "heal_query", "heal_count", "heal_collections", "heal_scaffold"
+]);
+const allowed = name => READ.has(name) || APPLY_FOR.has(name) || APPLY.has(name);
+const MESSAGE = { type: "string", pattern: "^\\d{17,22}$", description: "Triggering Discord Developer message ID" };
+const REFERENCE = { type: "string", pattern: "^[a-f0-9]{16}$", description: "Approval reference returned by Heal Ops planning" };
+const APPROVE = /^(?:yes|approve[d]?|go ahead|do it|apply(?: it)?)[.!]?$/i;
+const ROLLBACK = /^approve rollback (prod|sandbox|dev) (run_[\dTZ:-]+_[a-f0-9]{8})[.!]?$/i;
+const result = data => ({ content: [{ type: "text", text: JSON.stringify(data) }] });
+
+function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, now = Date.now }) {
+  const db = new DatabaseSync(file);
+  db.exec(`CREATE TABLE IF NOT EXISTS staff_heal_approval (
+    ref TEXT PRIMARY KEY, expires INTEGER NOT NULL, channel TEXT NOT NULL, spec TEXT NOT NULL,
+    message TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', result TEXT
+  )`);
+  const save = db.prepare("INSERT INTO staff_heal_approval (ref, expires, channel, spec, message) VALUES (?, ?, ?, ?, ?)");
+  const load = db.prepare("SELECT * FROM staff_heal_approval WHERE ref = ? AND channel = ?");
+  const reserve = db.prepare("UPDATE staff_heal_approval SET state = 'applying' WHERE ref = ? AND state = 'pending'");
+  const finish = db.prepare("UPDATE staff_heal_approval SET state = 'done', result = ? WHERE ref = ?");
+  const prune = db.prepare("DELETE FROM staff_heal_approval WHERE expires < ? AND state != 'applying'");
+
+  async function developer(messageId) {
+    const verified = await verifyDeveloper(messageId);
+    const age = requestAge(messageId, now());
+    if (verified.origin.channel !== channel || age < 0 || age > REQUEST_WINDOW || verified.message.edited_timestamp) {
+      throw new Error("Use a recent, unedited Developer message in this channel");
+    }
+    const text = String(verified.message.content || "").replaceAll(`<@${botId}>`, "").replaceAll(`<@!${botId}>`, "").trim();
+    return { ...verified, text };
+  }
+
+  async function plan(name, args, identity) {
+    const { requestedBy, ...planArgs } = args;
+    const operator = `Andy for Developer ${identity.origin.developer}`;
+    const upstreamResult = await upstream.callTool({ name, arguments: { ...planArgs, operator } });
+    if (upstreamResult.isError) return upstreamResult;
+    const prepared = JSON.parse(upstreamResult.content[0].text);
+    const { token, ...preview } = prepared;
+    if (!token?.id || !Number.isFinite(Date.parse(token.expiresAt))) return result(preview);
+
+    const ref = randomBytes(8).toString("hex");
+    const { operator: _operator, ...visibleArgs } = args;
+    const review = {
+      operation: APPLY_FOR.get(name),
+      ...visibleArgs,
+      summary: prepared.plan?.summary,
+      affected: prepared.plan?.affected,
+      moneyDelta: prepared.plan?.moneyDelta,
+      affectedRecords: prepared.plan?.touched
+    };
+    const details = JSON.stringify(review);
+    const approvalMessage = `Approve Heal Ops plan ${ref}?\n${details}`;
+    if (approvalMessage.length > 1800) {
+      return result({ ...preview, approval_error: "The complete plan exceeds the Discord review limit. Use a smaller plan." });
+    }
+    const spec = { name: APPLY_FOR.get(name), args: { ...planArgs, token: token.id, ...(requestedBy && { requestedBy }) } };
+    prune.run(now() - REQUEST_WINDOW);
+    save.run(ref, Date.parse(token.expiresAt), channel, JSON.stringify(spec), approvalMessage);
+    return result({ ...preview, approval_id: ref, approval_message: approvalMessage, expires_at: token.expiresAt });
+  }
+
+  async function apply(name, reference, identity) {
+    const row = load.get(reference, channel);
+    const reply = identity.message.referenced_message;
+    if (!row || !APPROVE.test(identity.text) || reply?.author?.id !== botId ||
+        reply.channel_id !== channel || reply.content?.trim() !== row.message) {
+      throw new Error("This repair needs a verified Developer reply to Andy's exact Heal Ops plan");
+    }
+    const spec = JSON.parse(row.spec);
+    if (name !== spec.name) throw new Error("The requested action differs from the reviewed plan");
+    if (row.result) return JSON.parse(row.result);
+    if (row.expires <= now()) throw new Error("Heal Ops approval expired. Prepare a fresh plan");
+    if (reserve.run(reference).changes !== 1) {
+      throw new Error("This repair already started. Check the Heal Ops receipt before retrying");
+    }
+    const response = await upstream.callTool({ name, arguments: {
+      ...spec.args,
+      operator: `Andy for Developer ${identity.origin.developer}`,
+      confirmAdminApply: true,
+      ...(spec.args.env === "prod" && { confirmProd: true })
+    } });
+    finish.run(JSON.stringify(response), reference);
+    return response;
+  }
+
+  async function listTools() {
+    const { tools } = await upstream.listTools();
+    return {
+      tools: tools.filter(tool => allowed(tool.name)).map(tool => {
+        if (tool.name === "heal_lookup") return tool;
+        const properties = tool.inputSchema.properties ?? {};
+        if (tool.name === "heal_rollback") return { ...tool,
+          description: "Restore the exact Heal Ops run explicitly approved by a verified Developer.",
+          inputSchema: { type: "object", properties: { runId: properties.runId, env: properties.env, message_id: MESSAGE },
+            required: ["runId", "env", "message_id"] } };
+        if (APPLY.has(tool.name)) return { ...tool,
+          description: "Apply the stored Heal Ops plan after a verified Developer approves it in reply to Andy. Use the same approval ID and the triggering approval message ID.",
+          inputSchema: { type: "object", properties: { approval_id: REFERENCE, message_id: MESSAGE },
+            required: ["approval_id", "message_id"] } };
+        return { ...tool, inputSchema: {
+          ...tool.inputSchema, properties: { ...properties, message_id: MESSAGE,
+            ...(APPLY_FOR.has(tool.name) && { requestedBy: { type: "string", description: "Game staff account ID required for a financial credit" } }) },
+          required: [...(tool.inputSchema.required || []), "message_id"]
+        } };
+      })
+    };
+  }
+
+  async function callTool({ name, arguments: input = {} }) {
+    if (!allowed(name)) throw new Error("Unknown Heal Ops tool");
+    if (name === "heal_lookup") return upstream.callTool({ name, arguments: input });
+    const { message_id, ...args } = input;
+    const identity = await developer(message_id);
+    if (name === "heal_rollback") {
+      const match = ROLLBACK.exec(identity.text);
+      if (!match || match[1].toLowerCase() !== args.env || match[2] !== args.runId) {
+        throw new Error("A Developer must explicitly approve rollback of that run in that environment");
+      }
+      return upstream.callTool({ name, arguments: { env: args.env, runId: args.runId, confirmAdminApply: true } });
+    }
+    if (APPLY.has(name)) return apply(name, args.approval_id, identity);
+    if (APPLY_FOR.has(name)) return plan(name, args, identity);
+    return upstream.callTool({ name, arguments: args });
+  }
+
+  return { listTools, callTool, close: () => db.close() };
+}
+
+module.exports = { createStaffHealOps };

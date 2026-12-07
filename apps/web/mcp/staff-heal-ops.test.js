@@ -1,0 +1,102 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const { createStaffHealOps } = require("./staff-heal-ops");
+
+const TIME = Date.parse("2026-12-07T01:00:00Z");
+const messageId = ((BigInt(TIME - 1_000) - 1420070400000n) << 22n).toString();
+const channel = "222222222222222222";
+const botId = "333333333333333333";
+const developer = "444444444444444444";
+const token = "fixture-native-confirm-token";
+const rowId = "123456789012345678901234";
+
+function setup(t, { fail = false, sandbox = false } = {}) {
+  const calls = [];
+  let now = TIME;
+  let message = { content: "Investigate the game record" };
+  let validDeveloper = true;
+  const ops = createStaffHealOps({
+    file: ":memory:", channel, botId, now: () => now,
+    async verifyDeveloper() {
+      if (!validDeveloper) throw new Error("Developer role required");
+      return { origin: { channel, developer }, message };
+    },
+    upstream: {
+      async listTools() {
+        return { tools: ["heal_lookup", "heal_query", "heal_adhoc_plan", "heal_adhoc_apply", "heal_indexes", "heal_future_writer"]
+          .map(name => ({ name, inputSchema: { type: "object", properties: {} } })) };
+      },
+      async callTool(call) {
+        calls.push(call);
+        if (call.name === "heal_adhoc_plan") return { content: [{ text: JSON.stringify({
+          plan: { summary: "Clear stale order", affected: 1, moneyDelta: 0 },
+          token: { id: token, expiresAt: new Date(TIME + 60_000).toISOString() }
+        }) }] };
+        if (fail) throw new Error("Lost response");
+        return { content: [{ text: '{"ok":true,"runId":"fixture"}' }] };
+      }
+    }
+  });
+  t.after(() => ops.close());
+  const call = (name, args = {}) => ops.callTool({ name, arguments: { message_id: messageId, ...args } });
+  return { ...ops, calls, call, authorize(text, replyOptions = {}) {
+    message = { content: "Approve", referenced_message: { content: text, channel_id: channel, author: { id: botId }, ...replyOptions } };
+  }, advance() { now = TIME + 65_000; }, removeRole() { validDeveloper = false; }, async prepare() {
+    const data = await call("heal_adhoc_plan", { env: sandbox ? "sandbox" : "prod", collection: "corporations",
+      filter: { _id: rowId }, expectedMax: 1, action: { kind: "unset", unset: ["pendingDivestiture"] } });
+    return JSON.parse(data.content[0].text);
+  } };
+}
+
+test("runs the same Heal Ops plan and applies the exact stored change only once", async t => {
+  const ops = setup(t);
+  const preview = await ops.prepare();
+  assert.match(preview.approval_message, /Clear stale order/);
+  assert(!JSON.stringify(preview).includes(token));
+  ops.authorize(preview.approval_message);
+  const approved = { approval_id: preview.approval_id, filter: {}, confirmProd: false };
+  assert.match((await ops.call("heal_adhoc_apply", approved)).content[0].text, /fixture/);
+  await ops.call("heal_adhoc_apply", approved);
+  assert.equal(ops.calls.length, 2);
+  assert.deepEqual(ops.calls[1].arguments, {
+    env: "prod", collection: "corporations", filter: { _id: rowId }, expectedMax: 1,
+    action: { kind: "unset", unset: ["pendingDivestiture"] }, token,
+    operator: `Andy for Developer ${developer}`, confirmAdminApply: true, confirmProd: true
+  });
+});
+
+test("rejects forged, changed, expired or unapproved repairs before calling the writer", async t => {
+  const ops = setup(t);
+  const preview = await ops.prepare();
+  const args = { approval_id: preview.approval_id };
+  await assert.rejects(ops.call("heal_adhoc_apply", args), /verified Developer reply/);
+  ops.authorize(preview.approval_message + " changed");
+  await assert.rejects(ops.call("heal_adhoc_apply", args), /verified Developer reply/);
+  ops.authorize(preview.approval_message);
+  await assert.rejects(ops.call("heal_apply", args), /differs/);
+  ops.advance();
+  await assert.rejects(ops.call("heal_adhoc_apply", args), /expired/);
+  assert.equal(ops.calls.length, 1);
+});
+
+test("an interrupted write cannot be repeated without checking the receipt", async t => {
+  const ops = setup(t, { fail: true, sandbox: true });
+  const preview = await ops.prepare();
+  ops.authorize(preview.approval_message);
+  await assert.rejects(ops.call("heal_adhoc_apply", { approval_id: preview.approval_id }), /Lost response/);
+  await assert.rejects(ops.call("heal_adhoc_apply", { approval_id: preview.approval_id }), /already started/);
+  assert.equal(ops.calls.length, 2);
+  assert(!ops.calls[1].arguments.confirmProd);
+});
+
+test("preserves the lookup and rejects unknown tool names and unverified database reads", async t => {
+  const ops = setup(t);
+  const { tools } = await ops.listTools();
+  assert.deepEqual(tools.map(tool => tool.name), ["heal_lookup", "heal_query", "heal_adhoc_plan", "heal_adhoc_apply"]);
+  ops.removeRole();
+  await assert.rejects(ops.call("heal_query"), /Developer role required/);
+  await assert.rejects(ops.call("heal_future_writer"), /Unknown/);
+  assert.equal(ops.calls.length, 0);
+});
