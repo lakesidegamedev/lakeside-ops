@@ -58,7 +58,7 @@ async function start() {
   const review = createGitHubReview({ organization: process.env.STAFF_GITHUB_ORG, token });
   const server = new McpServer({ name: "github-pr", version: "1.1.0" });
   registerGitHubReview(server, review);
-  if (merge) registerGitHubMerge(server, createGitHubMerge(merge));
+  if (merge) registerGitHubMerge(server, createGitHubMerge({ ...merge, hasReadChanges: review.hasReadChanges }));
   await server.connect(new StdioServerTransport());
 }
 

@@ -12,14 +12,14 @@ const validChecks = ["verify", "dependency-review", "custom-rules"].map((name, i
   id, name, status: "completed", conclusion: "success"
 }));
 
-function gitHub({ checks = validChecks, promotion = [], initialHead = head, deny = false, writeLanded = true } = {}) {
+function gitHub({ checks = validChecks, promotion = [], initialHead = head, deny = false, writeLanded = true, reviewRequired = false, hasReadChanges } = {}) {
   const writes = [];
   let merged = false;
   const merge = createGitHubMerge({
-    repositories: [repo], token: "fixture",
+    repositories: [repo], token: "fixture", hasReadChanges,
     async authorize() {
       if (deny) throw new Error("Developer approval required");
-      return "verified fixture";
+      return { receipt: "verified fixture", reviewRequired };
     },
     async fetchImpl(target, options) {
       const route = new URL(target);
@@ -33,7 +33,7 @@ function gitHub({ checks = validChecks, promotion = [], initialHead = head, deny
         return Response.json({ merged: true, sha: receipt });
       }
       return Response.json({
-        head: { sha: initialHead, ref: "fix/loan" }, base: { ref: "development" }, merged,
+        head: { sha: initialHead, ref: "fix/loan" }, base: { ref: "development", sha: "a".repeat(40) }, merged,
         merge_commit_sha: merged ? receipt : null, html_url: url, state: "open", mergeable: true
       });
     }
@@ -68,6 +68,20 @@ test("holds on a missing required check or an open promotion", async () => {
   }
 });
 
+test("conditional merges require the full diff for that exact head and request", async () => {
+  const requestId = "222222222222222222";
+  let reviewed = false;
+  const { merge, writes } = gitHub({ reviewRequired: true, hasReadChanges(...parts) {
+    assert.deepEqual(parts, [url, head, "a".repeat(40), requestId]);
+    return reviewed;
+  } });
+  assert.equal((await merge({ url, head, message_id: requestId })).status, "waiting_for_diff_review");
+  assert.deepEqual(writes, []);
+  reviewed = true;
+  assert.equal((await merge({ url, head, message_id: requestId })).status, "merged");
+  assert.equal(writes.length, 1);
+});
+
 test("does not claim a merge until GitHub confirms the result", async () => {
   const { merge } = gitHub({ writeLanded: false });
   await assert.rejects(merge({ url, head }), /did not verify/);
@@ -97,15 +111,24 @@ function discord({ fields = {}, roles = [roleId] } = {}) {
 test("accepts a directed Developer merge and binds retries to its first head", async () => {
   const authorize = discord();
   const input = { url, head, message_id: messageId };
-  assert.match(await authorize(input), /Developer request/);
+  assert.match((await authorize(input)).receipt, /Developer request/);
   await assert.rejects(authorize({ ...input, head: receipt }), /authorized PR head changed/);
+  await assert.rejects(authorize({ ...input, url: url.replace(/42$/, "43") }), /does not authorize/);
+});
+
+test("accepts review and merge if good for the exact linked PR", async () => {
+  const authorize = discord({
+    fields: { content: `<@${botId}> review and merge if good pls\n\n${url}` }
+  });
+  const input = { url, head, message_id: messageId };
+  assert.match((await authorize(input)).receipt, /Developer request/);
   await assert.rejects(authorize({ ...input, url: url.replace(/42$/, "43") }), /does not authorize/);
 });
 
 test("a reply approves the exact PR from Andy's merge proposal", async () => {
   const proposal = { author: { id: botId }, channel_id: channelId, content: `Approve merging ${url} at \`${head}\`?` };
   const authorize = discord({ fields: { content: "Yes", mentions: [], referenced_message: proposal } });
-  assert.match(await authorize({ url, head, message_id: messageId }), /Developer request/);
+  assert.match((await authorize({ url, head, message_id: messageId })).receipt, /Developer request/);
   await assert.rejects(authorize({ url, head: receipt, message_id: messageId }), /does not authorize/);
 });
 

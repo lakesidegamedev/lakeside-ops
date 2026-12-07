@@ -38,14 +38,16 @@ function createDiscordMergeAuthorization({ botId, now = Date.now, ...options }) 
     }
     const text = String(message.content).replaceAll(`<@${botId}>`, "").replaceAll(`<@!${botId}>`, "").trim();
     const direct = /^(?:please\s+|go ahead and\s+|can you\s+|could you\s+)?merge\s+(?:pr\s+)?(<?https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/pull\/\d{1,9}\/?>?|#?\d{1,9})(?:\s+at\s+`?([a-f0-9]{7,40})`?)?(?:\s+(?:now|please))?[.!]?$/i.exec(text);
+    const reviewAndMerge = /^(?:please\s+)?review\s+and\s+merge(?:\s+if\s+(?:good|ready|it looks good|checks pass))?(?:\s+(?:please|pls))?\s+(?:pr\s+)?(<?https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/pull\/\d{1,9}\/?>?|#?\d{1,9})(?:\s+at\s+`?([a-f0-9]{7,40})`?)?[.!]?$/i.exec(text);
+    const instruction = direct || reviewAndMerge;
     let authorizedUrl;
     let approvedHead;
-    if (direct) {
-      const target = direct[1].replace(/^<|>$/g, "");
+    if (instruction) {
+      const target = instruction[1].replace(/^<|>$/g, "");
       authorizedUrl = /^#?\d+$/.test(target)
         ? `https://github.com/${primaryRepo}/pull/${target.replace("#", "")}`
         : target;
-      approvedHead = direct[2];
+      approvedHead = instruction[2];
     } else if (/^(?:yes|approved?|approve it|go ahead|merge it|do it)[.!]?$/i.test(text)) {
       const reply = message.referenced_message;
       if (reply?.author?.id === botId && reply.channel_id === options.channelId) {
@@ -64,11 +66,14 @@ function createDiscordMergeAuthorization({ botId, now = Date.now, ...options }) 
     const previous = approvals.get(message_id);
     if (previous && previous.head !== head) throw new Error("The authorized PR head changed");
     approvals.set(message_id, { head, expires: now() + REQUEST_WINDOW - age });
-    return `Discord Developer request ${origin.channel}/${origin.message}`;
+    return {
+      receipt: `Discord Developer request ${origin.channel}/${origin.message}`,
+      reviewRequired: Boolean(reviewAndMerge)
+    };
   };
 }
 
-function createGitHubMerge({ repositories, token, authorize, fetchImpl = fetch }) {
+function createGitHubMerge({ repositories, token, authorize, hasReadChanges = () => false, fetchImpl = fetch }) {
   if (!token || !repositories.length || repositories.some(repo => {
     const [owner, name, extra] = repo.split("/");
     return extra || !OWNER.test(owner) || !REPOSITORY.test(name || "") || [".", ".."].includes(name);
@@ -101,7 +106,8 @@ function createGitHubMerge({ repositories, token, authorize, fetchImpl = fetch }
     if (!SHA.test(head) || !repositories.some(name => name.toLowerCase() === repo)) {
       throw new Error("Use an allowed PR and its exact 40-character head");
     }
-    const authority = await authorize({ ...input, head });
+    const authorization = await authorize({ ...input, head });
+    const authority = authorization?.receipt ?? authorization;
     const api = `/repos/${repo}`;
     const pull = `${api}/pulls/${number}`;
     const pr = await request(pull);
@@ -111,6 +117,12 @@ function createGitHubMerge({ repositories, token, authorize, fetchImpl = fetch }
     }
     if (pr.state !== "open" || pr.draft) throw new Error("The PR must be open and ready for review");
     if (pr.mergeable === false) throw new Error("GitHub reports this PR has merge conflicts");
+    if (authorization?.reviewRequired && !hasReadChanges(input.url, head, pr.base.sha, input.message_id)) {
+      return {
+        status: "waiting_for_diff_review", url: pr.html_url, head,
+        message: "Read the full PR diff at this head using the triggering message ID and follow each next offset before merging."
+      };
+    }
     if (repo === AHD && (pr.base.ref !== "development" || pr.head.ref === "staging" || pr.head.ref === "main")) {
       throw new Error("Andy is configured to merge AHDGame feature PRs into development");
     }
