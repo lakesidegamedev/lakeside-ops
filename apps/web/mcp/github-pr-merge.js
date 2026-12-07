@@ -3,6 +3,7 @@
 const { z } = require("zod");
 const { createDiscordOriginVerifier, requestAge, REQUEST_WINDOW } = require("../../coordination/discord-intake");
 const { OWNER, isAllowedRepo } = require("./staff-github");
+const { requestText, workTarget, isFinishMerge } = require("./discord-pr-request");
 
 const SHA = /^[a-f0-9]{40}$/i;
 const PR = /^https:\/\/github\.com\/([a-z0-9-]+)\/([a-z0-9_.-]+)\/pull\/(\d{1,9})\/?$/i;
@@ -32,13 +33,14 @@ function createDiscordMergeAuthorization({ botId, now = Date.now, ...options }) 
   return async ({ url, head, message_id }) => {
     const { message, origin } = await verifiedOrigin(message_id);
     const age = requestAge(message_id, now());
-    if (age < 0 || age > REQUEST_WINDOW || message.edited_timestamp) {
-      throw new Error("A recent, unedited Developer request is required");
-    }
-    const text = String(message.content).replaceAll(`<@${botId}>`, "").replaceAll(`<@!${botId}>`, "").trim();
+    if (age < 0 || message.edited_timestamp) throw new Error("An unedited Developer request is required");
+    const text = requestText(message, botId);
     const direct = /^(?:please\s+|go ahead and\s+|can you\s+|could you\s+)?merge\s+(?:pr\s+)?(<?https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/pull\/\d{1,9}\/?>?|#?\d{1,9})(?:\s+at\s+`?([a-f0-9]{7,40})`?)?(?:\s+(?:now|please))?[.!]?$/i.exec(text);
     const reviewAndMerge = /^(?:please\s+)?(?:review\s+and\s+merge(?:\s+if\s+(?:good|ready|it looks good|checks pass))?|review,\s+grade,\s+if fixes are needed fix them yourself,\s+then merge\.?)(?:\s+(?:please|pls))?\s+(?:pr\s+)?(<?https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/pull\/\d{1,9}\/?>?|#?\d{1,9})(?:\s+at\s+`?([a-f0-9]{7,40})`?)?[.!]?$/i.exec(text);
     const instruction = direct || reviewAndMerge;
+    const finishAndMerge = isFinishMerge(text);
+    const reviewRequired = Boolean(reviewAndMerge) || finishAndMerge;
+    if (!reviewRequired && age > REQUEST_WINDOW) throw new Error("A recent direct merge instruction is required");
     let authorizedUrl;
     let approvedHead;
     if (instruction) {
@@ -47,6 +49,8 @@ function createDiscordMergeAuthorization({ botId, now = Date.now, ...options }) 
         ? `https://github.com/${primaryRepo}/pull/${target.replace("#", "")}`
         : target;
       approvedHead = instruction[2];
+    } else if (finishAndMerge) {
+      authorizedUrl = await workTarget(message, { botId, primaryRepo, discord: options.discord });
     } else if (/^(?:yes|approved?|approve it|go ahead|merge it|do it)[.!]?$/i.test(text)) {
       const reply = message.referenced_message;
       if (reply?.author?.id === botId && reply.channel_id === options.channelId) {
@@ -64,10 +68,10 @@ function createDiscordMergeAuthorization({ botId, now = Date.now, ...options }) 
     }
     const previous = approvals.get(message_id);
     if (previous && previous.head !== head) throw new Error("The authorized PR head changed");
-    approvals.set(message_id, { head, expires: now() + REQUEST_WINDOW - age });
+    approvals.set(message_id, { head, expires: now() + REQUEST_WINDOW });
     return {
       receipt: `Discord Developer request ${origin.channel}/${origin.message}`,
-      reviewRequired: Boolean(reviewAndMerge)
+      reviewRequired
     };
   };
 }

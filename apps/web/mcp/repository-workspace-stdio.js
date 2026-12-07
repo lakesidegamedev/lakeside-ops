@@ -30,7 +30,6 @@ const { z } = require("zod");
 const { McpServer } = require("@modelcontextprotocol/sdk/server/mcp.js");
 const { StdioServerTransport } = require("@modelcontextprotocol/sdk/server/stdio.js");
 
-const { REQUEST_WINDOW } = require("../../coordination/discord-intake");
 const PR = /^https:\/\/github\.com\/([a-z0-9-]+\/[a-z0-9_.-]+)\/pull\/(\d{1,9})\/?$/i;
 const WORKSPACE_ID = /^[a-f0-9]{32}$/;
 
@@ -39,10 +38,12 @@ function loadWorkspace(id) {
     (WORKSPACE_ID.test(id || "") && path.join(process.env.STAFF_REPO_WORKSPACE_ROOT, id, "workspace.json"));
   if (!file) throw new Error("Open a workspace for the PR first");
   const config = JSON.parse(fs.readFileSync(file, "utf8"));
+  const expires = Date.parse(config.expiresAt);
   if (!REPOSITORY.test(config.repo) || !SHA.test(config.head) || !BRANCH.test(config.branch) ||
       config.branch.includes("..") || ["main", "staging", "development", "master"].includes(config.branch) ||
-      !path.isAbsolute(config.workspace) || Date.parse(config.expiresAt) <= Date.now() ||
-      !Number.isFinite(Date.parse(config.expiresAt))) {
+      !path.isAbsolute(config.workspace) || (process.env.STAFF_REPO_WORKSPACE_FILE
+        ? !Number.isFinite(expires) || expires <= Date.now()
+        : !config.origin?.message)) {
     throw new Error("An active, exact PR workspace authorization is required");
   }
   return config;
@@ -74,15 +75,9 @@ async function openWorkspace({ url, messageId, access }) {
   }
   const [, repo, number] = match;
   const { message, origin } = await access.verify(messageId);
-  const text = message.content || "";
-  const reply = message.referenced_message;
-  const context = reply?.author?.id === access.botId ? text + "\n" + reply.content : text;
-  const named = [...context.matchAll(/https:\/\/github\.com\/([a-z0-9-]+\/[a-z0-9_.-]+)\/pull\/(\d{1,9})/gi)]
-    .some(([, namedRepo, namedNumber]) => namedRepo.toLowerCase() === repo.toLowerCase() && namedNumber === number);
   const primaryRepo = process.env.STAFF_GITHUB_PRIMARY_REPO || allow[0];
-  const short = repo.toLowerCase() === primaryRepo.toLowerCase() && context.match(/#\d+/g)?.includes(`#${number}`);
-  if (!/\b(?:review|fix|address|repair|resolve|patch|implement|update)\b/i.test(text) || (!named && !short)) {
-    throw new Error("The verified Developer message must request work on this pull request");
+  if (await access.workTarget(message, primaryRepo) !== `https://github.com/${repo.toLowerCase()}/pull/${number}`) {
+    throw new Error("I could not tie the verified Developer request to this pull request");
   }
   const [pr, repository] = await Promise.all([
     githubGet(`/repos/${repo}/pulls/${number}`),
@@ -116,8 +111,7 @@ async function openWorkspace({ url, messageId, access }) {
     if (dependencies) fs.mkdirSync(path.join(workspace, "node_modules"), { recursive: true });
     fs.writeFileSync(state, JSON.stringify({
       repo, branch: pr.head.ref, head, workspace, dependencies, origin,
-      toolchain: process.env.STAFF_REPO_WORKSPACE_TOOLCHAIN,
-      expiresAt: new Date(Date.now() + REQUEST_WINDOW).toISOString()
+      toolchain: process.env.STAFF_REPO_WORKSPACE_TOOLCHAIN
     }), { mode: 0o600, flag: "wx" });
     return { workspace_id: id, url: pr.html_url, head };
   } catch (error) {
@@ -242,8 +236,16 @@ async function start() {
   tool("workspace_terminal",
     "Read, edit, or test the authorized PR in an isolated worktree. The sandbox has repository files and local dependencies.",
     { workspace_id: workspaceId.optional(), command: z.string().min(1).max(20000), timeout_seconds: z.number().int().min(1).max(180).optional() },
-    ({ workspace_id, command, timeout_seconds }) =>
-      terminal(loadWorkspace(workspace_id), command, timeout_seconds ?? 40));
+    async ({ workspace_id, command, timeout_seconds }) => {
+      const config = loadWorkspace(workspace_id);
+      if (access) {
+        const { origin } = await access.verify(config.origin.message);
+        if (origin.channel !== config.origin.channel || origin.developer !== config.origin.developer) {
+          throw new Error("This workspace belongs to a different Developer channel or request");
+        }
+      }
+      return terminal(config, command, timeout_seconds ?? 40);
+    });
   tool("publish_pr_fix",
     "Commit the tested files and push to the authorized PR branch at its verified head. This operation never merges.",
     { workspace_id: workspaceId.optional(), message_id: discordMessageId.optional(),
