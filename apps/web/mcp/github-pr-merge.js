@@ -1,0 +1,177 @@
+"use strict";
+
+const { z } = require("zod");
+const { createDiscordOriginVerifier, requestAge, REQUEST_WINDOW } = require("../../coordination/discord-intake");
+
+const SHA = /^[a-f0-9]{40}$/i;
+const PR = /^https:\/\/github\.com\/([a-z0-9-]+)\/([a-z0-9_.-]+)\/pull\/(\d{1,9})\/?$/i;
+const OWNER = /^[a-z0-9-]+$/i;
+const REPOSITORY = /^[a-z0-9_.-]+$/i;
+const SNOWFLAKE = /^\d{17,22}$/;
+const AHD = "lakesidegamedev/ahdgame";
+const AHD_CHECKS = ["verify", "dependency-review", "custom-rules"];
+
+function identify(url) {
+  const match = PR.exec(url);
+  if (!match || [".", ".."].includes(match[2]) || Number(match[3]) < 1) {
+    throw new Error("Use a canonical GitHub pull request URL");
+  }
+  return { repo: `${match[1]}/${match[2]}`.toLowerCase(), number: Number(match[3]) };
+}
+
+function samePull(a, b) {
+  const first = identify(a);
+  const second = identify(b);
+  return first.repo === second.repo && first.number === second.number;
+}
+
+function createDiscordMergeAuthorization({ botId, now = Date.now, ...options }) {
+  const verifiedOrigin = createDiscordOriginVerifier({ ...options, botId, allowReply: true });
+  const primaryRepo = options.primaryRepo;
+  const approvals = new Map();
+
+  return async ({ url, head, message_id }) => {
+    const { message, origin } = await verifiedOrigin(message_id);
+    const age = requestAge(message_id, now());
+    if (age < 0 || age > REQUEST_WINDOW || message.edited_timestamp) {
+      throw new Error("A recent, unedited Developer request is required");
+    }
+    const text = String(message.content).replaceAll(`<@${botId}>`, "").replaceAll(`<@!${botId}>`, "").trim();
+    const direct = /^(?:please\s+|go ahead and\s+|can you\s+|could you\s+)?merge\s+(?:pr\s+)?(<?https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/pull\/\d{1,9}\/?>?|#?\d{1,9})(?:\s+at\s+`?([a-f0-9]{7,40})`?)?(?:\s+(?:now|please))?[.!]?$/i.exec(text);
+    let authorizedUrl;
+    let approvedHead;
+    if (direct) {
+      const target = direct[1].replace(/^<|>$/g, "");
+      authorizedUrl = /^#?\d+$/.test(target)
+        ? `https://github.com/${primaryRepo}/pull/${target.replace("#", "")}`
+        : target;
+      approvedHead = direct[2];
+    } else if (/^(?:yes|approved?|approve it|go ahead|merge it|do it)[.!]?$/i.test(text)) {
+      const reply = message.referenced_message;
+      if (reply?.author?.id === botId && reply.channel_id === options.channelId) {
+        const proposal = /^Approve merging (https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/pull\/\d+) at `([a-f0-9]{40})`\?$/im
+          .exec(reply.content);
+        [, authorizedUrl, approvedHead] = proposal ?? [];
+      }
+    }
+    if (!authorizedUrl || !samePull(authorizedUrl, url) ||
+        (approvedHead && !head.startsWith(approvedHead.toLowerCase()))) {
+      throw new Error("The verified Developer message does not authorize merging this PR revision");
+    }
+    for (const [id, approval] of approvals) {
+      if (approval.expires <= now()) approvals.delete(id);
+    }
+    const previous = approvals.get(message_id);
+    if (previous && previous.head !== head) throw new Error("The authorized PR head changed");
+    approvals.set(message_id, { head, expires: now() + REQUEST_WINDOW - age });
+    return `Discord Developer request ${origin.channel}/${origin.message}`;
+  };
+}
+
+function createGitHubMerge({ repositories, token, authorize, fetchImpl = fetch }) {
+  if (!token || !repositories.length || repositories.some(repo => {
+    const [owner, name, extra] = repo.split("/");
+    return extra || !OWNER.test(owner) || !REPOSITORY.test(name || "") || [".", ".."].includes(name);
+  })) throw new Error("Configure GitHub merge credentials and allowed repositories");
+
+  async function request(route, method = "GET", body) {
+    const response = await fetchImpl("https://api.github.com" + route, {
+      method,
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "Lakeside Staff GitHub MCP"
+      },
+      ...(body && { body: JSON.stringify(body) }),
+      redirect: "error", signal: AbortSignal.timeout(12000)
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      const detail = typeof data.message === "string" ? `: ${data.message.slice(0, 400)}` : "";
+      throw new Error(`GitHub returned HTTP ${response.status}${detail}`);
+    }
+    return data;
+  }
+
+  return async (input) => {
+    const head = input.head.toLowerCase();
+    const { repo, number } = identify(input.url);
+    if (!SHA.test(head) || !repositories.some(name => name.toLowerCase() === repo)) {
+      throw new Error("Use an allowed PR and its exact 40-character head");
+    }
+    const authority = await authorize({ ...input, head });
+    const api = `/repos/${repo}`;
+    const pull = `${api}/pulls/${number}`;
+    const pr = await request(pull);
+    if (pr.head?.sha !== head) throw new Error("The PR head changed. Read the updated PR before merging");
+    if (pr.merged) {
+      return { status: "already_merged", url: pr.html_url, head, merge_commit: pr.merge_commit_sha };
+    }
+    if (pr.state !== "open" || pr.draft) throw new Error("The PR must be open and ready for review");
+    if (pr.mergeable === false) throw new Error("GitHub reports this PR has merge conflicts");
+    if (repo === AHD && (pr.base.ref !== "development" || pr.head.ref === "staging" || pr.head.ref === "main")) {
+      throw new Error("Andy is configured to merge AHDGame feature PRs into development");
+    }
+
+    const [rules, checks] = await Promise.all([
+      request(`${api}/rules/branches/${encodeURIComponent(pr.base.ref)}`),
+      request(`${api}/commits/${head}/check-runs?per_page=100`)
+    ]);
+    const required = new Set(repo === AHD ? AHD_CHECKS : []);
+    for (const rule of rules) {
+      if (rule.type === "required_status_checks") {
+        for (const check of rule.parameters.required_status_checks) required.add(check.context);
+      }
+    }
+    const blocked = [];
+    for (const name of required) {
+      const runs = checks.check_runs.filter(run => run.name === name).sort((a, b) => b.id - a.id);
+      const latest = runs.find(run => run.conclusion !== "cancelled") || runs[0];
+      if (latest?.status !== "completed" || latest.conclusion !== "success") {
+        blocked.push({ name, state: latest?.conclusion || latest?.status || "missing" });
+      }
+    }
+    if (blocked.length) return { status: "waiting_for_required_checks", url: pr.html_url, head, blocked };
+    if (repo === AHD) {
+      const promotes = await request(`${api}/pulls?state=open&base=staging&head=lakesidegamedev%3Adevelopment&per_page=1`);
+      if (promotes.length) {
+        return { status: "waiting_for_promotion", url: pr.html_url, head, promotion: promotes[0].html_url };
+      }
+    }
+    let mergeError;
+    try {
+      const merged = await request(`${pull}/merge`, "PUT", { sha: head, merge_method: "squash" });
+      if (!merged.merged) mergeError = new Error("GitHub did not accept the merge");
+    } catch (error) {
+      mergeError = error;
+    }
+    const verified = await request(pull);
+    if (!verified.merged || verified.head?.sha !== head || !SHA.test(verified.merge_commit_sha || "")) {
+      throw mergeError ?? new Error("GitHub did not verify a merge of the requested head");
+    }
+    return {
+      status: "merged", url: verified.html_url, head, base: verified.base.ref,
+      merge_commit: verified.merge_commit_sha, merged_by: verified.merged_by?.login, authority
+    };
+  };
+}
+
+function registerGitHubMerge(server, merge) {
+  server.tool("merge_pull_request",
+    "Execute an explicitly authorized staff PR merge. Call for a direct merge instruction or a Developer approval of your exact PR and head. Checks GitHub's required checks and verifies the resulting merge commit. Waiting states are not merges.",
+    {
+      url: z.string().max(250).describe("GitHub PR URL"),
+      head: z.string().regex(SHA).describe("Full GitHub PR head SHA"),
+      message_id: z.string().regex(SNOWFLAKE).optional().describe("Original triggering Discord Developer message ID")
+    }, async args => {
+      try {
+        return { content: [{ type: "text", text: JSON.stringify(await merge(args)) }] };
+      } catch (error) {
+        return { isError: true, content: [{ type: "text", text: error.message }] };
+      }
+    });
+}
+
+module.exports = { createDiscordMergeAuthorization, createGitHubMerge, registerGitHubMerge, samePull };
