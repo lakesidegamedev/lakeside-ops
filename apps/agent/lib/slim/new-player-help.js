@@ -5,16 +5,12 @@ const { DEFAULT_WAKE_TIMEOUT_MS } = require("./config");
 
 const HELP_CHANNEL = "1495932687058206822";
 const minute = 60000;
-const gameplay =
-  /\b(?:game|player|party|parties|office|campaign|ballot|election|petition|committee|senat\w*|bill|law|politic\w*|state|turn|resource|mine|mining|build\w*|sectors?|corp\w*|business|charter|bank|character|candidate|run for|race|capacity|bargain\w*|delegates?|influence|legislat\w*|country|nation|shortage|energy|market|union|district|constituency|tutorial|getting started|what do i do)\b/i;
-
+// The help channel supplies the game context. Let the evidence-checking judge
+// decide relevance even when a player uses different words from the game UI.
 function gameHelpQuestion(content) {
-  // Players call the in-game mailbox "emails". Recognize sender controls
-  // without admitting login email, account recovery, or external mail apps.
-  const text = /\b(?:gmail|outlook|yahoo|hotmail|icloud|protonmail)\b/i.test(content)
-    ? content
-    : content.replace(/\bblock(?:ing)? (?:people|someone|players?|characters?) from (?:sending (?:me )?)?(?:e-?mails?|messages)\b/gi, "block player messages");
-  return prefilter(text).action === "judge" && gameplay.test(text);
+  if (/\b(?:gmail|outlook|yahoo|hotmail|icloud|protonmail)\b/i.test(content)) return false;
+  const text = content.replace(/\bblock(?:ing)? (?:people|someone|players?|characters?) from (?:sending (?:me )?)?(?:e-?mails?|messages)\b/gi, "block player messages");
+  return prefilter(text).action === "judge";
 }
 
 function createHelp({

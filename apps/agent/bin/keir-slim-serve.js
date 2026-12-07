@@ -25,13 +25,17 @@ const { createFastWatch, createLimiter, createResponseClock } = require("../lib/
 const { createPresence } = require("../lib/operator/presence");
 const { createFeedbackServer } = require("../lib/slim/feedback");
 
+const gameControlToken = process.env.KEIR_GAME_CONTROL_TOKEN;
+delete process.env.KEIR_GAME_CONTROL_TOKEN; // Keep the service credential out of provider and workspace children.
 const cfg = slimConfig();
+const playerOnly = process.env.KEIR_SLIM_PLAYER_ONLY === "1";
+const staffChannels = new Set((process.env.KEIR_SLIM_STAFF_CHANNELS || "").split(",").filter(Boolean));
 if (cfg.mode !== "live") { console.error(`keir-slim-serve: KEIR_SLIM_MODE is ${cfg.mode}; it only runs live. Nothing started.`); process.exit(2); }
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 const killSwitch = createKillSwitch({ file: cfg.killSwitchFile });
 const mcp = createSlimMcp({ configFile: cfg.mcpConfig, readToken: readAgentToken(cfg.agentEnvFile), gate: (what) => killSwitch.assertClear(what) });
-const ownerDm = createOwnerDm({ token: process.env.DISCORD_BOT_TOKEN, channel: cfg.ownerDmChannel, ownerIds: cfg.ownerIds, delegateId: cfg.decisionDelegateId, stateFile: path.join(cfg.stateDir, "owner-dm.json") });
+const ownerDm = createOwnerDm({ token: process.env.DISCORD_BOT_TOKEN, channel: cfg.ownerDmChannel, ownerIds: cfg.ownerIds, mirrorOperatorIds: cfg.fullOperatorIds, delegateId: cfg.decisionDelegateId, stateFile: path.join(cfg.stateDir, "owner-dm.json") });
 const approvalOf = (ticket, id) => rt.store.load(ticket).approvals.find((approval) => approval.id === id) || null;
 const pendingAnswers = new Set();
 function approvalTicketClosed(ticket) {
@@ -56,6 +60,10 @@ const approvalsLive = () => !killSwitch.state().engaged;
 
 // Discord, as Keir's bot: typing indicator and the fast "did a person write" reads.
 async function discord(method, route, body) {
+  const channelId = /^\/channels\/(\d+)(?:[/?]|$)/.exec(route)?.[1];
+  if (playerOnly && staffChannels.has(channelId)) {
+    throw Object.assign(new Error("Staff channel access is disabled"), { status: 403 });
+  }
   const multipart = body instanceof FormData;
   const r = await fetch(`https://discord.com/api/v10${route}`, { method, headers: { Authorization: `Bot ${process.env.DISCORD_BOT_TOKEN}`, ...(body && !multipart ? { "Content-Type": "application/json" } : {}) }, ...(body ? { body: multipart ? body : JSON.stringify(body) } : {}), signal: AbortSignal.timeout(10000) });
   if (!r.ok) {
@@ -83,22 +91,6 @@ function stopTyping(ticket) {
 }
 const clock = createResponseClock({ append: (line) => fs.appendFileSync(path.join(cfg.stateDir, "response-times.jsonl"), JSON.stringify(line) + "\n", { mode: 0o600 }) });
 
-/**
- * An approved data repair or payment is applied by the coordinator, not by Keir (Keir has no write access).
- * File it on the ops kanban at once so it never waits unseen (ticket 1921 sat 8 hours on an approved repair).
- */
-async function fileApprovedRepair(ticket, approval, ans, by) {
-  const repair = approval.kind === "compensation" || (approval.kind === "decision" && approval.payload?.changeClass === "data");
-  if (!repair || ans.status === "declined") return;
-  await mcp.call("ops-knowledge", "kanban_add", {
-    product: "a-house-divided", area: "support", kind: "support", lane: "now", impact: "high", ticket: Number(ticket), ticket_role: "own",
-    alert_key: `keir-approved-repair:${approval.id}`, actor: "keir",
-    title: `Apply approved ${approval.kind === "compensation" ? "payment" : "data repair"} for ticket ${ticket}`,
-    detail: `${by} answered ${approval.id}: ${ans.text}\n\nQuestion: ${approval.payload?.question || approval.summary}\n${approval.payload?.why ? `Why: ${approval.payload.why}\n` : ""}${(approval.payload?.options || []).map((o, i) => `${String.fromCharCode(65 + i)}) ${o.label}: ${o.detail || ""}`).join("\n")}\n\nKeir cannot write game data. The coordinator plans and applies it with heal-ops, then posts in the ticket.`,
-  }, true);
-  log(`ticket ${ticket}: filed approved repair ${approval.id} on the kanban`);
-}
-
 const rt = createRuntime({
   mode: "live", mcp, log: (m) => log(m),
   alert: async ({ ticket, reason }) => {
@@ -107,7 +99,7 @@ const rt = createRuntime({
       product: "a-house-divided", area: "support", kind: "support", lane: "now", impact: "high", ticket: Number(ticket), ticket_role: "own",
       alert_key: `keir-budget-pause:${ticket}`, actor: "keir",
       title: `Ticket ${ticket} paused by Keir budget limit`,
-      detail: `Keir paused ticket ${ticket}: ${reason}\n\nInspect the ticket session and resume or hand off to staff.`,
+      detail: `Keir paused ticket ${ticket}: ${reason}\n\nDaily wake allowances renew at 00:00 UTC. A cumulative time limit needs an operator decision.`,
     }, true).catch((e) => log(`budget pause alert failed for ticket ${ticket}: ${e.message}`));
   },
   notifyOwner: async (req) => (await approvalTicketStatus(req.ticket)) === "active"
@@ -117,7 +109,7 @@ const rt = createRuntime({
   onWake: (r) => {
     stopTyping(r.ticket);
     if (clock.pending(r.ticket).length && !r.effects.some((e) => e.kind === "post" || e.kind === "resolve")) clock.wakeEnded(r.ticket);
-    const line = { at: new Date().toISOString(), ticket: r.ticket, minutes: r.minutes, finished: r.finished, error: r.error, timedOut: r.timedOut, posts: r.effects.filter((e) => e.kind === "post").length, effects: r.effects.map((e) => e.kind), ruleHits: r.ruleHits.map((h) => h.rule), calls: r.calls.length };
+    const line = { at: new Date().toISOString(), startedAt: r.startedAt, provider: cfg.provider, model: cfg.model, effort: cfg.effort, ticket: r.ticket, minutes: r.minutes, finished: r.finished, error: r.error, timedOut: r.timedOut, posts: r.effects.filter((e) => e.kind === "post").length, effects: r.effects.map((e) => e.kind), ruleHits: r.ruleHits.map((h) => h.rule), calls: r.calls.length };
     fs.appendFileSync(path.join(cfg.stateDir, "wakes.jsonl"), JSON.stringify(line) + "\n", { mode: 0o600 });
     log(`ticket ${r.ticket} wake: ${JSON.stringify(line)}`);
   },
@@ -130,11 +122,32 @@ const urgentOf = (events) => (events || []).some((e) => e.role === "owner" || e.
 // One slot per ticket: new messages join its queued wake, or one follow-up wake if it is running.
 const queue = require("../lib/slim/fastwatch").createTicketQueue({ limiter, urgentOf, run: (n, events, opts) => rt.host.deliver(n, events, opts), log: (m) => log(m) });
 const deliver = (n, events, opts) => queue.deliver(n, events, opts);
+const approvedRepairs = require("../lib/slim/approved-repairs").createApprovedRepairs({
+  file: path.join(cfg.stateDir, "approved-repairs.json"), mcp,
+  mayAct: approvalsLive, ticketStatus: approvalTicketStatus, log,
+  wakeTicket: (ticket, event) => { rt.host.enqueue(ticket, event); tickSoon(); },
+});
 
 const intakeState = intake.createIntakeState(path.join(cfg.stateDir, "intake.json"));
 let first = !Object.keys(intakeState.data.tickets).length;
 let lastTurn = null;
 let polling = false;
+
+const checkCoverage = require("../lib/slim/channel-coverage").createChannelCoverage({
+  mcp, isStopped: () => killSwitch.state().engaged,
+  listChannels: () => mcp.call("discord", "discord_channels", {}, false),
+  getTicket: async number => {
+    try {
+      const record = await mcp.call("support", "support_get", { kind: "ticket", number }, false);
+      if (record?.text === `Error: ticket #${number} not found`) return { missing: true };
+      return record;
+    } catch (e) {
+      if (e.message.includes(`ticket #${number} not found`)) return { missing: true };
+      throw e;
+    }
+  },
+});
+let coverageAt = 0, unmatchedChannels = [];
 
 async function tick() {
   if (polling) return;
@@ -148,6 +161,11 @@ async function tick() {
       });
       first = false;
       for (const it of items) {
+        if (it.reopened) {
+          const state = rt.store.load(it.ticket);
+          state.closed = false;
+          rt.store.save(state);
+        }
         if (it.names?.length) rt.host.setPlayerNames(it.ticket, it.names);
         if (it.category) { const s0 = rt.store.load(it.ticket); if (s0.category !== it.category) { s0.category = it.category; rt.store.save(s0); } }
         if (it.takeover && it.lastHumanAt) { const s = rt.store.load(it.ticket); s.lastHumanAt = it.lastHumanAt; rt.store.save(s); }
@@ -167,6 +185,12 @@ async function tick() {
       }
       if (cfg.ownerDmChannel) fast.watch(cfg.ownerDmChannel, { dm: true });
     } catch (e) { beat.errors.push(`intake: ${e.message}`); }
+    if (Date.now() - coverageAt >= 5 * 60000) {
+      coverageAt = Date.now();
+      try { unmatchedChannels = await checkCoverage(intakeState.data.tickets); }
+      catch (e) { beat.errors.push(`channel coverage: ${e.message}`); }
+    }
+    beat.unmatchedTicketChannels = unmatchedChannels;
     // 2 owner answers
     try {
       if (approvalsLive() && fs.existsSync(approvalTestFile) && ownerDm.mirrorReady()) {
@@ -200,10 +224,11 @@ async function tick() {
           if (approvalOf(a.ticket, a.approvalId)?.status !== "pending") return;
           const by = cfg.ownerIds.includes(a.actor) ? "owner" : `developer ${a.actor}`;
           log(`ticket ${a.ticket}: ${by} answered ${a.approvalId}: ${ans.status}`);
+          const queued = approvedRepairs.record(a.ticket, approval, ans, a.actor);
           startTyping(a.ticket, intakeState.data.tickets[a.ticket]?.channelId);
           const wake = rt.host.answer(a.ticket, a.approvalId, { ...ans, by });
           ownerDm.closeCard(a.approvalId);
-          fileApprovedRepair(a.ticket, approval, ans, by).catch((e) => log(`repair handoff failed: ${e.message}`));
+          if (queued) void approvedRepairs.tick().catch(e => log(`Repair follow-up: ${e.message}`));
           if (a.typedMessage || !a.clicked) void ownerDm.acknowledge(a.typedMessage || a.messageId);
           return wake;
         }, { urgent: true }).catch((e) => log(`answer failed: ${e.message}`)).finally(() => pendingAnswers.delete(a.approvalId));
@@ -238,7 +263,10 @@ async function tick() {
       if (turn != null) lastTurn = turn;
       for (const n of rt.store.list()) {
         const s = rt.store.load(n);
-        if (s.closed || s.paused) continue;
+        if (s.closed || intake.SKIP_CATEGORIES.has(s.category)) continue;
+        if (s.paused?.by === "budget" && intakeState.data.tickets[n]?.open) rt.host.refreshDailyBudget(s);
+        if (s.paused) continue;
+        if (intakeState.data.tickets[n]?.open && S.reconcileCompletion(s)) rt.store.save(s);
         const r = s.reminder;
         const due = r && ((r.minutes && Date.now() >= Date.parse(r.setAt) + r.minutes * 60000) || (!r.minutes && turned));
         const pendingFile = path.join(cfg.stateDir, "pending", `ticket-${n}.json`);
@@ -298,7 +326,7 @@ function startFeedback() {
       const release = post && releaseHistory.find((entry) => Date.parse(entry.at) <= Date.parse(post.at));
       return post ? { source: "slim", release: release?.sha || null } : { source: "support", release: null };
     },
-    staffIds: [...cfg.staffIds, ...cfg.ownerIds],
+    staffIds: [...cfg.staffIds, ...cfg.fullOperatorIds],
     log,
   });
   server.on("error", (err) => log(`Discord feedback server: ${err.code || "listener error"}`));
@@ -316,18 +344,108 @@ async function startPublic() {
     cfg, sessions: rt.sessions, toolServer: rt.toolServer, adapters: rt.adaptersFor(0), discord, log, ...options,
   });
   const judge = makeJudge({ post });
-  const gameplayJudge = makeJudge({ analysis: true });
-  const reviewPullRequest = require("../lib/slim/pr-review").createPrReviewer({
+  let coordination;
+  const ownerChannels = new Set();
+  function trackOwnerChannel(c) {
+    ownerChannels.delete(c.id);
+    if (!playerOnly && c.type === 0 && /^(?:dev-bot|dev-chat(?:-\d+)?)$/.test(c.name)) ownerChannels.add(c.id);
+  }
+  const ownerOrigin = (channel, actor) => ownerChannels.has(channel) && cfg.fullOperatorIds.includes(actor);
+  const projectChannel = channel => ownerChannels.has(channel);
+  const productionRole = require("../lib/slim/developer-work").createProductionRoleAccess({
+    guildId, discord, projectChannel, roleId: cfg.productionDeveloperRoleId,
+  });
+  const developerOrigin = require("../lib/slim/developer-work").createDeveloperAccess({ guildId, discord, projectChannel });
+  const developerAccess = async m => m.guildId === guildId && m.access === "engineering" &&
+    (ownerOrigin(m.channelId, m.authorId) || await developerOrigin(m.channelId, m.authorId));
+  const authorized = m => m.guildId === guildId && m.access === "engineering" && ownerOrigin(m.channelId, m.authorId);
+  const ownerOps = require("../lib/slim/owner-operations").createOwnerOperations({
+    authorized: async m => m.guildId === guildId && m.access === "engineering" &&
+      ownerChannels.has(m.channelId) && (cfg.operationsIds.includes(m.authorId) || await productionRole(m.channelId, m.authorId)),
+    canInspect: m => m.guildId === guildId && m.access === "engineering" && ownerChannels.has(m.channelId),
+    mayAct: () => cfg.mode === "live" && approvalsLive(), discord, mcp, file: path.join(cfg.stateDir, "owner-operations.sqlite"),
+  });
+  function assignOwnerWork(m, outcome) {
+    if (!coordination) throw new Error("The project coordinator is unavailable.");
+    return coordination.submitOwnerWork(m, outcome);
+  }
+  const operatorActions = require("../lib/slim/operator-actions").createOperatorActions({
+    guildId, operatorIds: cfg.fullOperatorIds, ownerOrigin, productionRole, supportChannel: channelId => publicIntakeChannels.has(channelId),
+    mayAct: () => cfg.mode === "live" && approvalsLive(), discord, mcp, token: gameControlToken,
+    file: path.join(cfg.stateDir, "operator-actions.sqlite"),
+  });
+  const publicIntakeChannels = new Set();
+  const githubMergeAuthor = m => authorized(m) ? cfg.githubAuthorIds[m.authorId] : null;
+  const { createPrReviewer, mergeCommand } = require("../lib/slim/pr-review");
+  const gameplayJudge = makeJudge({ analysis: true, operatorActions, developerAccess, ownerAccess: authorized, inspectOperations: ownerOps.inspect, assignOwnerWork,
+    developerOperations: {
+      review_or_merge: m => {
+        if (mergeCommand(m) && !githubMergeAuthor(m)) return null;
+        if (require("../lib/slim/pr-target").unsupportedPr(m.content,m.replyContext,cfg.gameRepoSlug)) return null;
+        return reviewPullRequest(m, async () => {});
+      },
+      rollout: m => rollouts.request(m),
+      release_configuration: m => configHeals.request(m),
+      moderation: m => moderationActions.request(m),
+    },
+  });
+  const configHeals = require("../lib/slim/config-heals").createConfigHeals({
+    file: path.join(cfg.stateDir, "config-heals.json"),
+    mcp, operationsIds: cfg.operationsIds, productionRole, mayAct: () => cfg.mode === "live" && approvalsLive(), post,
+  });
+  const moderationActions = require("../lib/slim/moderation-actions").createModerationActions({
+    file: path.join(cfg.stateDir, "moderation-actions.json"),
+    mcp, ownerIds: cfg.fullOperatorIds, ownerNames: [...cfg.ownerHandles, ...cfg.ownerNames],
+    mayAct: () => cfg.mode === "live" && approvalsLive(),
+  });
+  const reviewPullRequest = createPrReviewer({
     cfg, adapters: rt.adaptersFor(0), sessions: rt.sessions, toolServer: rt.toolServer, discord,
+    readRampConfig: configHeals.readRampConfig,
+    authorForMerge: githubMergeAuthor,
+    prepareMergeConflict: assignOwnerWork,
+    afterMerge: require("../lib/slim/post-merge").createPostMerge({
+      adapters: rt.adaptersFor(0), repository: cfg.gameRepoSlug, mcp, assign: assignOwnerWork,
+      mayAct: () => cfg.mode === "live" && approvalsLive(),
+    }),
     assertLive: () => killSwitch.assertClear("Post GitHub review"),
   });
+  const rollouts = require("../lib/slim/rollout-actions").createRollouts({
+    file: path.join(cfg.stateDir, "rollout-plans.json"),
+    mcp, ownerIds: cfg.operationsIds, productionRole, promotionStatus: rt.adaptersFor(0).promotionStatus, mayAct: approvalsLive, post,
+  });
+  if (!playerOnly) {
+    setInterval(() => rollouts.tick().catch((e) => log(`Rollout follow-up: ${e.message}`)), 60000);
+    setInterval(() => configHeals.tick().catch((e) => log(`Config heal follow-up: ${e.message}`)), 60000);
+  }
+  const resolveRepository = require("../lib/slim/project-repository").repositoryResolver(cfg, rt.adaptersFor(0).organizationRepositories, log);
   const staffReply = require("../lib/slim/staff-mentions").createStaffReply({
-    ownerIds: cfg.ownerIds, reviewPullRequest,
+    directMerge: githubMergeAuthor,
+    async developerReply(m) {
+      if (!(await developerAccess(m))) return;
+      const result = await gameplayJudge(m);
+      if (result.text) return result.preview || result.chart ? {text:result.text, preview:result.preview, chart:result.chart} : result.text;
+      if (result.timedOut) {
+        await assignOwnerWork(m, m.content.slice(0,1200));
+        return "I’ll follow up here.";
+      }
+      return {silent:true};
+    },
+    ownerIds: cfg.ownerIds, reviewPullRequest, rolloutAction: rollouts.request, configHeal: configHeals.request,
+    moderationAction: moderationActions.request,
+    ownerOperation: async m => {
+      try { return await ownerOps.request(m); }
+      catch (error) {
+        if (!approvalsLive() || !(authorized(m) || await productionRole(m.channelId, m.authorId))) throw error;
+        log(`Owner operation ${m.messageId}: ${error.message}`);
+        await assignOwnerWork(m, "Trace the owner's operational request. Check the original conversation, verify the live settings and diagnose the failed operation. Report the verified result or the precise next decision.");
+        return "I couldn’t verify the change. I’ve queued an investigation and will report back here.";
+      }
+    },
     ticketForChannel: (id) => Number(Object.entries(intakeState.data.tickets).find(([, v]) => v.channelId === id)?.[0] || 0),
     answerGameplay: gameplayJudge,
     readTicket: (number) => mcp.call("support", "support_get", { kind: "ticket", number }, false).catch(() => null),
     enqueue: (n, e, record) => {
-      if (String(record.category).toLowerCase() === "investigation") return "investigation";
+      if (intake.SKIP_CATEGORIES.has(String(record.category).toLowerCase())) return "staff-only";
       let state = rt.store.load(n);
       if (state.paused) return "paused";
       if (["closed", "resolved", "merged"].includes(record.status)) return "closed";
@@ -339,6 +457,20 @@ async function startPublic() {
   });
   const responder = pub.createPublicResponder({
     stateFile: path.join(cfg.stateDir, "public-state.json"), log: audit, judge, post, staffReply,
+    skipStaffChannel: async ({ channelId }) => {
+      const channel = await discord("GET", `/channels/${channelId}`);
+      const parent = [10, 11, 12].includes(channel.type) && channel.parent_id
+        ? await discord("GET", `/channels/${channel.parent_id}`) : null;
+      const destination = parent || channel;
+      if (intake.moderationChannel(channel.name) || intake.moderationChannel(destination.name)) return true;
+      const known = Object.entries(intakeState.data.tickets).find(([, entry]) => entry.channelId === destination.id);
+      const ticket = known?.[0] || /^ticket-.+-(\d+)$/i.exec(destination.name)?.[1];
+      if (!ticket) return false;
+      const record = await mcp.call("support", "support_get", { kind: "ticket", number: Number(ticket) }, false);
+      if (Number(record?.number) !== Number(ticket)) throw new Error("Could not verify ticket before a staff reply.");
+      return String(record.category).toLowerCase() === "moderation";
+    },
+    beginTyping: ({ channelId }) => presence.begin(channelId),
     mayAct: () => cfg.mode === "live" && !killSwitch.state().engaged,
   });
   const one = createLimiter(1);
@@ -347,7 +479,7 @@ async function startPublic() {
     const recent = () => discord("GET", `/channels/${HELP_CHANNEL}/messages?limit=50`);
     const help = createHelp({
       file: path.join(cfg.stateDir, "new-player-help.json"), active: () => cfg.mode === "live" && !killSwitch.state().engaged,
-      staff: [...cfg.ownerIds, ...cfg.staffIds], log, post, recent, judge: makeJudge({ help: true }),
+      staff: [...cfg.fullOperatorIds, ...cfg.staffIds], log, post, recent, judge: makeJudge({ help: true }),
       replyTimeoutMs: cfg.wakeTimeoutMs,
     });
     const helpWatch = createHelpWatcher({ recent, ingest: help.ingest, log });
@@ -361,14 +493,65 @@ async function startPublic() {
     discord("GET", "/applications/@me").catch(() => null),
   ]);
   const developmentChannel = cfg.developmentChannel || channels.find((c) => c.name === "dev-bot")?.id;
-  if (developmentChannel && application?.id) {
+  if (!playerOnly && developmentChannel && application?.id) {
     await ownerDm.configureMirror({ guildId, channelId: developmentChannel, applicationId: application.id, roles });
   }
+  const intakeChannels = new Map(channels.map(c => [c.id, c]));
+  const intakeRoles = new Map(roles.map(r => [r.id, r]));
+  function refreshIntakeChannels() {
+    publicIntakeChannels.clear();
+    pub.publicChannels([...intakeChannels.values()], [...intakeRoles.values()], { guildId }).forEach(c => publicIntakeChannels.add(c.id));
+  }
+  refreshIntakeChannels();
+  channels.forEach(trackOwnerChannel);
+  if (!playerOnly && process.env.KEIR_COORD_URL) {
+    try {
+      const { createClient } = require("../lib/coordination-client");
+      const { createBridge } = require("../lib/slim/coordination");
+      const channel = process.env.KEIR_COORD_CHANNEL;
+      const developers = new Set((process.env.KEIR_COORD_DEVELOPERS || "").split(",").map(id => id.trim()).filter(Boolean));
+      if (!channel || !channels.some(item => item.id === channel) || !developers.size) {
+        throw new Error("Set a staff channel in this guild and an explicit developer allowlist");
+      }
+      const call = createClient({ url: process.env.KEIR_COORD_URL, token: process.env.KEIR_COORD_TOKEN });
+      coordination = createBridge({
+        call, discord, file: path.join(cfg.stateDir, "coordination.sqlite"),
+        channel, developers, ownerOrigin, projectChannel, developerOrigin, mayAct: approvalsLive, log,
+      });
+      setInterval(() => coordination.tick(), 15_000);
+      const workerTokenFile = process.env.KEIR_COORD_WORKER_TOKEN_FILE;
+      if (workerTokenFile) {
+        const { createProjectWorker } = require("../lib/slim/project-worker");
+        const gameRepairs = require("../lib/slim/game-repairs").createGameRepairs({
+          file: path.join(cfg.stateDir, "game-repairs.sqlite"), mcp,
+        });
+        const worker = createProjectWorker({
+          call: createClient({ url: process.env.KEIR_COORD_URL, token: fs.readFileSync(workerTokenFile, "utf8").trim() }),
+          cfg, sessions: rt.sessions, toolServer: rt.toolServer, adapters: rt.adaptersFor(0), gameRepairs,
+          discord, channel, developers, ownerOrigin, developerOrigin, productionRole, resolveRepository, operatorActions, mayAct: approvalsLive, log, listCapabilities: server => mcp.list(server),
+          progress: (origin, text, phase) => post({ channelId: origin.channel, messageId: origin.message }, text, phase),
+        });
+        setInterval(() => worker.tick(), 15_000);
+        void worker.tick();
+        log("Keir project worker is polling Discord assignments");
+      }
+    } catch (error) {
+      log(`Coordination disabled: ${error.message}`);
+    }
+  }
   const onEvent = pub.createMentionRouter({
-    guildId, botId: me.id, ownerIds: cfg.ownerIds, staffIds: cfg.staffIds,
+    guildId, botId: me.id, ownerIds: cfg.operationsIds, staffIds: cfg.staffIds,
     developmentChannel,
+    allowsPublicChannel: playerOnly ? id => cfg.publicMentions && publicIntakeChannels.has(id) && !staffChannels.has(id) : undefined,
     guild: { roles, channels },
     onMention: (m) => {
+      try {
+        m.gameRepoSlug = cfg.gameRepoSlug;
+        if (coordination?.accept(m, {semanticIntake: m.developmentChannel})) return;
+      } catch (error) {
+        log(`Coordination intake failed: ${error.message}`);
+        return;
+      }
       const handled = m.staff || m.advisory ? responder.acceptStaff(m) : one.run(() => responder.handle(m));
       handled.catch((e) => log(`Discord mention ${m.messageId}: ${e.message}`));
     },
@@ -376,16 +559,45 @@ async function startPublic() {
   require("../lib/slim/discord-events").startDiscordEvents({
     token: process.env.DISCORD_BOT_TOKEN, stateFile: path.join(cfg.stateDir, "discord-event-session.json"),
     onEvent: (type, event) => {
+      if (type === "GUILD_CREATE" && event.id === guildId) {
+        intakeChannels.clear();
+        intakeRoles.clear();
+        (event.roles || []).forEach(r => intakeRoles.set(r.id, r));
+        (event.channels || []).forEach(c => intakeChannels.set(c.id, c));
+        refreshIntakeChannels();
+        ownerChannels.clear();
+        (event.channels || []).forEach(trackOwnerChannel);
+      }
+      if (event.guild_id === guildId) {
+        if (type === "CHANNEL_DELETE") intakeChannels.delete(event.id);
+        else if (["CHANNEL_CREATE","CHANNEL_UPDATE"].includes(type)) intakeChannels.set(event.id,event);
+        else if (type === "GUILD_ROLE_DELETE") intakeRoles.delete(event.role_id);
+        else if (["GUILD_ROLE_CREATE","GUILD_ROLE_UPDATE"].includes(type)) intakeRoles.set(event.role.id,event.role);
+        if (/^(?:CHANNEL|GUILD_ROLE)_(?:CREATE|UPDATE|DELETE)$/.test(type)) refreshIntakeChannels();
+        if (type === "CHANNEL_DELETE") ownerChannels.delete(event.id);
+        else if (type === "CHANNEL_CREATE" || type === "CHANNEL_UPDATE") trackOwnerChannel(event);
+      }
       ownerDm.updateMirrorRoles(type, event);
       if (type === "INTERACTION_CREATE" && event.data?.custom_id?.startsWith("keir_slim_approval:")) {
         ownerDm.voteFromInteraction(event, approvalOf, approvalsLive, approvalTicketAvailable).catch(() => log("Discord approval interaction could not be completed."));
         return;
       }
       onEvent(type, event);
-    }, log, messageContent: cfg.publicMentions && Boolean(application?.flags & ((1 << 18) | (1 << 19))),
+    }, log, messageContent: (cfg.publicMentions || Boolean(coordination)) && Boolean(application?.flags & ((1 << 18) | (1 << 19))),
   });
-  setInterval(() => responder.retryStaff().catch((e) => log(`Staff replies: ${e.message}`)), 15000);
-  log(`Discord mentions: staff on, public ${cfg.publicMentions ? "on" : "off"} (guild ${guildId})`);
+  if (!playerOnly) setInterval(() => responder.retryStaff().catch((e) => log(`Staff replies: ${e.message}`)), 15000);
+  log(`Discord mentions: staff ${playerOnly ? "off" : "on"}, public ${cfg.publicMentions ? "on" : "off"} (guild ${guildId})`);
+  if (cfg.fomcAccessChannel && cfg.fomcAccessRole) {
+    try {
+      const access = require("../lib/slim/fomc-discord-access").createFomcDiscordAccess({ mcp, discord, guildId,
+        channelId: cfg.fomcAccessChannel, roleId: cfg.fomcAccessRole, mayAct: approvalsLive,
+      });
+      const sync = () => access.sync().then(result => log(`FOMC Discord access: ${JSON.stringify(result)}`))
+        .catch(error => log(`FOMC Discord access sync failed: ${error.message}`));
+      void sync();
+      setInterval(sync, 5 * 60000);
+    } catch (error) { log(`FOMC Discord access sync disabled: ${error.message}`); }
+  }
 }
 
 (async () => {
@@ -396,6 +608,7 @@ async function startPublic() {
   try { startFeedback(); } catch { log("Discord feedback server could not load its vote store"); }
   await tick();
   setInterval(tick, cfg.pollMs);
+  setInterval(() => approvedRepairs.tick().catch(e => log(`Repair follow-up: ${e.message}`)), 60000);
   function startMentions() {
     startPublic().catch((e) => {
       log(`Discord mentions failed to start: ${e.message}`);

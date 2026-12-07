@@ -111,7 +111,19 @@ function buildTools(ctx) {
       async (a) => { const result = await ctx.adapters.mcpCall("ops-knowledge", "code_read", { source: "prod", ...a }); recordComparisonRead("code_read", result); return result; }),
     tool("kanban_read", "Read the work board: brief, a list, or one card.",
       obj({ tool: str("which read", { enum: KANBAN_READS }), args: { type: "object" } }, ["tool"]),
-      async ({ tool: name, args }) => ctx.adapters.mcpCall("ops-knowledge", name, args || {})),
+      async ({ tool: name, args }) => {
+        const card = await ctx.adapters.mcpCall("ops-knowledge", name, args || {});
+        const challenge = st().dispute;
+        if (challenge && name === "kanban_get" && card?.id === args?.id && card.tickets?.includes(ctx.ticket)) {
+          for (const event of card.events || []) {
+            if (event.event_type !== "progress" || !event.actor || /^(keir|system)(:|$)/i.test(event.actor)) continue;
+            if (Date.parse(event.created_at) >= Date.parse(challenge.at)) {
+              recordComparisonRead(`staff progress on card ${card.id} at ${event.created_at}`, event.summary);
+            }
+          }
+        }
+        return card;
+      }),
     tool("knowledge_read", "Read operations notes and runbooks.",
       obj({ tool: str("which read", { enum: KNOWLEDGE_READS }), args: { type: "object" } }, ["tool", "args"]),
       async ({ tool: name, args }) => ctx.adapters.mcpCall("ops-knowledge", name, args)),
@@ -139,9 +151,9 @@ function buildTools(ctx) {
         return { ok: true };
       }),
     tool("post_reply", "Post a message to the player in this ticket's channel. Check the draft against the style guide first. basis: where each fact in the post comes from. If refused, every problem is listed; fix them all and post again.",
-      obj({ text: str("the message, as the player will read it"), kind: str("answer, update or question", { enum: ["answer", "update", "question"] }), basis: str("self-review: the reads behind each fact, or 'no facts'"), visual_example: { type: "boolean", description: "attach the latest site_view screenshot to this reply" } }, ["text", "kind", "basis"]),
+      obj({ text: str("the message, as the player will read it"), kind: str("answer, update or question", { enum: ["answer", "update", "question"] }), basis: str("self-review: the reads behind each fact, or 'no facts'"), visual_example: { type: "boolean", description: "attach the most recently inspected site_view screenshot or render_preview design in this ticket" } }, ["text", "kind", "basis"]),
       async ({ text, kind, basis, visual_example }) => {
-        if (visual_example && !visual) throw new Error("Call site_view and inspect the after screenshot first.");
+        if (visual_example && !visual) throw new Error("Call site_view or render_preview and inspect its image first.");
         if (String(basis || "").trim().length < 4) throw new Error("basis is your self-review: list the reads behind each fact in the post, or say 'no facts'.");
         const shaped = rules.shape(text);
         const check = rules.checkPost(shaped, ruleCtx(kind));
@@ -159,7 +171,7 @@ function buildTools(ctx) {
           return refuse(check.problems);
         }
         const delivered = await ctx.adapters.post({ ticket: ctx.ticket, text: shaped, kind, ...(visual_example ? { visual } : {}) });
-        if (visual_example && delivered?.delivered !== false) visual = null;
+        if (visual_example && delivered?.visualAttached) visual = null;
         save(S.recordPost(st(), { text: shaped, kind, delivered: delivered?.delivered !== false, channelId: delivered?.channelId, messageIds: delivered?.messageIds }, ctx.now()));
         capture("post", { text: shaped, postKind: kind, basis: String(basis).slice(0, 1000), delivery: delivered });
         return { posted: true, delivery: delivered };
@@ -200,16 +212,17 @@ function buildTools(ctx) {
       }),
     tool("resolve_ticket", "Close the ticket with a receipt the player reads. Only when the problem is dealt with AND the player is done: they confirmed it (quote them in player_confirmed), they asked to close (quote them in player_asked_to_close), or 2 hours passed after your last post (the answer, or the fix live and checked) with no word from them. Do not wait for a confirmation: after your final answer or the fix-live post, set a 2 hour reminder and close then. The player can always reopen.",
       obj({ message: str("plain summary for the player"), actions: strList("what was done, in player words", 8), follow_up: str("what they should do next, if anything"), basis: str("the reads and receipts behind it"),
-        player_confirmed: str("the player's own words, written after your last post, confirming it is sorted"),
-        player_asked_to_close: str("the player's own words asking to close the ticket") }, ["message", "basis"]),
+        player_confirmed: str("the complete player message, written after your last post, confirming it is sorted"),
+        player_asked_to_close: str("the complete player message asking to close the ticket") }, ["message", "basis"]),
       async (a) => {
         const blocked = writesStopped(); if (blocked) throw new Error(blocked);
-        const quiet = await resolveAllowed(a);
+        const current = await ctx.adapters.readTicket(ctx.ticket);
+        if (!current?.status || current.channelReadError) return { resolved: false, note: "The current ticket or channel could not be verified. Retry the read before closing." };
+        if (["resolved", "closed", "merged", "wont_fix"].includes(current.status.toLowerCase())) return { resolved: false, note: "This ticket is already resolved. Nothing was sent." };
+        const quiet = await resolveAllowed(a, current);
         if (!quiet.ok) return { resolved: false, note: quiet.why };
-        // A ticket already resolved is never resolved (and its receipt never sent) again from here.
-        let current = null;
-        try { current = await ctx.adapters.readTicket(ctx.ticket); } catch { /* unreadable: the support service still guards */ }
-        if (current && ["resolved", "closed"].includes(String(current.status || "").toLowerCase())) return { resolved: false, note: "This ticket is already resolved. Nothing was sent." };
+        const stopped = writesStopped();
+        if (stopped) return { resolved: false, note: stopped };
         const text = rules.shape([a.message, ...(a.actions || []), a.follow_up || ""].join("\n"));
         const check = rules.checkPost(text, ruleCtx("resolution"));
         if (!check.ok) { ctx.ruleHits.push(...check.problems.map((p) => ({ ...p, tool: "resolve_ticket", at: new Date(ctx.now()).toISOString() }))); return refuse(check.problems); }
@@ -280,15 +293,18 @@ function buildTools(ctx) {
     tool("site_read", "Open a public page of the game (ahousedividedgame.com) as a logged-out visitor sees it, and read its text. Use it to check a fix on the real page. Your shell has no network; use this instead of curl.",
       obj({ path: str("page path, for example /corporation/126"), device: str("desktop, iphone or android", { enum: ["desktop", "iphone", "android"] }) }, ["path"]),
       async (a) => { const result = await ctx.adapters.siteRead(a); recordComparisonRead("site_read", result); return result; }),
-    tool("site_view", "Look at the actual public game screen on the player's device. For layout, clutter or other visual tickets, inspect the reported view before editing and capture the changed view again after deployment. For a lower section, set focus_text to its exact visible heading. A signed-in-only screen needs equivalent staging or test evidence.",
-      obj({ path: str("public game page path"), device: str("player device", { enum: ["desktop", "iphone", "android"] }), focus_text: str("exact visible text to bring into view"), darkMode: { type: "boolean" }, reducedMotion: { type: "boolean" } }, ["path"]),
+    require("./design-preview").designPreviewTool(image => {
+      visual = { id: crypto.randomBytes(16).toString("hex"), image, preview: true };
+    }),
+    tool("site_view", "Visually inspect the released page. For a corporate sector linked by the reporter in an open bug ticket, provide panel to inspect the reporter’s actual CEO data. Read each affected panel yourself before asking for a screenshot. Pass settlement_turn to match regional orders, seller receipts and prices. Omit panel for a public comparison page.",
+      obj({ path: str("game page path"), panel: str("linked reporter sector panel", { enum: ["overview", "market", "operations", "build"] }), settlement_turn: { type: "integer", minimum: 0 }, device: str("player device", { enum: ["desktop", "iphone", "android"] }), focus_text: str("exact visible text to bring into view"), darkMode: { type: "boolean" }, reducedMotion: { type: "boolean" } }, ["path"]),
       async (a) => {
         visual = null;
-        const { image, ...page } = await ctx.adapters.siteView(a);
+        const { image, ...page } = await ctx.adapters.siteView({ ...a, ticket: ctx.ticket });
         if (!image?.data || image.media_type !== "image/png" || image.data.length > 10_000_000) {
           throw new Error("The renderer did not return a usable screenshot.");
         }
-        visual = { id: crypto.randomBytes(16).toString("hex"), image };
+        visual = { id: crypto.randomBytes(16).toString("hex"), image, ...(page.privateSupportView ? { privateTicket: ctx.ticket } : {}) };
         recordComparisonRead("site_view", page);
         return { ...page, image };
       }),
@@ -314,10 +330,10 @@ function buildTools(ctx) {
         return approval("compensation", { summary: `Pay ${a.amount} to ${a.recipient}`, why: a.evidence, ...a });
       }),
     tool("open_pr", "Open a pull request to development from this ticket's checkout, with the fix you built and tested there. It first checks GitHub for an open or merged pull request from the last 48 hours on the same files or this ticket, and stops if one exists. The text is public: no player names, ids or internal details.",
-      obj({ title: str("conventional commit style title"), body: str("what changes and why, and the tests run"), tests: str("the focused tests you ran and their result"), related_checked: str("after a first refusal listed related pull requests: why none of them already fixes this") }, ["title", "body", "tests"]),
+      obj({ title: str("conventional commit style title"), body: str("what changes and why, and the tests run"), tests: str("the focused tests you ran and their result"), scope_checked: str("shared cause, affected paths and result of checking another case or evidence the fault is isolated; public, omit player details"), related_checked: str("after a first refusal listed related pull requests: why none of them already fixes this") }, ["title", "body", "tests", "scope_checked"]),
       async (a) => {
         const blocked = writesStopped(); if (blocked) throw new Error(blocked);
-        const problems = checkPublicText(`${a.title}\n${a.body}`, ctx.playerNames());
+        const problems = checkPublicText(`${a.title}\n${a.body}\n${a.scope_checked || ""}\n${a.tests}`, ctx.playerNames());
         if (problems.length) return { opened: false, problems, note: "The pull request text is public. Remove these and try again." };
         // Someone may already have fixed it: an open or merged PR from the last 48 hours on the same files or this ticket.
         let found;
@@ -325,7 +341,8 @@ function buildTools(ctx) {
         catch (e) { return { opened: false, note: `Could not check for an existing fix (${e.message}). Do not open a second one on a guess: set a reminder and try again.` }; }
         if (found.strong?.length) return { opened: false, duplicates: found.strong, note: "A fix for this already exists. Do not open another: track that one to players with promotion_status, record it in ticket state, and tell the player only what it changes for them." };
         if (found.related?.length && !String(a.related_checked || "").trim()) return { opened: false, related: found.related, note: "Recent pull requests change some of the same code. Read them. If one already fixes this, do not open another. If not, call open_pr again with related_checked saying why your fix is different." };
-        const result = await ctx.adapters.openPr({ ticket: ctx.ticket, ...a });
+        if (!a.scope_checked?.trim()) return { opened: false, note: "Trace the shared cause and callers. Supply scope_checked with a comparison or evidence that the defect is isolated." };
+        const result = await ctx.adapters.openPr({ ticket: ctx.ticket, ...a, body: `${a.body}\n\nScope checked: ${a.scope_checked}` });
         if (result?.url) save(S.applyUpdate(st(), { prs: [{ url: result.url, state: "open", what: a.title }] }, ctx.now()));
         capture("open_pr", { title: a.title, body: a.body, tests: a.tests, result });
         return result;
@@ -349,12 +366,25 @@ function buildTools(ctx) {
         capture("reminder", s.reminder);
         return { ok: true };
       }),
-    tool("record_owner_answer", "Record the owner's answer to one of your pending approval requests, when the owner gave it in this ticket's channel during this wake. Use their words; never infer an answer they did not give.",
+    tool("record_owner_answer", "Record an explicit answer from the owner or a configured full operator in this ticket during this wake. For an operator, quote their entire answer verbatim.",
       obj({ approval_id: str("the pending approval id"), status: str("approved, declined or answered", { enum: ["approved", "declined", "answered"] }), answer: str("the owner's answer in their words") }, ["approval_id", "status", "answer"]),
       async (a) => {
-        if (!ctx.ownerSpoke) throw new Error("Only when the owner wrote in this ticket during this wake. Otherwise the answer comes from their reply to the approval card.");
+        const current = st();
+        const pending = current.approvals.filter(item => item.status === "pending");
+        const target = pending.find(item => item.id === a.approval_id);
+        if (!target) throw new Error("This approval is no longer pending.");
+        const operator = ctx.operatorMessages?.findLast(message => {
+          const text = (message.text || "").trim();
+          if (!text || text !== a.answer.trim() || !(Date.parse(message.at) >= Date.parse(target.at))) return false;
+          const refs = text.match(/\b(?:decision|promote|compensation)-[0-9a-f]{10}\b/gi) || [];
+          if (refs.length ? refs.some(ref => ref !== target.id) : pending.length !== 1) return false;
+          const parsed = require("./owner-dm").parseAnswer(text, target);
+          return parsed.status === a.status && (a.status === "answered" || !text.includes("?"));
+        });
+        if (!ctx.ownerSpoke && !operator) throw new Error("Only when the owner or a verified full operator answered this approval in this ticket during this wake.");
         const { state, approval: ap } = S.answerApproval(st(), a.approval_id, { status: a.status, text: a.answer }, ctx.now());
         if (!ap) throw new Error(`no approval ${a.approval_id} on this ticket`);
+        if (operator) ap.answeredBy = operator.authorId;
         save(state);
         capture("owner_answer", { id: ap.id, status: ap.status, answer: ap.answer });
         return { ok: true, approval: { id: ap.id, status: ap.status, answer: ap.answer } };
@@ -362,7 +392,12 @@ function buildTools(ctx) {
     tool("finish", "End this wake. Name the next step and what it waits on. Call it exactly once, last.",
       obj({ next_step: str("your next step"), waits_on: str("what it waits on: the player, the owner, a turn, a check") }, ["next_step", "waits_on"]),
       async (a) => {
-        if (!writesStopped()) save(S.applyUpdate(st(), { next: { step: a.next_step, waits_on: a.waits_on } }, ctx.now()));
+        if (!writesStopped()) {
+          const state = S.applyUpdate(st(), { next: { step: a.next_step, waits_on: a.waits_on } }, ctx.now());
+          const unconfirmed = S.reconcileCompletion(state, ctx.now());
+          save(state);
+          if (unconfirmed) return { state: "open", note: state.next.step };
+        }
         ctx.finished = { state: "waiting", summary: `${a.next_step} (waits on ${a.waits_on})` };
         return { state: "waiting", note: "Finished. Issue no more tools." };
       }),
@@ -370,19 +405,45 @@ function buildTools(ctx) {
 
   // The owner's rule (2026-11-28: never hold a ticket open waiting for "it's fixed"): resolve once the player confirmed
   // after the last post, asked to close, or stayed quiet for 2 hours after it. A quote must really be in one of the player's own messages.
-  async function resolveAllowed(a) {
+  async function resolveAllowed(a, current) {
     const s = st();
     const lastPost = [...s.posts].reverse().find((p) => p.kind !== "resolution" && p.delivered !== false);
-    let said = [];
-    try { said = ((await ctx.adapters.historyRead({ number: ctx.ticket, limit: 300, kinds: ["player_message"] }))?.events || []).map((e) => ({ at: Date.parse(e.at), text: String(e.text || "") })); } catch { /* unreadable */ }
-    const norm = (t) => String(t || "").toLowerCase().replace(/\s+/g, " ").trim();
-    const quoted = (q, after) => q && norm(q).length >= 2 && said.some((m) => m.at > after && norm(m.text).includes(norm(q)));
-    if (a.player_asked_to_close) return quoted(a.player_asked_to_close, -Infinity) ? { ok: true } : { ok: false, why: "That quote is not in any of the player's messages. Resolve only on their real words, a confirmation after your last post, or 2 quiet hours." };
+    if (s.promises.some(p => p.status === "open") || s.approvals.some(p => p.status === "pending") || (s.dispute && !s.dispute.review)) {
+      return { ok: false, why: "Reconcile the open promises, pending decisions and disputed findings before closing." };
+    }
+    const kinds = ["player_message", "participant_message", "staff_message"];
+    let history;
+    try {
+      history = await require("./intake").readHistory(args => ctx.adapters.historyRead(args), ctx.ticket, kinds);
+    } catch { return { ok: false, why: "Could not verify the full conversation. Read it again before closing." }; }
+    const messages = history.events;
+    const time = e => Date.parse(e.editedAt || e.at);
+    const humans = (current.recentChannelMessages || []).filter(m => !m.bot);
+    const lastHuman = Math.max(-Infinity, ...messages.map(time), ...humans.map(time), Date.parse(s.lastPlayerAt) || 0);
+    const latest = messages.find(m => time(m) === lastHuman && m.kind === "player_message");
+    const norm = t => String(t || "").toLowerCase().replace(/\s+/g, " ").trim();
+    if (!a.player_asked_to_close) {
+      for (const pr of s.prs.filter(p => !["abandoned", "superseded", "closed_unmerged"].includes(p.state))) {
+        const receipt = s.receipts.fixLive.find(r => r.pr === pr.url && r.verifiedRead);
+        if (!receipt || !(await ctx.adapters.deployStatus({ pr: pr.url }))?.live) return { ok: false, why: "Verify the deployed repair and record a live receipt with its pull request URL before closing." };
+      }
+    }
+    const quote = a.player_asked_to_close || a.player_confirmed;
+    const postedAt = lastPost ? Date.parse(lastPost.at) : -Infinity;
+    if (quote) {
+      const currentCopy = humans.find(m => time(m) === lastHuman);
+      if (latest && (!currentCopy || currentCopy.authorId === latest.authorId && norm(currentCopy.text) === norm(latest.text))
+          && norm(quote).length >= 2 && norm(latest.text).replace(/[.!]+$/, "") === norm(quote).replace(/[.!]+$/, "")
+          && (a.player_asked_to_close || lastHuman > postedAt)) return { ok: true };
+      return { ok: false, why: "That quote must come from the latest human message, from the player, with no newer report." };
+    }
     if (!lastPost) return { ok: false, why: "Post the answer or the fix to the player first, then wait for them." };
-    const postedAt = Date.parse(lastPost.at);
-    if (a.player_confirmed) return quoted(a.player_confirmed, postedAt) ? { ok: true } : { ok: false, why: "That confirmation is not in a player message written after your last post. Wait for the player or for 2 quiet hours." };
-    const lastPlayer = Math.max(Date.parse(s.lastPlayerAt || 0) || 0, ...said.map((m) => m.at));
-    if (lastPlayer > postedAt) return { ok: false, why: "The player wrote after your last post. Answer them first; resolve when they confirm or after 2 quiet hours." };
+    if (lastHuman > postedAt) return { ok: false, why: "Someone wrote after your last post. Read and address their message before closing." };
+    const verifiedUpdate = s.receipts.fixLive.some(r => Date.parse(r.at) >= lastHuman && Date.parse(r.at) <= postedAt && r.verifiedRead);
+    if (lastPost.kind !== "answer" && !(lastPost.kind === "update" && verifiedUpdate)) {
+      return { ok: false, why: "Quiet after a progress update or a question cannot close a ticket. Finish the investigation and give the final answer first." };
+    }
+    if (s.prs.length && !verifiedUpdate) return { ok: false, why: "Verify the live repair against the report and record its receipt before closing on silence." };
     const hours = (ctx.now() - postedAt) / 3600000;
     if (hours < 2) return { ok: false, why: `Only ${hours.toFixed(1)} hours since your last post. Set a reminder (set_reminder, 120 minutes) and resolve after 2 quiet hours or when the player confirms.` };
     return { ok: true };

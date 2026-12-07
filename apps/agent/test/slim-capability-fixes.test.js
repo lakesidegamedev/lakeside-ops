@@ -107,6 +107,7 @@ test("non-review staff mentions run concurrently up to maxStaffConcurrency", asy
   let releaseSlow;
   const slowGate = new Promise((r) => { releaseSlow = r; });
   const finished = [];
+  const typing = new Set();
 
   const responder = createPublicResponder({
     stateFile,
@@ -115,6 +116,11 @@ test("non-review staff mentions run concurrently up to maxStaffConcurrency", asy
     post: async (m, reply) => { finished.push({ id: m.messageId, reply }); },
     mayAct: () => true,
     maxStaffConcurrency: 3,
+    beginTyping: ({ channelId, messageId }) => {
+      assert.equal(channelId, "c1");
+      typing.add(messageId);
+      return () => typing.delete(messageId);
+    },
     staffReply: async (m) => {
       if (m.messageId === "slow-1") {
         await slowGate;
@@ -127,9 +133,67 @@ test("non-review staff mentions run concurrently up to maxStaffConcurrency", asy
   const p1 = responder.acceptStaff({ staff: true, access: "engineering", channelId: "c1", messageId: "slow-1", content: "deep analysis" });
   const p2 = responder.acceptStaff({ staff: true, access: "engineering", channelId: "c1", messageId: "fast-2", content: "quick check" });
 
+  assert.deepEqual([...typing], ["slow-1", "fast-2"]);
   await p2;
+  assert.deepEqual([...typing], ["slow-1"]);
   assert.deepEqual(finished.map((x) => x.id), ["fast-2"]);
   releaseSlow();
   await p1;
+  assert.deepEqual([...typing], []);
   assert.deepEqual(finished.map((x) => x.id), ["fast-2", "slow-1"]);
+});
+
+test("a green ticket fix waits for the current staging promotion before merging", async () => {
+  const { createLiveAdapters, REQUIRED_CHECKS } = require("../lib/slim/adapters");
+  let promotions = [{ number: 12 }];
+  let merges = 0;
+  const adapters = createLiveAdapters({
+    cfg: { gameRepoSlug: "studio/game" },
+    gh: async (args) => {
+      if (args[1] === "repos/studio/game/pulls/11") return JSON.stringify({ base: { ref: "development" }, head: { sha: "abc" } });
+      if (args[1] === "repos/studio/game/commits/abc/check-runs?per_page=100") {
+        return JSON.stringify({ check_runs: REQUIRED_CHECKS.map((name) => ({ name, status: "completed", conclusion: "success" })) });
+      }
+      if (args[1] === "repos/studio/game/pulls?state=open&base=staging&head=studio:development") return JSON.stringify(promotions);
+      assert.deepEqual(args, ["api", "-X", "PUT", "repos/studio/game/pulls/11/merge", "-f", "merge_method=squash", "-f", "sha=abc"]);
+      merges++;
+      return "{}";
+    },
+  });
+  const input = { pr: "https://github.com/studio/game/pull/11" };
+  assert.equal((await adapters.mergeToDevelopment(input)).promotion, 12);
+  assert.equal(merges, 0);
+  promotions = [];
+  assert.equal((await adapters.mergeToDevelopment(input)).merged, true);
+  assert.equal(merges, 1);
+});
+
+test("a ticket recategorized as moderation cannot receive a live reply or closure", async () => {
+  const { createLiveAdapters } = require("../lib/slim/adapters");
+  const calls = [];
+  const mcp = { call: async (_server, name) => {
+    calls.push(name);
+    return { number: 123, category: "moderation" };
+  } };
+  const live = createLiveAdapters({ mcp });
+  await assert.rejects(live.post({ ticket: 123, text: "reply" }), /handled by staff/);
+  await assert.rejects(live.resolve({ ticket: 123, message: "resolved" }), /handled by staff/);
+  assert.deepEqual(calls, ["support_get", "support_get"]);
+});
+
+test("a moderation thread mention and an already queued mention both stay silent", async () => {
+  const { createMentionRouter } = require("../lib/slim/public");
+  const channel = { id: "ticket", name: "ticket-moderation-example-123" };
+  const thread = { id: "thread", parent_id: "ticket", name: "follow-up" };
+  const dispatch = createMentionRouter({ guildId: "g", botId: "bot", ownerIds: ["owner"],
+    guild: { channels: [channel, thread] }, onMention: () => assert.fail("routed moderation mention") });
+  for (const id of [channel.id, thread.id]) dispatch("MESSAGE_CREATE", { guild_id: "g", channel_id: id,
+    author: { id: "owner" }, mentions: [{ id: "bot" }] });
+  const stateFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "keir-mod-")), "public.json");
+  const message = { staff: true, messageId: "msg", channelId: "thread" };
+  fs.writeFileSync(stateFile, JSON.stringify({ handled: [], replies: [], staffPending: { msg: { message, reply: "queued" } } }));
+  const responder = createPublicResponder({ stateFile, mayAct: () => true, skipStaffChannel: async () => true,
+    beginTyping: () => assert.fail("typed"), post: () => assert.fail("posted"), log: () => {} });
+  await responder.retryStaff();
+  assert.deepEqual(JSON.parse(fs.readFileSync(stateFile)).staffPending, {});
 });

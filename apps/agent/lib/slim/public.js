@@ -1,4 +1,5 @@
 "use strict";
+const { moderationChannel } = require("./intake");
 // Public mentions: Keir notices when someone names it ("Keir", "Keith"),
 // @-mentions it or replies to it in a public channel, and makes a
 // conservative call. It answers only a clear game question with a factual
@@ -13,7 +14,7 @@ const path = require("node:path");
 const { wantsReview } = require("./pr-review");
 
 const VIEW = 1n << 10n;
-const STAFF_REPLY_VERSION = 8;
+const STAFF_REPLY_VERSION = 9;
 
 /** Text channels members can see, outside excluded categories and names. */
 function publicChannels(channels, roles, { guildId, memberRole = "Member", excludeCategories = /dev|archiv|ticket|staff|mod|admin|corporate warfare|grand century|margin of victory/i, excludeNames = /^(?:ticket-|mod-|staff|admin|log|rules$|announcements$|welcome$|starboard$|applications$)/i } = {}) {
@@ -54,11 +55,14 @@ const SILENT = [
 const TICKET = /\b(?:refunds?|compensat\w*|reimburs\w*|my (?:money|cash|funds|balance|account|savings|bank account)|lost (?:my|all|the) (?:money|cash|funds)|log ?in|login|password|e-?mail|hack(?:ed)?|recover\w*|locked out|delete[ds]? my|reset my|charged|payments?|patreon|subscription)\b/i;
 
 /** The cheap, code-only first call. action: silent | ticket | judge. */
-function prefilter(text, { names = ["keir", "keith"] } = {}) {
+function prefilter(text, { names = ["keir", "keith"], replyContext = "" } = {}) {
   const bare = String(text || "").replace(/<@!?\d+>/g, " ").replace(new RegExp(`\\b(?:${names.join("|")})\\b`, "gi"), " ").replace(/\s+/g, " ").trim();
-  if (bare.replace(/[^a-z0-9]/gi, "").length < 8) return { action: "silent", reason: "too short to be a question" };
-  for (const [rx, reason] of SILENT) if (rx.test(text)) return { action: "silent", reason };
-  if (TICKET.test(text)) return { action: "ticket", reason: "account or money matter" };
+  const followUp = replyContext && /\?|\b(?:look into|check|investigate|help with|figure out)\b/i.test(bare);
+  if (!followUp && bare.replace(/[^a-z0-9]/gi, "").length < 8) return { action: "silent", reason: "too short to be a question" };
+  const context = followUp ? `${text}\n${replyContext}` : text;
+  for (const [rx, reason] of SILENT) if (rx.test(context)) return { action: "silent", reason };
+  if (TICKET.test(context)) return { action: "ticket", reason: "account or money matter" };
+  if (followUp) return { action: "judge", reason: "asked to look into a game report" };
   if (!/\?|\b(?:why|how|what|when|where|which|who|can(?:'t|not)?|does|do|is|are|should)\b/i.test(bare)) return { action: "silent", reason: "not a question" };
   return { action: "judge", reason: "possible game question" };
 }
@@ -70,23 +74,24 @@ function createPublicLog(file) {
 function createMentionPoster({ discord, assertLive }) {
   return async (m, reply, phase) => {
     assertLive();
-    const { text, chart } = typeof reply === "string" ? { text: reply } : reply;
+    const { text, chart, preview } = typeof reply === "string" ? { text: reply } : reply;
     const route = `/channels/${m.channelId}/messages`;
-    const progressNonce = { "review-start": "rs", "review-check": "rc", "review-ci": "ri" }[phase];
+    const progressNonce = { "review-start": "rs", "review-check": "rc", "review-ci": "ri", "rollout-result": "rr", "post-merge-deploy": "pd", "merge-wait": "mw", "merge-conflict": "mc", "patch-start": "ps", "patch-check": "pc" }[phase];
     const payload = {
       content: text.slice(0, 1900), nonce: progressNonce ? `${progressNonce}${m.messageId}` : m.messageId, enforce_nonce: true,
       message_reference: { message_id: m.messageId, fail_if_not_exists: false },
-      allowed_mentions: { parse: [], replied_user: !phase },
+      allowed_mentions: { parse: [], replied_user: !phase || phase === "rollout-result" },
     };
-    if (!chart) return discord("POST", route, payload);
-    const filename = "gameplay-chart.png";
+    const image = preview || chart;
+    if (!image) return discord("POST", route, payload);
+    const filename = preview ? "design-preview.png" : "gameplay-chart.png";
     const form = new FormData();
     form.set("payload_json", JSON.stringify({ ...payload,
-      attachments: [{ id: 0, filename, description: chart.description.slice(0, 1024) }],
+      attachments: [{ id: 0, filename, description: image.description.slice(0, 1024) }],
     }));
-    form.set("files[0]", new Blob([Buffer.from(chart.png, "base64")], { type: "image/png" }), filename);
+    form.set("files[0]", new Blob([Buffer.from(image.png, "base64")], { type: "image/png" }), filename);
     const result = await discord("POST", route, form);
-    if (!result?.attachments?.some((attachment) => attachment.filename === filename)) throw new Error("Discord did not confirm the chart attachment.");
+    if (!result?.attachments?.some((attachment) => attachment.filename === filename)) throw new Error("Discord did not confirm the " + (preview ? "preview" : "chart") + " attachment.");
     return result;
   };
 }
@@ -95,7 +100,7 @@ function createMentionPoster({ discord, assertLive }) {
  * Decides each mention once. limits: { channelMinutes, perHour }.
  * judge(m) -> { posted: bool, reason } runs the model wake; post(m, text) replies.
  */
-function createPublicResponder({ stateFile, log, judge, post, mayAct, staffReply, now = () => Date.now(), limits = { channelMinutes: 10, perHour: 6 }, maxStaffConcurrency = 3, pointer = "This sounds like something for a support ticket. Please open one with /ticket and the team will look at your account there." }) {
+function createPublicResponder({ skipStaffChannel, stateFile, log, judge, post, mayAct, staffReply, beginTyping = () => () => {}, now = () => Date.now(), limits = { channelMinutes: 10, perHour: 6 }, maxStaffConcurrency = 3, pointer = "This sounds like something for a support ticket. Please open one with /ticket and the team will look at your account there." }) {
   let data = { handled: [], replies: [] };
   try { data = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { /* fresh */ }
   data.staffPending ||= {};
@@ -111,7 +116,15 @@ function createPublicResponder({ stateFile, log, judge, post, mayAct, staffReply
 
   async function deliver(entry) {
     const m = entry.message;
+    let stopTyping = () => {};
     try {
+      if (skipStaffChannel && await skipStaffChannel(m)) {
+        markHandled(m.messageId);
+        delete data.staffPending[m.messageId];
+        save();
+        return;
+      }
+      stopTyping = beginTyping(m);
       if (!entry.reply || entry.replyVersion !== STAFF_REPLY_VERSION) {
         entry.reply = await staffReply(m, async (phase, text) => {
           entry.progress ||= {};
@@ -128,7 +141,7 @@ function createPublicResponder({ stateFile, log, judge, post, mayAct, staffReply
         save();
       }
       if (!mayAct()) return;
-      await post(m, entry.reply);
+      if (!entry.reply?.silent) await post(m, entry.reply);
       markHandled(m.messageId);
       delete data.staffPending[m.messageId];
       save();
@@ -137,6 +150,8 @@ function createPublicResponder({ stateFile, log, judge, post, mayAct, staffReply
       entry.retryAt = now() + Math.max(30000, e.retryMs || 0);
       save();
       log({ channelId: m.channelId, messageId: m.messageId, decision: e.waitingForChecks ? "watching GitHub checks" : "staff reply pending", reason: e.message });
+    } finally {
+      stopTyping();
     }
   }
 
@@ -176,9 +191,9 @@ function createPublicResponder({ stateFile, log, judge, post, mayAct, staffReply
     if ((m.staff || m.advisory) && staffReply) return acceptStaff(m);
     markHandled(m.messageId); save();
     if (!mayAct()) { log({ ...base, decision: "skipped", reason: "not live or kill switch on" }); return { decision: "skipped" }; }
-    const pre = prefilter(m.content);
+    const pre = prefilter(m.content, { replyContext: m.directPlayerRequest ? m.replyContext : "" });
     if (pre.action === "silent") { log({ ...base, decision: "skipped", reason: pre.reason }); return { decision: "skipped", reason: pre.reason }; }
-    const busy = limited(m.channelId);
+    const busy = !m.directPlayerRequest && limited(m.channelId);
     if (busy) { log({ ...base, decision: "skipped", reason: busy }); return { decision: "skipped", reason: busy }; }
     if (pre.action === "ticket") {
       await post(m, pointer);
@@ -207,14 +222,14 @@ function accessFor({ authorId, memberRoleIds, roles, ownerIds = [], staffIds = [
 }
 
 /** Use Discord's actor roles, never the message text, to admit a staff request. */
-function createMentionRouter({ guildId, botId, staffIds, ownerIds, developmentChannel, onMention, guild = {} }) {
+function createMentionRouter({ guildId, botId, staffIds, ownerIds, developmentChannel, allowsPublicChannel, onMention, guild = {} }) {
   let roles = new Map((guild.roles || []).map((r) => [r.id, r]));
   let channels = new Map((guild.channels || []).map((c) => [c.id, c]));
   return function dispatch(type, data) {
     if ((data.guild_id || (type === "GUILD_CREATE" ? data.id : null)) !== guildId) return;
     if (type === "GUILD_CREATE") {
       roles = new Map((data.roles || []).map((r) => [r.id, r]));
-      channels = new Map((data.channels || []).map((c) => [c.id, c]));
+      channels = new Map([...(data.channels || []), ...(data.threads || [])].map((c) => [c.id, c]));
     } else if (["CHANNEL_CREATE", "CHANNEL_UPDATE", "CHANNEL_DELETE", "THREAD_CREATE", "THREAD_UPDATE", "THREAD_DELETE"].includes(type)) {
       if (type.endsWith("_DELETE")) channels.delete(data.id); else channels.set(data.id, data);
     } else if (["GUILD_ROLE_CREATE", "GUILD_ROLE_UPDATE", "GUILD_ROLE_DELETE"].includes(type)) {
@@ -224,13 +239,29 @@ function createMentionRouter({ guildId, botId, staffIds, ownerIds, developmentCh
       const replyToKeir = data.referenced_message?.author?.id === botId;
       const direct = (data.mentions || []).some((u) => u.id === botId) || replyToKeir;
       if (!direct) return;
-      const access = accessFor({ authorId: data.author.id, memberRoleIds: data.member?.roles, roles, ownerIds, staffIds });
-      if (access === "player") return;
+      // Discord includes the replied-to author in mentions even for a reaction GIF.
+      const content = String(data.content || "").trim();
+      const embeddedGif = (data.embeds || []).some(embed => embed.type === "gifv" && embed.url === content);
+      const gifLink = /^https:\/\/(?:www\.)?(?:klipy\.com\/gifs|tenor\.com\/view|giphy\.com\/gifs)\/[^\s]+$/i.test(content);
+      if (replyToKeir && (embeddedGif || gifLink || (!content && data.sticker_items?.length && !data.attachments?.length))) return;
+      const room = channels.get(data.channel_id);
       const parentId = channels.get(data.channel_id)?.parent_id;
-      const dev = Boolean(developmentChannel && (data.channel_id === developmentChannel || parentId === developmentChannel));
+      if ([channels.get(data.channel_id), channels.get(parentId)].some(c => moderationChannel(c?.name))) return;
+      const access = allowsPublicChannel ? "player" :
+        accessFor({ authorId: data.author.id, memberRoleIds: data.member?.roles, roles, ownerIds, staffIds });
+      if (allowsPublicChannel) {
+        const destination = [10, 11].includes(room?.type) ? channels.get(parentId) : room;
+        if (!destination || /^dev-(?:bot|chat(?:-\d+)?)$/i.test(destination.name) ||
+            !allowsPublicChannel(destination.id)) return;
+      } else if (access === "player") return;
+      const configuredDevelopmentChannel = Boolean(developmentChannel && (data.channel_id === developmentChannel || parentId === developmentChannel));
+      const dev = configuredDevelopmentChannel || (room?.type === 0 && /^dev-chat(?:-\d+)?$/.test(room.name));
       const quotedReference = data.referenced_message?.message_reference;
       const replyParentId = quotedReference?.channel_id && quotedReference.channel_id !== data.channel_id ? undefined : quotedReference?.message_id;
-      return onMention({ staff: true, access, developmentChannel: dev, replyToKeir, keirId: botId, replyParentId,
+      return onMention({ staff: !allowsPublicChannel, directPlayerRequest: Boolean(allowsPublicChannel), access, guildId,
+        developmentChannel: dev, configuredDevelopmentChannel, replyToKeir, keirId: botId, replyParentId,
+        coordinationReference: replyToKeir ? data.referenced_message.id : undefined,
+        replyMessageId: data.referenced_message?.id, attachments: data.attachments, replyAttachments: data.referenced_message?.attachments,
         replyContext: String(data.referenced_message?.content || "").slice(0, 1700), channelId: data.channel_id, parentId: channels.get(data.channel_id)?.parent_id, channelName: channels.get(data.channel_id)?.name || "Discord",
         messageId: data.id, authorId: data.author.id, authorName: data.author.global_name || data.author.username,
         content: data.content || "", at: data.timestamp });

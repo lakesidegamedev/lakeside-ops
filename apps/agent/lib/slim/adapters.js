@@ -1,4 +1,5 @@
 "use strict";
+const { SKIP_CATEGORIES } = require("./intake");
 // Outside effects for the slim Keir tools. Live adapters reach the support
 // service, GitHub and the owner. Replay adapters read real data but capture
 // every write, and hide anything that happened after the replay point.
@@ -36,7 +37,13 @@ async function discordApi(method, route, body) {
   return r.status === 204 ? null : r.json();
 }
 
-function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args, o) => run("gh", args, o), git = (args, o) => run("git", args, o), ssh = (args, o) => run("ssh", args, o) }) {
+function createLiveAdapters({ mcp, cfg = {}, ticketCheckout, notifyOwner, gh = (args, o) => run("gh", args, o), git = (args, o) => run("git", args, o), ssh = (args, o) => run("ssh", args, o) }) {
+  async function writableTicket(ticket) {
+    const record = await mcp.call("support", "support_get", { kind: "ticket", number: Number(ticket) }, false);
+    if (Number(record?.number) !== Number(ticket) || !record.category) throw new Error("Could not verify ticket category before delivery.");
+    if (SKIP_CATEGORIES.has(String(record.category).toLowerCase())) throw new Error("This ticket is handled by staff.");
+    return record;
+  }
   async function keirGitHubOptions() {
     const token = fs.readFileSync(cfg.githubReviewerEnvFile, "utf8").match(/^KEIR_GITHUB_TOKEN=(.+)$/m)?.[1]?.trim();
     if (!token) throw new Error("Keir's GitHub reviewer credential is unavailable.");
@@ -49,8 +56,21 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
     ...shared({ mcp }),
     async readTicket(n) {
       const t = await mcp.call("support", "support_get", { kind: "ticket", number: Number(n) }, false);
+      const channelId = t.conversation?.channelId;
+      let recentChannelMessages, channelReadError;
+      if (channelId) {
+        try {
+          if (!/^\d+$/.test(channelId)) throw new Error("Invalid ticket channel");
+          const rows = await discordApi("GET", `/channels/${channelId}/messages?limit=50`);
+          recentChannelMessages = rows.reverse().map(m => ({
+            at: m.timestamp, editedAt: m.edited_timestamp, authorId: m.author.id,
+            author: m.author.global_name || m.author.username, bot: Boolean(m.author.bot || m.webhook_id),
+            text: m.content, attachments: (m.attachments || []).map(a => a.filename),
+          }));
+        } catch { channelReadError = "Could not read the current ticket channel."; }
+      }
       const count = (t._images || []).length;
-      return { ...t, ...(count ? { screenshots: `${count} screenshot(s) on this ticket; they are attached to your conversation as images` } : {}) };
+      return { ...t, recentChannelMessages, channelReadError, ...(count ? { screenshots: `${count} screenshot(s) on this ticket; they are attached to your conversation as images` } : {}) };
     },
     /** The ticket's screenshots, as support_get returns them: [{ data (base64), mimeType }]. */
     async ticketImages(n) {
@@ -86,6 +106,10 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       const turns = raw.trim() ? JSON.parse(raw) : [];
       return { status: turns.length ? "found" : "no_linked_turns", turns };
     },
+    async githubUser(id) {
+      if (!/^\d+$/.test(id)) throw Error("Invalid GitHub user ID.");
+      return JSON.parse(await gh(["api","user/"+id]));
+    },
     async githubGet(apiPath) {
       if (!/^repos\/[A-Za-z0-9._/?=&,-]+$/.test(apiPath)) throw new Error("GET paths under repos/ only");
       return JSON.parse(await gh(["api", "-X", "GET", apiPath], { timeoutMs: 30000 }));
@@ -95,6 +119,60 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       const rows = await gh(["api", "--paginate", "--jq", ".[]", "-X", "GET", apiPath], { timeoutMs: 30000 });
       return rows.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
     },
+    async rerunCheck(repository, job) {
+      if (repository !== cfg.gameRepoSlug || !/^\d+$/.test(String(job))) throw new Error("Unknown check");
+      await gh(["api", "-X", "POST", `repos/${repository}/actions/jobs/${job}/rerun`], { timeoutMs: 30000 });
+    },
+    async githubJobSteps(repository, job) {
+      if (repository !== cfg.gameRepoSlug || !/^\d+$/.test(String(job))) throw new Error("Unknown check");
+      return JSON.parse(await gh(["api", `repos/${repository}/actions/jobs/${job}`], { timeoutMs: 30000 })).steps || [];
+    },
+    projectBranch: require("./project-github").projectBranch({ cfg, gh, git, credentials: keirGitHubOptions }),
+    async projectAccessReady(need) {
+      const options = await keirGitHubOptions();
+      const raw = await gh(["api","--include","repos/"+cfg.gameRepoSlug],options);
+      const split = /\r?\n\r?\n/.exec(raw);
+      if (!split) return false;
+      const headers = raw.slice(0,split.index);
+      const scopes = new Set((/^x-oauth-scopes:\s*([^\r\n]*)/im.exec(headers)?.[1] || "").split(",").map(s=>s.trim()));
+      const repo = JSON.parse(raw.slice(split.index+split[0].length));
+      return repo.full_name?.toLowerCase() === cfg.gameRepoSlug.toLowerCase() && repo.permissions?.push === true &&
+        (scopes.has("repo") || (!repo.private && scopes.has("public_repo"))) && (need !== "workflow" || scopes.has("workflow"));
+    },
+    async searchProjectPrs(terms) {
+      const words = String(terms || "").match(/[a-z0-9][a-z0-9_.-]*/gi) || [];
+      if (!words.length || words.length > 10) throw Error("Supply up to ten distinctive title words.");
+      const options = await keirGitHubOptions();
+      const query = "repo:"+cfg.gameRepoSlug+" is:pr in:title "+words.join(" ");
+      const result = JSON.parse(await gh(["api","-X","GET","search/issues","-f","q="+query,"-f","per_page=10","-f","sort=updated"],options));
+      return result.items.map(pr=>({number:pr.number,title:pr.title,state:pr.state,merged:!!pr.pull_request?.merged_at,url:pr.html_url}));
+    },
+    async readRepositoryRecords(repository, resource, filters) {
+      if (repository !== cfg.gameRepoSlug) throw Error("Unexpected repository.");
+      const options = await keirGitHubOptions();
+      const fields = Object.entries(filters).flatMap(([key,value]) => ["-f", key+"="+value]);
+      return JSON.parse(await gh(["api","-X","GET","repos/"+repository+"/"+resource,...fields],options));
+    },
+    async organizationRepositories() {
+      const org = cfg.gameRepoSlug.split("/")[0];
+      const options = await keirGitHubOptions();
+      const names = await gh(["api","--paginate","orgs/"+org+"/repos?per_page=100","--jq",".[] | select(.archived == false and .disabled == false) | .full_name"],options);
+      return names.split(/\r?\n/).filter(Boolean);
+    },
+    forProjectRepository(repository,ticket) {
+      return require("./project-repository").scopedProject({repository,ticket,cfg,gh,git,credentials:keirGitHubOptions,
+        makeAdapters:options=>createLiveAdapters({mcp,notifyOwner,ssh,...options})});
+    },
+    async mergeProjectPr(number, head, verify, ticket) {
+      const repository = await this.forProjectRepository(cfg.gameRepoSlug, ticket);
+      return repository.adapters.mergeProjectPr(number, head, verify);
+    },
+    async projectPullRequest(ticket) {
+      if (!Number.isSafeInteger(ticket) || ticket < 2 ** 52) throw new Error("Invalid project checkout");
+      const [pr] = JSON.parse(await gh(["pr", "list", "-R", cfg.gameRepoSlug, "--head",
+        `keir/ticket-${ticket}`, "--state", "all", "--limit", "1", "--json", "url"]));
+      return pr?.url;
+    },
     async githubJobFailure(repository, job) {
       if (repository !== cfg.gameRepoSlug || !/^\d+$/.test(String(job))) throw new Error("Unknown check");
       const log = await gh(["api", `repos/${repository}/actions/jobs/${job}/logs`], { timeoutMs: 30000 });
@@ -102,12 +180,12 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
         .filter((line) => /\bFAIL\s|##\[error\]|AssertionError|Error:|^[-+]\s+["']?producer/i.test(line))
         .slice(-55).join("\n").slice(0, 10000);
     },
-    async githubReview({ repository, number, head, body }) {
+    async githubReview({ repository, number, head, body, approve = false }) {
       if (repository !== cfg.gameRepoSlug || !Number.isSafeInteger(number) || number <= 0 ||
           !/^[a-f0-9]{40}$/.test(head)) throw new Error("Invalid GitHub review target.");
       const options = await keirGitHubOptions();
       return JSON.parse(await gh(["api", "-X", "POST", `repos/${repository}/pulls/${number}/reviews`,
-        "-f", `commit_id=${head}`, "-f", "event=COMMENT", "-f", `body=${body}`], options));
+        "-f", `commit_id=${head}`, "-f", `event=${approve ? "APPROVE" : "COMMENT"}`, "-f", `body=${body}`], options));
     },
     async repairOwnDisclosure({ repository, number, head, job }) {
       if (repository !== cfg.gameRepoSlug || !Number.isSafeInteger(number) || number <= 0 ||
@@ -124,15 +202,27 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       return true;
     },
     async post({ ticket, text, visual }) {
+      const record = await writableTicket(ticket);
       const args = { kind: "ticket", number: Number(ticket), message: text, deliver: true, update_kind: "progress", delivery_mode: "reply" };
       if (visual) {
-        const record = await mcp.call("support", "support_get", { kind: "ticket", number: Number(ticket) }, false);
         const channel = record?.conversation?.channelId;
         if (Number(record?.number) !== Number(ticket) || !/^\d{16,20}$/.test(channel || "")) {
           throw new Error("Cannot verify the ticket channel for this screenshot.");
         }
+        if (visual.privateTicket !== undefined) {
+          if (visual.privateTicket !== Number(ticket) || record.category !== "bug" ||
+              !["open", "triaging", "assessed", "in_progress"].includes(record.status)) {
+            throw new Error("Reporter screenshots belong in their original open bug ticket.");
+          }
+          const target = await discordApi("GET", `/channels/${channel}`);
+          const hiddenFromEveryone = target.permission_overwrites?.some((entry) =>
+            entry.type === 0 && entry.id === target.guild_id && (BigInt(entry.deny) & 1024n) !== 0n);
+          if (target.id !== channel || !target.guild_id || !(target.type === 12 || (target.type === 0 && hiddenFromEveryone))) {
+            throw new Error("Could not verify a private ticket channel for this reporter screenshot.");
+          }
+        }
         const workdir = fs.mkdtempSync(path.join(os.tmpdir(), "keir-page-"));
-        const file = path.join(workdir, "page.png");
+        const file = path.join(workdir, visual.preview ? "design-preview.png" : "page.png");
         const key = `keir-${visual.id.slice(0, 24)}`;
         try {
           fs.writeFileSync(file, Buffer.from(visual.image.data, "base64"), { mode: 0o600 });
@@ -163,8 +253,11 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       return { deleted: true };
     },
     async resolve({ ticket, message, actions, followUp }) {
+      await writableTicket(ticket);
       const r = await mcp.call("support", "support_resolve", { number: Number(ticket), message, actions, ...(followUp ? { followUp } : {}), source: "agent", attribution: { agent: "keir", evidence: "slim Keir session" } }, true);
-      return { delivered: r?.notification?.status !== "failed", status: r?.ticket_status || null };
+      const status = String(r?.status || r?.ticket_status || "").toLowerCase();
+      if (!r?.ok || Number(r.number) !== Number(ticket) || !["resolved", "closed"].includes(status)) throw new Error("Support did not confirm the ticket was closed.");
+      return { delivered: r.notification?.status !== "failed", status };
     },
     async approval({ ticket, kind, id, payload }) {
       // Durable first, then the owner is told. The owner's answer comes back as an event.
@@ -174,7 +267,7 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       const sent = notifyOwner ? await notifyOwner({ ticket, kind, id, payload }) : { sent: false, reason: "no owner channel configured" };
       return { recorded: true, ...sent };
     },
-    async openPr({ ticket, title, body, tests }) {
+    async openPr({ ticket, title, body, tests, draft = false }) {
       const cwd = ticketCheckout(ticket);
       const branch = `keir/ticket-${Number(ticket)}`;
       // Host Git must not execute hooks from a model-writable worktree.
@@ -185,13 +278,41 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       const staged = (await checkoutGit(["diff", "--cached", "--name-only"])).split("\n").filter(Boolean);
       if (staged.some((f) => f === "node_modules" || f.startsWith("node_modules/"))) throw new Error("node_modules must not be committed.");
       if (staged.length) await checkoutGit(["commit", "-m", `${title}\n\n${body}\n\nTests: ${tests}`]);
-      const changes = await checkoutGit(["diff", "--name-only", "origin/development...HEAD"]);
+      const base = cfg.projectBase || "development";
+      const changes = await checkoutGit(["diff", "--name-only", "origin/"+base+"...HEAD"]);
       if (!changes.trim()) throw new Error("Nothing to publish: the branch has no changes against development.");
       // A normal push recreates deleted branches and refuses to overwrite divergent remote work.
-      await checkoutGit(["push", "-u", "origin", branch]);
-      const existing = JSON.parse(await gh(["pr", "list", "-R", cfg.gameRepoSlug, "--base", "development", "--head", branch, "--state", "open", "--limit", "1", "--json", "url"], { cwd }));
+      const credentials = draft ? await keirGitHubOptions() : {};
+      let head = branch;
+      if (draft) {
+        let destination = "origin";
+        const origin = new URL((await checkoutGit(["remote", "get-url", "origin"])).trim());
+        if (origin.protocol !== "https:" || origin.hostname !== "github.com" || origin.pathname.replace(/^\//,"").replace(/\.git$/,"").toLowerCase() !== cfg.gameRepoSlug.toLowerCase()) throw new Error("Keir draft PRs require the HTTPS GitHub origin.");
+        if (cfg.publicForkBase) {
+          const base = cfg.publicForkBase;
+          const forkName = "keir-bot/" + base.name;
+          let fork;
+          try { fork = JSON.parse(await gh(["api","repos/" + forkName], credentials)); }
+          catch (error) {
+            if (!/404|Not Found/i.test(error.message)) throw error;
+            fork = JSON.parse(await gh(["api","-X","POST","repos/" + cfg.gameRepoSlug + "/forks"], credentials));
+          }
+          if (fork.full_name?.toLowerCase() !== forkName.toLowerCase() || !fork.fork ||
+              (fork.parent?.id !== base.id && fork.source?.id !== base.network))
+            throw Error("GitHub did not confirm Keir's fork belongs to this project.");
+          destination = "https://github.com/" + fork.full_name + ".git";
+          head = "keir-bot:" + branch;
+        }
+        await git(["-C", cwd, "-c", "core.hooksPath=/dev/null", "-c", "credential.helper=",
+          "-c", "credential.helper=!gh auth git-credential", "push", destination, "HEAD:refs/heads/" + branch], credentials);
+      } else {
+        await checkoutGit(["push", "-u", "origin", branch]);
+      }
+      const existing = JSON.parse(await gh(["pr", "list", "-R", cfg.gameRepoSlug, "--base", base, "--head", branch, "--state", "open", "--limit", "1", "--json", "url"], { cwd }));
       if (existing.length) return { opened: true, url: existing[0].url };
-      const url = (await gh(["pr", "create", "-R", cfg.gameRepoSlug, "--base", "development", "--head", branch, "--title", title, "--body", `${body}\n\nTests: ${tests}`], { cwd })).trim().split("\n").pop();
+      const description = draft && cfg.gameRepoSlug?.toLowerCase() === "lakesidegamedev/ahdgame"
+        ? require("../operator/prdisclosure").withDisclosure(body) : body;
+      const url = (await gh(["pr", "create", "-R", cfg.gameRepoSlug, "--base", base, "--head", head, "--title", title, "--body", `${description}\n\nTests: ${tests}`, ...(draft ? ["--draft"] : [])], { cwd, ...credentials })).trim().split("\n").pop();
       return { opened: true, url };
     },
     /**
@@ -305,6 +426,7 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       return { title: r.title, url: r.url, device: r.device, text: r.text, note: r.note };
     },
     async siteView(input) {
+      if (input.panel) return require("../operator/ticket-sector-view").inspect(input.ticket, input, { envFile: cfg.ticketViewEnvFile });
       const result = await require("../operator/pageview").render(input);
       const url = new URL(result.url);
       if (url.protocol !== "https:" || !["www.ahousedividedgame.com", "ahousedividedgame.com"].includes(url.hostname)) {
@@ -327,16 +449,42 @@ function createLiveAdapters({ mcp, cfg, ticketCheckout, notifyOwner, gh = (args,
       const q = (collection, filter, projection, limit = 50) => mcp.call("heal-ops", "heal_query", { env: "prod", collection, filter, projection, limit }, false);
       return partyRolesFrom(q, character);
     },
-    async mergeToDevelopment({ pr }) {
+    async mergeToDevelopment({ pr, author, head, assertLive }) {
       const n = Number(String(pr).match(/\/pull\/(\d+)/)?.[1]);
       if (!n) throw new Error("Not a pull request url");
       const info = JSON.parse(await gh(["api", `repos/${cfg.gameRepoSlug}/pulls/${n}`]));
       if (info.base?.ref !== "development") throw new Error("Only pull requests into development can be merged here.");
+      if (author && (String(info.user?.id) !== author || info.head?.sha !== head || info.state !== "open")) {
+        return { merged: false, note: "The PR changed since the request. Confirm its current revision before merging." };
+      }
+      if (author && info.draft) {
+        const options = await keirGitHubOptions();
+        assertLive();
+        await gh(["pr", "ready", String(n), "-R", cfg.gameRepoSlug], options);
+        return { merged: false, retry: true, note: "I marked the pull request ready for review." };
+      }
       const runs = JSON.parse(await gh(["api", `repos/${cfg.gameRepoSlug}/commits/${info.head.sha}/check-runs?per_page=100`])).check_runs || [];
-      const missing = REQUIRED_CHECKS.filter((c) => !runs.some((r) => r.name === c && r.status === "completed" && r.conclusion === "success"));
-      if (missing.length) return { merged: false, waiting: missing, note: "Required checks are not green yet. Set a reminder and come back." };
-      await gh(["api", "-X", "PUT", `repos/${cfg.gameRepoSlug}/pulls/${n}/merge`, "-f", "merge_method=squash", "-f", `sha=${info.head.sha}`]);
-      return { merged: true };
+      const latest = new Map(runs.slice().sort((a, b) => a.id - b.id).map(run => [run.name, run]));
+      const missing = REQUIRED_CHECKS.filter(name => latest.get(name)?.conclusion !== "success" || latest.get(name)?.status !== "completed");
+      if (missing.length) {
+        const failed = missing.some(name => latest.get(name)?.status === "completed");
+        return { merged: false, retry: !failed, waiting: missing, note: `Required checks ${failed ? "need attention" : "are pending"}: ${missing.join(", ")}.` };
+      }
+      if (author && (info.mergeable !== true || info.mergeable_state !== "clean")) {
+        const state = info.mergeable_state || "unknown";
+        return { merged: false, retry: state === "unknown", note: `GitHub reports the merge state as ${state}.` };
+      }
+      const owner = cfg.gameRepoSlug.split("/")[0];
+      const promotions = JSON.parse(await gh(["api", `repos/${cfg.gameRepoSlug}/pulls?state=open&base=staging&head=${owner}:development`]));
+      if (!Array.isArray(promotions)) throw new Error("Could not verify the development promotion queue.");
+      if (promotions.length) return { merged: false, retry: true, waiting: ["development to staging"], promotion: promotions[0].number, note: "The active promotion is holding the merge." };
+      const options = author ? await keirGitHubOptions() : undefined;
+      if (author) assertLive();
+      const raw = await gh(["api", "-X", "PUT", `repos/${cfg.gameRepoSlug}/pulls/${n}/merge`, "-f", "merge_method=squash", "-f", `sha=${info.head.sha}`], options);
+      if (!author) return { merged: true };
+      const receipt = JSON.parse(raw);
+      if (!receipt.merged || !/^[a-f0-9]{40}$/.test(receipt.sha || "")) throw new Error("GitHub did not confirm the requested merge.");
+      return { merged: true, sha: receipt.sha };
     },
   };
 }

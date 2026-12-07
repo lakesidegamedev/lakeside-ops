@@ -46,7 +46,7 @@ function createSlimToolServer({ port = 0, log = () => {} } = {}) {
       const result = await t.handler(input || {});
       let image = null;
       let textResult = result;
-      if (["site_view", "ticket_screenshot"].includes(name) && result?.image) {
+      if (["site_view", "ticket_screenshot", "view_instruction_image", "render_preview"].includes(name) && result?.image) {
         ({ image, ...textResult } = result);
       }
       session.calls.push({ name, ms: Date.now() - started, ok: true });

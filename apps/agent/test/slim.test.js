@@ -176,6 +176,37 @@ test("visual replies carry the inspected page image without logging it", async (
   } finally { endpoint.close(); server.close(); }
 });
 
+test("a requested design is staged as a PNG and delivered only to the originating ticket", async t => {
+  const { ctx, tools } = fakeCtx();
+  const png = Buffer.from("preview PNG");
+  t.mock.method(require("../lib/operator/preview"), "render", async ({ html }) => {
+    assert.match(html, /Preview fixture/);
+    return { png };
+  });
+  const result = await tools.render_preview.handler({ html: "<h1>Preview fixture</h1>" });
+  assert.equal(result.image.data, png.toString("base64"));
+  let outgoing;
+  ctx.adapters.post = async args => { outgoing = args; return { delivered: true, visualAttached: true }; };
+  const msg = { text: "Here is the proposed layout with example prices.", kind: "answer", basis: "design preview", visual_example: true };
+  const reply = await tools.post_reply.handler(msg);
+  assert.equal(reply.delivery.visualAttached, true);
+  assert.equal(outgoing.ticket, ctx.ticket);
+  assert.equal(outgoing.visual.preview, true);
+  assert.deepEqual(outgoing.visual.image, result.image);
+  await assert.rejects(tools.post_reply.handler(msg), /render_preview/);
+});
+
+test("the verified owner panel is available to attach only through its ticket context", async () => {
+  const { tools, ctx } = fakeCtx();
+  ctx.adapters.siteView = async () => ({ privateSupportView: true, image: { data: "AA==", media_type: "image/png" } });
+  let outgoing;
+  ctx.adapters.post = async (args) => { outgoing = args; return { delivered: true, visualAttached: true }; };
+  await tools.site_view.handler({ path: "/corporation/123/sector/0123456789abcdef01234567", panel: "build" });
+  await tools.post_reply.handler({ kind: "update", text: "The build panel now shows when orders went unfilled.", basis: "site_view", visual_example: true });
+  assert.equal(outgoing.visual.privateTicket, outgoing.ticket);
+  assert.equal(outgoing.visual.privateTicket, 7);
+});
+
 test("tools: edit_reply and delete_reply change Keir's own posts in place", async () => {
   const edits = [], deletes = [];
   const { tools, store, ctx } = fakeCtx();
@@ -224,7 +255,7 @@ test("tools: receipts need the player's own read; PR text is public", async () =
   const pr = await tools.open_pr.handler({ title: "fix(bank): advance", body: "Reported by sababa in ticket", tests: "ok" });
   assert.equal(pr.opened, false);
   assert.ok(checkPublicText("see /root/projects/x").length);
-  const ok = await tools.open_pr.handler({ title: "fix(bank): central bank advance cannot be spent on bills", body: "Adds a guard.", tests: "bank tests pass" });
+  const ok = await tools.open_pr.handler({ title: "fix(bank): central bank advance cannot be spent on bills", body: "Adds a guard.", scope_checked: "Checked both bill payment paths.", tests: "bank tests pass" });
   assert.equal(ok.opened, true);
   assert.equal(store.load(7).prs.length, 1);
   await assert.rejects(tools.merge_to_development.handler({ pr: "https://example.invalid/pull/99" }), /own pull requests/);
@@ -404,6 +435,19 @@ test("record_owner_answer only when the owner wrote this wake", async () => {
   f.ctx.ownerSpoke = true;
   await f.tools.record_owner_answer.handler({ approval_id: r.id, status: "approved", answer: "yes" });
   assert.equal(f.store.load(7).approvals[0].status, "approved");
+});
+
+test("full operator ticket answers require the original decision and retain the actor", async () => {
+  const f = fakeCtx();
+  const r = await f.tools.request_compensation.handler({ amount: "CA$1", recipient: "x", basis: "b", evidence: "e" });
+  const a = { approval_id: r.id, status: "approved", answer: "approved" };
+  const msg = { authorId: "operator", at: f.store.load(7).approvals[0].at, text: "declined" };
+  f.ctx.operatorMessages = [msg];
+  await assert.rejects(f.tools.record_owner_answer.handler(a), /verified full operator/);
+  msg.text = "approved";
+  await f.tools.record_owner_answer.handler(a);
+  assert.equal(f.store.load(7).approvals[0].answeredBy, "operator");
+  await assert.rejects(f.tools.record_owner_answer.handler(a), /no longer pending/);
 });
 
 test("request_decision: an owner or staff decision already on the ticket is used, not asked again", async () => {
@@ -592,12 +636,12 @@ test("resolve_ticket: only after confirmation, a request to close, or 2 quiet ho
   f.ctx.now = () => clock;
   f.ctx.adapters.readTicket = async () => ({ status: "open" });
   f.ctx.adapters.resolve = async () => { sent++; return { delivered: true }; };
-  let player = [{ at: "2026-11-25T14:00:00Z", text: "tech says 2036" }];
+  let player = [{ kind: "player_message", at: "2026-11-25T14:00:00Z", text: "tech says 2036" }];
   f.ctx.adapters.historyRead = async () => ({ events: player });
   const s = f.store.load(7); s.lastPlayerAt = "2026-11-25T14:00:00Z"; f.store.save(s);
   const close = { message: "Your report is closed.", basis: "fix live receipt" };
   assert.match((await f.tools.resolve_ticket.handler(close)).note, /Post the answer/);
-  f.store.save(S.recordPost(f.store.load(7), { text: "It's live now.", kind: "update", delivered: true }, Date.parse("2026-11-25T18:58:00Z")));
+  f.store.save(S.recordPost(f.store.load(7), { text: "It's live now.", kind: "answer", delivered: true }, Date.parse("2026-11-25T18:58:00Z")));
   // Two minutes after "it's live": refused (ticket 1902).
   const early = await f.tools.resolve_ticket.handler(close);
   assert.equal(early.resolved, false);
@@ -605,12 +649,12 @@ test("resolve_ticket: only after confirmation, a request to close, or 2 quiet ho
   // A made-up confirmation is refused.
   assert.equal((await f.tools.resolve_ticket.handler({ ...close, player_confirmed: "works now, thanks" })).resolved, false);
   // The player writes something else after the post: answer first.
-  player = [...player, { at: "2026-11-25T19:30:00Z", text: "still shows 2036 on one plant" }];
+  player = [...player, { kind: "player_message", at: "2026-11-25T19:30:00Z", text: "still shows 2036 on one plant" }];
   clock = Date.parse("2026-11-26T20:00:00Z");
   assert.match((await f.tools.resolve_ticket.handler(close)).note, /wrote after your last post/);
   // They confirm after a new post: allowed.
-  f.store.save(S.recordPost(f.store.load(7), { text: "That plant is fixed too.", kind: "update", delivered: true }, Date.parse("2026-11-26T20:05:00Z")));
-  player = [...player, { at: "2026-11-26T20:10:00Z", text: "Works now, thanks!" }];
+  f.store.save(S.recordPost(f.store.load(7), { text: "That plant is fixed too.", kind: "answer", delivered: true }, Date.parse("2026-11-26T20:05:00Z")));
+  player = [...player, { kind: "player_message", at: "2026-11-26T20:10:00Z", text: "Works now, thanks!" }];
   clock = Date.parse("2026-11-26T20:11:00Z");
   assert.equal((await f.tools.resolve_ticket.handler({ ...close, player_confirmed: "works now, thanks" })).resolved, true);
   assert.equal(sent, 1);
@@ -622,19 +666,19 @@ test("resolve_ticket: 2 quiet hours, or the player asking to close", async () =>
   f.ctx.now = () => clock;
   f.ctx.adapters.readTicket = async () => ({ status: "open" });
   f.ctx.adapters.resolve = async () => ({ delivered: true });
-  f.ctx.adapters.historyRead = async () => ({ events: [{ at: "2026-11-25T14:00:00Z", text: "you can close this" }] });
-  f.store.save(S.recordPost(f.store.load(7), { text: "It's live now.", kind: "update", delivered: true }, Date.parse("2026-11-25T19:00:00Z")));
+  f.ctx.adapters.historyRead = async () => ({ events: [{ kind: "player_message", at: "2026-11-25T14:00:00Z", text: "you can close this" }] });
+  f.store.save(S.recordPost(f.store.load(7), { text: "It's live now.", kind: "answer", delivered: true }, Date.parse("2026-11-25T19:00:00Z")));
   assert.equal((await f.tools.resolve_ticket.handler({ message: "Closed.", basis: "x" })).resolved, true, "2 quiet hours passed");
   clock = Date.parse("2026-11-25T20:30:00Z");
-  f.store.save(S.recordPost(f.store.load(7), { text: "One more note.", kind: "update", delivered: true }, Date.parse("2026-11-25T20:00:00Z")));
+  f.store.save(S.recordPost(f.store.load(7), { text: "One more note.", kind: "answer", delivered: true }, Date.parse("2026-11-25T20:00:00Z")));
   assert.equal((await f.tools.resolve_ticket.handler({ message: "Closed.", basis: "x" })).resolved, false, "only 30 minutes after the last post");
   const g = fakeCtx();
   g.ctx.now = () => Date.parse("2026-11-25T19:05:00Z");
   g.ctx.adapters.readTicket = async () => ({ status: "open" });
   g.ctx.adapters.resolve = async () => ({ delivered: true });
-  g.ctx.adapters.historyRead = async () => ({ events: [{ at: "2026-11-25T19:03:00Z", text: "All good, you can close this ticket" }] });
-  g.store.save(S.recordPost(g.store.load(7), { text: "It's live now.", kind: "update", delivered: true }, Date.parse("2026-11-25T19:00:00Z")));
-  assert.equal((await g.tools.resolve_ticket.handler({ message: "Closed.", basis: "x", player_asked_to_close: "you can close this ticket" })).resolved, true);
+  g.ctx.adapters.historyRead = async () => ({ events: [{ kind: "player_message", at: "2026-11-25T19:03:00Z", text: "All good, you can close this ticket" }] });
+  g.store.save(S.recordPost(g.store.load(7), { text: "It's live now.", kind: "answer", delivered: true }, Date.parse("2026-11-25T19:00:00Z")));
+  assert.equal((await g.tools.resolve_ticket.handler({ message: "Closed.", basis: "x", player_asked_to_close: "All good, you can close this ticket" })).resolved, true);
 });
 
 test("spam cap on ticket 1904's timeline: the fourth post and the repeated screenshot ask are stopped", () => {
@@ -738,7 +782,7 @@ test("open_pr stops when an open or merged fix from the last 48 hours exists", a
   const soft = await f.tools.open_pr.handler({ title: "fix: x", body: "y", tests: "z" });
   assert.equal(soft.opened, false);
   assert.equal(soft.related[0].number, 7572);
-  assert.equal((await f.tools.open_pr.handler({ title: "fix: x", body: "y", tests: "z", related_checked: "7572 changes the pill colours, not the label width" })).opened, true);
+  assert.equal((await f.tools.open_pr.handler({ title: "fix: x", body: "y", tests: "z", scope_checked: "Checked all shared label callers.", related_checked: "7572 changes the pill colours, not the label width" })).opened, true);
   assert.equal(opened, 1);
 });
 
@@ -792,6 +836,46 @@ test("fast watch: a person's new message is seen on the next tick; bots and the 
   assert.deepEqual(seen.map((h) => [h.ticket, h.messageId, h.authorId]), [[1904, "102", "7"]]);
   await w.tick();
   assert.equal(seen.length, 1, "each message once");
+});
+
+test("fast watch: healthy channels deliver on each tick while another channel times out", async () => {
+  const { createFastWatch } = require("../lib/slim/fastwatch");
+  const seen = [];
+  const logs = [];
+  let releaseSlow;
+  const stalled = new Promise((resolve) => { releaseSlow = resolve; });
+  let slowPolls = 0;
+  let healthyMessage = "101";
+  const discord = async (method, route) => {
+    if (route.endsWith("?limit=1")) return [{ id: "100" }];
+    if (route.startsWith("/channels/slow/")) {
+      slowPolls++;
+      await stalled;
+      throw new Error("request timed out");
+    }
+    assert.equal(route, `/channels/healthy/messages?after=${BigInt(healthyMessage) - 1n}&limit=20`);
+    return [{ id: healthyMessage, author: { id: "7" } }];
+  };
+  const w = createFastWatch({ discord, onHuman: async (hit) => seen.push(hit.messageId), log: (msg) => logs.push(msg) });
+  w.watch("slow", { ticket: 1904 });
+  w.watch("healthy", { ticket: 1905 });
+  await w.tick();
+
+  const first = w.tick();
+  let second;
+  try {
+    await new Promise(setImmediate);
+    assert.deepEqual([...seen], ["101"], "delivery happens before the slow request finishes");
+    healthyMessage = "102";
+    second = w.tick();
+    await new Promise(setImmediate);
+    assert.deepEqual([...seen], ["101", "102"], "the next tick can still poll the healthy channel");
+    assert.equal(slowPolls, 1, "the stalled channel does not get a duplicate request");
+  } finally {
+    releaseSlow();
+    await Promise.all([first, second]);
+  }
+  assert.deepEqual(logs, ["[keir-slim] fast watch slow: request timed out"]);
 });
 
 test("limiter: owner and staff wakes jump the queue when every slot is busy", async () => {
@@ -913,12 +997,12 @@ test("intake: a brand-new ticket carries its channel and opening time, and the c
   const mcp = { call: async (s, tool, a) => {
     if (tool === "support_list") return { items };
     if (tool === "support_get") return { conversation: { channelId: "1575403035826458677" } };
-    return { title: "x", opened: "2026-11-26T06:49:14.767Z", events: events[a.number] };
+    return { title: "x", opened: "2026-11-26T06:49:14.767Z", events: events[a.number] || [] };
   } };
   const state = intake.createIntakeState(path.join(tmp(), "intake.json"));
   await intake.poll({ mcp, cfg: { ownerIds: [] }, state, first: true, now: Date.parse("2026-11-26T06:00:00Z") });
   items.push({ kind: "ticket", number: 1906, category: "bug" }, { kind: "ticket", number: 1907, category: "moderation" });
-  assert.deepEqual((await intake.newTickets({ mcp, state })).map((t) => t.number), [1906, 1907], "moderation tickets get the same fast pickup");
+  assert.deepEqual((await intake.newTickets({ mcp, state })).map((t) => t.number), [1906], "moderator tickets stay out of fast pickup");
   const got = await intake.poll({ mcp, cfg: { ownerIds: [] }, state, first: false, now: Date.parse("2026-11-26T06:49:20Z") });
   assert.equal(got[0].isNew, true);
   assert.equal(got[0].channelId, "1575403035826458677");
@@ -926,7 +1010,7 @@ test("intake: a brand-new ticket carries its channel and opening time, and the c
   assert.deepEqual(await intake.newTickets({ mcp, state }), [], "seen now");
 });
 
-test("moderation: picked up like any ticket; one already answered by the team is watched quietly", async () => {
+test("moderation: new and existing tickets stay with staff after further messages", async () => {
   const intake = require("../lib/slim/intake");
   const items = [];
   const events = {
@@ -938,10 +1022,10 @@ test("moderation: picked up like any ticket; one already answered by the team is
   await intake.poll({ mcp, cfg: { ownerIds: [] }, state, first: true, now: Date.parse("2026-11-26T16:00:00Z") });
   items.push({ kind: "ticket", number: 1907, category: "moderation" }, { kind: "ticket", number: 1909, category: "moderation" });
   const got = await intake.poll({ mcp, cfg: { ownerIds: [] }, state, first: false, now: Date.parse("2026-11-26T17:10:05Z") });
-  assert.deepEqual(got.map((g) => [g.ticket, g.category, Boolean(g.isNew)]), [[1909, "moderation", true]], "1907 was answered already: no wake, no replay");
+  assert.deepEqual(got, []);
   events[1907].push({ id: "1907:m2", kind: "player_message", who: "player jbm", at: "2026-11-26T17:20:00Z", text: "thanks, anything else?" });
   const later = await intake.poll({ mcp, cfg: { ownerIds: [] }, state, first: false, now: Date.parse("2026-11-26T17:20:05Z") });
-  assert.deepEqual(later.map((g) => [g.ticket, g.events.map((e) => e.text)]), [[1907, ["thanks, anything else?"]]], "its next message wakes Keir");
+  assert.deepEqual(later, []);
 });
 
 test("moderation: neutral moderator summary without personal data; never accuse the reported player", async () => {
@@ -960,10 +1044,10 @@ test("moderation: neutral moderator summary without personal data; never accuse 
   await f.tools.mod_summary.handler({ text: "Follow up: the reporter added nothing new. Still for moderators to review." });
   assert.equal((await f.tools.mod_summary.handler({ text: "A third note for moderators." })).posted, false, "two summaries per ticket at most");
   assert.equal(posted.length, 2);
-  // The reporter is told what was checked, never that someone is an alt or will be punished.
+  // Player-facing replies stay silent, including neutral acknowledgements.
   const reply = await f.tools.post_reply.handler({ text: "Those two are clearly alts and will be banned.", kind: "answer", basis: "alt_ring_audit" });
   assert.equal(reply.posted, false);
-  assert.equal((await f.tools.post_reply.handler({ text: "I checked both accounts with our alt-account check and sent what it showed to the moderators. They review every report.", kind: "answer", basis: "alt_ring_audit" })).posted, true);
+  assert.equal((await f.tools.post_reply.handler({ text: "I checked both accounts with our alt-account check and sent what it showed to the moderators. They review every report.", kind: "answer", basis: "alt_ring_audit" })).posted, false);
 });
 
 test("one slot per ticket: a burst of messages joins the queued wake or one follow-up, never fills every slot", async () => {
@@ -1131,7 +1215,7 @@ test("an owner question is always answered: up to two re-wakes, never for an asi
   for (let i = 0; i < 20 && f.sessions.calls.length < 3; i++) await new Promise((r) => setTimeout(r, 20));
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(f.sessions.calls.length, 3, "the first wake plus two re-wakes, no more");
-  assert.match(f.sessions.calls[1].prompt, /The owner asked you directly.*Does Canada have no industry laws/);
+  assert.match(f.sessions.calls[1].prompt, /The authorized requester asked you directly.*Does Canada have no industry laws/);
   assert.match(f.sessions.calls[1].prompt, /Never record the answer only in ticket state/);
   const g = hostFixture({ script: () => [["finish", { next_step: "x", waits_on: "nothing" }]] });
   await g.host.deliver(1914, [{ role: "owner", name: "egg3901", at: "2026-11-27T06:00:00Z", text: "yeah" }]);
@@ -1280,6 +1364,45 @@ test("staff: Discord role pings route from private channels and threads", () => 
   ]);
 });
 
+test("player-only mode investigates consecutive public requests and leaves staff channels alone", async () => {
+  const { createMentionRouter, createPublicResponder } = require("../lib/slim/public");
+  const answers = [];
+  const responder = createPublicResponder({
+    stateFile: path.join(tmp(), "public.json"),
+    log: () => {},
+    mayAct: () => true,
+    staffReply: () => { throw new Error("Player-only requests cannot access staff tools"); },
+    judge: async message => {
+      assert.equal(message.access, "player");
+      assert.equal(message.staff, false);
+      answers.push(message.replyContext);
+      return { posted: true };
+    }
+  });
+  const route = createMentionRouter({
+    guildId: "guild", botId: "keir", allowsPublicChannel: id => id === "general" || id === "dev-bot",
+    guild: {
+      roles: [{ id: "dev", name: "Developer" }],
+      channels: [{ id: "general", name: "general", type: 0 }, { id: "dev-bot", name: "dev-bot", type: 0 },
+        { id: "thread", parent_id: "dev-bot", type: 11 }, { id: "private", parent_id: "general", type: 12 }]
+    },
+    onMention: responder.handle
+  });
+  const report = "I merged a company into mine, but the plant vanished";
+  const event = {
+    guild_id: "guild", channel_id: "general", id: "first", author: { id: "ben" },
+    member: { roles: ["dev"] }, mentions: [{ id: "keir" }], content: "<@keir> look into this please",
+    referenced_message: { content: report, author: { id: "reporter" } }
+  };
+  await route("MESSAGE_CREATE", event);
+  await route("MESSAGE_CREATE", { ...event, id: "second", member: { roles: [] } });
+  await route("MESSAGE_CREATE", event);
+  for (const id of ["dev-bot", "thread", "private"]) {
+    route("MESSAGE_CREATE", { ...event, id, channel_id: id });
+  }
+  assert.deepEqual(answers, [report, report]);
+});
+
 test("staff: a failed Discord send retries after restart without redoing the work", async () => {
   const { createPublicResponder } = require("../lib/slim/public");
   const file = path.join(tmp(), "staff.json");
@@ -1397,6 +1520,37 @@ test("advisors: a junior developer gets analysis and an ordinary player uses hel
     answerGameplay: async ({ content }) => ({ text: content === question ? "A grounded answer on taxes and the ramp." : null }) });
   assert.equal(await answer(seen[0]), "A grounded answer on taxes and the ramp.");
   await assert.rejects(answer({ ...seen[0], content: "Check ticket #1938" }), /not a ticket request/);
+});
+
+test("developer follow-ups carry the report context, including another agent's update", async () => {
+  const { createMentionRouter } = require("../lib/slim/public");
+  const { createStaffReply } = require("../lib/slim/staff-mentions");
+  const report = "The safeguards reported tail price spike, physical supply wall.";
+  const answer = createStaffReply({
+    ticketForChannel: () => 0,
+    answerGameplay: async ({ replyContext, content }) => ({
+      text: replyContext === report || content === "<@123456789>" ? "Extra demand was limited because supply was tight." : null,
+    }),
+  });
+  const dispatch = createMentionRouter({
+    guildId: "guild", botId: "keir", staffIds: [], developmentChannel: "dev",
+    guild: { roles: [{ id: "junior", name: "Junior Developer" }] },
+    onMention: answer,
+  });
+  const event = {
+    guild_id: "guild", channel_id: "dev", id: "123", content: "In English?",
+    author: { id: "ben" }, member: { roles: ["junior"] },
+  };
+  const expected = "Extra demand was limited because supply was tight.";
+  assert.equal(await dispatch("MESSAGE_CREATE", {
+    ...event, referenced_message: { author: { id: "keir" }, content: report },
+  }), expected);
+  assert.equal(await dispatch("MESSAGE_CREATE", {
+    ...event, mentions: [{ id: "keir" }], referenced_message: { author: { id: "other-agent" }, content: report },
+  }), expected);
+  assert.equal(await dispatch("MESSAGE_CREATE", {
+    ...event, content: "<@123456789>", mentions: [{ id: "keir" }],
+  }), expected);
 });
 
 test("config selects Slim Keir provider defaults and validates the provider", () => {
@@ -1536,4 +1690,256 @@ test("staff approval mirror authorizes juniors and closes both copies of a test"
   await legacy.configureMirror(mirror);
   await legacy.flushMirrors(() => ({ status: "pending" }), () => true, async () => "active");
   assert.equal(messages.size, 3, "Legacy cards are not backfilled");
+});
+
+test("resolution rereads every page and the live channel before using an old confirmation", async () => {
+  const f = fakeCtx();
+  const at = "2026-12-01T10:00:00Z";
+  const later = "2026-12-02T10:00:00Z";
+  const confirmed = { kind: "player_message", at, text: "works now", authorId: "123" };
+  const problem = { kind: "player_message", at: later, text: "another issue", authorId: "123" };
+  f.ctx.adapters.readTicket = async () => ({ status: "open" });
+  f.ctx.adapters.historyRead = async ({ offset }) => offset
+    ? { events: [problem] } : { events: [confirmed], nextOffset: 1 };
+  const close = { message: "Closed.", basis: "checked", player_asked_to_close: "works now" };
+  assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, false);
+  f.ctx.adapters.historyRead = async () => ({ events: [confirmed] });
+  f.ctx.adapters.readTicket = async () => ({ status: "open", recentChannelMessages: [{ ...problem, bot: false }] });
+  assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, false);
+  f.ctx.adapters.historyRead = async () => { throw Error("offline"); };
+  assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, false);
+});
+
+test("quiet after a progress report leaves a ticket open", async () => {
+  const f = fakeCtx();
+  f.ctx.adapters.readTicket = async () => ({ status: "open" });
+  f.ctx.adapters.historyRead = async () => ({ events: [] });
+  f.store.save(S.recordPost(f.store.load(7), { text: "Still tracing the order.", kind: "update", delivered: true }, Date.now() - 3 * 3600000));
+  assert.equal((await f.tools.resolve_ticket.handler({ message: "Closed.", basis: "quiet" })).resolved, false);
+});
+
+test("a repair PR carries the scope comparison through the actual publication adapter", async () => {
+  const f = fakeCtx();
+  const change = { title: "fix: use paid orders", body: "Share the calculation.", tests: "Market tests pass." };
+  assert.equal((await f.tools.open_pr.handler(change)).opened, false);
+  let body;
+  f.ctx.adapters.openPr = async args => { body = args.body; return { opened: true }; };
+  const scope = "Both views read the shared market input. Tested a partially filled region and an empty region.";
+  assert.equal((await f.tools.open_pr.handler({ ...change, scope_checked: scope })).opened, true);
+  assert.ok(body.includes(scope));
+});
+
+test("visible ticket channels missing from support are flagged once after a second census", async () => {
+  const calls = [];
+  const check = require("../lib/slim/channel-coverage").createChannelCoverage({
+    mcp: { call: async (...args) => { calls.push(args); return { id: 8 }; } },
+    listChannels: async () => [{ id: "c", name: "ticket-bug-player-42" }, { id: "d", name: "general" }],
+    getTicket: async () => ({ missing: true }), isStopped: () => false,
+  });
+  assert.deepEqual(await check({}), ["c"]);
+  assert.equal(calls.length, 0);
+  await check({});
+  await check({});
+  assert.equal(calls.length, 1);
+  assert.deepEqual(await check({ 42: { open: true, channelId: "c" } }), []);
+});
+
+test("merged repair needs a matching live result and player verification before a quiet close", async () => {
+  const f = fakeCtx();
+  f.ctx.adapters.readTicket = async () => ({ status: "open" });
+  f.ctx.adapters.historyRead = async () => ({ events: [] });
+  const pr = "https://example.invalid/pull/42";
+  let s = S.applyUpdate(f.store.load(7), { prs: [{ url: pr, state: "merged" }] });
+  const postedAt = Date.now() - 3 * 3600000;
+  s = S.recordPost(s, { text: "The result is correct.", kind: "answer", delivered: true }, postedAt);
+  f.store.save(s);
+  const close = { message: "Closed.", basis: "verified" };
+  f.ctx.adapters.deployStatus = async () => ({ live: true });
+  assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, false);
+  f.store.save(S.addReceipt(s, "fixLive", { pr, verifiedRead: "Checked the live view." }, postedAt - 1000));
+  f.ctx.adapters.deployStatus = async () => ({ live: false });
+  assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, false);
+  f.ctx.adapters.deployStatus = async () => ({ live: true });
+  assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, true);
+});
+
+test("reopening an existing ticket refreshes the watched channel and wakes it without replaying old messages", async () => {
+  const intake = require("../lib/slim/intake");
+  const state = intake.createIntakeState(path.join(tmp(), "intake.json"));
+  state.data.tickets[9] = { open: false, seen: ["old"], channelId: "previous" };
+  const mcp = { call: async (_, name) => {
+    if (name === "support_list") return { items: [{ kind: "ticket", number: 9, category: "bug" }] };
+    if (name === "support_get") return { conversation: { channelId: "replacement" } };
+    return { events: [{ id: "old", kind: "player_message", at: "2026-10-01", text: "old" }] };
+  } };
+  const [wake] = await intake.poll({ mcp, state, cfg: { ownerIds: [] } });
+  assert.equal(wake.reopened, true);
+  assert.equal(state.data.tickets[9].channelId, "replacement");
+  assert.deepEqual(wake.events.map(e => e.role), ["system"]);
+});
+
+test("dispute review can use a fresh staff read from this ticket and excludes unrelated or self-authored notes", async () => {
+  const { ctx, store, tools } = fakeCtx();
+  const s = store.load(7);
+  s.dispute = { at: "2026-12-01T10:00:00Z", text: "The market showed a surplus." };
+  store.save(s);
+  const proof = { action: "Order receipt showed no delivery.", comparison: "The outlet receipt still had unsold units.", finding: "Same market and same settlement turn." };
+  ctx.adapters.mcpCall = async () => ({ value: proof.action });
+  await tools.game_read.handler({ server: "gamestate", tool: "trace_order" });
+  const event = { event_type: "progress", actor: "codex:operator", created_at: "2026-12-01T11:00:00Z", summary: proof.comparison };
+  async function read(tickets, changes) {
+    ctx.adapters.mcpCall = async () => ({ id: 8, tickets, events: [{ ...event, ...changes }] });
+    await tools.kanban_read.handler({ tool: "kanban_get", args: { id: 8 } });
+    return (await tools.review_disputed_diagnosis.handler(proof)).recorded;
+  }
+  assert.equal(await read([99]), false);
+  assert.equal(await read([7], { created_at: "2026-11-30T12:00:00Z" }), false);
+  assert.equal(await read([7], { actor: "keir" }), false);
+  assert.equal(await read([7]), true);
+});
+
+test("owner unban and exemption request in #dev-bot runs via heal-ops even for a moderation ticket", async () => {
+  const { createModerationActions, parseModerationAction } = require("../lib/slim/moderation-actions");
+  const { createStaffReply } = require("../lib/slim/staff-mentions");
+  assert.deepEqual(
+    parseModerationAction("<@1479984768194969663> can you add an exemption to the user and unban them for ticket #1953?"),
+    { unban: true, exempt: true, ticket: 1953, username: null }
+  );
+  assert.equal(parseModerationAction("check ticket #1953 status"), null);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "keir-mod-action-"));
+  const stateFile = path.join(dir, "moderation-actions.json");
+  const applied = [];
+  let userBanned = true;
+  const mcp = {
+    async call(server, tool, args) {
+      if (server === "support" && tool === "support_history_get") {
+        return { reporter: "osahuo", character: "Osahuo C. Osahon" };
+      }
+      if (server === "heal-ops" && tool === "heal_query") {
+        if (args.collection === "users" && args.filter?.isAdmin) {
+          return { ok: true, docs: [{ _id: "6a1082556b36a0ff66ae250c", username: "egg3901" }] };
+        }
+        if (args.collection === "users") {
+          return {
+            ok: true,
+            docs: [{
+              _id: "6b07a0a23d1239ec5b0da803",
+              username: "osahuo",
+              isBanned: userBanned,
+              bannedAt: "2026-12-04T00:51:10.477Z",
+              deviceKey: "dev-1",
+              trackingId: "trk-1",
+            }],
+          };
+        }
+        if (args.collection === "bannedDevices") {
+          return { ok: true, docs: [{ _id: "bd1", kind: "deviceKey", value: "dev-1" }] };
+        }
+        if (args.collection === "altClusters") {
+          return { ok: true, docs: [{ _id: "6b11726c900cc3e239d9cc41", size: 2, confidence: 0.857, topEvidence: ["ev-1"], status: "open" }] };
+        }
+        return { ok: true, docs: [] };
+      }
+      if (server === "heal-ops" && tool === "heal_adhoc_plan") {
+        const id = args.collection === "altClusters" ? "6b11726c900cc3e239d9cc41" : "6b07a0a23d1239ec5b0da803";
+        return { ok: true, token: { id: `tok-${applied.length + 1}` }, plan: { affected: 1, touched: [{ collection: args.collection, ids: [id] }] } };
+      }
+      if (server === "heal-ops" && tool === "heal_adhoc_apply") {
+        applied.push({ collection: args.collection, kind: args.action.kind, requestedBy: args.requestedBy });
+        if (args.collection === "users" && args.action.kind === "set") userBanned = false;
+        return { ok: true, runId: `run-${applied.length}` };
+      }
+      throw new Error(`unexpected mcp call ${server}.${tool}`);
+    },
+  };
+
+  const nowMs = Date.parse("2026-12-04T16:55:00Z");
+  const modActions = createModerationActions({
+    file: stateFile,
+    mcp,
+    ownerIds: ["333052320252297216"],
+    ownerNames: ["egg3901"],
+    mayAct: () => true,
+    now: () => nowMs,
+  });
+  const reply = createStaffReply({
+    ownerIds: ["333052320252297216"],
+    moderationAction: modActions.request,
+    ticketForChannel: () => 0,
+    readTicket: async () => ({ number: 1953, category: "moderation" }),
+    enqueue: async () => "staff-only",
+  });
+
+  // Non-owner is refused.
+  const denied = await reply({
+    channelId: "1479993850205569034",
+    developmentChannel: true,
+    access: "engineering",
+    authorId: "999999999999999999",
+    authorName: "someone",
+    messageId: "1578454549675376790",
+    at: "2026-12-04T16:54:50Z",
+    content: "<@1479984768194969663> unban user for ticket #1953",
+  });
+  assert.match(denied, /only be requested by the owner/i);
+  assert.equal(applied.length, 0);
+
+  // Owner in #dev-bot succeeds and does not fall through to "handled by staff".
+  const msg = {
+    channelId: "1479993850205569034",
+    developmentChannel: true,
+    access: "engineering",
+    authorId: "333052320252297216",
+    authorName: "egg3901",
+    messageId: "1578454549675376795",
+    at: "2026-12-04T16:54:50Z",
+    content: "<@1479984768194969663> can you add an exemption to the user and unban them for ticket #1953?",
+  };
+  const okReply = await reply(msg);
+  assert.match(okReply, /unbanned `osahuo`/);
+  assert.match(okReply, /dismissed 1 open alt cluster/);
+  assert.match(okReply, /isBanned: false/);
+  assert.deepEqual(applied.map((a) => `${a.collection}:${a.kind}`), [
+    "users:set",
+    "users:unset",
+    "bannedDevices:delete",
+    "altClusters:set",
+  ]);
+  assert.ok(applied.every((a) => a.requestedBy === "6a1082556b36a0ff66ae250c"));
+
+  // Duplicate Discord messageId is idempotent and does not re-apply.
+  const retryReply = await reply(msg);
+  assert.equal(retryReply, okReply);
+  assert.equal(applied.length, 4);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("a new UTC day releases held daily-budget work and preserves cumulative and staff pauses", async () => {
+  const f = hostFixture();
+  try {
+    for (const [ticket, by, minutes] of [[11, "budget", 1], [12, "budget", 99999], [13, "staff", 1]]) {
+      const state = f.store.load(ticket);
+      state.paused = { by };
+      state.budget = { day: "2001-01-01", wakes: 50, minutes, alerted: true };
+      f.store.save(state);
+      f.host.refreshDailyBudget(state);
+      assert.equal(f.store.load(ticket).paused?.by, ticket === 11 ? undefined : by);
+      assert.equal(state.budget.wakes, 0);
+      assert.equal(state.budget.minutes, minutes);
+    }
+  } finally { f.toolServer.close(); }
+});
+
+test("an unconfirmed resolution keeps the open ticket scheduled and lets the session continue", async () => {
+  const f = fakeCtx();
+  const finish = { next_step: "Ticket resolved.", waits_on: "nothing" };
+  assert.equal((await f.tools.finish.handler(finish)).state, "open");
+  assert.equal(f.ctx.finished, null);
+  const state = f.store.load(7);
+  assert.match(state.reminder.reason, /latest messages/);
+  assert.equal(S.reconcileCompletion(state), false);
+  state.closed = true;
+  f.store.save(state);
+  assert.equal((await f.tools.finish.handler(finish)).state, "waiting");
 });

@@ -4,14 +4,12 @@
 // The ticket history (support_history_get) is the source: every player, staff
 // and owner message lands there within seconds, Discord channel or not.
 //
-// Never handled: internal investigation tickets. Moderation tickets are
-// handled with their own limits (see BRIEF.md and the mod_summary tool). A ticket already open when Keir starts gets one
-// takeover wake; its earlier messages are read from the history, not replayed.
+// Moderation and investigation tickets are handled by staff.
 
 const fs = require("node:fs");
 const path = require("node:path");
 
-const SKIP_CATEGORIES = new Set(["investigation"]);
+const SKIP_CATEGORIES = new Set(["investigation", "moderation"]);
 const HUMAN = { player_message: "player", staff_message: "staff", participant_message: "participant" };
 
 function roleFor(e, cfg) {
@@ -36,14 +34,23 @@ function createIntakeState(file) {
   return { data, save };
 }
 
-async function readAll(mcp, n) {
-  const events = []; let offset = 0, head = null;
-  for (let i = 0; i < 20; i++) {
-    const r = await mcp.call("support", "support_history_get", { number: n, offset, limit: 300 }, false);
-    head ||= r; events.push(...(r.events || []));
-    if (r.nextOffset == null) break; offset = r.nextOffset;
+async function readHistory(readPage, number, kinds) {
+  const events = [];
+  let offset = 0, head;
+  for (let page = 0; page < 100; page++) {
+    const result = await readPage({ number, offset, limit: 300, ...(kinds ? { kinds } : {}) });
+    if (!Array.isArray(result?.events)) throw new Error("Ticket history unavailable.");
+    head ||= result;
+    events.push(...result.events);
+    if (result.nextOffset == null) return { ...head, nextOffset: null, events };
+    if (!Number.isSafeInteger(result.nextOffset) || result.nextOffset <= offset) break;
+    offset = result.nextOffset;
   }
-  return { ...head, events };
+  throw new Error("Ticket history incomplete.");
+}
+
+function readAll(mcp, n) {
+  return readHistory(args => mcp.call("support", "support_history_get", args, false), n);
 }
 
 /**
@@ -55,7 +62,8 @@ async function poll({ mcp, cfg, state, first, now = Date.now(), staffSourced = (
   state.data.liveSince ||= new Date(now).toISOString();
   const live = Date.parse(state.data.liveSince);
   const list = await mcp.call("support", "support_list", { kind: "ticket", openOnly: true, limit: 60 }, false);
-  const open = (list.items || []).filter((t) => t.kind === "ticket" && !SKIP_CATEGORIES.has(String(t.category || "").toLowerCase()));
+  if (!Array.isArray(list?.items)) throw new Error("Open ticket list unavailable.");
+  const open = list.items.filter((t) => t.kind === "ticket" && !SKIP_CATEGORIES.has(String(t.category || "").toLowerCase()));
   const out = [];
   const openNow = new Set(open.map((t) => Number(t.number)));
   for (const n of Object.keys(state.data.tickets)) if (!openNow.has(Number(n))) state.data.tickets[n].open = false;
@@ -68,7 +76,8 @@ async function poll({ mcp, cfg, state, first, now = Date.now(), staffSourced = (
     const known = state.data.tickets[n];
     const names = [h.reporter, h.character].filter(Boolean);
     // The ticket's Discord channel, for the typing indicator and fast pickup.
-    let channelId = known?.channelId || null;
+    const reopened = known?.open === false;
+    let channelId = reopened ? null : known?.channelId || null;
     if (!channelId) { try { channelId = (await mcp.call("support", "support_get", { kind: "ticket", number: n }, false))?.conversation?.channelId || null; } catch { /* retried next poll */ } }
     if (!known) {
       const ids = h.events.map((e) => e.id).filter(Boolean);
@@ -94,15 +103,17 @@ async function poll({ mcp, cfg, state, first, now = Date.now(), staffSourced = (
       }
       continue;
     }
+    if (reopened && !channelId) continue;
     known.open = true;
     if (channelId) known.channelId = channelId;
     const seen = new Set(known.seen);
     const fresh = h.events.filter((e) => e.id && !seen.has(e.id));
-    if (!fresh.length) continue;
+    if (!fresh.length && !reopened) continue;
     known.seen.push(...fresh.map((e) => e.id));
     if (known.seen.length > 5000) known.seen = known.seen.slice(-5000);
     const events = fresh.filter((e) => Date.parse(e.at) >= live && !staffSourced(n, e)).map((e) => eventFor(e, cfg)).filter(Boolean);
-    if (events.length) out.push({ ticket: n, names, category: h.category || null, events });
+    if (reopened) events.unshift({ role: "system", at: new Date(now).toISOString(), text: "Support lists this ticket as open again. Read the current channel and history, reconcile the previous resolution with the new report, and continue the investigation." });
+    if (events.length) out.push({ ticket: n, names, category: h.category || null, reopened, events });
   }
   state.save();
   return out;
@@ -114,4 +125,6 @@ async function newTickets({ mcp, state }) {
   return (list.items || []).filter((t) => t.kind === "ticket" && !SKIP_CATEGORIES.has(String(t.category || "").toLowerCase()) && !state.data.tickets[Number(t.number)]).map((t) => ({ number: Number(t.number), createdAt: t.createdAt || null }));
 }
 
-module.exports = { poll, newTickets, roleFor, eventFor, createIntakeState, readAll, SKIP_CATEGORIES };
+function moderationChannel(name) { return /^ticket-moderation(?:-|$)/i.test(name || ""); }
+
+module.exports = { moderationChannel, poll, newTickets, roleFor, eventFor, createIntakeState, readAll, readHistory, SKIP_CATEGORIES };

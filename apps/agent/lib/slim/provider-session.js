@@ -40,7 +40,7 @@ function readOpenCodeKey(host) {
   return JSON.parse(fs.readFileSync(file, "utf8"))["opencode-go"]?.key;
 }
 
-function configureProfile(profile, provider, url, host) {
+function configureProfile(profile, provider, url, host, toolCatalog = []) {
   const write = (file, value) => fs.writeFileSync(path.join(profile, file), JSON.stringify(value), { mode: 0o600 });
   const dir = name => fs.mkdirSync(path.join(profile, name), { recursive: true, mode: 0o700 });
   const auth = file => {
@@ -68,9 +68,17 @@ function configureProfile(profile, provider, url, host) {
       const catalog = JSON.parse(fs.readFileSync(catalogPath, "utf8"));
       if (catalog["opencode-go"]) write(catalogFile, { "opencode-go": catalog["opencode-go"] });
     }
+    const permissions = [
+      { action: "*", resource: "*", effect: "deny" },
+      { action: "execute", resource: "*", effect: "allow" },
+      ...toolCatalog.map(({ name }) => ({ action: `keir_${name.replace(/[^a-zA-Z0-9_-]/g, "_")}`, resource: "*", effect: "allow" })),
+    ];
     write(".config/opencode/opencode.json", {
-      autoupdate: false, mcp: { keir: { type: "remote", url, oauth: false } },
-      permissions: [{ action: "*", resource: "*", effect: "deny" }, { action: "keir_*", resource: "*", effect: "allow" }],
+      update: "disable",
+      mcp: { servers: { keir: { type: "remote", url, oauth: false, codemode: true, protocol: "legacy" } } },
+      default_agent: "keir",
+      agents: { keir: { mode: "primary", permissions } },
+      permissions,
     });
   }
 }
@@ -104,10 +112,14 @@ function createProviderSessions({ stateDir, provider, model, effort, repo, spawn
     const profile = persistent ? path.join(base, "profile") : path.join(runDir, "profile");
     const transcript = path.join(runDir, "transcript.jsonl");
     try {
+      fs.writeFileSync(path.join(runDir, "invocation.json"), JSON.stringify({ provider, model, effort }), { mode: 0o600 });
       fs.mkdirSync(path.join(profile, "work"), { recursive: true, mode: 0o700 });
-      configureProfile(profile, provider, url, host);
-      const tools = provider === "agy" && toolCatalog?.length
-        ? `\n\nCall Keir’s MCP tools with the exact argument names below. These are the active tools for this request.\n${JSON.stringify(toolCatalog)}`
+      configureProfile(profile, provider, url, host, toolCatalog);
+      const invocation = provider === "opencode"
+        ? "Use OpenCode Code Mode to call Keir's tools through tools.keir, for example await tools.keir.tool_name(args)."
+        : "Call Keir’s MCP tools with the exact argument names below.";
+      const tools = toolCatalog?.length
+        ? `\n\n${invocation} These are the active tools for this request.\n${JSON.stringify(toolCatalog)}`
         : "";
       const task = `${instructions}\n\nUse the Keir MCP tools for every action. Use workspace_command when it is offered to inspect the checkout or run focused checks. Use ticket_screenshot when it is offered to see images.${tools}\n\n${prompt}`;
       const binary = host.bin(provider);

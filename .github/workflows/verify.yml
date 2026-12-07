@@ -20,6 +20,7 @@ jobs:
       - run: npm --prefix apps/cli ci --ignore-scripts --no-audit --no-fund
       - run: npm test
       - run: node --test apps/desktop/policy.test.js
+      - run: node --test apps/coordination/coordination.test.js
       - name: Check JavaScript entry points
         run: |
           node --check apps/web/src/index.js

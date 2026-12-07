@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the Keir performance report every five minutes
+
+[Timer]
+OnCalendar=*:0/5
+Persistent=true
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

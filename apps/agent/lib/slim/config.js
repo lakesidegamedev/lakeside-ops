@@ -23,6 +23,9 @@ function slimConfig(env = process.env) {
   const provider = env.KEIR_SLIM_PROVIDER || "codex";
   if (provider !== "codex" && !Object.hasOwn(defaults, provider)) throw new Error(`Unknown KEIR_SLIM_PROVIDER: ${provider}`);
   const route = defaults[provider] || { model: "gpt-6.2-sol", effort: "low" };
+  const ownerIds = list(env.KEIR_OWNER_ID);
+  const fullOperatorIds = [...new Set([...ownerIds, ...list(env.KEIR_SLIM_FULL_OPERATOR_IDS)])];
+  const operationsIds = [...new Set([...fullOperatorIds, ...list(env.KEIR_SLIM_TRUSTED_OPERATIONS_IDS)])];
   return {
     mode,
     provider,
@@ -42,6 +45,9 @@ function slimConfig(env = process.env) {
     askDbPath: env.KEIR_SLIM_ASK_DB_PATH || "",
     gameRepo: env.KEIR_SLIM_GAME_REPO || "",
     gameRepoSlug: env.KEIR_SLIM_GAME_REPO_SLUG || "lakesidegamedev/AHDGame",
+    projectManifest: env.KEIR_SLIM_PROJECT_MANIFEST || "/root/projects.manifest.json",
+    projectUpstreams: require("./project-repository").registeredUpstreams(env.KEIR_SLIM_PROJECT_MANIFEST || "/root/projects.manifest.json",(env.KEIR_SLIM_GAME_REPO_SLUG || "lakesidegamedev/AHDGame").split("/")[0]),
+    projectRepositories: require("./project-repository").repositoryNames(env.KEIR_SLIM_PROJECT_MANIFEST || "/root/projects.manifest.json",(env.KEIR_SLIM_GAME_REPO_SLUG || "lakesidegamedev/AHDGame").split("/")[0]),
     githubReviewerEnvFile: env.KEIR_SLIM_GITHUB_REVIEWER_ENV_FILE || "/etc/keir-github.env",
     developmentChannel: env.KEIR_SLIM_DEV_BOT_CHANNEL || "",
     // The game's auto-promoter: development -> staging -> main on green.
@@ -50,18 +56,28 @@ function slimConfig(env = process.env) {
     autoPromoteTimer: env.KEIR_SLIM_AUTO_PROMOTE_TIMER || "ahd-auto-promote.timer",
     autoPromoteOffFile: env.KEIR_SLIM_AUTO_PROMOTE_OFF_FILE || "/etc/lakeside-platform/ahd-auto-promote.off",
     worktreeRoot: env.KEIR_SLIM_WORKTREE_ROOT || path.join(stateDir, "worktrees"),
-    ownerIds: list(env.KEIR_OWNER_ID),
+    ownerIds,
+    operationsIds,
+    fullOperatorIds,
+    productionDeveloperRoleId: env.KEIR_SLIM_PRODUCTION_DEVELOPER_ROLE_ID || "",
+    githubAuthorIds: Object.fromEntries(list(env.KEIR_SLIM_GITHUB_AUTHORS).map(pair => {
+      if (!/^\d{17,20}:\d+$/.test(pair)) throw new Error("Invalid Discord to GitHub author mapping.");
+      return pair.split(":");
+    })),
     // Discord handles of the owner, used only when a message has no author id.
     ownerHandles: list(env.KEIR_SLIM_OWNER_HANDLES),
     // The owner's direct-message channel with Keir's bot: approval cards go here.
     ownerDmChannel: env.KEIR_SLIM_OWNER_DM_CHANNEL || "",
     decisionDelegateId: env.KEIR_SLIM_DECISION_DELEGATE_ID || "",
     // The moderators' channel: short neutral summaries from moderation tickets, nothing else.
+    ticketViewEnvFile: env.KEIR_SLIM_TICKET_VIEW_ENV_FILE || "",
     modChannel: env.KEIR_SLIM_MOD_CHANNEL || "",
     pollMs: Math.max(5000, Number(env.KEIR_SLIM_POLL_MS) || 20000),
     // Public channels: notice "Keir" / "Keith" / @-mentions and make a conservative call (off with KEIR_SLIM_PUBLIC=off).
     publicMentions: String(env.KEIR_SLIM_PUBLIC || "on").toLowerCase() !== "off",
     guildId: env.KEIR_SLIM_GUILD_ID || "",
+    fomcAccessChannel: env.KEIR_SLIM_FOMC_ACCESS_CHANNEL || "",
+    fomcAccessRole: env.KEIR_SLIM_FOMC_ACCESS_ROLE || "",
     publicPollMs: Math.max(4000, Number(env.KEIR_SLIM_PUBLIC_POLL_MS) || 6000),
     // Fast pickup: how often to ask Discord whether a person wrote in an open ticket.
     fastPollMs: Math.max(2000, Number(env.KEIR_SLIM_FAST_POLL_MS) || 4000),
