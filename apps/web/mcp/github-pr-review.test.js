@@ -75,3 +75,23 @@ test("records complete diff delivery for the exact Discord request and compariso
   assert(!review.hasReadChanges(url, head, base, "444444444444444444"));
   assert(!review.hasReadChanges(url, head, head, requestId));
 });
+
+test("private PR snapshots require verified Developer access on every read", async () => {
+  const requestId = "333333333333333333";
+  const privateUrl = url.replace("AHDGame", "lakeside-platform");
+  const review = createGitHubReview({
+    organization: "lakesidegamedev",
+    async authorizeRead(id) {
+      if (id !== requestId) throw new Error("Developer access required");
+      return "fixture";
+    },
+    async fetchImpl(target, { headers }) {
+      if (headers.Authorization !== "Bearer fixture") return Response.json({}, { status: 404 });
+      if (target.includes("/files?")) return Response.json([{ filename: path, patch: "+repay()" }]);
+      return Response.json({ html_url: privateUrl, changed_files: 1, base: { sha: base }, head: { sha: head } });
+    }
+  });
+  assert.match((await review.changes(privateUrl, head, undefined, 0, requestId)).text, /repay/);
+  await assert.rejects(review.changes(privateUrl, head), /404/);
+  await assert.rejects(review.changes(privateUrl, head, undefined, 0, "444444444444444444"), /Developer access required/);
+});

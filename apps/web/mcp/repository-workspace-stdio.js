@@ -6,7 +6,7 @@ const path = require("node:path");
 const { execFile } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const { promisify } = require("node:util");
-const { parse } = require("dotenv");
+const { isAllowedRepo, githubCredential, staffDiscordAccess } = require("./staff-github");
 
 const exec = promisify(execFile);
 const SHA = /^[a-f0-9]{40}$/i;
@@ -14,27 +14,23 @@ const REPOSITORY = /^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9_.-]*$/i;
 const BRANCH = /^[a-z0-9][a-z0-9_./-]*$/i;
 const COMMIT_SUBJECT = /^(fix|feat|test|refactor|docs|chore|perf|ci|build)(?:\([a-z0-9_.-]+\))?: .+$/i;
 
-function credential() {
-  const values = parse(fs.readFileSync(path.join(process.env.CREDENTIALS_DIRECTORY, "github.env")));
-  const token = values.STAFF_GITHUB_TOKEN || values.KEIR_GITHUB_TOKEN;
-  if (!token) throw new Error("Missing GitHub writer credential");
-  return token;
-}
-
 if (/^Username for /.test(process.argv[2] || "")) {
   process.stdout.write("x-access-token\n");
   process.exit(0);
 }
 if (/^Password for /.test(process.argv[2] || "")) {
-  process.stdout.write(credential() + "\n");
-  process.exit(0);
+  githubCredential().then(token => process.stdout.write(token + "\n")).catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+  return;
 }
 
 const { z } = require("zod");
 const { McpServer } = require("@modelcontextprotocol/sdk/server/mcp.js");
 const { StdioServerTransport } = require("@modelcontextprotocol/sdk/server/stdio.js");
 
-const { createDiscordOriginVerifier, requestAge, REQUEST_WINDOW } = require("../../coordination/discord-intake");
+const { REQUEST_WINDOW } = require("../../coordination/discord-intake");
 const PR = /^https:\/\/github\.com\/([a-z0-9-]+\/[a-z0-9_.-]+)\/pull\/(\d{1,9})\/?$/i;
 const WORKSPACE_ID = /^[a-f0-9]{32}$/;
 
@@ -60,38 +56,22 @@ function gitEnvironment() {
   };
 }
 
-function discordAccess() {
-  const bot = parse(fs.readFileSync(path.join(process.env.CREDENTIALS_DIRECTORY, "discord.env")));
-  const botId = bot.ANDY_BURNHAM_APP_ID;
-  const verifyOrigin = createDiscordOriginVerifier({
-    guildId: process.env.STAFF_DISCORD_GUILD_ID,
-    channelId: process.env.STAFF_DISCORD_CHANNEL_ID,
-    roleId: process.env.STAFF_DISCORD_DEVELOPER_ROLE_ID,
-    botId,
-    allowReply: true,
-    async discord(route) {
-      const response = await fetch("https://discord.com/api/v10" + route, {
-        headers: { authorization: `Bot ${bot.DISCORD_BOT_TOKEN}`, "user-agent": "Lakeside Repository Workspace" },
-        redirect: "error", signal: AbortSignal.timeout(8000)
-      });
-      if (!response.ok) throw new Error(`Discord could not verify the request (HTTP ${response.status})`);
-      return response.json();
-    }
+async function githubGet(route) {
+  const response = await fetch(`https://api.github.com${route}`, {
+    headers: { Authorization: `Bearer ${await githubCredential()}`, "User-Agent": "Lakeside Repository Workspace" },
+    redirect: "error", signal: AbortSignal.timeout(10000)
   });
-  return { botId, async verify(messageId) {
-    const { message, origin } = await verifyOrigin(messageId);
-    const age = requestAge(messageId, Date.now());
-    if (message.edited_timestamp || age < 0 || age > REQUEST_WINDOW) {
-      throw new Error("Use a recent, unedited Developer request");
-    }
-    return { message, origin };
-  } };
+  if (!response.ok) throw new Error(`GitHub could not open this repository workspace (HTTP ${response.status})`);
+  return response.json();
 }
 
 async function openWorkspace({ url, messageId, access }) {
   const match = PR.exec(url);
-  const allow = (process.env.STAFF_REPO_WORKSPACE_REPOS || "").split(",").map(repo => repo.toLowerCase());
-  if (!match || !allow.includes(match[1].toLowerCase())) throw new Error("Use an enabled GitHub PR URL");
+  const allow = (process.env.STAFF_REPO_WORKSPACE_REPOS || "").split(",").map(repo => repo.trim());
+  const organization = process.env.STAFF_GITHUB_ORG;
+  if (!match || Number(match[2]) < 1 || !isAllowedRepo(match[1], organization, allow)) {
+    throw new Error("Use a GitHub pull request URL from the configured organization");
+  }
   const [, repo, number] = match;
   const { message, origin } = await access.verify(messageId);
   const text = message.content || "";
@@ -99,19 +79,21 @@ async function openWorkspace({ url, messageId, access }) {
   const context = reply?.author?.id === access.botId ? text + "\n" + reply.content : text;
   const named = [...context.matchAll(/https:\/\/github\.com\/([a-z0-9-]+\/[a-z0-9_.-]+)\/pull\/(\d{1,9})/gi)]
     .some(([, namedRepo, namedNumber]) => namedRepo.toLowerCase() === repo.toLowerCase() && namedNumber === number);
-  const short = repo.toLowerCase() === allow[0] && context.match(/#\d+/g)?.includes(`#${number}`);
+  const primaryRepo = process.env.STAFF_GITHUB_PRIMARY_REPO || allow[0];
+  const short = repo.toLowerCase() === primaryRepo.toLowerCase() && context.match(/#\d+/g)?.includes(`#${number}`);
   if (!/\b(?:review|fix|address|repair|resolve|patch|implement|update)\b/i.test(text) || (!named && !short)) {
     throw new Error("The verified Developer message must request work on this pull request");
   }
-  const response = await fetch(`https://api.github.com/repos/${repo}/pulls/${number}`, {
-    headers: { Authorization: `Bearer ${credential()}`, "User-Agent": "Lakeside Repository Workspace" },
-    redirect: "error", signal: AbortSignal.timeout(10000)
-  });
-  if (!response.ok) throw new Error(`Could not read the pull request (HTTP ${response.status})`);
-  const pr = await response.json();
+  const [pr, repository] = await Promise.all([
+    githubGet(`/repos/${repo}/pulls/${number}`),
+    githubGet(`/repos/${repo}`)
+  ]);
+  if (repository.archived || repository.permissions?.push === false) {
+    throw new Error("The staff GitHub credential lacks write access to this repository");
+  }
   if (pr.state !== "open" || pr.head?.repo?.full_name?.toLowerCase() !== repo.toLowerCase() ||
       !SHA.test(pr.head.sha) || !BRANCH.test(pr.head.ref) || pr.head.ref.includes("..") ||
-      ["main", "staging", "development", "master"].includes(pr.head.ref)) {
+      ["main", "staging", "development", "master", repository.default_branch, pr.base?.ref].includes(pr.head.ref)) {
     throw new Error("The PR must be open with a writable feature branch in the configured repository");
   }
   const head = pr.head.sha;
@@ -232,7 +214,7 @@ async function publish(config, files, subject, runGit = exec) {
       throw new Error("The existing commit does not match the requested patch");
     }
   }
-  if (currentRemote !== commit) await git("push", remote, `HEAD:${ref}`);
+  if (currentRemote !== commit) await git("push", `--force-with-lease=${ref}:${config.head}`, remote, `HEAD:${ref}`);
   if (await remoteHead() !== commit) throw new Error("GitHub did not verify the published patch head");
   return { status: "published", repo: config.repo, branch: config.branch, commit, files: staged };
 }
@@ -242,7 +224,7 @@ const discordMessageId = z.string().regex(/^\d{17,22}$/);
 
 async function start() {
   const server = new McpServer({ name: "repository-workspace", version: "1.0" });
-  const access = process.env.STAFF_REPO_WORKSPACE_FILE ? null : discordAccess();
+  const access = process.env.STAFF_REPO_WORKSPACE_FILE ? null : staffDiscordAccess();
   function tool(name, description, schema, action) {
     server.tool(name, description, schema, async args => {
       try { return present(await action(args)); }

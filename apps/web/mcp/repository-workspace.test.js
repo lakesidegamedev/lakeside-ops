@@ -46,7 +46,8 @@ test("publish pushes only the named feature branch and checks the resulting head
   const result = await publish(config, [relative], subject, git);
   assert.equal(result.commit, patch);
   assert.deepEqual(calls.find(args => args[0] === "push"), [
-    "push", "https://github.com/lakesidegamedev/AHDGame.git", "HEAD:refs/heads/fix/example"
+    "push", `--force-with-lease=refs/heads/fix/example:${head}`,
+    "https://github.com/lakesidegamedev/AHDGame.git", "HEAD:refs/heads/fix/example"
   ]);
   assert.equal(calls.at(-1)[0], "ls-remote");
 });

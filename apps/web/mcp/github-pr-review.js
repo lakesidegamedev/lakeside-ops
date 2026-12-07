@@ -5,27 +5,32 @@ const { z } = require("zod");
 const SHA = /^[a-f0-9]{40}$/i;
 const ORG = /^[a-z0-9][a-z0-9-]{0,38}$/i;
 const PR = /^https:\/\/github\.com\/([a-z0-9-]+)\/([a-z0-9_.-]+)\/pull\/(\d{1,9})\/?$/i;
+const SNOWFLAKE = /^\d{17,22}$/;
 const MAX_PAGES = 30;
 const MAX_TEXT = 22000;
 const CACHE_MS = 60_000;
 
-function createGitHubReview({ organization, token, fetchImpl = fetch, now = Date.now }) {
+function createGitHubReview({ organization, token, authorizeRead, fetchImpl = fetch, now = Date.now }) {
   if (!ORG.test(organization || "")) throw new Error("Configure the GitHub organization for PR review");
   const snapshots = new Map();
   const diffProgress = new Map();
 
-  async function get(route) {
+  async function get(route, credential) {
     const response = await fetchImpl("https://api.github.com" + route, {
       headers: {
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "Lakeside GitHub Review MCP",
-        ...(token && { Authorization: `Bearer ${token}` })
+        ...(credential && { Authorization: `Bearer ${credential}` })
       },
       redirect: "error", signal: AbortSignal.timeout(12000)
     });
     if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status} while reading this PR`);
     return response.json();
+  }
+
+  function credentialFor(messageId) {
+    return messageId && authorizeRead ? authorizeRead(messageId) : token;
   }
 
   function identify(url) {
@@ -38,8 +43,8 @@ function createGitHubReview({ organization, token, fetchImpl = fetch, now = Date
     return { pull: `/repos/${repo}/pulls/${Number(parsed[3])}`, repo };
   }
 
-  async function current(pull, sha) {
-    const pr = await get(pull);
+  async function current(pull, sha, credential) {
+    const pr = await get(pull, credential);
     if (sha && pr.head?.sha !== sha) throw new Error("The PR head changed. Read the PR again before continuing");
     if (!SHA.test(pr.head?.sha) || !SHA.test(pr.base?.sha)) throw new Error("GitHub did not return valid PR revisions");
     return pr;
@@ -50,19 +55,19 @@ function createGitHubReview({ organization, token, fetchImpl = fetch, now = Date
     snapshots.set(key, entry);
   }
 
-  async function fileSnapshot(pull, sha) {
-    const key = `${pull}:${sha}`;
+  async function fileSnapshot(pull, sha, credential) {
+    const key = `${pull}:${sha}:${Boolean(credential)}`;
     const cached = snapshots.get(key);
     if (cached?.expires > now()) return cached;
-    const pr = await current(pull, sha);
+    const pr = await current(pull, sha, credential);
     const files = [];
     for (let page = 1; page <= MAX_PAGES && files.length < pr.changed_files; page++) {
-      const result = await get(`${pull}/files?per_page=100&page=${page}`);
+      const result = await get(`${pull}/files?per_page=100&page=${page}`, credential);
       if (result.length === 0) break;
       files.push(...result);
       if (result.length < 100) break;
     }
-    const end = await current(pull, sha);
+    const end = await current(pull, sha, credential);
     if (end.base.sha !== pr.base.sha || end.changed_files !== pr.changed_files) {
       throw new Error("The PR comparison changed. Read it again before continuing");
     }
@@ -72,14 +77,15 @@ function createGitHubReview({ organization, token, fetchImpl = fetch, now = Date
   }
 
   return {
-    async overview(url) {
+    async overview(url, messageId) {
       const { pull, repo } = identify(url);
-      const initial = await current(pull);
+      const credential = await credentialFor(messageId);
+      const initial = await current(pull, undefined, credential);
       const sha = initial.head.sha;
       const [{ pr, files }, reviews, checks] = await Promise.all([
-        fileSnapshot(pull, sha),
-        get(`${pull}/reviews?per_page=50`),
-        get(`/repos/${repo}/commits/${sha}/check-runs?per_page=100`)
+        fileSnapshot(pull, sha, credential),
+        get(`${pull}/reviews?per_page=50`, credential),
+        get(`/repos/${repo}/commits/${sha}/check-runs?per_page=100`, credential)
       ]);
       return {
         url: pr.html_url, title: pr.title, state: pr.merged ? "merged" : pr.state, draft: pr.draft,
@@ -101,7 +107,7 @@ function createGitHubReview({ organization, token, fetchImpl = fetch, now = Date
     },
     async changes(url, sha, paths, offset = 0, messageId) {
       const { pull } = identify(url);
-      const { files, pr } = await fileSnapshot(pull, sha);
+      const { files, pr } = await fileSnapshot(pull, sha, await credentialFor(messageId));
       const selected = paths?.length ? paths.map(path => {
         const file = files.find(item => item.filename === path);
         if (!file) throw new Error(`No changed file named ${path}`);
@@ -125,9 +131,10 @@ function createGitHubReview({ organization, token, fetchImpl = fetch, now = Date
       }
       return { head: sha, base: pr.base.sha, text: diff.slice(offset, offset + MAX_TEXT), next };
     },
-    async source(url, sha, file, revision = "head", offset = 0) {
+    async source(url, sha, file, revision = "head", offset = 0, messageId) {
       const { pull, repo } = identify(url);
-      const { pr } = await fileSnapshot(pull, sha);
+      const credential = await credentialFor(messageId);
+      const { pr } = await fileSnapshot(pull, sha, credential);
       const parts = file.split("/");
       if (parts.some(part => !part || part === "." || part === ".." || part.includes("\\") || /[\x00-\x1f]/.test(part))) {
         throw new Error("Use a repository-relative file path");
@@ -137,7 +144,9 @@ function createGitHubReview({ organization, token, fetchImpl = fetch, now = Date
       if (!/^[\w.-]+\/[\w.-]+$/.test(remote) || remote.split("/").some(part => part === "." || part === "..")) {
         throw new Error("GitHub did not return a valid source repository");
       }
-      const data = await get(`/repos/${remote}/contents/${parts.map(encodeURIComponent).join("/")}?ref=${selected.sha}`);
+      const inOrganization = remote.split("/")[0].toLowerCase() === organization.toLowerCase();
+      const data = await get(`/repos/${remote}/contents/${parts.map(encodeURIComponent).join("/")}?ref=${selected.sha}`,
+        inOrganization ? credential : undefined);
       if (data.type !== "file" || data.encoding !== "base64") throw new Error("GitHub did not return a text file");
       const content = Buffer.from(data.content, "base64").toString("utf8");
       return { file, ref: selected.sha, text: content.slice(offset, offset + MAX_TEXT),
@@ -159,14 +168,15 @@ function registerGitHubReview(server, review) {
   const url = z.string().max(250).describe("Canonical GitHub pull request URL");
   const head = z.string().regex(SHA).describe("Exact PR head from read_pull_request");
   const offset = z.number().int().min(0).optional();
+  const message_id = z.string().regex(SNOWFLAKE).optional().describe("Triggering Discord Developer message ID. Required for private PRs and conditional merges.");
   tool("read_pull_request", "Read a live GitHub PR with its exact head, state, checks, prior reviews and changed file list.",
-    { url }, args => review.overview(args.url));
+    { url, message_id }, args => review.overview(args.url, args.message_id));
   tool("read_pull_request_changes", "Read the actual PR diff at the supplied head. Use the returned next offset to continue. Pass paths to focus on specific changed files.",
-    { url, head, paths: z.array(z.string().max(400)).max(25).optional(), offset },
-    args => review.changes(args.url, args.head, args.paths, args.offset));
+    { url, head, paths: z.array(z.string().max(400)).max(25).optional(), offset, message_id },
+    args => review.changes(args.url, args.head, args.paths, args.offset, args.message_id));
   tool("read_pull_request_file", "Read a source file at the PR head or the base revision. Use the returned next offset to continue.",
-    { url, head, file: z.string().min(1).max(400), revision: z.enum(["head", "base"]).optional(), offset },
-    args => review.source(args.url, args.head, args.file, args.revision, args.offset));
+    { url, head, file: z.string().min(1).max(400), revision: z.enum(["head", "base"]).optional(), offset, message_id },
+    args => review.source(args.url, args.head, args.file, args.revision, args.offset, args.message_id));
 }
 
 module.exports = { createGitHubReview, registerGitHubReview };

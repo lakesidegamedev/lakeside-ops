@@ -12,17 +12,21 @@ const validChecks = ["verify", "dependency-review", "custom-rules"].map((name, i
   id, name, status: "completed", conclusion: "success"
 }));
 
-function gitHub({ checks = validChecks, promotion = [], initialHead = head, deny = false, writeLanded = true, reviewRequired = false, hasReadChanges } = {}) {
+function gitHub({ checks = validChecks, promotion = [], initialHead = head, deny = false, writeLanded = true,
+  reviewRequired = false, hasReadChanges, organization } = {}) {
   const writes = [];
   let merged = false;
   const merge = createGitHubMerge({
-    repositories: [repo], token: "fixture", hasReadChanges,
+    organization, repositories: organization ? [] : [repo], token: "fixture", hasReadChanges,
     async authorize() {
       if (deny) throw new Error("Developer approval required");
       return { receipt: "verified fixture", reviewRequired };
     },
     async fetchImpl(target, options) {
       const route = new URL(target);
+      if (route.pathname === "/repos/lakesidegamedev/lakeside-platform") {
+        return Response.json({ allow_squash_merge: false, allow_merge_commit: true, permissions: { push: true } });
+      }
       if (route.pathname.endsWith("/check-runs")) return Response.json({ check_runs: checks });
       if (route.pathname.includes("/rules/branches/")) return Response.json([]);
       if (route.searchParams.has("base")) return Response.json(promotion);
@@ -47,6 +51,14 @@ test("merges the authorized exact head and verifies the commit", async () => {
   assert.deepEqual(writes, [{ sha: head, merge_method: "squash" }]);
   assert.equal((await merge({ url, head })).status, "already_merged");
   assert.equal(writes.length, 1);
+});
+
+test("enables another organization repository and honors its merge settings", async () => {
+  const { merge, writes } = gitHub({ organization: "lakesidegamedev" });
+  const platform = url.replace("AHDGame", "lakeside-platform");
+  await assert.rejects(merge({ url: platform.replace("lakesidegamedev", "another-org"), head }), /allowed PR/);
+  assert.equal((await merge({ url: platform, head })).status, "merged");
+  assert.deepEqual(writes, [{ sha: head, merge_method: "merge" }]);
 });
 
 test("rejects unauthorized and changed heads before making a write", async () => {
@@ -123,6 +135,13 @@ test("accepts review and merge if good for the exact linked PR", async () => {
   const input = { url, head, message_id: messageId };
   assert.match((await authorize(input)).receipt, /Developer request/);
   await assert.rejects(authorize({ ...input, url: url.replace(/42$/, "43") }), /does not authorize/);
+});
+
+test("accepts a directed review, grade, fix and merge request", async () => {
+  const authorize = discord({
+    fields: { content: `<@${botId}> review, grade, if fixes are needed fix them yourself, then merge. ${url}` }
+  });
+  assert.equal((await authorize({ url, head, message_id: messageId })).reviewRequired, true);
 });
 
 test("a reply approves the exact PR from Andy's merge proposal", async () => {
