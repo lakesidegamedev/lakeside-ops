@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { sign } = require("node:crypto");
 const { parse } = require("dotenv");
+const { parse: parseYaml } = require("yaml");
 const { createDiscordOriginVerifier } = require("../../coordination/discord-intake");
 
 const OWNER = /^[a-z0-9][a-z0-9-]{0,38}$/i;
@@ -22,7 +23,22 @@ function readCredentials(name) {
 
 let installation;
 
+function hostGitHubCredential(file) {
+  let host;
+  try {
+    host = parseYaml(fs.readFileSync(file, "utf8"))?.["github.com"];
+  } catch {
+    throw new Error("The host GitHub CLI credential is unavailable");
+  }
+  const token = host?.oauth_token;
+  if (typeof token !== "string" || !token.trim()) throw new Error("Missing host GitHub CLI credential");
+  return token;
+}
+
 async function githubCredential() {
+  const directory = process.env.CREDENTIALS_DIRECTORY;
+  const hostsFile = directory && path.join(directory, "hosts.yml");
+  if (hostsFile && fs.existsSync(hostsFile)) return hostGitHubCredential(hostsFile);
   const values = readCredentials("github.env");
   if (!values.STAFF_GITHUB_APP_ID) {
     const token = values.STAFF_GITHUB_TOKEN || values.KEIR_GITHUB_TOKEN;
