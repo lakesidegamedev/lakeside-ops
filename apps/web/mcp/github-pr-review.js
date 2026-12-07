@@ -1,0 +1,155 @@
+"use strict";
+
+const { z } = require("zod");
+
+const SHA = /^[a-f0-9]{40}$/i;
+const ORG = /^[a-z0-9][a-z0-9-]{0,38}$/i;
+const PR = /^https:\/\/github\.com\/([a-z0-9-]+)\/([a-z0-9_.-]+)\/pull\/(\d{1,9})\/?$/i;
+const MAX_PAGES = 30;
+const MAX_TEXT = 22000;
+const CACHE_MS = 60_000;
+
+function createGitHubReview({ organization, token, fetchImpl = fetch, now = Date.now }) {
+  if (!ORG.test(organization || "")) throw new Error("Configure the GitHub organization for PR review");
+  const snapshots = new Map();
+
+  async function get(route) {
+    const response = await fetchImpl("https://api.github.com" + route, {
+      headers: {
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "Lakeside GitHub Review MCP",
+        ...(token && { Authorization: `Bearer ${token}` })
+      },
+      redirect: "error", signal: AbortSignal.timeout(12000)
+    });
+    if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status} while reading this PR`);
+    return response.json();
+  }
+
+  function identify(url) {
+    const parsed = PR.exec(url);
+    if (!parsed || parsed[1].toLowerCase() !== organization.toLowerCase() ||
+      [".", ".."].includes(parsed[2]) || Number(parsed[3]) < 1) {
+      throw new Error("Use a GitHub pull request URL from the configured organization");
+    }
+    const repo = `${parsed[1]}/${parsed[2]}`;
+    return { pull: `/repos/${repo}/pulls/${Number(parsed[3])}`, repo };
+  }
+
+  async function current(pull, sha) {
+    const pr = await get(pull);
+    if (sha && pr.head?.sha !== sha) throw new Error("The PR head changed. Read the PR again before continuing");
+    if (!SHA.test(pr.head?.sha) || !SHA.test(pr.base?.sha)) throw new Error("GitHub did not return valid PR revisions");
+    return pr;
+  }
+
+  function remember(key, entry) {
+    if (snapshots.size >= 24) snapshots.delete(snapshots.keys().next().value);
+    snapshots.set(key, entry);
+  }
+
+  async function fileSnapshot(pull, sha) {
+    const key = `${pull}:${sha}`;
+    const cached = snapshots.get(key);
+    if (cached?.expires > now()) return cached;
+    const pr = await current(pull, sha);
+    const files = [];
+    for (let page = 1; page <= MAX_PAGES && files.length < pr.changed_files; page++) {
+      const result = await get(`${pull}/files?per_page=100&page=${page}`);
+      if (result.length === 0) break;
+      files.push(...result);
+      if (result.length < 100) break;
+    }
+    const end = await current(pull, sha);
+    if (end.base.sha !== pr.base.sha || end.changed_files !== pr.changed_files) {
+      throw new Error("The PR comparison changed. Read it again before continuing");
+    }
+    const snapshot = { pr, files, expires: now() + CACHE_MS };
+    remember(key, snapshot);
+    return snapshot;
+  }
+
+  return {
+    async overview(url) {
+      const { pull, repo } = identify(url);
+      const initial = await current(pull);
+      const sha = initial.head.sha;
+      const [{ pr, files }, reviews, checks] = await Promise.all([
+        fileSnapshot(pull, sha),
+        get(`${pull}/reviews?per_page=50`),
+        get(`/repos/${repo}/commits/${sha}/check-runs?per_page=100`)
+      ]);
+      return {
+        url: pr.html_url, title: pr.title, state: pr.merged ? "merged" : pr.state, draft: pr.draft,
+        head: sha, base: pr.base.ref, author: pr.user?.login, merged_at: pr.merged_at,
+        merge_commit: pr.merged ? pr.merge_commit_sha : undefined,
+        description: pr.body?.slice(0, 3600),
+        file_count: pr.changed_files, omitted_files: Math.max(0, pr.changed_files - files.length),
+        files: files.map(f => ({ path: f.filename, status: f.status, additions: f.additions, deletions: f.deletions })),
+        checks: (checks.check_runs || []).map(c => ({ name: c.name, status: c.status, conclusion: c.conclusion })),
+        recent_reviews: reviews.slice(-5).map(r => ({
+          author: r.user?.login, head: r.commit_id, state: r.state, url: r.html_url, body: r.body?.slice(0, 3200)
+        }))
+      };
+    },
+    async changes(url, sha, paths, offset = 0) {
+      const { pull } = identify(url);
+      const { files, pr } = await fileSnapshot(pull, sha);
+      const selected = paths?.length ? paths.map(path => {
+        const file = files.find(item => item.filename === path);
+        if (!file) throw new Error(`No changed file named ${path}`);
+        return file;
+      }) : files;
+      const segments = selected.map(f => f.patch
+        ? `\n--- ${f.filename} (${f.status}) ---\n${f.patch}\n`
+        : `\n--- ${f.filename} (${f.status}) ---\nGitHub omitted the patch. Read the pinned source file when needed.\n`);
+      const diff = segments.join("");
+      return { head: sha, base: pr.base.sha, text: diff.slice(offset, offset + MAX_TEXT),
+        next: offset + MAX_TEXT < diff.length ? offset + MAX_TEXT : null };
+    },
+    async source(url, sha, file, revision = "head", offset = 0) {
+      const { pull, repo } = identify(url);
+      const { pr } = await fileSnapshot(pull, sha);
+      const parts = file.split("/");
+      if (parts.some(part => !part || part === "." || part === ".." || part.includes("\\") || /[\x00-\x1f]/.test(part))) {
+        throw new Error("Use a repository-relative file path");
+      }
+      const selected = revision === "base" ? pr.base : pr.head;
+      const remote = selected.repo?.full_name || repo;
+      if (!/^[\w.-]+\/[\w.-]+$/.test(remote) || remote.split("/").some(part => part === "." || part === "..")) {
+        throw new Error("GitHub did not return a valid source repository");
+      }
+      const data = await get(`/repos/${remote}/contents/${parts.map(encodeURIComponent).join("/")}?ref=${selected.sha}`);
+      if (data.type !== "file" || data.encoding !== "base64") throw new Error("GitHub did not return a text file");
+      const content = Buffer.from(data.content, "base64").toString("utf8");
+      return { file, ref: selected.sha, text: content.slice(offset, offset + MAX_TEXT),
+        next: offset + MAX_TEXT < content.length ? offset + MAX_TEXT : null };
+    }
+  };
+}
+
+function registerGitHubReview(server, review) {
+  function tool(name, description, schema, perform) {
+    server.tool(name, description, schema, async args => {
+      try {
+        return { content: [{ type: "text", text: JSON.stringify(await perform(args)) }] };
+      } catch (error) {
+        return { isError: true, content: [{ type: "text", text: error.message }] };
+      }
+    });
+  }
+  const url = z.string().max(250).describe("Canonical GitHub pull request URL");
+  const head = z.string().regex(SHA).describe("Exact PR head from read_pull_request");
+  const offset = z.number().int().min(0).optional();
+  tool("read_pull_request", "Read a live GitHub PR with its exact head, state, checks, prior reviews and changed file list.",
+    { url }, args => review.overview(args.url));
+  tool("read_pull_request_changes", "Read the actual PR diff at the supplied head. Use the returned next offset to continue. Pass paths to focus on specific changed files.",
+    { url, head, paths: z.array(z.string().max(400)).max(25).optional(), offset },
+    args => review.changes(args.url, args.head, args.paths, args.offset));
+  tool("read_pull_request_file", "Read a source file at the PR head or the base revision. Use the returned next offset to continue.",
+    { url, head, file: z.string().min(1).max(400), revision: z.enum(["head", "base"]).optional(), offset },
+    args => review.source(args.url, args.head, args.file, args.revision, args.offset));
+}
+
+module.exports = { createGitHubReview, registerGitHubReview };
