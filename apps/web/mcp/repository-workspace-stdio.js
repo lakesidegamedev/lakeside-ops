@@ -12,7 +12,6 @@ const exec = promisify(execFile);
 const SHA = /^[a-f0-9]{40}$/i;
 const REPOSITORY = /^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9_.-]*$/i;
 const BRANCH = /^[a-z0-9][a-z0-9_./-]*$/i;
-const COMMIT_SUBJECT = /^(fix|feat|test|refactor|docs|chore|perf|ci|build)(?:\([a-z0-9_.-]+\))?: .+$/i;
 
 if (/^Username for /.test(process.argv[2] || "")) {
   process.stdout.write("x-access-token\n");
@@ -142,7 +141,7 @@ function sandboxArguments({ workspace, dependencies, toolchain }, command) {
     "--setenv", "HOME", "/tmp",
     "--setenv", "CI", "1",
     "--chdir", "/workspace",
-    "--", "/bin/bash", "-c", command
+    "--", "/bin/bash", "-o", "pipefail", "-c", command
   );
   return args;
 }
@@ -170,8 +169,8 @@ function relativeFile(filename) {
 }
 
 async function publish(config, files, subject, runGit = exec) {
-  if (!files.every(relativeFile) || !COMMIT_SUBJECT.test(subject) || /[\r\n]/.test(subject)) {
-    throw new Error("Use repository-relative files and a conventional commit subject");
+  if (!files.every(relativeFile) || !subject.trim() || /[\x00-\x1f]/.test(subject)) {
+    throw new Error("Use repository-relative files and a single-line commit subject");
   }
   const env = gitEnvironment();
   const git = async (...args) => {
@@ -235,7 +234,8 @@ async function start() {
   }
   tool("workspace_terminal",
     "Read, edit, or test the authorized PR in an isolated worktree. The sandbox has repository files and local dependencies.",
-    { workspace_id: workspaceId.optional(), command: z.string().min(1).max(20000), timeout_seconds: z.number().int().min(1).max(180).optional() },
+    { workspace_id: workspaceId.optional(), command: z.string().min(1).max(20000),
+      timeout_seconds: z.number().int().min(1).max(240).optional().describe("Command timeout in seconds. Defaults to 120.") },
     async ({ workspace_id, command, timeout_seconds }) => {
       const config = loadWorkspace(workspace_id);
       if (access) {
@@ -244,7 +244,7 @@ async function start() {
           throw new Error("This workspace belongs to a different Developer channel or request");
         }
       }
-      return terminal(config, command, timeout_seconds ?? 40);
+      return terminal(config, command, timeout_seconds ?? 120);
     });
   tool("publish_pr_fix",
     "Commit the tested files and push to the authorized PR branch at its verified head. This operation never merges.",

@@ -9,17 +9,23 @@ const head = "b".repeat(40);
 const base = "a".repeat(40);
 const path = "src/loan terms.ts";
 
-function fixture({ moved = false, patch = "+repay()" } = {}) {
+function fixture({ moved = false, patch = "+repay()", failed = false, now } = {}) {
   const calls = [];
   let reads = 0;
   const review = createGitHubReview({
-    organization: "lakesidegamedev",
+    organization: "lakesidegamedev", now,
     async fetchImpl(target) {
       calls.push(target);
       const route = new URL(target);
       if (route.pathname.endsWith("/files")) return Response.json([{ filename: path, status: "modified", patch, additions: 1, deletions: 0 }]);
       if (route.pathname.endsWith("/reviews")) return Response.json([{ commit_id: head, body: "Prior findings" }]);
-      if (route.pathname.endsWith("/check-runs")) return Response.json({ check_runs: [{ name: "verify", conclusion: "success" }] });
+      if (route.pathname.endsWith("/check-runs")) return Response.json({ check_runs: [{
+        id: 21, name: "verify", conclusion: failed ? "failure" : "success", output: { annotations_count: 2 }
+      }] });
+      if (route.pathname.endsWith("/check-runs/21/annotations")) return Response.json([
+        { annotation_level: "failure", path: ".github", message: "Process exited" },
+        { annotation_level: "failure", path, start_line: 7, message: "Incorrect result" }
+      ]);
       if (route.pathname.includes("/contents/")) {
         assert.equal(route.pathname, "/repos/lakesidegamedev/AHDGame/contents/src/loan%20terms.ts");
         assert.equal(route.searchParams.get("ref"), head);
@@ -44,6 +50,12 @@ test("reads exact PR commits and reuses the bounded diff snapshot", async () => 
   assert.equal((await review.source(url, head, path)).text, "source");
 });
 
+test("includes actionable failure annotations with the PR checks", async () => {
+  const { review } = fixture({ failed: true });
+  const summary = await review.overview(url);
+  assert.deepEqual(summary.checks[0].failures, [{ path, line: 7, message: "Incorrect result" }]);
+});
+
 test("rejects a head that moves during diff collection", async () => {
   const { review } = fixture({ moved: true });
   await assert.rejects(review.changes(url, head), /head changed/);
@@ -60,7 +72,8 @@ test("rejects unrelated repos, traversal and unknown diff paths", async () => {
 
 
 test("records complete diff delivery for the exact Discord request and comparison", async () => {
-  const { review } = fixture({ patch: "+repay()\n".repeat(6000) });
+  let timestamp = Date.now();
+  const { review } = fixture({ patch: "+repay()\n".repeat(6000), now: () => timestamp });
   const requestId = "333333333333333333";
   await review.overview(url);
   assert(!review.hasReadChanges(url, head, base, requestId));
@@ -71,6 +84,8 @@ test("records complete diff delivery for the exact Discord request and compariso
   while (page.next !== null) {
     page = await review.changes(url, head, undefined, page.next, requestId);
   }
+  assert(review.hasReadChanges(url, head, base, requestId));
+  timestamp += 31 * 60_000;
   assert(review.hasReadChanges(url, head, base, requestId));
   assert(!review.hasReadChanges(url, head, base, "444444444444444444"));
   assert(!review.hasReadChanges(url, head, head, requestId));

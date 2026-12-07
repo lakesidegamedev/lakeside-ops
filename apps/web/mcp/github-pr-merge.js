@@ -40,7 +40,6 @@ function createDiscordMergeAuthorization({ botId, now = Date.now, ...options }) 
     const instruction = direct || reviewAndMerge;
     const finishAndMerge = isFinishMerge(text);
     const reviewRequired = Boolean(reviewAndMerge) || finishAndMerge;
-    if (!reviewRequired && age > REQUEST_WINDOW) throw new Error("A recent direct merge instruction is required");
     let authorizedUrl;
     let approvedHead;
     if (instruction) {
@@ -63,12 +62,15 @@ function createDiscordMergeAuthorization({ botId, now = Date.now, ...options }) 
         (approvedHead && !head.startsWith(approvedHead.toLowerCase()))) {
       throw new Error("The verified Developer message does not authorize merging this PR revision");
     }
-    for (const [id, approval] of approvals) {
-      if (approval.expires <= now()) approvals.delete(id);
+    if (!reviewRequired && !approvedHead) {
+      const previous = approvals.get(message_id);
+      if (previous && previous !== head) throw new Error("The authorized PR head changed");
+      if (!previous && age > REQUEST_WINDOW) {
+        throw new Error("A recent direct merge instruction is required when the head has not yet been verified");
+      }
+      if (approvals.size >= 128 && !previous) approvals.delete(approvals.keys().next().value);
+      approvals.set(message_id, head);
     }
-    const previous = approvals.get(message_id);
-    if (previous && previous.head !== head) throw new Error("The authorized PR head changed");
-    approvals.set(message_id, { head, expires: now() + REQUEST_WINDOW });
     return {
       receipt: `Discord Developer request ${origin.channel}/${origin.message}`,
       reviewRequired

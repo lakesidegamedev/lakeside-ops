@@ -76,6 +76,24 @@ function createGitHubReview({ organization, token, authorizeRead, fetchImpl = fe
     return snapshot;
   }
 
+  async function checkSummaries(repo, runs, credential) {
+    const failed = new Set(runs.filter(run => run.conclusion === "failure" &&
+      Number.isSafeInteger(run.id) && run.output?.annotations_count > 0).slice(0, 10));
+    return Promise.all(runs.map(async run => {
+      const summary = { name: run.name, status: run.status, conclusion: run.conclusion };
+      if (!failed.has(run)) return summary;
+      try {
+        const annotations = await get(`/repos/${repo}/check-runs/${run.id}/annotations?per_page=30`, credential);
+        const failures = annotations.filter(note => note.annotation_level === "failure");
+        const sourceFailures = failures.filter(note => note.path !== ".github");
+        return { ...summary, failures: (sourceFailures.length ? sourceFailures : failures).slice(0, 4)
+          .map(note => ({ path: note.path, line: note.start_line, message: note.message?.slice(0, 600) })) };
+      } catch {
+        return { ...summary, failure_details_unavailable: true };
+      }
+    }));
+  }
+
   return {
     async overview(url, messageId) {
       const { pull, repo } = identify(url);
@@ -94,7 +112,7 @@ function createGitHubReview({ organization, token, authorizeRead, fetchImpl = fe
         description: pr.body?.slice(0, 3600),
         file_count: pr.changed_files, omitted_files: Math.max(0, pr.changed_files - files.length),
         files: files.map(f => ({ path: f.filename, status: f.status, additions: f.additions, deletions: f.deletions })),
-        checks: (checks.check_runs || []).map(c => ({ name: c.name, status: c.status, conclusion: c.conclusion })),
+        checks: await checkSummaries(repo, checks.check_runs || [], credential),
         recent_reviews: reviews.slice(-5).map(r => ({
           author: r.user?.login, head: r.commit_id, state: r.state, url: r.html_url, body: r.body?.slice(0, 3200)
         }))
@@ -103,7 +121,7 @@ function createGitHubReview({ organization, token, authorizeRead, fetchImpl = fe
     hasReadChanges(url, sha, base, messageId) {
       const { pull } = identify(url);
       const progress = diffProgress.get(`${pull}:${sha}:${messageId}`);
-      return progress?.base === base && progress.complete && progress.expires > now();
+      return progress?.base === base && progress.complete;
     },
     async changes(url, sha, paths, offset = 0, messageId) {
       const { pull } = identify(url);
@@ -121,12 +139,12 @@ function createGitHubReview({ organization, token, authorizeRead, fetchImpl = fe
       if (messageId && !paths?.length && files.length === pr.changed_files) {
         const key = `${pull}:${sha}:${messageId}`;
         const earlier = diffProgress.get(key);
-        const expected = earlier?.base === pr.base.sha && earlier.expires > now() ? earlier.next : 0;
+        const expected = earlier?.base === pr.base.sha ? earlier.next : 0;
         if (offset === expected) {
           if (diffProgress.size >= 24 && !diffProgress.has(key)) {
             diffProgress.delete(diffProgress.keys().next().value);
           }
-          diffProgress.set(key, { base: pr.base.sha, next, complete: next === null, expires: now() + 30 * 60_000 });
+          diffProgress.set(key, { base: pr.base.sha, next, complete: next === null });
         }
       }
       return { head: sha, base: pr.base.sha, text: diff.slice(offset, offset + MAX_TEXT), next };
@@ -169,7 +187,7 @@ function registerGitHubReview(server, review) {
   const head = z.string().regex(SHA).describe("Exact PR head from read_pull_request");
   const offset = z.number().int().min(0).optional();
   const message_id = z.string().regex(SNOWFLAKE).optional().describe("Triggering Discord Developer message ID. Required for private PRs and conditional merges.");
-  tool("read_pull_request", "Read a live GitHub PR with its exact head, state, checks, prior reviews and changed file list.",
+  tool("read_pull_request", "Read a live GitHub PR with its exact head, state, checks, failure annotations, prior reviews and changed file list.",
     { url, message_id }, args => review.overview(args.url, args.message_id));
   tool("read_pull_request_changes", "Read the actual PR diff at the supplied head. Use the returned next offset to continue. Pass paths to focus on specific changed files.",
     { url, head, paths: z.array(z.string().max(400)).max(25).optional(), offset, message_id },

@@ -8,7 +8,7 @@ const head = "a".repeat(40);
 const patch = "b".repeat(40);
 const other = "c".repeat(40);
 const relative = "src/example.ts";
-const subject = "fix: address the review";
+const subject = "Address the review";
 const config = {
   repo: "lakesidegamedev/AHDGame", workspace: "/data/workspace",
   dependencies: "/app/deps", branch: "fix/example", head
@@ -38,6 +38,7 @@ test("sandbox gives tools the repository and dependencies without host credentia
   assert(args.includes("--clearenv"));
   assert(args.includes("/workspace/node_modules"));
   assert(args.includes("/workspace/.git"));
+  assert(args.includes("pipefail"));
   for (const dir of ["/root", "/run", "/var/lib", "/etc"]) assert(!args.includes(dir));
 });
 
