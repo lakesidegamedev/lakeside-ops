@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { createDiscordIntake } = require("./discord-intake");
+const { createDiscordIntake, createDiscordOriginVerifier } = require("./discord-intake");
 
 const now = Date.parse("2026-12-06T22:00:00Z");
 const messageId = ((BigInt(now - 1000) - 1420070400000n) << 22n).toString();
@@ -75,4 +75,19 @@ test("accepts a short Developer action and treats a bare approval as part of its
   const approve = setup({ content: "yes" });
   await assert.rejects(approve.intake.submit(messageId));
   assert.deepEqual(approve.calls.map(call => call.kind), ["status"]);
+});
+
+test("can verify the current Developer author without requiring special message formatting", async () => {
+  const message = { id: messageId, channel_id: channelId, author: actor, edited_timestamp: "edited",
+    content: "What about this one?", mentions: [] };
+  let roles = [roleId];
+  const verify = createDiscordOriginVerifier({
+    guildId, channelId, botId, roleId, requireAddress: false,
+    async discord(route) {
+      return route.startsWith("/guilds/") ? { user: actor, roles } : message;
+    }
+  });
+  assert.deepEqual((await verify(messageId)).origin, origin);
+  roles = [];
+  await assert.rejects(verify(messageId), /Developer role/);
 });

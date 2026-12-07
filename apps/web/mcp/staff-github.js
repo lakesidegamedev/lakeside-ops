@@ -76,14 +76,7 @@ function staffDiscordOptions() {
 }
 
 function staffDiscordAccess(options = staffDiscordOptions()) {
-  const verifyOrigin = createDiscordOriginVerifier({ ...options, allowReply: true });
-  return {
-    async verify(messageId) {
-      const result = await verifyOrigin(messageId);
-      if (result.message.edited_timestamp) throw new Error("Use the original, unedited Developer request");
-      return result;
-    }
-  };
+  return { verify: createDiscordOriginVerifier({ ...options, requireAddress: false }) };
 }
 
 module.exports = { OWNER, isAllowedRepo, githubCredential, staffDiscordOptions, staffDiscordAccess };

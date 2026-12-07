@@ -32,8 +32,9 @@ function createDiscordMergeAuthorization({ botId, ...options }) {
 
   return async ({ url, head, message_id }) => {
     const { message, origin } = await verifiedOrigin(message_id);
-    if (message.edited_timestamp) throw new Error("An unedited Developer request is required");
-    const text = requestText(message, botId);
+    const written = requestText(message, botId);
+    const continuation = /^(?:(?:what|how) about (?:this|that) one|same for this one)[?!:.]?\s+["“]([\s\S]+?)["”]?$/i.exec(written);
+    const text = continuation ? continuation[1].trim() : written;
     const direct = /^(?:please\s+|go ahead and\s+|can you\s+|could you\s+)?merge\s+(?:pr\s+)?(<?https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/pull\/\d{1,9}\/?>?|#?\d{1,9})(?:\s+at\s+`?([a-f0-9]{7,40})`?)?(?:\s+(?:now|please))?[.!]?$/i.exec(text);
     const reviewAndMerge = /^(?:please\s+)?(?:review\s+and\s+merge(?:\s+if\s+(?:good|ready|it looks good|checks pass))?|review,\s+grade,\s+if fixes are needed fix them yourself,\s+then merge\.?)(?:\s+(?:please|pls))?\s+(?:pr\s+)?(<?https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/pull\/\d{1,9}\/?>?|#?\d{1,9})(?:\s+at\s+`?([a-f0-9]{7,40})`?)?[.!]?$/i.exec(text);
     const instruction = direct || reviewAndMerge;

@@ -6,6 +6,7 @@ const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const { once } = require("node:events");
 const { setTimeout: delay } = require("node:timers/promises");
+const { hydrateNpm } = require("./repository-workspace-npm");
 
 const JOB_ID = /^[a-f0-9]{32}$/;
 const MAX_REPLY_WAIT_SECONDS = 240;
@@ -78,33 +79,65 @@ async function workspaceJob(root, { command, jobId, waitSeconds = 15 }) {
   return { job_id: id, ...status };
 }
 
-function runJob(directory) {
-  const { executable, args } = JSON.parse(fs.readFileSync(path.join(directory, "command.json"), "utf8"));
+function readCommand(directory) {
+  return JSON.parse(fs.readFileSync(path.join(directory, "command.json"), "utf8"));
+}
+
+function runCommand(executable, args, output) {
+  return new Promise(resolve => {
+    const child = spawn(executable, args, { stdio: ["ignore", "pipe", "pipe"] });
+    child.stdout.setEncoding("utf8").on("data", chunk => output("stdout", chunk));
+    child.stderr.setEncoding("utf8").on("data", chunk => output("stderr", chunk));
+    child.on("error", error => output("stderr", error.message));
+    child.on("close", (code, signal) => resolve({ code, signal }));
+  });
+}
+
+async function prepareNpm(directory) {
+  const command = readCommand(directory).npm;
+  if (fs.existsSync(command.stamp) && fs.existsSync(command.modules) &&
+      fs.readFileSync(command.stamp, "utf8") === command.fingerprint) return;
+  console.log("Preparing dependencies from package-lock.json");
+  await hydrateNpm(command);
+  const { code } = await runCommand("/usr/bin/bwrap", command.installArgs, (key, chunk) => process[key].write(chunk));
+  if (code !== 0) {
+    process.exitCode = code || 1;
+    return;
+  }
+  fs.writeFileSync(command.stamp, command.fingerprint, { mode: 0o600 });
+}
+
+async function runJob(directory) {
+  const { executable, args, npm } = readCommand(directory);
   const state = { status: "running", stdout: "", stderr: "" };
   let updated = false;
-  const output = (stream, key, size) => stream.setEncoding("utf8").on("data", chunk => {
-    state[key] = (state[key] + chunk).slice(-size);
+  const output = (key, chunk) => {
+    state[key] = (state[key] + chunk).slice(key === "stdout" ? -16000 : -4000);
     updated = true;
-  });
-  const child = spawn(executable, args, { stdio: ["ignore", "pipe", "pipe"] });
-  output(child.stdout, "stdout", 16000);
-  output(child.stderr, "stderr", 4000);
+  };
   const checkpoint = setInterval(() => {
     if (updated) saveStatus(directory, state);
     updated = false;
   }, 1000);
-  child.on("error", error => {
-    state.stderr = error.message;
-  });
-  child.on("close", (code, signal) => {
-    clearInterval(checkpoint);
-    saveStatus(directory, {
-      ...state, status: signal ? "interrupted" : "completed", exit_code: code < 0 || code === null ? 1 : code,
-      ...(signal && { interrupted: true, signal })
-    });
+  let result = { code: 0, signal: null };
+  if (npm) result = await runCommand("/usr/bin/flock", [
+    path.join(npm.cache, "install.lock"), process.execPath, __filename, directory, "--prepare-npm"
+  ], output);
+  if (result.code === 0) result = await runCommand(executable, args, output);
+  const { code, signal } = result;
+  clearInterval(checkpoint);
+  saveStatus(directory, {
+    ...state, status: signal ? "interrupted" : "completed", exit_code: code < 0 || code === null ? 1 : code,
+    ...(signal && { interrupted: true, signal })
   });
 }
 
-if (require.main === module) runJob(process.argv[2]);
+if (require.main === module) {
+  const directory = process.argv[2];
+  (process.argv[3] === "--prepare-npm" ? prepareNpm(directory) : runJob(directory)).catch(error => {
+    console.error(error.message);
+    process.exit(1);
+  });
+}
 
 module.exports = { JOB_ID, workspaceJob };
