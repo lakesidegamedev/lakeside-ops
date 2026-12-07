@@ -542,9 +542,9 @@ async function startPublic() {
   const onEvent = pub.createMentionRouter({
     guildId, botId: me.id, ownerIds: cfg.operationsIds, staffIds: cfg.staffIds,
     developmentChannel,
+    allowsPublicChannel: playerOnly ? id => cfg.publicMentions && publicIntakeChannels.has(id) && !staffChannels.has(id) : undefined,
     guild: { roles, channels },
     onMention: (m) => {
-      if (playerOnly) return;
       try {
         m.gameRepoSlug = cfg.gameRepoSlug;
         if (coordination?.accept(m, {semanticIntake: m.developmentChannel})) return;

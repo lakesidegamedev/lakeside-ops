@@ -1324,6 +1324,45 @@ test("staff: Discord role pings route from private channels and threads", () => 
   ]);
 });
 
+test("player-only mode investigates consecutive public requests and leaves staff channels alone", async () => {
+  const { createMentionRouter, createPublicResponder } = require("../lib/slim/public");
+  const answers = [];
+  const responder = createPublicResponder({
+    stateFile: path.join(tmp(), "public.json"),
+    log: () => {},
+    mayAct: () => true,
+    staffReply: () => { throw new Error("Player-only requests cannot access staff tools"); },
+    judge: async message => {
+      assert.equal(message.access, "player");
+      assert.equal(message.staff, false);
+      answers.push(message.replyContext);
+      return { posted: true };
+    }
+  });
+  const route = createMentionRouter({
+    guildId: "guild", botId: "keir", allowsPublicChannel: id => id === "general" || id === "dev-bot",
+    guild: {
+      roles: [{ id: "dev", name: "Developer" }],
+      channels: [{ id: "general", name: "general", type: 0 }, { id: "dev-bot", name: "dev-bot", type: 0 },
+        { id: "thread", parent_id: "dev-bot", type: 11 }, { id: "private", parent_id: "general", type: 12 }]
+    },
+    onMention: responder.handle
+  });
+  const report = "I merged a company into mine, but the plant vanished";
+  const event = {
+    guild_id: "guild", channel_id: "general", id: "first", author: { id: "ben" },
+    member: { roles: ["dev"] }, mentions: [{ id: "keir" }], content: "<@keir> look into this please",
+    referenced_message: { content: report, author: { id: "reporter" } }
+  };
+  await route("MESSAGE_CREATE", event);
+  await route("MESSAGE_CREATE", { ...event, id: "second", member: { roles: [] } });
+  await route("MESSAGE_CREATE", event);
+  for (const id of ["dev-bot", "thread", "private"]) {
+    route("MESSAGE_CREATE", { ...event, id, channel_id: id });
+  }
+  assert.deepEqual(answers, [report, report]);
+});
+
 test("staff: a failed Discord send retries after restart without redoing the work", async () => {
   const { createPublicResponder } = require("../lib/slim/public");
   const file = path.join(tmp(), "staff.json");
