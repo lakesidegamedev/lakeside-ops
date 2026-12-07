@@ -838,6 +838,46 @@ test("fast watch: a person's new message is seen on the next tick; bots and the 
   assert.equal(seen.length, 1, "each message once");
 });
 
+test("fast watch: healthy channels deliver on each tick while another channel times out", async () => {
+  const { createFastWatch } = require("../lib/slim/fastwatch");
+  const seen = [];
+  const logs = [];
+  let releaseSlow;
+  const stalled = new Promise((resolve) => { releaseSlow = resolve; });
+  let slowPolls = 0;
+  let healthyMessage = "101";
+  const discord = async (method, route) => {
+    if (route.endsWith("?limit=1")) return [{ id: "100" }];
+    if (route.startsWith("/channels/slow/")) {
+      slowPolls++;
+      await stalled;
+      throw new Error("request timed out");
+    }
+    assert.equal(route, `/channels/healthy/messages?after=${BigInt(healthyMessage) - 1n}&limit=20`);
+    return [{ id: healthyMessage, author: { id: "7" } }];
+  };
+  const w = createFastWatch({ discord, onHuman: async (hit) => seen.push(hit.messageId), log: (msg) => logs.push(msg) });
+  w.watch("slow", { ticket: 1904 });
+  w.watch("healthy", { ticket: 1905 });
+  await w.tick();
+
+  const first = w.tick();
+  let second;
+  try {
+    await new Promise(setImmediate);
+    assert.deepEqual([...seen], ["101"], "delivery happens before the slow request finishes");
+    healthyMessage = "102";
+    second = w.tick();
+    await new Promise(setImmediate);
+    assert.deepEqual([...seen], ["101", "102"], "the next tick can still poll the healthy channel");
+    assert.equal(slowPolls, 1, "the stalled channel does not get a duplicate request");
+  } finally {
+    releaseSlow();
+    await Promise.all([first, second]);
+  }
+  assert.deepEqual(logs, ["[keir-slim] fast watch slow: request timed out"]);
+});
+
 test("limiter: owner and staff wakes jump the queue when every slot is busy", async () => {
   const { createLimiter } = require("../lib/slim/fastwatch");
   const l = createLimiter(1);

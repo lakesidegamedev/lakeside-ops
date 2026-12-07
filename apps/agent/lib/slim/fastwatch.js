@@ -4,9 +4,12 @@
 // human message starts the typing indicator at once and asks the host to run
 // intake now, instead of waiting for the slower full poll.
 
+const MAX_CHANNEL_POLLS = 4;
+
 function createFastWatch({ discord, botId, onHuman, now = () => Date.now(), log = () => {} }) {
   const channels = new Map(); // channelId -> { key, last }
-  let busy = false;
+  const pending = new Set();
+  const pollLimiter = createLimiter(MAX_CHANNEL_POLLS);
 
   /** Watch a channel. key: { ticket } or { dm: true }. */
   function watch(channelId, key) {
@@ -18,34 +21,49 @@ function createFastWatch({ discord, botId, onHuman, now = () => Date.now(), log 
   function unwatch(channelId) { channels.delete(channelId); }
   function watched() { return [...channels.entries()].map(([id, c]) => ({ channelId: id, ...c.key })); }
 
-  async function tick() {
-    if (busy) return [];
-    busy = true;
+  async function readChannel(id, c) {
+    if (channels.get(id) !== c) return [];
     const found = [];
     try {
-      for (const [id, c] of channels) {
-        try {
-          if (!c.last) {
-            const latest = await discord("GET", `/channels/${id}/messages?limit=1`);
-            c.last = latest?.[0]?.id || "0";
-            continue;
-          }
-          const msgs = await discord("GET", `/channels/${id}/messages?after=${c.last}&limit=20`);
-          const ordered = [...(msgs || [])].sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
-          for (const m of ordered) {
-            c.last = m.id;
-            if (m.author?.bot || m.author?.id === botId || m.webhook_id) continue;
-            const hit = { channelId: id, ...c.key, messageId: m.id, authorId: m.author?.id || null, at: m.timestamp || new Date(now()).toISOString(), seenAt: new Date(now()).toISOString() };
-            found.push(hit);
-          }
-        } catch (e) {
-          if (/ 404$| 403$/.test(e.message)) channels.delete(id); // channel gone or no access: stop watching
-          else log(`[keir-slim] fast watch ${id}: ${e.message}`);
-        }
+      if (!c.last) {
+        const latest = await discord("GET", `/channels/${id}/messages?limit=1`);
+        c.last = latest?.[0]?.id || "0";
+        return found;
       }
-    } finally { busy = false; }
-    for (const h of found) { try { await onHuman(h); } catch (e) { log(`[keir-slim] fast watch handler: ${e.message}`); } }
+      const msgs = await discord("GET", `/channels/${id}/messages?after=${c.last}&limit=20`);
+      const ordered = [...(msgs || [])].sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
+      for (const m of ordered) {
+        c.last = m.id;
+        if (m.author?.bot || m.author?.id === botId || m.webhook_id) continue;
+        found.push({ channelId: id, ...c.key, messageId: m.id, authorId: m.author?.id || null, at: m.timestamp || new Date(now()).toISOString(), seenAt: new Date(now()).toISOString() });
+      }
+    } catch (e) {
+      if (/ 404$| 403$/.test(e.message)) {
+        if (channels.get(id) === c) channels.delete(id);
+      } else log(`[keir-slim] fast watch ${id}: ${e.message}`);
+    }
     return found;
+  }
+
+  async function pollChannel(id, c) {
+    pending.add(id);
+    try {
+      const found = await pollLimiter.run(() => readChannel(id, c));
+      if (channels.get(id) !== c) return [];
+      for (const h of found) { try { await onHuman(h); } catch (e) { log(`[keir-slim] fast watch handler: ${e.message}`); } }
+      return found;
+    } finally {
+      pending.delete(id);
+    }
+  }
+
+  async function tick() {
+    const polls = [];
+    for (const [id, c] of channels) {
+      // Skip only channels already queued or running so other channels can keep polling.
+      if (!pending.has(id)) polls.push(pollChannel(id, c));
+    }
+    return (await Promise.all(polls)).flat();
   }
 
   return { watch, unwatch, watched, tick };
