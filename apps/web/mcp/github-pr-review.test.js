@@ -9,7 +9,7 @@ const head = "b".repeat(40);
 const base = "a".repeat(40);
 const path = "src/loan terms.ts";
 
-function fixture({ moved = false } = {}) {
+function fixture({ moved = false, patch = "+repay()" } = {}) {
   const calls = [];
   let reads = 0;
   const review = createGitHubReview({
@@ -17,7 +17,7 @@ function fixture({ moved = false } = {}) {
     async fetchImpl(target) {
       calls.push(target);
       const route = new URL(target);
-      if (route.pathname.endsWith("/files")) return Response.json([{ filename: path, status: "modified", patch: "+repay()", additions: 1, deletions: 0 }]);
+      if (route.pathname.endsWith("/files")) return Response.json([{ filename: path, status: "modified", patch, additions: 1, deletions: 0 }]);
       if (route.pathname.endsWith("/reviews")) return Response.json([{ commit_id: head, body: "Prior findings" }]);
       if (route.pathname.endsWith("/check-runs")) return Response.json({ check_runs: [{ name: "verify", conclusion: "success" }] });
       if (route.pathname.includes("/contents/")) {
@@ -56,4 +56,22 @@ test("rejects unrelated repos, traversal and unknown diff paths", async () => {
   await assert.rejects(review.source(url, head, "../secret"), /repository-relative/);
   await assert.rejects(review.changes(url, head, ["not-a-change"]), /No changed file/);
   assert.equal(calls.some(call => call.includes("/contents/")), false);
+});
+
+
+test("records complete diff delivery for the exact Discord request and comparison", async () => {
+  const { review } = fixture({ patch: "+repay()\n".repeat(6000) });
+  const requestId = "333333333333333333";
+  await review.overview(url);
+  assert(!review.hasReadChanges(url, head, base, requestId));
+  await review.changes(url, head, [path], 0, requestId);
+  assert(!review.hasReadChanges(url, head, base, requestId));
+  let page = await review.changes(url, head, undefined, 0, requestId);
+  assert(!review.hasReadChanges(url, head, base, requestId));
+  while (page.next !== null) {
+    page = await review.changes(url, head, undefined, page.next, requestId);
+  }
+  assert(review.hasReadChanges(url, head, base, requestId));
+  assert(!review.hasReadChanges(url, head, base, "444444444444444444"));
+  assert(!review.hasReadChanges(url, head, head, requestId));
 });

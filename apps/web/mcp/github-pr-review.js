@@ -12,6 +12,7 @@ const CACHE_MS = 60_000;
 function createGitHubReview({ organization, token, fetchImpl = fetch, now = Date.now }) {
   if (!ORG.test(organization || "")) throw new Error("Configure the GitHub organization for PR review");
   const snapshots = new Map();
+  const diffProgress = new Map();
 
   async function get(route) {
     const response = await fetchImpl("https://api.github.com" + route, {
@@ -93,7 +94,12 @@ function createGitHubReview({ organization, token, fetchImpl = fetch, now = Date
         }))
       };
     },
-    async changes(url, sha, paths, offset = 0) {
+    hasReadChanges(url, sha, base, messageId) {
+      const { pull } = identify(url);
+      const progress = diffProgress.get(`${pull}:${sha}:${messageId}`);
+      return progress?.base === base && progress.complete && progress.expires > now();
+    },
+    async changes(url, sha, paths, offset = 0, messageId) {
       const { pull } = identify(url);
       const { files, pr } = await fileSnapshot(pull, sha);
       const selected = paths?.length ? paths.map(path => {
@@ -105,8 +111,19 @@ function createGitHubReview({ organization, token, fetchImpl = fetch, now = Date
         ? `\n--- ${f.filename} (${f.status}) ---\n${f.patch}\n`
         : `\n--- ${f.filename} (${f.status}) ---\nGitHub omitted the patch. Read the pinned source file when needed.\n`);
       const diff = segments.join("");
-      return { head: sha, base: pr.base.sha, text: diff.slice(offset, offset + MAX_TEXT),
-        next: offset + MAX_TEXT < diff.length ? offset + MAX_TEXT : null };
+      const next = offset + MAX_TEXT < diff.length ? offset + MAX_TEXT : null;
+      if (messageId && !paths?.length && files.length === pr.changed_files) {
+        const key = `${pull}:${sha}:${messageId}`;
+        const earlier = diffProgress.get(key);
+        const expected = earlier?.base === pr.base.sha && earlier.expires > now() ? earlier.next : 0;
+        if (offset === expected) {
+          if (diffProgress.size >= 24 && !diffProgress.has(key)) {
+            diffProgress.delete(diffProgress.keys().next().value);
+          }
+          diffProgress.set(key, { base: pr.base.sha, next, complete: next === null, expires: now() + 30 * 60_000 });
+        }
+      }
+      return { head: sha, base: pr.base.sha, text: diff.slice(offset, offset + MAX_TEXT), next };
     },
     async source(url, sha, file, revision = "head", offset = 0) {
       const { pull, repo } = identify(url);

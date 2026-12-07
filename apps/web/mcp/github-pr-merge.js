@@ -66,11 +66,14 @@ function createDiscordMergeAuthorization({ botId, now = Date.now, ...options }) 
     const previous = approvals.get(message_id);
     if (previous && previous.head !== head) throw new Error("The authorized PR head changed");
     approvals.set(message_id, { head, expires: now() + REQUEST_WINDOW - age });
-    return `Discord Developer request ${origin.channel}/${origin.message}`;
+    return {
+      receipt: `Discord Developer request ${origin.channel}/${origin.message}`,
+      reviewRequired: Boolean(reviewAndMerge)
+    };
   };
 }
 
-function createGitHubMerge({ repositories, token, authorize, fetchImpl = fetch }) {
+function createGitHubMerge({ repositories, token, authorize, hasReadChanges = () => false, fetchImpl = fetch }) {
   if (!token || !repositories.length || repositories.some(repo => {
     const [owner, name, extra] = repo.split("/");
     return extra || !OWNER.test(owner) || !REPOSITORY.test(name || "") || [".", ".."].includes(name);
@@ -103,7 +106,8 @@ function createGitHubMerge({ repositories, token, authorize, fetchImpl = fetch }
     if (!SHA.test(head) || !repositories.some(name => name.toLowerCase() === repo)) {
       throw new Error("Use an allowed PR and its exact 40-character head");
     }
-    const authority = await authorize({ ...input, head });
+    const authorization = await authorize({ ...input, head });
+    const authority = authorization?.receipt ?? authorization;
     const api = `/repos/${repo}`;
     const pull = `${api}/pulls/${number}`;
     const pr = await request(pull);
@@ -113,6 +117,12 @@ function createGitHubMerge({ repositories, token, authorize, fetchImpl = fetch }
     }
     if (pr.state !== "open" || pr.draft) throw new Error("The PR must be open and ready for review");
     if (pr.mergeable === false) throw new Error("GitHub reports this PR has merge conflicts");
+    if (authorization?.reviewRequired && !hasReadChanges(input.url, head, pr.base.sha, input.message_id)) {
+      return {
+        status: "waiting_for_diff_review", url: pr.html_url, head,
+        message: "Read the full PR diff at this head using the triggering message ID and follow each next offset before merging."
+      };
+    }
     if (repo === AHD && (pr.base.ref !== "development" || pr.head.ref === "staging" || pr.head.ref === "main")) {
       throw new Error("Andy is configured to merge AHDGame feature PRs into development");
     }
