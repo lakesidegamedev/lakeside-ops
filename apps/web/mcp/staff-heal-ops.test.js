@@ -43,7 +43,7 @@ function setup(t, { fail = false, sandbox = false } = {}) {
   const call = (name, args = {}) => ops.callTool({ name, arguments: { message_id: messageId, ...args } });
   return { ...ops, calls, call, authorize(text, replyOptions = {}) {
     message = { content: "Approve", referenced_message: { content: text, channel_id: channel, author: { id: botId }, ...replyOptions } };
-  }, advance() { now = TIME + 65_000; }, removeRole() { validDeveloper = false; }, async prepare() {
+  }, advance(ms = 65_000) { now = TIME + ms; }, removeRole() { validDeveloper = false; }, async prepare() {
     const data = await call("heal_adhoc_plan", { env: sandbox ? "sandbox" : "prod", collection: "corporations",
       filter: { _id: rowId }, expectedMax: 1, action: { kind: "unset", unset: ["pendingDivestiture"] } });
     return JSON.parse(data.content[0].text);
@@ -99,4 +99,15 @@ test("preserves the lookup and rejects unknown tool names and unverified databas
   await assert.rejects(ops.call("heal_query"), /Developer role required/);
   await assert.rejects(ops.call("heal_future_writer"), /Unknown/);
   assert.equal(ops.calls.length, 0);
+});
+
+test("can continue verified reads after the original request is more than 30 minutes old", async t => {
+  const ops = setup(t);
+  ops.advance(31 * 60_000);
+  await ops.call("heal_query");
+  await assert.rejects(ops.call("heal_adhoc_apply", { approval_id: "fixture" }), /exact Heal Ops plan/);
+  await assert.rejects(ops.call("heal_rollback"), /recent Developer approval/);
+  ops.removeRole();
+  await assert.rejects(ops.call("heal_query"), /Developer role required/);
+  assert.equal(ops.calls.length, 1);
 });

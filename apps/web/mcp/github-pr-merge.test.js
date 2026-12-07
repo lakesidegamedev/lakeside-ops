@@ -140,6 +140,7 @@ test("accepts review and merge if good for the exact linked PR", async () => {
   });
   const input = { url, head, message_id: messageId };
   assert.match((await authorize(input)).receipt, /Developer request/);
+  assert.equal((await authorize({ ...input, head: receipt })).reviewRequired, true);
   await assert.rejects(authorize({ ...input, url: url.replace(/42$/, "43") }), /does not authorize/);
 });
 
@@ -166,9 +167,12 @@ test("does not revive a stale direct merge action", async () => {
   await assert.rejects(authorize({ url, head, message_id: messageId }), /recent direct merge/);
 });
 
-test("a reply approves the exact PR from Andy's merge proposal", async () => {
+test("a reply approves the exact PR from Andy's merge proposal after a long CI run", async () => {
   const proposal = { author: { id: botId }, channel_id: channelId, content: `Approve merging ${url} at \`${head}\`?` };
-  const authorize = discord({ fields: { content: "Yes", mentions: [], referenced_message: proposal } });
+  const authorize = discord({
+    fields: { content: "Yes", mentions: [], referenced_message: proposal },
+    verificationTime: now + 31 * 60_000
+  });
   assert.match((await authorize({ url, head, message_id: messageId })).receipt, /Developer request/);
   await assert.rejects(authorize({ url, head: receipt, message_id: messageId }), /does not authorize/);
 });

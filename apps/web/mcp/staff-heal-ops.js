@@ -33,12 +33,13 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, n
   const finish = db.prepare("UPDATE staff_heal_approval SET state = 'done', result = ? WHERE ref = ?");
   const prune = db.prepare("DELETE FROM staff_heal_approval WHERE expires < ? AND state != 'applying'");
 
-  async function developer(messageId) {
+  async function developer(messageId, isRollback) {
     const verified = await verifyDeveloper(messageId);
     const age = requestAge(messageId, now());
-    if (verified.origin.channel !== channel || age < 0 || age > REQUEST_WINDOW || verified.message.edited_timestamp) {
-      throw new Error("Use a recent, unedited Developer message in this channel");
+    if (verified.origin.channel !== channel || age < 0 || verified.message.edited_timestamp) {
+      throw new Error("Use the original, unedited Developer message in this channel");
     }
+    if (isRollback && age > REQUEST_WINDOW) throw new Error("A recent Developer approval is required for a rollback");
     const text = String(verified.message.content || "").replaceAll(`<@${botId}>`, "").replaceAll(`<@!${botId}>`, "").trim();
     return { ...verified, text };
   }
@@ -124,7 +125,7 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, n
     if (!allowed(name)) throw new Error("Unknown Heal Ops tool");
     if (name === "heal_lookup") return upstream.callTool({ name, arguments: input });
     const { message_id, ...args } = input;
-    const identity = await developer(message_id);
+    const identity = await developer(message_id, name === "heal_rollback");
     if (name === "heal_rollback") {
       const match = ROLLBACK.exec(identity.text);
       if (!match || match[1].toLowerCase() !== args.env || match[2] !== args.runId) {
