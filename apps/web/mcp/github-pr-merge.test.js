@@ -13,11 +13,11 @@ const validChecks = ["verify", "dependency-review", "custom-rules"].map((name, i
 }));
 
 function gitHub({ checks = validChecks, promotion = [], initialHead = head, deny = false, writeLanded = true,
-  reviewRequired = false, hasReadChanges, organization, ruleError } = {}) {
+  reviewRequired = false, organization, ruleError } = {}) {
   const writes = [];
   let merged = false;
   const merge = createGitHubMerge({
-    organization, repositories: organization ? [] : [repo], token: "fixture", hasReadChanges,
+    organization, repositories: organization ? [] : [repo], token: "fixture",
     async authorize() {
       if (deny) throw new Error("Developer approval required");
       return { receipt: "verified fixture", reviewRequired };
@@ -85,18 +85,14 @@ test("holds on a missing required check or an open promotion", async () => {
   }
 });
 
-test("conditional merges require the full diff for that exact head and request", async () => {
+test("conditional merges can follow a local review while respecting the live required checks", async () => {
   const requestId = "222222222222222222";
-  let reviewed = false;
-  const { merge, writes } = gitHub({ reviewRequired: true, hasReadChanges(...parts) {
-    assert.deepEqual(parts, [url, head, "a".repeat(40), requestId]);
-    return reviewed;
-  } });
-  assert.equal((await merge({ url, head, message_id: requestId })).status, "waiting_for_diff_review");
+  const { merge, writes } = gitHub({ reviewRequired: true, checks: validChecks.slice(1) });
+  assert.equal((await merge({ url, head, message_id: requestId })).status, "waiting_for_required_checks");
   assert.deepEqual(writes, []);
-  reviewed = true;
-  assert.equal((await merge({ url, head, message_id: requestId })).status, "merged");
-  assert.equal(writes.length, 1);
+  const green = gitHub({ reviewRequired: true });
+  assert.equal((await green.merge({ url, head, message_id: requestId })).status, "merged");
+  assert.equal(green.writes.length, 1);
 });
 
 test("does not claim a merge until GitHub confirms the result", async () => {

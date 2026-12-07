@@ -13,7 +13,6 @@ const CACHE_MS = 60_000;
 function createGitHubReview({ organization, token, authorizeRead, fetchImpl = fetch, now = Date.now }) {
   if (!ORG.test(organization || "")) throw new Error("Configure the GitHub organization for PR review");
   const snapshots = new Map();
-  const diffProgress = new Map();
 
   async function get(route, credential) {
     const response = await fetchImpl("https://api.github.com" + route, {
@@ -118,11 +117,6 @@ function createGitHubReview({ organization, token, authorizeRead, fetchImpl = fe
         }))
       };
     },
-    hasReadChanges(url, sha, base, messageId) {
-      const { pull } = identify(url);
-      const progress = diffProgress.get(`${pull}:${sha}:${messageId}`);
-      return progress?.base === base && progress.complete;
-    },
     async changes(url, sha, paths, offset = 0, messageId) {
       const { pull } = identify(url);
       const { files, pr } = await fileSnapshot(pull, sha, await credentialFor(messageId));
@@ -136,17 +130,6 @@ function createGitHubReview({ organization, token, authorizeRead, fetchImpl = fe
         : `\n--- ${f.filename} (${f.status}) ---\nGitHub omitted the patch. Read the pinned source file when needed.\n`);
       const diff = segments.join("");
       const next = offset + MAX_TEXT < diff.length ? offset + MAX_TEXT : null;
-      if (messageId && !paths?.length && files.length === pr.changed_files) {
-        const key = `${pull}:${sha}:${messageId}`;
-        const earlier = diffProgress.get(key);
-        const expected = earlier?.base === pr.base.sha ? earlier.next : 0;
-        if (offset === expected) {
-          if (diffProgress.size >= 24 && !diffProgress.has(key)) {
-            diffProgress.delete(diffProgress.keys().next().value);
-          }
-          diffProgress.set(key, { base: pr.base.sha, next, complete: next === null });
-        }
-      }
       return { head: sha, base: pr.base.sha, text: diff.slice(offset, offset + MAX_TEXT), next };
     },
     async source(url, sha, file, revision = "head", offset = 0, messageId) {
@@ -186,7 +169,7 @@ function registerGitHubReview(server, review) {
   const url = z.string().max(250).describe("Canonical GitHub pull request URL");
   const head = z.string().regex(SHA).describe("Exact PR head from read_pull_request");
   const offset = z.number().int().min(0).optional();
-  const message_id = z.string().regex(SNOWFLAKE).optional().describe("Triggering Discord Developer message ID. Required for private PRs and conditional merges.");
+  const message_id = z.string().regex(SNOWFLAKE).optional().describe("Triggering Discord Developer message ID. Required for private PRs.");
   tool("read_pull_request", "Read a live GitHub PR with its exact head, state, checks, failure annotations, prior reviews and changed file list.",
     { url, message_id }, args => review.overview(args.url, args.message_id));
   tool("read_pull_request_changes", "Read the actual PR diff at the supplied head. Use the returned next offset to continue. Pass paths to focus on specific changed files.",

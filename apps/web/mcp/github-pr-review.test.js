@@ -9,11 +9,11 @@ const head = "b".repeat(40);
 const base = "a".repeat(40);
 const path = "src/loan terms.ts";
 
-function fixture({ moved = false, patch = "+repay()", failed = false, now } = {}) {
+function fixture({ moved = false, patch = "+repay()", failed = false } = {}) {
   const calls = [];
   let reads = 0;
   const review = createGitHubReview({
-    organization: "lakesidegamedev", now,
+    organization: "lakesidegamedev",
     async fetchImpl(target) {
       calls.push(target);
       const route = new URL(target);
@@ -70,26 +70,6 @@ test("rejects unrelated repos, traversal and unknown diff paths", async () => {
   assert.equal(calls.some(call => call.includes("/contents/")), false);
 });
 
-
-test("records complete diff delivery for the exact Discord request and comparison", async () => {
-  let timestamp = Date.now();
-  const { review } = fixture({ patch: "+repay()\n".repeat(6000), now: () => timestamp });
-  const requestId = "333333333333333333";
-  await review.overview(url);
-  assert(!review.hasReadChanges(url, head, base, requestId));
-  await review.changes(url, head, [path], 0, requestId);
-  assert(!review.hasReadChanges(url, head, base, requestId));
-  let page = await review.changes(url, head, undefined, 0, requestId);
-  assert(!review.hasReadChanges(url, head, base, requestId));
-  while (page.next !== null) {
-    page = await review.changes(url, head, undefined, page.next, requestId);
-  }
-  assert(review.hasReadChanges(url, head, base, requestId));
-  timestamp += 31 * 60_000;
-  assert(review.hasReadChanges(url, head, base, requestId));
-  assert(!review.hasReadChanges(url, head, base, "444444444444444444"));
-  assert(!review.hasReadChanges(url, head, head, requestId));
-});
 
 test("private PR snapshots require verified Developer access on every read", async () => {
   const requestId = "333333333333333333";
