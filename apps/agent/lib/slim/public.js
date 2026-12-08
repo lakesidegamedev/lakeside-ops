@@ -84,14 +84,14 @@ function createMentionPoster({ discord, assertLive }) {
     };
     const image = preview || chart;
     if (!image) return discord("POST", route, payload);
-    const filename = preview ? "design-preview.png" : "gameplay-chart.png";
+    const filename = preview ? "design-preview.png" : chart.filename || "gameplay-chart.png";
     const form = new FormData();
     form.set("payload_json", JSON.stringify({ ...payload,
       attachments: [{ id: 0, filename, description: image.description.slice(0, 1024) }],
     }));
     form.set("files[0]", new Blob([Buffer.from(image.png, "base64")], { type: "image/png" }), filename);
     const result = await discord("POST", route, form);
-    if (!result?.attachments?.some((attachment) => attachment.filename === filename)) throw new Error("Discord did not confirm the " + (preview ? "preview" : "chart") + " attachment.");
+    if (!result?.attachments?.some((attachment) => attachment.filename === filename)) throw new Error(`Discord did not confirm the ${filename} attachment.`);
     return result;
   };
 }
