@@ -48,13 +48,24 @@ function configureProfile(profile, provider, url, host, toolCatalog = []) {
     if (!fs.existsSync(local)) fs.copyFileSync(host.credential(file), local, fs.constants.COPYFILE_EXCL);
   };
   if (provider === "agy") {
-    dir(".gemini/config");
-    dir(".gemini/antigravity-cli");
-    auth(".gemini/antigravity-cli/antigravity-oauth-token");
-    write(".gemini/config/mcp_config.json", { mcpServers: { keir: { serverUrl: url } } });
-    write(".gemini/antigravity-cli/settings.json", {
+    const agyDir = ".gemini/antigravity-cli";
+    const mcpDir = ".gemini/config";
+    const authFile = `${agyDir}/antigravity-oauth-token`;
+    dir(mcpDir);
+    dir(agyDir);
+    auth(authFile);
+    write(`${mcpDir}/mcp_config.json`, { mcpServers: { keir: { serverUrl: url } } });
+    write(`${agyDir}/settings.json`, {
       agentMode: "accept-edits", toolPermission: "request-review", allowNonWorkspaceAccess: false,
-      permissions: { allow: ["mcp(keir/*)"], deny: ["command(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "download_url(*)"] },
+      permissions: {
+        // agy offloads MCP images under its conversation's brain directory and checks read permission before loading them.
+        // Deny rules take precedence, so a blanket read denial would also block these images.
+        allow: ["mcp(keir/*)", `read_file(/profile/${agyDir}/brain)`],
+        deny: [
+          `read_file(/profile/${authFile})`, `read_file(/profile/${mcpDir})`, "read_file(/profile/work)",
+          "command(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "download_url(*)",
+        ],
+      },
     });
   } else {
     dir(".config/opencode");

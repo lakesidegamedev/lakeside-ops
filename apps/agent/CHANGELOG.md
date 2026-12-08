@@ -5,6 +5,8 @@ New monorepo versions use `keir-vX.Y.Z` tags. Stage and activate with `deploy/re
 
 ## Unreleased
 
+- **Antigravity can view ticket screenshots.** Slim Keir lets Antigravity read images saved in its private conversation directory while keeping provider credentials and the workspace out of reach.
+
 - **Answered tickets get a closure review.** Slim Keir reviews quiet tickets two hours after an answer or verified fix update, even when it did not set a reminder. It checks every repair and rereads the conversation. An earlier repair receipt still counts after a separate follow-up question, and verification recorded after the answer can count too. Staff clarifications can be accounted for without posting the same answer again.
 
 - **An owner question is always answered.** When the owner names, mentions or asks Keir something in a ticket and a wake ends without a post, Keir is woken again at once and told to answer with the exact figures (at most twice per question; the question is remembered until a post answers it). The brief says an owner answer is never recorded only in ticket state. Owner asides need no answer. (Ticket 1913, 05:48: the totals were worked out into ticket state and never posted.)
