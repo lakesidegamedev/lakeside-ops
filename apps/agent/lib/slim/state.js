@@ -151,7 +151,9 @@ function postsSinceHuman(state) {
 }
 
 function lastDeliveredReply(state) {
-  return state.posts.findLast(p => p.kind !== "resolution" && p.delivered !== false && p.delivered != null);
+  const post = state.posts.findLast(p => p.kind === "resolution" || p.delivered === true);
+  if (!post || post.kind === "resolution" || Date.parse(post.at) < Date.parse(state.reopenedAt)) return null;
+  return post;
 }
 
 function activeRepairPrs(state) {

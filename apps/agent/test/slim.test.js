@@ -2061,3 +2061,23 @@ test("closure review waits for a verified delivery and never replaces open work 
     assert.equal(S.closureReviewEvent({ ...state, posts: [post] }, now), null);
   }
 });
+
+test("reopened tickets need an answer after reopening before quiet closure", async () => {
+  const f = fakeCtx();
+  const answered = Date.parse("2026-12-07T10:00:00Z");
+  const reopened = answered + 60_000;
+  f.ctx.now = () => answered + 3 * 3600000;
+  f.ctx.adapters.readTicket = async () => ({ status: "open" });
+  f.ctx.adapters.historyRead = async () => ({ events: [] });
+  const state = S.recordPost(f.store.load(7), { text: "Earlier answer.", kind: "answer", delivered: true }, answered);
+  state.lastHumanAt = null;
+  const previous = S.recordPost(state, { text: "Earlier resolution.", kind: "resolution", delivered: false }, answered + 30_000);
+  assert.equal(S.closureReviewEvent(previous, f.ctx.now()), null);
+  state.reopenedAt = new Date(reopened).toISOString();
+  assert.equal(S.closureReviewEvent(state, f.ctx.now()), null);
+  f.store.save(state);
+  const close = { message: "Earlier answer.", basis: "Verified production rules." };
+  assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, false);
+  f.store.save(S.recordPost(state, { text: "New answer after reopening.", kind: "answer", delivered: true }, reopened + 60_000));
+  assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, true);
+});

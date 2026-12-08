@@ -164,6 +164,7 @@ async function tick() {
         if (it.reopened) {
           const state = rt.store.load(it.ticket);
           state.closed = false;
+          state.reopenedAt = new Date().toISOString();
           rt.store.save(state);
         }
         if (it.names?.length) rt.host.setPlayerNames(it.ticket, it.names);
