@@ -74,6 +74,16 @@ function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord,
     }
     const out = { posted: false, reason: null, text: null };
     const obj = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
+    function checkVisual(input) {
+      if (!checkedGameData) throw new Error("Read the public game data for this visual first.");
+      if (checkPublicText(JSON.stringify(input), cfg.ownerPrivateNames).length) throw new Error("Keep private information out of the visual.");
+    }
+    function stageVisual(rendered, filename) {
+      if (rendered.png.length > 512 * 1024) throw new Error("The visual is too large. Aggregate or simplify the data.");
+      preview = null;
+      chart = { png: rendered.png.toString("base64"), description: rendered.description, filename };
+      return { staged: true, rows: rendered.rows, title: rendered.title };
+    }
     const chartTool = {
       name: "render_chart",
       description: "Stage one PNG chart to attach to your Discord answer. Read the underlying public data first. Use chartReadId to plot rows directly, or provide data for a calculation from the source. Null marks a missing observation.",
@@ -94,14 +104,24 @@ function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord,
           const fields = [input.x, input.y, input.value, input.series].filter(Boolean);
           input = { ...input, data: rows.map((row) => Object.fromEntries(fields.map((field) => [field, Object.hasOwn(row ?? {}, field) ? row[field] : null]))) };
         }
-        if (checkPublicText(JSON.stringify(input)).length) throw new Error("Keep private information out of the chart.");
-        const rendered = await require("../charts").render(input);
-        if (rendered.png.length > 512 * 1024) throw new Error("The chart is too large. Aggregate or simplify the data.");
-        preview = null;
-        chart = { png: rendered.png.toString("base64"), description: rendered.description };
-        return { staged: true, rows: rendered.rows, title: rendered.title };
+        checkVisual(input);
+        return stageVisual(await require("../charts").render(input), "gameplay-chart.png");
       },
     };
+    const visualTools = analysis ? (() => {
+      const { layouts, mapSchema, tableSchema } = require("../visuals-runtime");
+      return [
+        ["render_map", mapSchema, "Map ISO-2/ISO-3 values or longitude/latitude overlays.", "gameplay-map.png"],
+        ["render_world_map", mapSchema, "Map world countries and optional ISO-2/ISO-3 values or longitude/latitude overlays.", "gameplay-map.png"],
+        ["render_table", tableSchema, "Render up to eight columns and 30 rows.", "gameplay-table.png"],
+      ].map(([name, input_schema, description, filename]) => ({
+        name, input_schema, description: `${description} Reads verified public game data before staging one branded PNG for the Discord answer.`,
+        handler: async (input) => {
+          checkVisual(input);
+          return stageVisual(await layouts[name](input), filename);
+        },
+      }));
+    })() : [];
     const owner = analysis && ownerAccess?.(m);
     const gameOperator = owner || actions.some(tool => tool.name === "apply_game_control");
     const project = owner || Boolean(analysis && developerAccess && await developerAccess(m));
@@ -216,7 +236,7 @@ function createPublicJudge({ cfg, sessions, toolServer, adapters, post, discord,
         } },
       { name: "site_read", description: "Read a public game page as a logged-out visitor.", input_schema: obj({ path: { type: "string" } }, ["path"]),
         handler: async (a) => evidence(await adapters.siteRead(a)) },
-      ...(analysis ? [chartTool, {
+      ...(analysis ? [chartTool, ...visualTools, {
         name: "acknowledge", description: "Acknowledge a staff update when there is no request left to answer. No external lookup is needed.",
         input_schema: obj({}),
         handler: async () => {
