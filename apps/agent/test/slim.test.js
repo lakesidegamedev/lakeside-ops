@@ -1598,6 +1598,62 @@ test("provider events preserve session identity and surface structured errors", 
   assert.equal(open.error, "API key expired");
 });
 
+test("agy can read an offloaded ticket screenshot from its sandboxed profile", async (t) => {
+  const { EventEmitter } = require("node:events");
+  const runtime = require("../lib/operator/cli-runtime");
+  const { createProviderSessions } = require("../lib/slim/provider-session");
+  const dir = tmp();
+  const toolServer = createSlimToolServer();
+  t.after(() => { toolServer.close(); fs.rmSync(dir, { force: true, recursive: true }); });
+  const credential = path.join(dir, "fake-credential");
+  fs.writeFileSync(credential, "fixture");
+  t.mock.method(runtime("host"), "credential", () => credential);
+  t.mock.method(runtime("host"), "bin", () => process.execPath);
+  const screenshot = Buffer.alloc(20_000, 42).toString("base64");
+  const sessions = createProviderSessions({ stateDir: dir, provider: "agy", model: "fixture", effort: "low",
+    spawnImpl(_command, args) {
+      const profile = args[args.indexOf("/profile") - 1];
+      const verifyImage = async () => {
+        const readProfile = file => JSON.parse(fs.readFileSync(path.join(profile, ".gemini", file), "utf8"));
+        const url = readProfile("config/mcp_config.json").mcpServers.keir.serverUrl;
+        const response = await fetch(url, {
+          method: "POST",
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "ticket_screenshot", arguments: { number: 1 } } }),
+        });
+        const { result } = await response.json();
+        const image = result.content.find(item => item.type === "image");
+        assert.deepEqual(image, { type: "image", data: screenshot, mimeType: "image/jpeg" });
+
+        const settings = readProfile("antigravity-cli/settings.json");
+        const { allow, deny } = settings.permissions;
+        const matchesRead = (rule, file) => {
+          const target = /^read_file\((.*)\)$/.exec(rule)?.[1];
+          return target === "*" || file === target || file.startsWith(`${target}/`);
+        };
+        const offload = "/profile/.gemini/antigravity-cli/brain/conversation/.system_generated/steps/4/media_0.jpg";
+        assert.equal(deny.some(rule => matchesRead(rule, offload)), false, "offloaded media path blocked by read permission");
+        assert.equal(allow.some(rule => matchesRead(rule, offload)), true, "offloaded media is outside the workspace and needs a read grant");
+        assert.equal(settings.allowNonWorkspaceAccess, false);
+        for (const file of ["/profile/.gemini/antigravity-cli/antigravity-oauth-token", "/profile/.gemini/config/mcp_config.json", "/profile/work/example.txt"]) {
+          assert.equal(deny.some(rule => matchesRead(rule, file)), true);
+        }
+      };
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.stdin = { end: () => verifyImage().then(() => child.emit("close", 0), error => child.emit("error", error)) };
+      return child;
+    },
+  });
+  const cfg = slimConfig({ KEIR_SLIM_MODE: "replay", KEIR_SLIM_STATE_DIR: dir, KEIR_SLIM_PROVIDER: "agy" });
+  const host = createHost({ cfg, store: S.createFileStore(path.join(dir, "tickets")), sessions, toolServer, killSwitch: clear,
+    checkoutFor: () => dir, adaptersFor: () => ({ ticketImages: async () => [{ data: screenshot, mimeType: "image/jpeg" }] }),
+  });
+  const report = await host.deliver(1, [{ role: "player", at: new Date().toISOString(), text: "See screenshot" }]);
+  assert.equal(report.error, null);
+  assert.ok(report.calls.some(call => call.name === "ticket_screenshot" && call.ok));
+});
+
 test("provider workspace has no network and only writes when live writes are allowed", {
   skip: !fs.existsSync("/usr/bin/bwrap"),
 }, async (t) => {
