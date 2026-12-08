@@ -18,6 +18,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 
 const CAP = { established: 60, ruledOut: 40, promises: 30, prs: 20, approvals: 30, posts: 200, receipts: 20 };
+const CLOSE_QUIET_MS = 2 * 60 * 60 * 1000;
 
 function emptyState(ticket, now = Date.now()) {
   return {
@@ -149,6 +150,44 @@ function postsSinceHuman(state) {
   return state.posts.filter((p) => Date.parse(p.at) > since && p.delivered !== false);
 }
 
+function lastDeliveredReply(state) {
+  return state.posts.findLast(p => p.kind !== "resolution" && p.delivered !== false && p.delivered != null);
+}
+
+function activeRepairPrs(state) {
+  return state.prs.filter(p => !["abandoned", "superseded", "closed_unmerged"].includes(p.state));
+}
+
+function hasClosureHold(state) {
+  return state.promises.some(p => p.status === "open") || state.approvals.some(p => p.status === "pending") || (state.dispute && !state.dispute.review);
+}
+
+function isClosureReply(state, post, after) {
+  const postedAt = Date.parse(post.editedAt || post.at);
+  return post.kind === "answer" || (post.kind === "update" && state.receipts.fixLive.some(r =>
+    r.verifiedRead && Date.parse(r.at) >= after && Date.parse(r.at) <= postedAt));
+}
+
+// Derive the quiet-period wake from the delivered reply, including for existing
+// tickets. Its event is separate from the model's investigation reminders.
+function closureReviewEvent(state, now = Date.now()) {
+  if (state.closed || state.paused || hasClosureHold(state)) return null;
+  const post = lastDeliveredReply(state);
+  if (!post) return null;
+  const postedAt = Date.parse(post.editedAt || post.at);
+  const lastPlayer = Date.parse(state.lastPlayerAt) || 0;
+  const lastHuman = Date.parse(state.lastHumanAt) || 0;
+  if (!Number.isFinite(postedAt) || lastPlayer > postedAt || !isClosureReply(state, post, lastHuman)) return null;
+  const due = Math.max(postedAt, lastHuman) + CLOSE_QUIET_MS;
+  const id = `closure-review:${postedAt}:${lastHuman}`;
+  const prior = state.closureReview?.id === id ? state.closureReview : null;
+  if (now < due || (prior && (!prior.retryAt || now < prior.retryAt))) return null;
+  return {
+    id, role: "closure_review", at: new Date(prior?.retryAt || due).toISOString(),
+    text: "The quiet period after the answer has passed. Read the current ticket and full history. Verify every reported outcome. Call resolve_ticket if the answer or live fix is complete, and check its result before finish. If anything is still owed or unanswered, keep the ticket open and record the specific blocker.",
+  };
+}
+
 /** A plain-text rendering for people (and for the session after compaction). */
 function render(state) {
   const lines = [`Ticket ${state.ticket}${state.closed ? " (closed)" : ""}${state.paused ? ` PAUSED by ${state.paused.by}: ${state.paused.reason || "no reason given"}` : ""}`];
@@ -170,14 +209,15 @@ function render(state) {
 function reconcileCompletion(state, now = Date.now()) {
   if (state.closed || state.paused || !state.next) return false;
   const step = state.next.step || "";
-  const claimed = /^(?:(?:the |this )?(?:ticket|case|issue)(?: #?\d+)? (?:is |was |has been )?)?(?:closed|resolved|complete[d]?|done)[!. ]*$/i.test(step.trim());
+  const claimed = /^(?:(?:none|no further action)[;:,. ]+)?(?:(?:the |this )?(?:ticket|case|issue)(?: #?\d+)? (?:is |was |has been )?)?(?:closed|resolved|complete[d]?|done)[!. ]*$/i.test(step.trim());
   if (!claimed) return false;
   const reason = "Read the current ticket and its latest messages. Verify every reported outcome. If closure is warranted, use resolve_ticket and verify its receipt. Otherwise continue the outstanding work.";
   state.next = { step: reason, waitsOn: "support verification", since: new Date(now).toISOString() };
   if (!state.reminder) {
     // Respect the existing quiet-period rule when the last update was recent.
-    const lastPost = Date.parse(state.posts?.at(-1)?.at || "");
-    const remaining = Number.isFinite(lastPost) ? Math.ceil((lastPost + 120 * 60000 - now) / 60000) : 0;
+    const lastPost = lastDeliveredReply(state);
+    const postedAt = Date.parse(lastPost?.editedAt || lastPost?.at);
+    const remaining = Number.isFinite(postedAt) ? Math.ceil((postedAt + CLOSE_QUIET_MS - now) / 60000) : 0;
     const minutes = Math.max(5, Math.min(120, remaining));
     state.reminder = { after: minutes + " minutes", minutes, reason, setAt: new Date(now).toISOString() };
   }
@@ -205,4 +245,4 @@ function createFileStore(dir) {
   };
 }
 
-module.exports = { reconcileCompletion, emptyState, applyUpdate, addApproval, answerApproval, addReceipt, recordPost, recordHuman, postsSinceHuman, render, createFileStore };
+module.exports = { CLOSE_QUIET_MS, lastDeliveredReply, activeRepairPrs, hasClosureHold, isClosureReply, closureReviewEvent, reconcileCompletion, emptyState, applyUpdate, addApproval, answerApproval, addReceipt, recordPost, recordHuman, postsSinceHuman, render, createFileStore };

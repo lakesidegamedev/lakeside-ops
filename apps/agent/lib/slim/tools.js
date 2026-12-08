@@ -53,6 +53,10 @@ function buildTools(ctx) {
   };
   const ruleCtx = (kind) => ({ kind, now: ctx.now(), category: st().category || null, state: st(), names: ctx.playerNames(), ownerNames: ctx.cfg.ownerNames, ownerPrivateNames: ctx.cfg.ownerPrivateNames, killed: ctx.killSwitch.state().engaged });
   const refuse = (problems) => ({ posted: false, problems, note: "Nothing was posted. Fix every problem listed and post again, or finish without posting." });
+  const retryResolution = (why) => {
+    ctx.closureRetry = true;
+    return { ok: false, why };
+  };
   const writesStopped = () => {
     const s = st();
     if (ctx.killSwitch.state().engaged) return "Everything is stopped by the kill switch. Do not change anything; finish and wait.";
@@ -210,14 +214,19 @@ function buildTools(ctx) {
         capture("delete", { which, reason: String(reason).slice(0, 300) });
         return { deleted: true };
       }),
-    tool("resolve_ticket", "Close the ticket with a receipt the player reads. Only when the problem is dealt with AND the player is done: they confirmed it (quote them in player_confirmed), they asked to close (quote them in player_asked_to_close), or 2 hours passed after your last post (the answer, or the fix live and checked) with no word from them. Do not wait for a confirmation: after your final answer or the fix-live post, set a 2 hour reminder and close then. The player can always reopen.",
+    tool("resolve_ticket", "Close a fully answered ticket with a receipt the player reads. The player confirmed it, asked to close, or was quiet for two hours after the final answer or verified fix update. Keir schedules a closure review for a quiet ticket. Later staff messages can count as clarifications only after you read them all and explain in basis why none raises an outstanding issue. Check the returned result before finish. The player can reopen.",
       obj({ message: str("plain summary for the player"), actions: strList("what was done, in player words", 8), follow_up: str("what they should do next, if anything"), basis: str("the reads and receipts behind it"),
+        staff_messages_checked: strList("each complete staff clarification after the last answer, only if none needs a reply or further work. Explain why in basis", 20),
         player_confirmed: str("the complete player message, written after your last post, confirming it is sorted"),
         player_asked_to_close: str("the complete player message asking to close the ticket") }, ["message", "basis"]),
       async (a) => {
         const blocked = writesStopped(); if (blocked) throw new Error(blocked);
-        const current = await ctx.adapters.readTicket(ctx.ticket);
-        if (!current?.status || current.channelReadError) return { resolved: false, note: "The current ticket or channel could not be verified. Retry the read before closing." };
+        ctx.closureRetry = false;
+        const current = await ctx.adapters.readTicket(ctx.ticket).catch(() => null);
+        if (!current?.status || current.channelReadError) {
+          ctx.closureRetry = true;
+          return { resolved: false, note: "The current ticket or channel could not be verified. Retry the read before closing." };
+        }
         if (["resolved", "closed", "merged", "wont_fix"].includes(current.status.toLowerCase())) return { resolved: false, note: "This ticket is already resolved. Nothing was sent." };
         const quiet = await resolveAllowed(a, current);
         if (!quiet.ok) return { resolved: false, note: quiet.why };
@@ -226,7 +235,10 @@ function buildTools(ctx) {
         const text = rules.shape([a.message, ...(a.actions || []), a.follow_up || ""].join("\n"));
         const check = rules.checkPost(text, ruleCtx("resolution"));
         if (!check.ok) { ctx.ruleHits.push(...check.problems.map((p) => ({ ...p, tool: "resolve_ticket", at: new Date(ctx.now()).toISOString() }))); return refuse(check.problems); }
-        const result = await ctx.adapters.resolve({ ticket: ctx.ticket, message: rules.shape(a.message), actions: (a.actions || []).map(rules.shape), followUp: a.follow_up ? rules.shape(a.follow_up) : undefined });
+        const result = await ctx.adapters.resolve({ ticket: ctx.ticket, message: rules.shape(a.message), actions: (a.actions || []).map(rules.shape), followUp: a.follow_up ? rules.shape(a.follow_up) : undefined }).catch(error => {
+          ctx.closureRetry = true;
+          throw error;
+        });
         const s = S.recordPost(st(), { text, kind: "resolution", delivered: result?.delivered !== false }, ctx.now());
         s.closed = true; save(s);
         capture("resolve", { message: a.message, actions: a.actions || [], followUp: a.follow_up || null, basis: a.basis });
@@ -407,29 +419,34 @@ function buildTools(ctx) {
   // after the last post, asked to close, or stayed quiet for 2 hours after it. A quote must really be in one of the player's own messages.
   async function resolveAllowed(a, current) {
     const s = st();
-    const lastPost = [...s.posts].reverse().find((p) => p.kind !== "resolution" && p.delivered !== false);
-    if (s.promises.some(p => p.status === "open") || s.approvals.some(p => p.status === "pending") || (s.dispute && !s.dispute.review)) {
+    const lastPost = S.lastDeliveredReply(s);
+    if (S.hasClosureHold(s)) {
       return { ok: false, why: "Reconcile the open promises, pending decisions and disputed findings before closing." };
     }
     const kinds = ["player_message", "participant_message", "staff_message"];
     let history;
     try {
       history = await require("./intake").readHistory(args => ctx.adapters.historyRead(args), ctx.ticket, kinds);
-    } catch { return { ok: false, why: "Could not verify the full conversation. Read it again before closing." }; }
+    } catch { return retryResolution("Could not verify the full conversation. Read it again before closing."); }
     const messages = history.events;
     const time = e => Date.parse(e.editedAt || e.at);
     const humans = (current.recentChannelMessages || []).filter(m => !m.bot);
+    if ([...messages, ...humans].some(m => !Number.isFinite(time(m)))) return retryResolution("A conversation timestamp could not be verified. Read it again before closing.");
     const lastHuman = Math.max(-Infinity, ...messages.map(time), ...humans.map(time), Date.parse(s.lastPlayerAt) || 0);
     const latest = messages.find(m => time(m) === lastHuman && m.kind === "player_message");
     const norm = t => String(t || "").toLowerCase().replace(/\s+/g, " ").trim();
+    const repairs = S.activeRepairPrs(s);
     if (!a.player_asked_to_close) {
-      for (const pr of s.prs.filter(p => !["abandoned", "superseded", "closed_unmerged"].includes(p.state))) {
+      for (const pr of repairs) {
         const receipt = s.receipts.fixLive.find(r => r.pr === pr.url && r.verifiedRead);
-        if (!receipt || !(await ctx.adapters.deployStatus({ pr: pr.url }))?.live) return { ok: false, why: "Verify the deployed repair and record a live receipt with its pull request URL before closing." };
+        if (!receipt) return { ok: false, why: "Verify the deployed repair and record a live receipt with its pull request URL before closing." };
+        const deployment = await ctx.adapters.deployStatus({ pr: pr.url }).catch(() => null);
+        if (typeof deployment?.live !== "boolean") return retryResolution("The deployment could not be verified. Check it again before closing.");
+        if (!deployment.live) return { ok: false, why: "The repaired code must be live before closing." };
       }
     }
     const quote = a.player_asked_to_close || a.player_confirmed;
-    const postedAt = lastPost ? Date.parse(lastPost.at) : -Infinity;
+    const postedAt = lastPost ? Date.parse(lastPost.editedAt || lastPost.at) : -Infinity;
     if (quote) {
       const currentCopy = humans.find(m => time(m) === lastHuman);
       if (latest && (!currentCopy || currentCopy.authorId === latest.authorId && norm(currentCopy.text) === norm(latest.text))
@@ -437,15 +454,29 @@ function buildTools(ctx) {
           && (a.player_asked_to_close || lastHuman > postedAt)) return { ok: true };
       return { ok: false, why: "That quote must come from the latest human message, from the player, with no newer report." };
     }
-    if (!lastPost) return { ok: false, why: "Post the answer or the fix to the player first, then wait for them." };
-    if (lastHuman > postedAt) return { ok: false, why: "Someone wrote after your last post. Read and address their message before closing." };
-    const verifiedUpdate = s.receipts.fixLive.some(r => Date.parse(r.at) >= lastHuman && Date.parse(r.at) <= postedAt && r.verifiedRead);
-    if (lastPost.kind !== "answer" && !(lastPost.kind === "update" && verifiedUpdate)) {
+    if (!Number.isFinite(postedAt)) return { ok: false, why: "Post the answer or the fix to the player first, then wait for them." };
+    if (lastHuman > postedAt) {
+      const later = messages.filter(m => time(m) > postedAt);
+      const checked = (a.staff_messages_checked || []).map(norm);
+      const staffOnly = String(a.basis || "").trim().length >= 4 && later.length &&
+        later.every(m => m.kind === "staff_message" && norm(m.text) && checked.includes(norm(m.text))) &&
+        humans.filter(m => time(m) > postedAt).every(m => !m.attachments?.length && later.some(e =>
+          e.authorId && String(e.authorId) === String(m.authorId) && time(e) === time(m) && norm(e.text) === norm(m.text)));
+      if (!staffOnly || Date.parse(s.lastPlayerAt) > postedAt) {
+        return { ok: false, why: "Someone wrote after your last post. Address new questions or reports before closing. If only staff clarified an existing answer, quote each clarification in staff_messages_checked and explain why it needs no further work." };
+      }
+    }
+    const beforeReply = Math.max(-Infinity, ...messages.filter(m => time(m) <= postedAt).map(time), ...humans.filter(m => time(m) <= postedAt).map(time), Date.parse(s.lastPlayerAt) || 0);
+    if (!S.isClosureReply(s, lastPost, beforeReply)) {
       return { ok: false, why: "Quiet after a progress update or a question cannot close a ticket. Finish the investigation and give the final answer first." };
     }
-    if (s.prs.length && !verifiedUpdate) return { ok: false, why: "Verify the live repair against the report and record its receipt before closing on silence." };
-    const hours = (ctx.now() - postedAt) / 3600000;
-    if (hours < 2) return { ok: false, why: `Only ${hours.toFixed(1)} hours since your last post. Set a reminder (set_reminder, 120 minutes) and resolve after 2 quiet hours or when the player confirms.` };
+    if (s.dispute && repairs.length &&
+        !s.receipts.fixLive.some(r => r.verifiedRead && Date.parse(r.at) >= Date.parse(s.dispute.at))) {
+      return { ok: false, why: "Verify the live repair against the disputed outcome and record the receipt before closing." };
+    }
+    if (ctx.now() < Math.max(lastHuman, postedAt) + S.CLOSE_QUIET_MS) {
+      return { ok: false, why: "Wait for two quiet hours after the answer or the last staff clarification, or resolve when the player confirms." };
+    }
     return { ok: true };
   }
 

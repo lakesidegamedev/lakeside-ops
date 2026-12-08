@@ -13,8 +13,8 @@ const S = require("./state");
 const { buildTools } = require("./tools");
 const { workspaceCommand } = require("./workspace-command");
 
-const ROLE_ORDER = { owner: 0, staff: 1, approval: 2, player: 3, participant: 4, reminder: 5, system: 6 };
-const LABEL = { owner: "OWNER", staff: "STAFF", player: "PLAYER", participant: "OTHER PERSON", approval: "OWNER ANSWER", reminder: "REMINDER", system: "SYSTEM" };
+const ROLE_ORDER = { owner: 0, staff: 1, approval: 2, player: 3, participant: 4, closure_review: 5, reminder: 6, system: 7 };
+const LABEL = { owner: "OWNER", staff: "STAFF", player: "PLAYER", participant: "OTHER PERSON", approval: "OWNER ANSWER", closure_review: "CLOSURE REVIEW", reminder: "REMINDER", system: "SYSTEM" };
 
 function instructions() {
   const dir = __dirname;
@@ -137,8 +137,15 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
     const { intro } = opts || {};
     let state = store.load(n);
     if (SKIP_CATEGORIES.has(state.category)) return { ticket: n, skipped: "staff-only" };
-    const queued = uniqueEvents([...loadPending(n), ...events]);
-    for (const e of queued) if (e.role && e.role !== "approval" && e.role !== "reminder") state = S.recordHuman(state, e);
+    let queued = uniqueEvents([...loadPending(n), ...events]);
+    for (const e of queued) if (["player", "owner", "staff", "participant"].includes(e.role)) state = S.recordHuman(state, e);
+    const closureReview = queued.find(e => e.role === "closure_review" && e.id === S.closureReviewEvent(state, now())?.id);
+    const hadClosureReview = queued.some(e => e.role === "closure_review");
+    queued = queued.filter(e => e.role !== "closure_review" || e === closureReview);
+    if (hadClosureReview && !queued.length) {
+      savePending(n, []);
+      return { ticket: n, skipped: "stale closure review" };
+    }
     if (events.some((e) => e.role === "reminder")) state.reminder = null;
     store.save(state);
     if (cfg.mode === "off") { savePending(n, queued); return { ticket: n, skipped: "off" }; }
@@ -273,6 +280,12 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
     }
     state.budget.wakes += 1;
     state.budget.minutes += minutes;
+    if (closureReview && !state.closed) {
+      const needsRetry = outcome.error || outcome.timedOut || !ctx.finished || ctx.closureRetry;
+      const retryAt = needsRetry && state.closureReview?.id !== closureReview.id ? now() + 5 * 60000 : null;
+      state.closureReview = { id: closureReview.id, retryAt };
+      if (needsRetry && !retryAt) log(`[keir-slim] ticket ${n}: closure review did not finish after retry`);
+    }
     store.save(state);
     // The owner asked Keir something and the wake ended without a post: wake again at once, at most twice.
     {

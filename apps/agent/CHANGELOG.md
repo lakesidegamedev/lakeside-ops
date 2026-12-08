@@ -5,6 +5,8 @@ New monorepo versions use `keir-vX.Y.Z` tags. Stage and activate with `deploy/re
 
 ## Unreleased
 
+- **Answered tickets get a closure review.** Slim Keir reviews quiet tickets two hours after an answer or verified fix update, even when it did not set a reminder. It checks every repair and rereads the conversation. An earlier repair receipt still counts after a separate follow-up question, and verification recorded after the answer can count too. Staff clarifications can be accounted for without posting the same answer again.
+
 - **An owner question is always answered.** When the owner names, mentions or asks Keir something in a ticket and a wake ends without a post, Keir is woken again at once and told to answer with the exact figures (at most twice per question; the question is remembered until a post answers it). The brief says an owner answer is never recorded only in ticket state. Owner asides need no answer. (Ticket 1913, 05:48: the totals were worked out into ticket state and never posted.)
 - **Party roles.** New read `party_roles`: a character's national party, state party and caucus roles, through fixed read-only queries (heal_query on Keir's read token) on four collections. No general database access. (1913: Keir could not see caucus roles.)
 
