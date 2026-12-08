@@ -2078,6 +2078,9 @@ test("reopened tickets need an answer after reopening before quiet closure", asy
   f.store.save(state);
   const close = { message: "Earlier answer.", basis: "Verified production rules." };
   assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, false);
+  f.ctx.adapters.readTicket = async () => ({ status: "open", conversation: { reopenedAt: state.reopenedAt } });
+  f.store.save({ ...state, reopenedAt: null });
+  assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, false);
   f.store.save(S.recordPost(state, { text: "New answer after reopening.", kind: "answer", delivered: true }, reopened + 60_000));
   assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, true);
 });

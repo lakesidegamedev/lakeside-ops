@@ -419,7 +419,7 @@ function buildTools(ctx) {
   // after the last post, asked to close, or stayed quiet for 2 hours after it. A quote must really be in one of the player's own messages.
   async function resolveAllowed(a, current) {
     const s = st();
-    const lastPost = S.lastDeliveredReply(s);
+    const lastPost = S.lastDeliveredReply(s, current.conversation?.reopenedAt);
     if (S.hasClosureHold(s)) {
       return { ok: false, why: "Reconcile the open promises, pending decisions and disputed findings before closing." };
     }

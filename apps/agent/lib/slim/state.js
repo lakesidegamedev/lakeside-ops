@@ -150,9 +150,11 @@ function postsSinceHuman(state) {
   return state.posts.filter((p) => Date.parse(p.at) > since && p.delivered !== false);
 }
 
-function lastDeliveredReply(state) {
+function lastDeliveredReply(state, canonicalReopenAt) {
   const post = state.posts.findLast(p => p.kind === "resolution" || p.delivered === true);
-  if (!post || post.kind === "resolution" || Date.parse(post.at) < Date.parse(state.reopenedAt)) return null;
+  if (!post || post.kind === "resolution") return null;
+  const postedAt = Date.parse(post.at);
+  if ([state.reopenedAt, canonicalReopenAt].some(at => postedAt < Date.parse(at))) return null;
   return post;
 }
 
