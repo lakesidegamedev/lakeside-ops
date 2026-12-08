@@ -164,6 +164,7 @@ async function tick() {
         if (it.reopened) {
           const state = rt.store.load(it.ticket);
           state.closed = false;
+          state.reopenedAt = new Date().toISOString();
           rt.store.save(state);
         }
         if (it.names?.length) rt.host.setPlayerNames(it.ticket, it.names);
@@ -261,6 +262,7 @@ async function tick() {
       try { turn = (await mcp.call("engine", "engine_health", {}, false)).turn ?? null; } catch { /* turn unknown this poll */ }
       const turned = turn != null && lastTurn != null && turn !== lastTurn;
       if (turn != null) lastTurn = turn;
+      const busy = new Set(queue.busy());
       for (const n of rt.store.list()) {
         const s = rt.store.load(n);
         if (s.closed || intake.SKIP_CATEGORIES.has(s.category)) continue;
@@ -271,7 +273,12 @@ async function tick() {
         const due = r && ((r.minutes && Date.now() >= Date.parse(r.setAt) + r.minutes * 60000) || (!r.minutes && turned));
         const pendingFile = path.join(cfg.stateDir, "pending", `ticket-${n}.json`);
         const held = fs.existsSync(pendingFile) && JSON.parse(fs.readFileSync(pendingFile, "utf8") || "[]").length > 0;
-        if (due) deliver(n, [{ role: "reminder", at: new Date().toISOString(), text: `${r.reason}${turned ? ` (turn ${turn} has run)` : ""}` }]);
+        const review = intakeState.data.tickets[n]?.open && !busy.has(n) && !killSwitch.state().engaged
+          ? S.closureReviewEvent(s) : null;
+        const events = [];
+        if (due) events.push({ role: "reminder", at: new Date().toISOString(), text: `${r.reason}${turned ? ` (turn ${turn} has run)` : ""}` });
+        if (review) events.push(review);
+        if (events.length) deliver(n, events);
         else if (held && !killSwitch.state().engaged) deliver(n, []);
       }
     } catch (e) { beat.errors.push(`reminders: ${e.message}`); }

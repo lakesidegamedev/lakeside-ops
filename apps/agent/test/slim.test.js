@@ -286,7 +286,7 @@ function fakeSessions(script) {
   };
 }
 
-function hostFixture({ mode = "replay", killSwitch = clear, script } = {}) {
+function hostFixture({ mode = "replay", killSwitch = clear, script, now, adapters } = {}) {
   const dir = tmp();
   const store = S.createFileStore(path.join(dir, "tickets"));
   const sessions = fakeSessions(script || (() => [["post_reply", { text: "Your bank failed on turn 183 when the advance was spent on bills.", kind: "update", basis: "no facts" }], ["finish", { next_step: "read the bank", waits_on: "nothing" }]]));
@@ -295,8 +295,8 @@ function hostFixture({ mode = "replay", killSwitch = clear, script } = {}) {
   const reports = [];
   const host = createHost({
     cfg: { mode, stateDir: dir, ownerNames: [], ownerPrivateNames: [], wakeTimeoutMs: 60000, budget: { wakesPerDay: 3, minutesPerTicket: 300 } },
-    store, sessions, toolServer, killSwitch, checkoutFor: () => dir,
-    adaptersFor: () => ({ post: async (p) => { posted.push(p); return { delivered: true }; }, mcpCall: async () => ({}), mcpList: async () => [] }),
+    store, sessions, toolServer, killSwitch, now, checkoutFor: () => dir,
+    adaptersFor: () => ({ post: async (p) => { posted.push(p); return { delivered: true }; }, mcpCall: async () => ({}), mcpList: async () => [], ...adapters }),
     onWake: (r) => reports.push(r),
   });
   return { host, store, sessions, posted, reports, toolServer, dir };
@@ -645,7 +645,7 @@ test("resolve_ticket: only after confirmation, a request to close, or 2 quiet ho
   // Two minutes after "it's live": refused (ticket 1902).
   const early = await f.tools.resolve_ticket.handler(close);
   assert.equal(early.resolved, false);
-  assert.match(early.note, /120 minutes/);
+  assert.match(early.note, /two quiet hours/);
   // A made-up confirmation is refused.
   assert.equal((await f.tools.resolve_ticket.handler({ ...close, player_confirmed: "works now, thanks" })).resolved, false);
   // The player writes something else after the post: answer first.
@@ -1942,4 +1942,145 @@ test("an unconfirmed resolution keeps the open ticket scheduled and lets the ses
   state.closed = true;
   f.store.save(state);
   assert.equal((await f.tools.finish.handler(finish)).state, "waiting");
+});
+
+test("quiet closure can use verified repair receipts recorded before a later answer or after its delivery", async () => {
+  const f = fakeCtx();
+  const postedAt = Date.parse("2026-12-07T14:17:24Z");
+  const questionAt = new Date(postedAt - 60_000).toISOString();
+  f.ctx.now = () => postedAt + 2 * 3600000;
+  f.ctx.adapters.readTicket = async () => ({ status: "open" });
+  f.ctx.adapters.historyRead = async () => ({ events: [{ kind: "player_message", at: questionAt, text: "Why did the price change?" }] });
+  f.ctx.adapters.deployStatus = async () => ({ live: true });
+  const prs = ["https://example.invalid/pull/41", "https://example.invalid/pull/42"];
+  let s = S.applyUpdate(f.store.load(7), { prs: prs.map(url => ({ url, state: "merged" })) });
+  s = S.recordPost(s, { text: "Earlier repairs are verified. The price follows last turn's costs.", kind: "answer", delivered: true }, postedAt);
+  s = S.addReceipt(s, "fixLive", { pr: prs[0], verifiedRead: "Checked the corrected value." }, postedAt - 120_000);
+  f.store.save(s);
+  const close = { message: "The price and the earlier repairs were checked.", basis: "Verified player records and answered the price question." };
+  assert.match((await f.tools.resolve_ticket.handler(close)).note, /Verify the deployed repair/);
+  f.store.save(S.addReceipt(s, "fixLive", { pr: prs[1], verifiedRead: "Checked the live result after posting." }, postedAt + 60_000));
+  assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, true);
+});
+
+test("quiet closure can account for staff clarifications while guarding new player messages and unseen Discord edits", async () => {
+  const f = fakeCtx();
+  const postedAt = Date.parse("2026-12-07T15:26:15Z");
+  const staff = { kind: "staff_message", authorId: "123", at: new Date(postedAt + 60_000).toISOString(), text: "Wait until construction finishes." };
+  f.ctx.now = () => postedAt + 3 * 3600000;
+  let channel = [staff];
+  let history = [staff];
+  f.ctx.adapters.readTicket = async () => ({ status: "open", recentChannelMessages: channel });
+  f.ctx.adapters.historyRead = async () => ({ events: history });
+  f.store.save(S.recordPost(f.store.load(7), { text: "Production starts after construction and settlement.", kind: "answer", delivered: true }, postedAt));
+  const close = { message: "Production starts after construction and settlement.", basis: "Staff repeated the same construction requirement." };
+  assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, false);
+  const reviewed = { ...close, staff_messages_checked: [staff.text] };
+  channel = [{ ...staff, editedAt: new Date(postedAt + 120_000).toISOString(), text: "Construction finished and it is still broken." }];
+  assert.equal((await f.tools.resolve_ticket.handler(reviewed)).resolved, false);
+  channel = [staff];
+  history = [{ ...staff, kind: "player_message" }];
+  assert.equal((await f.tools.resolve_ticket.handler(reviewed)).resolved, false);
+  history = [staff];
+  f.ctx.now = () => postedAt + 2 * 3600000;
+  assert.equal((await f.tools.resolve_ticket.handler(reviewed)).resolved, false, "full quiet period after the clarification");
+  f.ctx.now = () => postedAt + 3 * 3600000;
+  assert.equal((await f.tools.resolve_ticket.handler(reviewed)).resolved, true);
+});
+
+test("a delivered answer gets a closure review even when the wake finishes waiting for confirmation", async () => {
+  const f = hostFixture({ script: () => [
+    ["post_reply", { text: "Production starts after construction and settlement.", kind: "answer", basis: "Construction rules" }],
+    ["finish", { next_step: "Wait for the player to confirm.", waits_on: "the player" }],
+  ] });
+  try {
+    await f.host.deliver(7, [{ role: "player", at: "2026-12-07T10:00:00Z", text: "When does production start?" }]);
+    const state = f.store.load(7);
+    const answered = Date.parse(state.posts.at(-1).at);
+    assert.equal(S.closureReviewEvent(state, answered + 2 * 3600000 - 1), null);
+    const event = S.closureReviewEvent(state, answered + 2 * 3600000);
+    assert.match(event.text, /resolve_ticket/);
+  } finally { f.toolServer.close(); }
+});
+
+test("finish cannot report a refused resolution as complete", async () => {
+  const f = fakeCtx();
+  assert.equal((await f.tools.finish.handler({ next_step: "None; ticket 7 is resolved.", waits_on: "nothing" })).state, "open");
+  assert.equal(f.ctx.finished, null);
+  assert.ok(f.store.load(7).reminder);
+});
+
+test("the host retries a failed closure read and keeps the separate investigation reminder", async () => {
+  const answered = Date.parse("2026-12-07T10:00:00Z");
+  let now = answered + S.CLOSE_QUIET_MS;
+  let available = false;
+  let resolutions = 0;
+  const f = hostFixture({
+    now: () => now,
+    script: () => [
+      ["resolve_ticket", { message: "Production starts after settlement.", basis: "Verified construction rules." }],
+      ["finish", { next_step: "no further work", waits_on: "nothing" }],
+    ],
+    adapters: {
+      readTicket: async () => ({ status: "open" }),
+      historyRead: async () => { if (!available) throw new Error("offline"); return { events: [] }; },
+      resolve: async () => { resolutions++; return { delivered: true }; },
+    },
+  });
+  try {
+    const state = S.recordPost(f.store.load(7), { text: "Production starts after settlement.", kind: "answer", delivered: true }, answered);
+    state.reminder = { after: "next turn", setAt: new Date(answered).toISOString(), reason: "Check next turn's data." };
+    f.store.save(state);
+    const first = S.closureReviewEvent(state, now);
+    await f.host.deliver(7, [first]);
+    assert.equal(resolutions, 0);
+    assert.equal(f.store.load(7).closed, false);
+    assert.deepEqual(f.store.load(7).reminder, state.reminder);
+    assert.equal(S.closureReviewEvent(f.store.load(7), now), null);
+    assert.equal((await f.host.deliver(7, [first])).skipped, "stale closure review");
+    now += 5 * 60000;
+    available = true;
+    await f.host.deliver(7, [S.closureReviewEvent(f.store.load(7), now)]);
+    assert.equal(resolutions, 1);
+    assert.equal(f.store.load(7).closed, true);
+    assert.equal(S.closureReviewEvent(f.store.load(7), now), null);
+  } finally { f.toolServer.close(); }
+});
+
+test("closure review waits for a verified delivery and never replaces open work or a new player message", () => {
+  const answered = Date.parse("2026-12-07T10:00:00Z");
+  const now = answered + 3 * 3600000;
+  const state = S.recordPost(S.emptyState(7), { text: "Production starts after settlement.", kind: "answer", delivered: true }, answered);
+  assert.ok(S.closureReviewEvent(state, now));
+  assert.equal(S.closureReviewEvent({ ...state, approvals: [{ status: "pending" }] }, now), null);
+  assert.equal(S.closureReviewEvent({ ...state, promises: [{ status: "open" }] }, now), null);
+  assert.equal(S.closureReviewEvent({ ...state, paused: { by: "staff" } }, now), null);
+  const player = S.recordHuman(state, { role: "player", at: new Date(answered + 10_000).toISOString(), text: "It still fails." });
+  assert.equal(S.closureReviewEvent(player, now), null);
+  for (const post of [{ ...state.posts[0], kind: "update" }, { ...state.posts[0], delivered: false }]) {
+    assert.equal(S.closureReviewEvent({ ...state, posts: [post] }, now), null);
+  }
+});
+
+test("reopened tickets need an answer after reopening before quiet closure", async () => {
+  const f = fakeCtx();
+  const answered = Date.parse("2026-12-07T10:00:00Z");
+  const reopened = answered + 60_000;
+  f.ctx.now = () => answered + 3 * 3600000;
+  f.ctx.adapters.readTicket = async () => ({ status: "open" });
+  f.ctx.adapters.historyRead = async () => ({ events: [] });
+  const state = S.recordPost(f.store.load(7), { text: "Earlier answer.", kind: "answer", delivered: true }, answered);
+  state.lastHumanAt = null;
+  const previous = S.recordPost(state, { text: "Earlier resolution.", kind: "resolution", delivered: false }, answered + 30_000);
+  assert.equal(S.closureReviewEvent(previous, f.ctx.now()), null);
+  state.reopenedAt = new Date(reopened).toISOString();
+  assert.equal(S.closureReviewEvent(state, f.ctx.now()), null);
+  f.store.save(state);
+  const close = { message: "Earlier answer.", basis: "Verified production rules." };
+  assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, false);
+  f.ctx.adapters.readTicket = async () => ({ status: "open", conversation: { reopenedAt: state.reopenedAt } });
+  f.store.save({ ...state, reopenedAt: null });
+  assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, false);
+  f.store.save(S.recordPost(state, { text: "New answer after reopening.", kind: "answer", delivered: true }, reopened + 60_000));
+  assert.equal((await f.tools.resolve_ticket.handler(close)).resolved, true);
 });
