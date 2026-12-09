@@ -2,7 +2,8 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { mkdtempSync, rmSync } = require("node:fs");
+const { mkdtempSync, rmSync, mkdirSync, rmdirSync, writeFileSync, unlinkSync } = require("node:fs");
+const { execFileSync } = require("node:child_process");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { publish, sandboxArguments } = require("./repository-workspace-stdio");
@@ -30,7 +31,9 @@ function gitFixture({ local = head, remote = head } = {}) {
     if (operation === "rev-parse") stdout = parameters[0] === "HEAD^" ? head : local;
     if (operation === "ls-remote" && remote) stdout = remote + "\trefs/heads/fix/example";
     if (operation === "log") stdout = subject;
-    if (operation === "diff" && parameters.includes("--name-only")) stdout = relative;
+    if (operation === "diff" && parameters.includes("--name-only") && !parameters.includes("--diff-filter=D")) {
+      stdout = relative + "\0";
+    }
     if (flags.includes("commit")) local = patch;
     if (operation === "push") remote = local;
     return { stdout };
@@ -85,6 +88,41 @@ test("publishes a new topic branch and opens its PR when work started from the r
     "push", "--force-with-lease=refs/heads/fix/example:",
     "https://github.com/lakesidegamedev/AHDGame.git", "HEAD:refs/heads/fix/example"
   ]);
+});
+
+test("publishes a directory of consumed release notes after a partial staging attempt", async t => {
+  const workspace = mkdtempSync(path.join(tmpdir(), "staff-workspace-release-"));
+  t.after(() => rmSync(workspace, { force: true, recursive: true }));
+  const localGit = (...args) => execFileSync("/usr/bin/git", ["-C", workspace, ...args], { encoding: "utf8" });
+  localGit("init", "-q");
+  mkdirSync(path.join(workspace, "unreleased"));
+  writeFileSync(path.join(workspace, "unreleased", "first.md"), "First change\n");
+  writeFileSync(path.join(workspace, "unreleased", "second.md"), "Second change\n");
+  localGit("add", "unreleased");
+  localGit("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Base");
+  const baseHead = localGit("rev-parse", "HEAD").trim();
+  localGit("rm", "-q", "unreleased/first.md");
+  unlinkSync(path.join(workspace, "unreleased", "second.md"));
+  rmdirSync(path.join(workspace, "unreleased"));
+  writeFileSync(path.join(workspace, "release.md"), "Current release\n");
+  let remote = baseHead;
+  const git = async (_command, args) => {
+    const flags = args.slice(6);
+    if (flags[0] === "ls-remote") return { stdout: remote + "\trefs/heads/fix/example\n" };
+    if (flags[0] === "push") {
+      remote = localGit("rev-parse", "HEAD").trim();
+      return { stdout: "" };
+    }
+    return { stdout: localGit(...flags) };
+  };
+  const files = ["unreleased/first.md", "unreleased", "release.md"];
+  const result = await publish({ ...config, workspace, head: baseHead }, files, subject, git);
+  assert.deepEqual(result.files, ["release.md", "unreleased/first.md", "unreleased/second.md"]);
+  assert.equal(result.commit, remote);
+  const recovered = await publish({
+    ...config, workspace, head: result.commit, lastPublish: { subject, files: [...files].sort(), receipt: result }
+  }, files, subject, git);
+  assert.deepEqual(recovered, result);
 });
 
 test("a workspace command continues after the first response and preserves its real exit code", async t => {

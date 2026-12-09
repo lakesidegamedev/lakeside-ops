@@ -233,26 +233,38 @@ async function publish(config, files, subject, runGit = exec, openPull = ensureP
     const { stdout } = await runGit("/usr/bin/git", [
       "-C", config.workspace, "-c", "core.hooksPath=/dev/null", "-c", "credential.helper=", ...args
     ], { env, maxBuffer: 1024 * 1024 });
-    return stdout.trim();
+    return stdout.endsWith("\0") ? stdout : stdout.trim();
   };
   const remote = `https://github.com/${config.repo}.git`;
   const ref = `refs/heads/${config.branch}`;
   const expectedRemote = config.base && !config.lastPublish ? "" : config.head;
   const remoteHead = async () => (await git("ls-remote", remote, ref)).split(/\s+/)[0];
-  const splitPaths = text => text.split("\n").filter(Boolean);
+  const inside = (file, selection) => file === selection || file.startsWith(selection + "/");
+  const selected = file => files.some(selection => inside(file, selection));
+  const changedPaths = async (...args) =>
+    (await git("diff", "--no-renames", "--name-only", "-z", ...args)).split("\0").filter(Boolean);
   const local = await git("rev-parse", "HEAD");
   const currentRemote = await remoteHead();
   let commit = local;
   let staged;
   if (local === config.head && currentRemote === expectedRemote) {
-    await git("add", "--", ...files);
-    await git("diff", "--cached", "--check");
-    staged = splitPaths(await git("diff", "--cached", "--name-only"));
-    if (!staged.length && config.lastPublish?.subject === subject &&
-        JSON.stringify([...files].sort()) === JSON.stringify(config.lastPublish.files)) {
+    if (config.lastPublish?.subject === subject
+        && JSON.stringify([...files].sort()) === JSON.stringify(config.lastPublish.files)
+        && !(await changedPaths("--cached")).length
+        && !await git("status", "--porcelain=v1", "--untracked-files=all", "--", ...files)) {
       return config.lastPublish.receipt;
     }
-    if (!staged.length || staged.some(name => !files.includes(name))) {
+    const stagedDeletions = await changedPaths("--cached", "--diff-filter=D");
+    const unstagedDeletions = stagedDeletions.length ? await changedPaths("--diff-filter=D") : [];
+    const pathsToAdd = files.flatMap(selection => {
+      if (!stagedDeletions.some(file => inside(file, selection))
+          || fs.lstatSync(path.join(config.workspace, selection), { throwIfNoEntry: false })) return [selection];
+      return unstagedDeletions.filter(file => inside(file, selection));
+    });
+    if (pathsToAdd.length) await git("add", "--", ...pathsToAdd);
+    await git("diff", "--cached", "--check");
+    staged = await changedPaths("--cached");
+    if (!staged.length || staged.some(name => !selected(name))) {
       throw new Error("The staged files do not match the requested patch");
     }
     await git("-c", "user.name=Andy Burnham", "-c", "user.email=andy-burnham@users.noreply.github.com",
@@ -263,8 +275,8 @@ async function publish(config, files, subject, runGit = exec, openPull = ensureP
         await git("log", "-1", "--format=%s") !== subject) {
       throw new Error("The PR branch changed. Read the updated head before publishing");
     }
-    staged = splitPaths(await git("diff", "--name-only", config.head, local));
-    if (!staged.length || staged.some(name => !files.includes(name))) {
+    staged = await changedPaths(config.head, local);
+    if (!staged.length || staged.some(name => !selected(name))) {
       throw new Error("The existing commit does not match the requested patch");
     }
   }
@@ -324,7 +336,7 @@ async function start() {
       return terminal(config, { command, jobId: job_id, waitSeconds: wait_seconds ?? timeout_seconds, workdir });
     });
   tool("publish_pr_fix",
-    "Commit and publish the files from the authorized workspace. A repository workspace opens a pull request. A PR workspace updates the existing PR.",
+    "Commit and publish selected files or directories from the authorized workspace. Select a directory to include its generated deletions. A repository workspace opens a pull request. A PR workspace updates the existing PR.",
     { workspace_id: workspaceId.optional(), message_id: discordMessageId.optional(),
       files: z.array(z.string().min(1)).min(1), subject: z.string().min(1), body: z.string().optional() },
     async ({ workspace_id, message_id, files, subject, body }) => {

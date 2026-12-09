@@ -6,6 +6,7 @@ const { createHash, randomUUID } = require("node:crypto");
 const { z } = require("zod");
 const { createGitHubReview, createProductionStatus } = require("./github-pr-review");
 const { readCredentials } = require("./staff-github");
+const { runReleaseNudge } = require("./andy-release-nudge");
 
 const DIR = "/var/lib/hermes-staff/pr-release-watches";
 const SOCKET = "/run/lakeside-ahd-pr-status.sock";
@@ -96,14 +97,21 @@ async function runWatches({ dir = DIR, status, deliver, now = Date.now(), report
 async function main() {
   const credentials = readCredentials("discord.env");
   const review = createGitHubReview({ organization: "lakesidegamedev", productionStatus: createProductionStatus(SOCKET) });
-  await runWatches({ status: review.release, async deliver(channel, body) {
+  async function deliver(channel, body) {
     const response = await fetch(`https://discord.com/api/v10/channels/${channel}/messages`, {
       method: "POST", headers: { authorization: `Bot ${credentials.DISCORD_BOT_TOKEN}`, "content-type": "application/json" },
       body: JSON.stringify(body), signal: AbortSignal.timeout(8000), redirect: "error"
     });
     await response.body?.cancel();
     if (!response.ok) throw new Error(`Discord returned HTTP ${response.status}`);
-  } });
+  }
+  await Promise.all([
+    runWatches({ status: review.release, deliver }),
+    runReleaseNudge({
+      channel: process.env.ANDY_AHD_RELEASE_NUDGE_CHANNEL,
+      stateFile: path.join(path.dirname(DIR), "ahd-release-nudge.json"), deliver
+    }).catch(error => console.error(`Andy AHD release nudge: ${error.message}`))
+  ]);
 }
 
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
