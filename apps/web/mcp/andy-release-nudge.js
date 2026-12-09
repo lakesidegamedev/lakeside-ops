@@ -34,6 +34,9 @@ async function loadBacklog(request = fetch, now = Date.now()) {
   const pulls = await get(`${github}/pulls?state=open&base=development&per_page=100`, "json");
   if (pulls.some(pull => pull.head.ref.startsWith("release/")
       || pull.title.toLowerCase().split(":")[0].endsWith("(release)"))) return null;
+  const manifest = await get(`${github}/contents/package.json?ref=development`, "json");
+  const development = JSON.parse(Buffer.from(manifest.content, "base64").toString("utf8"));
+  if (`v${development.version}` !== stable.tag_name) return null;
 
   // The web build is promoted only after the turn worker contains its commit.
   const login = await get("https://ahousedividedgame.com/login", "text");

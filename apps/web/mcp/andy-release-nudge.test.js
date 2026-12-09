@@ -14,10 +14,13 @@ const releases = [
   { tag_name: "game-v1.20.0", published_at: "2026-12-04T12:00:00Z" },
   { tag_name: "v1.20.0", published_at: "2026-11-15T12:00:00Z" }
 ];
+const manifest = version => ({ content: Buffer.from(JSON.stringify({ version })).toString("base64") });
 
 test("reads live AHD notes and skips the distinct single-player release stream", async () => {
   const requested = [];
-  const results = [releases, [], [{ name: "change.md", type: "file" }, { name: ".gitkeep", type: "file" }]];
+  const results = [
+    releases, [], manifest("1.20.0"), [{ name: "change.md", type: "file" }, { name: ".gitkeep", type: "file" }]
+  ];
   const request = async url => {
     requested.push(url);
     if (url.endsWith("/login")) return { ok: true, text: async () => `<meta content="sentry-release=${sha}">` };
@@ -29,6 +32,12 @@ test("reads live AHD notes and skips the distinct single-player release stream",
 
 test("does not remind while a release pull request is in flight", async () => {
   const results = [releases, [{ title: "chore(release): 1.21.0", head: { ref: "andy/release" } }]];
+  const request = async () => ({ ok: true, json: async () => results.shift() });
+  assert.equal(await loadBacklog(request, now), null);
+});
+
+test("does not remind while a merged release still needs publication", async () => {
+  const results = [releases, [], manifest("1.21.0")];
   const request = async () => ({ ok: true, json: async () => results.shift() });
   assert.equal(await loadBacklog(request, now), null);
 });
