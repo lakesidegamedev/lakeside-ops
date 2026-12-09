@@ -601,7 +601,7 @@ import LakesideCore
 
     /// Posts a message `beginSend` accepted. The confirmed message only ever
     /// comes from the server's answer.
-    func deliver(_ item: Outgoing, _ session: AppSession) async -> Bool {
+    func deliver(_ item: Outgoing, _ session: AppSession, accepted: ((String) -> Void)? = nil) async -> Bool {
         let epoch = sendEpoch ?? generation
         defer { if epoch == generation { sending = false } }
         guard epoch == generation, let request = pending, request.id == item.id else {
@@ -618,7 +618,9 @@ import LakesideCore
                 result = try await session.post("/api/keir/app/messages", ["text": .string(request.text), "clientId": .string(request.id), "thread": .string(selected), "mode": .string(request.mode), "taskId": request.task.map(JSONValue.string) ?? .null, "voice": .bool(request.voice), "attachments": request.attachments])
             }
             guard generation == epoch else { return false }
-            pending = nil; error = nil; lastSentJob = (item.supervisor ? result["job"]["id"] : result["jobId"]).string.nonempty
+            let jobID = (item.supervisor ? result["job"]["id"] : result["jobId"]).string.nonempty
+            if let jobID { accepted?(jobID) }
+            pending = nil; error = nil; lastSentJob = jobID
             // The server's message replaces the "Sending" one in the same update.
             outgoing.removeAll { $0.id == item.id }
             guard thread == selected else { return true }
@@ -811,6 +813,20 @@ import LakesideCore
     func stop(_ task: String, _ session: AppSession) async {
         do { _ = try await session.post("/api/keir/app/cancel", ["taskId": .string(task)]); tasks.removeAll { $0["id"].string == task } }
         catch { self.error = error.displayMessage }
+    }
+
+    func stopVoiceJob(_ id: String, from item: Outgoing, epoch: UUID, _ session: AppSession) async {
+        guard generation == epoch else { return }
+        guard item.supervisor else {
+            await stop(id, session)
+            return
+        }
+        guard KeirSupervisor.validJob(id) else { return }
+        do {
+            _ = try await session.post("\(KeirSupervisor.base)/jobs/\(id)/cancel", [:])
+        } catch {
+            if generation == epoch, thread == item.thread { self.error = error.displayMessage }
+        }
     }
 }
 
