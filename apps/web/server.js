@@ -1531,8 +1531,6 @@ const APPS = [
   { name: "Event Recovery", desc: "Inspect failed platform events and replay them after repair.", icon: "activity", href: "/events", minRole: "admin" },
   { name: "Credentials", desc: "Send approved credentials to production deployments.", icon: "lock", href: "/settings/credentials", minRole: "admin" },
   { name: "Kanban", desc: "Product kanban: now, next, blocked, backlog, owner decisions and stale work. Agents use the same board over MCP.", icon: "check-square", href: "/kanban", minRole: "admin" },
-  { name: "Keir hub", desc: "Live Keir workers, tickets with fix progress, pull requests and CI, issues, kanban and decisions waiting on you.", icon: "activity", href: "/keir", minRole: "admin" },
-  { name: "Keir inbox", desc: "Keir conversations across DMs, tickets, channels and threads, with staff replies and reward claims.", icon: "message-square", href: "/inbox", minRole: "admin" },
   { name: "Tracker", desc: "Long-running projects, goals and checklists across every game and realm of work.", icon: "check-square", href: "/tracker", minRole: "admin" },
   { name: "2027 world program", desc: "Workstreams, delivery and branch health for the 2027 world reset and its run to 2050.", icon: "git-branch", href: "/programs/reset-2027", minRole: "admin" },
   { name: "Tickets", desc: "Triage community bug reports with read-only AI assessments.", icon: "life-buoy", href: "/tickets", minRole: "admin" },
@@ -3011,6 +3009,20 @@ const { makeEngineBody } = require('./engine-page');
 const { handleEconomyRoute } = require('./economy/routes');
 const { makeTrackerBody } = require('./tracker-page');
 const { handleKanbanRoute } = require("./kanban-routes");
+// Kanban cards show their sources' live state and follow them (tickets, pull
+// requests, alerts). The ticket reader is shared by the page, the API and the
+// reconcile timer (short cache). The timer runs every KANBAN_TICKET_RECONCILE_MS
+// (default 10 minutes) and only reports what it would change, recorded for
+// GET /api/kanban/reconcile and kanban_reconcile; KANBAN_RECONCILE_AUTO_APPLY=on
+// lets it apply, KANBAN_TICKET_RECONCILE=off stops it.
+// KANBAN_SOURCE_GITHUB=off / KANBAN_ALERT_SYSTEMD=off skip pull request and
+// unit checks.
+const { createTicketStatusReader, createReconcileTimer } = require("./kanban-tickets");
+const kanbanTicketStatus = createTicketStatusReader({ getDb: () => getDb() });
+const kanbanSourceReaders = require("./kanban-sources").createSourceReaders();
+if (process.env.NODE_ENV !== "test") {
+  createReconcileTimer({ getStore: () => require("./kanban-store").sharedKanban(), readers: { reader: kanbanTicketStatus, ...kanbanSourceReaders } }).start();
+}
 const { handleSuggestionSwipeRoute } = require("./suggestion-swipe-routes");
 const { handleKeirInboxRoute } = require("./keir-inbox-routes");
 const { handleCwTelemetryRoute, makeLimiter: makeCwTelemetryLimiter } = require("./cw-telemetry-routes");
@@ -3628,6 +3640,12 @@ async function requestAutomatedTicketRecheck(ticket) {
 let wikiExportCache = null; // { md, json, builtAt }
 const WIKI_EXPORT_CACHE_MS = 10 * 60 * 1000;
 
+// Built on first use, or at boot when configured so a job that was running
+// when the server stopped resumes without waiting for the owner's next poll.
+const { handleKeirSupervisorRoute, createSupervisorHost, supervisorProfile } = require("./keir-supervisor/routes");
+const keirSupervisorHost = createSupervisorHost();
+if (process.env.KEIR_SUPERVISOR_DIR) keirSupervisorHost.get();
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   const pathname = url.pathname;
@@ -3866,6 +3884,11 @@ const server = http.createServer(async (req, res) => {
     });
     return;
   }
+
+  // Keir private owner supervisor (/api/keir/supervisor/*): the owner's own
+  // session with sandboxed repository work, served here so it keeps working
+  // while the support operator is offline. Owner identity only.
+  if (await handleKeirSupervisorRoute(req, res, pathname, { resolveSession, getSupervisor: keirSupervisorHost.get })) return;
 
   // The desktop app and direct web link open Keir without the studio dashboard.
   if (await require("./portal/studio").handleStudioPortal(req, res, pathname, {
@@ -4221,7 +4244,7 @@ const server = http.createServer(async (req, res) => {
   if (await handleHubRoute(req, res, url, {
     resolveSession, addSecurityHeaders, getDb, knowledgeStore, getConfig,
     publishedDir: PUBLISHED_REPORTS_DIR, legacyDir: require("path").join(__dirname, "reports"),
-    kanban: require("./kanban-store").sharedKanban,
+    kanban: require("./kanban-store").sharedKanban, ticketStatus: kanbanTicketStatus,
   })) return;
 
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/") {
@@ -4497,7 +4520,7 @@ const server = http.createServer(async (req, res) => {
 
   // ─── KANBAN ──────────────────────────────────────────────────────
   // Admin product kanban (/kanban, /api/kanban/*). Store: kanban-store.js.
-  if (await handleKanbanRoute(req, res, pathname, { resolveSession, addSecurityHeaders, renderShell })) return;
+  if (await handleKanbanRoute(req, res, pathname, { resolveSession, addSecurityHeaders, renderShell, ticketStatus: kanbanTicketStatus, ...kanbanSourceReaders })) return;
 
   // ─── SUGGESTION SWIPE ────────────────────────────────────────────
   // Blind two-person triage of unreviewed suggestions (/suggestions/swipe,
@@ -5355,7 +5378,12 @@ const server = http.createServer(async (req, res) => {
       const db = await getDb();
       const status = url.searchParams.get("status");
       const page = Math.max(1, parseInt(url.searchParams.get("page") || "1", 10) || 1);
-      const filter = status && status !== "all" ? { status } : {};
+      // Open and Closed are what people see; older ?status=<stored value> links still work.
+      const { CLOSED_STATUSES } = require("./ticket-status");
+      const closedList = [...CLOSED_STATUSES];
+      const filter = status === "closed" ? { $or: [{ status: { $in: closedList } }, { mergedInto: { $exists: true, $ne: null } }] }
+        : status === "open" ? { status: { $nin: closedList }, $or: [{ mergedInto: { $exists: false } }, { mergedInto: null }] }
+        : status && status !== "all" ? { status } : {};
       const total = await db.collection("tickets").countDocuments(filter);
       const totalPages = Math.max(1, Math.ceil(total / COMMUNITY_PAGE_SIZE));
       const tickets = await db.collection("tickets").find(filter)
@@ -8164,9 +8192,20 @@ loadDeadLetters();
       const tierActive = Boolean(tier) && (exp === null || exp > Date.now());
 
       let character = null, corporation = null;
-      if (user.activeCharacterId) {
+      // The game sends the character its page is showing. Honour it only when
+      // it belongs to this account; otherwise use the account's active one.
+      let characterKey = user.activeCharacterId;
+      const requestedCharacter = String(p.characterId || "").trim();
+      if (userId && /^[a-f0-9]{24}$/i.test(requestedCharacter)) {
+        const owned = await db.collection("characters").findOne(
+          { _id: new ObjectId(requestedCharacter), userId: user._id },
+          { projection: { _id: 1 } }
+        ).catch(() => null);
+        if (owned) characterKey = owned._id;
+      }
+      if (characterKey) {
         const c = await db.collection("characters").findOne(
-          { _id: user.activeCharacterId },
+          { _id: characterKey },
           { projection: { name: 1, sequentialId: 1, countryId: 1, partyId: 1 } }
         );
         if (c) {
@@ -8282,7 +8321,8 @@ loadDeadLetters();
     const session = await resolveSession(req);
     if (req.opsAuthUnavailable) return json(res, 503, { error: "Sign-in verification is temporarily unavailable" });
     if (!session) return json(res, 401, { error: "Unauthorized" });
-    return json(res, 200, { email: session.email, role: session.role });
+    const supervisor = await supervisorProfile(session, keirSupervisorHost);
+    return json(res, 200, { email: session.email, role: session.role, ...supervisor });
   }
 
   // POST /api/code-context — engineering-oriented codebase retrieval. Returns the

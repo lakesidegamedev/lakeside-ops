@@ -1,10 +1,13 @@
 "use strict";
+const { JOB_TERMINAL } = require("./machines");
 // Work visibility is a projection. A scheduled check is never a delivery ETA.
 const crypto = require("node:crypto");
 const { rootJob, ticketOf } = require("./workrecord");
 const { parkedOnHandoffs } = require("./developerwatch");
-const CLOSED = new Set(["done", "dismissed", "cancelled"]);
+const { TIMEOUT_SUMMARY } = require("./deadline");
+const CLOSED = new Set(JOB_TERMINAL);
 const clip = (s, n = 240) => String(s || "").slice(0, n);
+const ownerLine = (text, now) => { const oc = require("./ownercopy"); return oc.oneLine(oc.plain(text, now), 220); };
 const timestamp = n => typeof n === "number" && Number.isFinite(n) && n > 0 ? n : null;
 function family(data, job) { return Object.values(data.jobs || {}).filter(j => rootJob(j, data.jobs).id === job.id); }
 function held(data, job, config, now = Date.now()) {
@@ -23,16 +26,21 @@ function workStatus(data, job, { now = Date.now(), config = {} } = {}) {
   const waiting = live.find(j => j.state === "waiting") || job;
   const hold = held(data, job, config, now);
   let state = CLOSED.has(job.state) ? "finished" : hold ? "held" : worker ? "working" : job.state === "blocked" ? "stuck" : job.state === "queued" ? "queued" : "waiting";
-  let reason = clip(worker?.liveLog?.at(-1)?.what || worker?.summary || job.summary) || "No next milestone recorded.";
-  let next = worker ? "Keir will record the next result." : "Keir must record the next milestone.";
+  // Keir 11.4 (owner, 2026-11-21): the owner reads a plain one-line state of the work, never Keir's note to itself, and no
+  // placeholder "Next" line. The closing condition (11.2) says what the work waits on; a running step is named by its title.
+  const closingOf = (CLOSED.has(job.state) ? null : waiting.closing || job.closing) || null;
+  const step0 = worker?.liveLog?.at(-1);
+  let reason = clip(ownerLine(closingOf?.waitingOn || (worker && step0?.title ? `Working: ${String(step0.title).toLowerCase()}.` : "") || worker?.summary || job.summary, now)) || (CLOSED.has(job.state) ? "Finished." : "Nothing is recorded yet about what this waits on.");
+  let next = "";
   if (hold) { reason = "Another person or agent owns the next move."; next = "Waiting for the current owner; Keir will preserve the claim."; }
   else if (uncertain) { state = "stuck"; reason = "An earlier action has an unverified outcome."; next = "Verify its receipt before any retry."; }
   else if (origin.scoped && !origin.valid && !CLOSED.has(job.state)) { state = "stuck"; reason = "The saved request needs an authenticated restart."; next = "Open the task to restart from its saved evidence."; }
   else if (decisions.length || questions.length) { state = "needs-you"; reason = clip(decisions[0]?.question || questions[0]?.title); next = "Open the task or ticket to answer the pending decision."; }
   else if (orphanApproval) { state = "stuck"; reason = "An action is pending without a reviewable decision."; next = "Keir must reconcile the approval request and its original authority."; }
   else if (!worker && !CLOSED.has(job.state) && (job.ownerDecisionPending || job.recoveryReviewRequired)) { state = "stuck"; reason = "Keir must review this hold; no owner approval is pending."; next = "Recover the original instruction and establish the exact next action before asking for approval."; }
+  else if (state === "stuck" && job.deadlineBlockedAt) { reason = TIMEOUT_SUMMARY; next = "Recover the last saved step and establish the next action."; }
   else if (live.some(j => Object.keys(j.ciWatch || {}).length)) { reason = "Waiting for repository checks."; next = "Recheck the current PR head and act on its result."; }
-  else if (waiting.waitingFor) { reason = `Waiting for ${clip(waiting.waitingFor.kind || "an external update", 80)}.`; next = clip(waiting.summary) || "Check the dependency at the next scheduled wakeup."; }
+  else if (waiting.waitingFor) { reason = `Waiting for ${clip(waiting.waitingFor.kind || "an external update", 80)}.`; next = "Check the dependency at the next scheduled wakeup."; }
   else if (live.some(j => j.codingParent) && !worker) { reason = "Waiting for delegated work."; next = "Incorporate the worker's result before continuing."; }
   const checkAt = live.filter(j => j.state === "waiting").map(j => timestamp(j.wakeAt)).filter(Boolean).sort((a,b) => a-b)[0] || null;
   const since = timestamp(job.waitReview?.since) || timestamp(job.updatedAt) || timestamp(job.at);
@@ -43,10 +51,14 @@ function workStatus(data, job, { now = Date.now(), config = {} } = {}) {
   // player has not answered yet. Keir's own review timer still nudges Keir.
   const onPlayer = state === "waiting" && ["player_reply", "player"].includes(String(waiting.waitingFor?.kind || ""));
   const overdue = !CLOSED.has(job.state) && !hold && !onPlayer && (Boolean(reviewAt && now >= reviewAt) || Boolean(forecast && now > forecast.expectedAt) || state === "stuck" || (state === "waiting" && (!checkAt || now > checkAt + 120000)));
+  if (state === "stuck" && !uncertain && !orphanApproval && (job.deadlineBlockedAt || /activation aborted/i.test(job.summary || ""))) state = "stalled";
+  const heartbeatAt = worker ? Math.max(...[worker.updatedAt, worker.startedAt, worker.liveLog?.at(-1)?.at].map(timestamp).filter(Boolean), 0) || null : null;
   const step = (job.plan || []).find(p => p.status === "running") || (job.plan || []).find(p => p.status !== "done");
-  return { state, reason, next, milestone: clip(step?.title || data.statusCards?.[ticketOf(job)]?.status || reason),
+  if (CLOSED.has(job.state)) next = "";
+  next = next ? clip(ownerLine(next, now)) : "";
+  return { state, reason, next, milestone: clip(ownerLine(step?.title || closingOf?.closesWhen || data.statusCards?.[ticketOf(job)]?.status || reason, now)),
     owner: hold ? "Current ticket owner" : "Keir", since, ageMs: since ? Math.max(0, now - since) : null,
-    nextCheckAt: checkAt, reviewAt, deadline: timestamp(job.deadline), overdue,
+    nextCheckAt: checkAt, reviewAt, heartbeatAt, deadline: timestamp(job.deadline), overdue,
     expectedDoneAt: forecast?.expectedAt || null, etaLabel: CLOSED.has(job.state) ? "Task finished" : forecast ? "Keir task estimate, not a guaranteed delivery time" : "Completion time not established", estimateBasis: forecast?.basis || null, estimateAt: forecast?.at || null, uncertain,
     activeWorkers: live.filter(j => j.state === "running").length };
 }
@@ -78,7 +90,11 @@ function reviewWaits(ledger, config = {}, now = Date.now()) {
     // Claims, decisions and uncertain actions remain held and visible.
     // A task parked on unclaimed handoffs (5.6.2) waits for the owner's brief
     // or real developer progress; an hourly diagnostic wake only re-reads them.
-    if (job.state === "waiting" && !parkedOnHandoffs(job) && !held(ledger.data, job, config, now) && !status.uncertain && ["waiting", "queued"].includes(status.state)) {
+    // Keir 11.2: a job with a closing condition has its next milestone on record and its wait checked in code
+    // (closing.js); a parked job stays parked. Neither gets the diagnostic wake.
+    // Fourth pass (review N7): only while the quiet-wake check is on; off or in preview, they get the diagnostic wake again.
+    const closingChecked = job.closing && (config.controls || require("./controls").DEFAULT_CONTROLS).gate("quietWakes").act;
+    if (job.state === "waiting" && !closingChecked && !parkedOnHandoffs(job) && !held(ledger.data, job, config, now) && !status.uncertain && ["waiting", "queued"].includes(status.state)) {
       (job.inbox ||= []).push({ role: "system", authorId: "wait-review", at: new Date(now).toISOString(), content: "This wait is overdue. Inspect its dependency and report a concrete next milestone, blocker and next check. Do not repeat an uncertain action or widen existing authority. A timer wake or more tests alone is not delivery." });
       job.wakeAt = now;
     }

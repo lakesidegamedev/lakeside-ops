@@ -5,7 +5,7 @@ import LakesideCore
 
 enum Surface {
     case ask, ops, hub
-    var title: String { self == .ask ? "Lakeside Ask" : "Lakeside Ops" }
+    var title: String { self == .ask ? "Lakeside Ask" : "Keir" }
     var host: String { base.host ?? "invalid.invalid" }
     /// Endpoint.url rejects anything that is not https, so the unreachable
     /// fallback fails closed instead of crashing.
@@ -24,6 +24,9 @@ struct AppFailure: LocalizedError {
     let message: String
     var statusCode: Int? = nil
     var kind: FailureKind? = nil
+    /// The server's JSON error body, when it sent one. Callers read flags such
+    /// as `configured` from it; it is never shown to the person as-is.
+    var payload: JSONValue = .null
     var errorDescription: String? { message }
 }
 
@@ -208,7 +211,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Se
             updateUsage(payload["usage"])
             let kind = FailureKind.classify(status: http.statusCode, payload: payload)
             let message = payload["error"].string.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw AppFailure(message: message.isEmpty ? kind.defaultMessage : message, statusCode: http.statusCode, kind: kind)
+            throw AppFailure(message: message.isEmpty ? kind.defaultMessage : message, statusCode: http.statusCode, kind: kind, payload: payload)
         }
     }
     func get(_ path: String, query: [String: String] = [:]) async throws -> JSONValue {
@@ -227,15 +230,18 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Se
     }
     func discardUpload(_ url: JSONValue, keir: Bool = false) async throws {
         if keir {
-            guard url.string.hasPrefix("/api/keir/app/uploads/"), !url.string.contains("..") else { throw URLError(.badURL) }
+            guard url.string.hasPrefix("/api/keir/app/uploads/") || KeirSupervisor.validFileURL(url.string), !url.string.contains("..") else { throw URLError(.badURL) }
             var r = try request(url.string); r.httpMethod = "DELETE"; _ = try await json(r); return
         }
         var r = try request(surface == .ask ? "/api/upload" : "/api/chat/upload", body: ["url": url])
         r.httpMethod = "DELETE"
         _ = try await json(r)
     }
-    func upload(_ data: Data, name: String, mime: String, keirThread: String? = nil) async throws -> JSONValue {
-        var r = try request(keirThread != nil ? "/api/keir/app/uploads" : surface == .ask ? "/api/upload" : "/api/chat/upload")
+    /// `supervisor`: the owner's chat is answered by the private supervisor, so the
+    /// file is stored there (owner-only) instead of with the support operator.
+    func upload(_ data: Data, name: String, mime: String, keirThread: String? = nil, supervisor: Bool = false) async throws -> JSONValue {
+        let keirPath = supervisor ? KeirSupervisor.base + "/uploads" : "/api/keir/app/uploads"
+        var r = try request(keirThread != nil ? keirPath : surface == .ask ? "/api/upload" : "/api/chat/upload")
         if let keirThread { r.setValue(keirThread, forHTTPHeaderField: "X-Keir-Thread") }
         r.httpMethod = "POST"; r.httpBody = data
         r.setValue(mime, forHTTPHeaderField: "Content-Type")
@@ -247,9 +253,9 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Se
         let (data, response) = try await transport.data(for: request)
         guard credential?.value == owner else { throw CancellationError() }
         try validate(response, data: data)
-        return try decodeJSON(data, response: response)
+        return try await decodeJSON(data, response: response)
     }
-    private func decodeJSON(_ data: Data, response: URLResponse) throws -> JSONValue {
+    private func decodeJSON(_ data: Data, response: URLResponse) async throws -> JSONValue {
         let type = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type") ?? response.mimeType
         guard MediaType.isJSON(type) || MediaType.isJSON(response.mimeType) else {
             let message = MediaType.isHTML(type)
@@ -257,8 +263,14 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Se
                 : FailureKind.unexpectedResponse.defaultMessage
             throw AppFailure(message: message, kind: .unexpectedResponse)
         }
-        do { return try JSONDecoder().decode(JSONValue.self, from: data) }
-        catch { throw AppFailure(message: FailureKind.unexpectedResponse.defaultMessage, kind: .unexpectedResponse) }
+        // Decoding is real work for the larger reads (the hub, the ticket
+        // queue, a long thread). It runs off the main actor so a tap is never
+        // queued behind a background refresh being parsed.
+        let decoded = await Task.detached(priority: .userInitiated) { () -> JSONValue? in
+            try? JSONDecoder().decode(JSONValue.self, from: data)
+        }.value
+        guard let decoded else { throw AppFailure(message: FailureKind.unexpectedResponse.defaultMessage, kind: .unexpectedResponse) }
+        return decoded
     }
     /// Raw bytes from the pinned origin, for images such as Keir's charts.
     func data(_ path: String, accept: String = "image/png", limit: Int = 8_000_000) async throws -> Data {
@@ -313,7 +325,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Se
             // Cached answers arrive as one JSON object with the `done` fields. A
             // Stop that reached the server before generation began returns
             // `{ "stopped": true }`.
-            let answer = try decodeJSON(data, response: response)
+            let answer = try await decodeJSON(data, response: response)
             let text = String(decoding: data, as: UTF8.self)
             if answer["stopped"].bool { try onEvent(SSEEvent(name: "stopped", data: text)); return }
             guard !answer["answer"].string.isEmpty else { throw AppFailure(message: "The server did not start an answer.", kind: .unexpectedResponse) }

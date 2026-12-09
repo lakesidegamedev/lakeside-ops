@@ -26,7 +26,7 @@ function fakeDb(ticket) {
   return { collection: () => collection };
 }
 
-const base = { ticketNumber: 9, key: "progress:1", kind: "progress", deliveryMode: "reply", message: LONG, partGapMs: 0 };
+const base = { ticketNumber: 9, key: "progress:1", kind: "progress", deliveryMode: "reply", message: LONG, partGapMs: 0, replySplitOptions: { single: 220 } };
 
 test("a long reply is posted as several ordered messages and recorded as one update", async () => {
   const ticket = { _id: "t", ticketNumber: 9, discordChannelId: "c1", publicUpdates: [] };
@@ -77,4 +77,47 @@ test("card mode is unchanged: one card edit, no channel messages", async () => {
   assert.equal(r.posted, true);
   assert.equal(edits, 1);
   assert.equal(posts, 0);
+});
+
+test("a reply carries the feedback row on its last message only", async () => {
+  const ticket = { _id: "t", ticketNumber: 9, discordChannelId: "c1", publicUpdates: [] };
+  const sent = [];
+  const postChannel = async (_c, content, opts) => { sent.push(opts); return { posted: true, id: `m${sent.length}`, channel: "c1" }; };
+  await maybePostTicketChannelUpdate(fakeDb(ticket), { ...base, postChannel });
+  assert.ok(sent.length >= 2);
+  sent.slice(0, -1).forEach((o) => assert.equal(o.components, undefined));
+  const ids = sent.at(-1).components[0].components.map((c) => c.custom_id);
+  assert.deepEqual(ids, ["keir_fb:great", "keir_fb:up", "keir_fb:down", "keir_fb:report"]);
+});
+
+test("HTML entities are decoded and mentions removed before posting", async () => {
+  const ticket = { _id: "t", ticketNumber: 9, discordChannelId: "c1", publicUpdates: [] };
+  let content = "";
+  const postChannel = async (_c, c) => { content = c; return { posted: true, id: "m1", channel: "c1" }; };
+  await maybePostTicketChannelUpdate(fakeDb(ticket), { ...base, message: "The state&#39;s total &amp; the country&#x27;s &quot;share&quot; <@&1470571508689535188> @everyone", postChannel });
+  assert.equal(content, `The state's total & the country's "share" everyone`);
+  assert.equal(ticket.publicUpdates[0].message, content);
+});
+
+test("after a reply lands, the feedback row is stripped from everything but its last part", async () => {
+  const ticket = { _id: "t", ticketNumber: 9, discordChannelId: "c1", publicUpdates: [] };
+  const sent = [], stripCalls = [];
+  const postChannel = async () => { sent.push(1); return { posted: true, id: `m${sent.length}`, channel: "c1" }; };
+  const stripRows = async (channel, keep) => { stripCalls.push([channel, keep]); };
+  await maybePostTicketChannelUpdate(fakeDb(ticket), { ...base, postChannel, stripRows });
+  assert.deepEqual(stripCalls, [["c1", `m${sent.length}`]]);
+});
+
+test("stripOthers keeps the newest row holder and removes the rest", async () => {
+  const { stripOthers, row } = require("./feedback-row");
+  const msgs = [{ id: "30", components: row() }, { id: "29", components: [] }, { id: "20", components: row() }, { id: "10", components: row() }, { id: "9", components: [{ type: 1, components: [{ custom_id: "decision:yes" }] }] }];
+  const patched = [];
+  const fetchImpl = async (url, opts = {}) => {
+    if (opts.method === "PATCH") { patched.push(url.split("/").pop()); return { ok: true }; }
+    return { ok: true, json: async () => msgs };
+  };
+  const r = await stripOthers("100000000000000001", "30", { token: "t", fetchImpl });
+  assert.deepEqual(patched, ["20", "10"]);
+  assert.deepEqual(r.stripped, ["20", "10"]);
+  assert.deepEqual((await stripOthers("100000000000000001", "30", { token: "", fetchImpl })).stripped, []);
 });

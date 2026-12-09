@@ -1,4 +1,5 @@
 "use strict";
+const { JOB_TERMINAL } = require("./machines");
 // The owner's private Keir app (Lakeside Ops on iOS). It is one more owner
 // channel: requests become owner-directed jobs exactly like an owner DM, and
 // every reply that would go to that channel lands in the app thread instead of
@@ -14,7 +15,7 @@ const musePolicy = require("./ownermuse-policy");
 
 const APP_CHANNEL = "app";
 const isAppJob = (job) => Boolean(job && job.replyChannel === APP_CHANNEL && job.source?.channelId === APP_CHANNEL);
-const CLOSED = ["done", "dismissed", "cancelled"];
+const CLOSED = JOB_TERMINAL;
 // Short remarks in the owner's app are questions in disguise ("Railway still
 // down"). They belong in the quick lane, which answers now and hands off for the
 // deeper pass. Explicit work still routes to the work lane.
@@ -215,11 +216,13 @@ function createAppChannel({ ledger, config, conversation, decisions = () => null
   function deliver(key, entry, job) {
     // A queued reply can race with cancellation after the model has finished.
     if (job.state === "cancelled" || job.appCancelledAt != null || rootOf(job)?.state === "cancelled" || rootOf(job)?.appCancelledAt != null) return [];
-    const text = ownerText(entry.content).replace(/[–—]/g, ",");
+    // Keir 11.4: the owner never reads UTC; clock times become ET.
+    const text = require("./ownercopy").etTimes(ownerText(entry.content), now()).replace(/[–—]/g, ",");
     if (key.startsWith("ack:")) { setStatus(d, job.id, text, now()); job.progressMessageId = `app-status-${job.id}`; return [job.progressMessageId]; }
     // A watch speaks only when its condition is met.
     if (job.appWatch && agent() && !agent().onWatchReply(job, text)) { clearStatus(d, job.id); return [`watch-${job.appWatch}-quiet`]; }
-    const chart = entry.chart && entry.files?.[0] && /^chart-[a-f0-9]{12}-[a-f0-9]{12}\.png$/.test(path.basename(entry.files[0].path)) ? path.basename(entry.files[0].path) : undefined;
+    // Keir 11.4: a labelled interface preview is shown in the app the way a chart is.
+    const chart = (entry.chart || entry.preview) && entry.files?.[0] && /^(?:chart|preview)-[a-f0-9]{12}-[a-f0-9]{12}\.png$/.test(path.basename(entry.files[0].path)) ? path.basename(entry.files[0].path) : undefined;
     const cards = agent()?.cardsFor(job) || [];
     const voiceRoot = rootOf(job)?.voiceMode ? rootOf(job) : job.voiceMode ? job : null;
     if (!job.firstReplyAt && /^(channel-reply|finish):/.test(key) && entry.voiceProgress !== true) {
@@ -369,14 +372,23 @@ function createAppChannel({ ledger, config, conversation, decisions = () => null
     const x = d.decisions?.[String(id || "")];
     if (!x) throw Object.assign(new Error("unknown decision"), { status: 404 });
     if (x.state !== "pending") throw Object.assign(new Error(`already ${x.state}`), { status: 409 });
+    const { requiresFreshMergeChecks, mergeChecksFresh } = require("./appdecision");
+    const action = d.actions?.[x.actionId];
+    if (authenticated && verdict === "approve" && requiresFreshMergeChecks(action) && !mergeChecksFresh(action, now())) {
+      throw Object.assign(new Error("These checks need a fresh run before you can approve."), { status: 409 });
+    }
     if (verdict === "refresh") {
-      const job = d.jobs[x.jobId], origin = musePolicy.origin(d, job), action = d.actions[x.actionId];
+      const job = d.jobs[x.jobId], origin = musePolicy.origin(d, job);
       if (!authenticated) throw Object.assign(new Error("Authenticated owner refresh required"), { status: 403 });
       if (!job || CLOSED.includes(job.state) || d.paused || job.appPaused || origin.scoped && !origin.valid) throw Object.assign(new Error("Start a fresh authenticated conversation to replace this saved proposal."), { status: 409 });
       if (Object.values(job.effects || {}).some(e => ["started", "executing"].includes(e.state)) || Object.values(d.actions).some(a => a.jobId === job.id && a.state === "executing")) throw Object.assign(new Error("Inspect the earlier action outcome before requesting another proposal."), { status: 409 });
       for (const entry of Object.values(d.outbox || {})) if (entry.decision === x.id && !entry.deliveredAt) { entry.deliveredAt = now(); entry.skipped = "owner refreshed proposal"; }
       x.state = "superseded"; x.answeredVia = "app-refresh"; x.answeredBy = config.ownerId; x.answeredAt = now();
       if (action && ["pending", "approved"].includes(action.state)) action.state = "superseded";
+      if (requiresFreshMergeChecks(action)) job.mergeCheckRefresh = {
+        repository: action.args.repository,
+        heads: action.args.prs?.map(pr => pr.head) || [action.args.head]
+      };
       (job.inbox ||= []).push({ role: "owner", authorId: config.ownerId, at: new Date(now()).toISOString(), content: "The owner requested a fresh review of decision " + x.id + ". Re-read current targets and present a new exact proposal if needed. This request is not approval; do not repeat verified or uncertain actions." });
       delete job.ownerDecisionPending;
       if (job.ownerMuseBlocker) musePolicy.clearBlocker(ledger, job, job.ownerMuseBlocker.capability);
@@ -402,14 +414,17 @@ function createAppChannel({ ledger, config, conversation, decisions = () => null
     const describe = (a) => alertKind(a.key) === "incident" ? require("./notification-policy").describeAlert(a, d, now()).text || "" : a.content;
     return (d.alerts || []).filter((a) => !/^recovery:watchkeeper:/.test(String(a.key)) && describe(a)).slice(-limit).reverse().map((a) => ({ key: a.key, kind: alertKind(a.key), text: ownerText(describe(a)).slice(0, 2000), at: a.at }));
   }
-  function register(token, fields = {}) {
+  function register(token, fields = {}, quiet) {
     const t = threadOf(d);
     const value = String(token || "");
     if (!/^[a-f0-9]{64,200}$/i.test(value)) throw Object.assign(new Error("invalid device token"), { status: 400 });
     const prefs = { feed: fields.feed !== false, replies: fields.replies !== false, decisions: fields.decisions !== false, incidents: fields.incidents !== false };
-    t.devices = [...(t.devices || []).filter((x) => x.token !== value), { token: value, prefs, at: now() }].slice(-5);
+    // An older build that omits quiet hours keeps the window the owner already set.
+    const previous = (t.devices || []).find((x) => x.token === value);
+    const window = quiet === undefined ? previous?.quiet : require("./quiethours").normalizeQuiet(quiet);
+    t.devices = [...(t.devices || []).filter((x) => x.token !== value), { token: value, prefs, ...(window ? { quiet: window } : {}), at: now() }].slice(-5);
     ledger.audit("app_device", { devices: t.devices.length }); ledger.save();
-    return { registered: true, prefs };
+    return { registered: true, prefs, quiet: window || { enabled: false } };
   }
   function removeActivity(activityId) {
     const t = threadOf(d); t.activities = (t.activities || []).filter(a => a.id !== activityId); ledger.save(); return { removed: true };
@@ -548,7 +563,7 @@ function createAppServer({ app, authenticate, artifactsDir, agentRoutes = null, 
         if (route === "/controls") return reply(200, app.controls.update(b));
         if (route === "/models") return reply(200, app.selectModel(b.thread || "main", b.selection));
         if (route === "/cancel") return reply(200, app.cancel(b.taskId));
-        if (route === "/devices") return reply(200, app.register(b.token, b.prefs || {}));
+        if (route === "/devices") return reply(200, app.register(b.token, b.prefs || {}, b.quiet));
         if (decision) return reply(200, await app.authenticatedAnswer(decision[1], b.verdict, b.text));
         const r = app.authenticatedPost(b.text, b.clientId, b.thread, { mode: b.mode, taskId: b.taskId, voice: b.voice, attachments: b.attachments });
         return reply(r.duplicate ? 200 : 201, r);
@@ -559,7 +574,7 @@ function createAppServer({ app, authenticate, artifactsDir, agentRoutes = null, 
         const out = await agentRoutes(route, req.method, b, url.searchParams);
         if (out !== undefined) return reply(200, out);
       }
-      const art = /^\/artifacts\/((?:chart|computer)-[a-f0-9]{12}-[a-f0-9]{12}\.png)$/.exec(route);
+      const art = /^\/artifacts\/((?:chart|computer|preview)-[a-f0-9]{12}-[a-f0-9]{12}\.png)$/.exec(route);
       if (art && req.method === "GET") {
         const file = path.join(artifactsDir, art[1]);
         if (!fs.existsSync(file)) return reply(404, { error: "not found" });
@@ -567,7 +582,7 @@ function createAppServer({ app, authenticate, artifactsDir, agentRoutes = null, 
       }
       return reply(404, { error: "not found" });
     } catch (e) {
-      if (e.status) return reply(e.status, { error: e.message });
+      if (e.status) return reply(e.status, { error: e.message, ...(typeof e.reason === "string" ? { code: e.reason } : {}), ...(Array.isArray(e.blockers) ? { blockers: e.blockers } : {}) });
       log(`app: ${e.message}`); return reply(500, { error: "server error" });
     }
   });

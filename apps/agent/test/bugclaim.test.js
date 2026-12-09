@@ -102,7 +102,7 @@ const ticketDiscord = async (_method, url) => (String(url).includes("/guilds/") 
 function setup(readText = RULE_READ) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "keir9-bugclaim-"));
   const ledger = createLedger(path.join(dir, "ledger.json"));
-  const config = { screenOutgoing: async () => ({ labels: [], refuse: null }), ownerId: "111111111111111111", staffIds: ["222222222222222222"], botId: "333333333333333333", guildId: "444444444444444444", scanChannels: [], taskLifetimeMs: 86400000, closeGraceMs: 3600000, maxIntakePerHour: 4, supportDeferred: () => false };
+  const config = { ownerId: "111111111111111111", staffIds: ["222222222222222222"], botId: "333333333333333333", guildId: "444444444444444444", scanChannels: [], taskLifetimeMs: 86400000, closeGraceMs: 3600000, maxIntakePerHour: 4, supportDeferred: () => false };
   const calls = [];
   const mcp = { servers: () => ["support", "ops-knowledge", "gamestate"], list: async () => ["support_public_update", "support_resolve", "code_search", "trace_sector"].map((name) => ({ name, inputSchema: { type: "object", additionalProperties: true } })),
     call: async (...a) => { calls.push(a); if (a[1] === "trace_sector") return JSON.parse(readText); return { ok: true, id: "card-9", hits: [], delivery: { posted: true, delivery: { status: "posted" } } }; } };
@@ -172,10 +172,35 @@ test("finishing is never blocked: the refusal text is listed in PACING_REFUSAL",
   assert.ok(pacing.test(bc.REFUSAL({ sentence: "s" })));
 });
 
-test("the fast lane is exempt", async () => {
+test("the fast lane is held to the same check: a bug label with no read is refused (10.1.7)", async () => {
   const f = setup();
   f.job.fastLane = { escalated: false };
-  await f.broker.tool(f.job, "channel_reply", { message: BUG });
+  await assert.rejects(f.broker.tool(f.job, "channel_reply", { message: BUG }));
+  assert.equal(f.posts().length, 0);
+  assert.equal(f.audits("bug_claim_refused").length, 1);
+});
+
+test("Keir 10: a defect found by reading code is backed once it is filed and its recorded fact cites the file read (replay 2026-11-15)", async () => {
+  const code = JSON.stringify({ path: "src/lib/format/money.ts", text: "export function formatMoney(amount, currency, anchor) { return SYMBOLS[anchor] + amount; }" });
+  const f = setup(code);
+  await f.read();
+  const msg = "The sign is wrong: the money formatter puts the anchor currency sign on your pound loan.";
+  // Not filed yet: the label is refused, as before.
+  await assert.rejects(f.broker.tool(f.job, "channel_reply", { message: msg }), /calls behaviour a bug, fault or defect/);
+  // Filed as a bug with a fact sourced to the file this ticket read: the label goes out.
+  f.ledger.data.keirIssues = { 900: { number: 900, state: "open", title: "Loan row shows the anchor sign", ticket: 123 } };
+  await f.broker.tool(f.job, "ticket_record", { op: "add", kind: "fact", source: "src/lib/format/money.ts:4", text: "formatMoney uses the anchor currency sign instead of the loan currency sign" });
+  f.advance(11);
+  await f.broker.tool(f.job, "channel_reply", { message: msg });
   assert.equal(f.posts().length, 1);
-  assert.equal(f.audits("bug_claim_refused").length, 0);
+});
+
+test("Keir 10: evidence receipts carry the file read across wakes, and a fact may cite several files", async () => {
+  const f = setup();
+  await f.read();
+  f.ledger.data.keirIssues = { 901: { number: 901, state: "open", title: "Loan row sign", ticket: 123 } };
+  f.job.evidenceBatches = [{ id: "r1", at: 1, queries: [{ op: "read", path: "src/lib/format/money.ts" }] }];
+  await f.broker.tool(f.job, "ticket_record", { op: "add", kind: "fact", source: "gamestate trace_corp + src/app/bank/LoanRow.tsx + src/lib/format/money.ts", text: "the money formatter uses the anchor currency sign instead of the loan currency sign" });
+  await f.broker.tool(f.job, "channel_reply", { message: "The sign is wrong: the money formatter puts the anchor currency sign on your pound loan." });
+  assert.equal(f.posts().length, 1);
 });

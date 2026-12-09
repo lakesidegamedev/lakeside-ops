@@ -5,6 +5,565 @@ New monorepo versions use `keir-vX.Y.Z` tags. Stage and activate with `deploy/re
 
 ## Unreleased
 
+- **Antigravity can view ticket screenshots.** Slim Keir lets Antigravity read images saved in its private conversation directory while keeping provider credentials and the workspace out of reach.
+
+- **Answered tickets get a closure review.** Slim Keir reviews quiet tickets two hours after an answer or verified fix update, even when it did not set a reminder. It checks every repair and rereads the conversation. An earlier repair receipt still counts after a separate follow-up question, and verification recorded after the answer can count too. Staff clarifications can be accounted for without posting the same answer again.
+
+- **An owner question is always answered.** When the owner names, mentions or asks Keir something in a ticket and a wake ends without a post, Keir is woken again at once and told to answer with the exact figures (at most twice per question; the question is remembered until a post answers it). The brief says an owner answer is never recorded only in ticket state. Owner asides need no answer. (Ticket 1913, 05:48: the totals were worked out into ticket state and never posted.)
+- **Party roles.** New read `party_roles`: a character's national party, state party and caucus roles, through fixed read-only queries (heal_query on Keir's read token) on four collections. No general database access. (1913: Keir could not see caucus roles.)
+
+- **A person's newest message is never left without a reply.** Fixed a crash in the one-slot-per-ticket queue: every follow-up wake (messages that arrived while a wake ran) failed on `null` options and its messages were dropped (tickets 1910, 1911, 1913). A failed delivery is now queued again instead of dropped. The post count limits never block a reply to a person who wrote since Keir's last post; if a wake still ends with that message unanswered after a refusal, Keir is woken in 5 minutes to answer in one consolidated reply (at most twice per message).
+
+- **The slim Keir notices public mentions.** In public channels (visible to members; dev, archived, ticket, moderation and other games' channels excluded) it notices its names ("Keir", "Keith"), @-mentions and replies to it, reading only channels whose newest message changed (one channel listing every 6 seconds, `KEIR_SLIM_PUBLIC_POLL_MS`). A code filter keeps it silent on banter, opinions and balance debates, moderation, tickets and talk of what the team thinks; account or money matters get one pointer to open a ticket. Otherwise a short fresh model wake with read-only game, code and site tools answers a clear game question it can confirm, in one short threaded reply under the ticket rules and never naming the owner, or skips. One reply per message, one per channel per 10 minutes, six an hour. Every decision is logged with its reason in `public-mentions.jsonl`. `KEIR_SLIM_PUBLIC=off` turns it off.
+
+- **One wake slot per ticket.** Messages that arrive while a ticket's wake waits for a slot join that wake; messages that arrive while it runs make one follow-up wake with all of them. Before, each message was its own queued wake holding a slot, so one busy ticket could fill all three and keep other tickets waiting (ticket 1909: four messages in 74 seconds, three slots busy, one ticket queued).
+
+- **The slim Keir handles moderation tickets.** They get the same fast pickup as any ticket (only internal investigation tickets are skipped). Alt reports: alt_ring_audit on the named characters, one short neutral summary to the moderators' channel with the new `mod_summary` tool (no IP addresses, emails or account ids; at most two per ticket), and a plain answer to the reporter about what was checked. A hard rule stops accusing anyone or talking about bans or punishment on moderation tickets. Keir has no tools to act on accounts. (Ticket 1907 was skipped by design until now.)
+- A ticket the team already answered before Keir first saw it is watched quietly: no replay, no wake until someone writes again.
+
+- **New tickets show typing within seconds.** When the 8 second check spots a new ticket, typing and the response clock start right away from one quick read of its channel, before the full intake. Open tickets' histories are now read in parallel, so the full intake no longer takes about 20 seconds. (Ticket 1908: typing started 32 seconds after it opened.)
+
+- **New tickets get the fast start too.** A cheap check every 8 seconds spots a brand-new ticket and runs intake at once; the ticket channel shows typing straight away and the response clock starts from when it opened. Before, fast pickup only watched channels already known, so a new ticket waited for the 20 second poll with no typing (ticket 1906).
+- **No placeholder posts.** A post that only acknowledges or promises to look ("I have the bill you linked. I'll check...") is refused; Keir posts once it has something real. Resolutions are exempt.
+
+- **The slim Keir knows when a fix is live and says so within minutes.** `deploy_status` (and `promotion_status` once a fix is on main) compares the fix's merge commit with the web and worker commits the deployer recorded (`KEIR_SLIM_DEPLOY_RELEASES`, one JSON line per deploy) using git ancestry. A fix that is not live yet is watched; the service checks every 20 seconds and wakes the ticket the moment both web and worker contain it, with what to do next. (Ticket 1905: the fix was live at 05:15 and Keir still said "still checking" at 05:52.)
+- **Public game pages.** `site_read` renders a public page as a logged-out visitor sees it, on the host with old Keir's page viewer (`KEIR_PLAYWRIGHT_MODULE`); the session's shell stays offline.
+- **The 30 minute limit no longer cuts off a conversation.** A real answer to a person who wrote since Keir's last post may go up to 6 posts in 30 minutes (updates and questions stay at 3), and an answer the limit holds back wakes Keir again the moment the window clears. (Ticket 1905: an answer about California waited 54 minutes.)
+
+- **The slim Keir answers fast and shows it is typing.** Every 4 seconds (`KEIR_SLIM_FAST_POLL_MS`) it asks Discord whether a person wrote in an open ticket's channel or the owner's DM. A new message starts the typing indicator at once (old Keir's `presence.js`, pulsed every 8 seconds) and runs intake straight away; typing stops at the first post or when the wake ends, and never runs longer than 4 minutes. Owner and staff messages, and owner answers to cards, jump the wake queue. Each wake with a new message is told to answer first with what one quick read shows, then keep investigating; never a canned "looking into it". Time from a message to typing and to the first post is logged per message in `response-times.jsonl`.
+
+- **The team's work comes first.** Before every wake (including after a resume) the slim host reads the ticket history: staff, owner and coordinator posts, fixes and real status notes since the last wake are added to the ticket state as established facts, the next step is reset to re-plan from them, and the wake opens with them. They win over the session's own earlier notes. (Ticket 1904: after a resume Keir worked from a stale "cannot reproduce" note and opened a second fix for a bug already fixed.)
+- **No second fix.** `open_pr` first looks at open or merged pull requests from the last 48 hours (release promotions skipped). One that mentions the ticket or shares most of the fix's code stops it; one that shares some code must be explained (`related_checked`) before it opens. It never opens on a guess when GitHub cannot be read. Committing no longer trips over the shared, gitignored dependencies link.
+
+- **The slim Keir sees ticket screenshots.** Its MCP client keeps the image blocks `support_get` returns, and every screenshot the session has not seen yet is attached to its Codex conversation (`--image=`), once. If they cannot be loaded, the session is told once to work from the text and never to ask the player to describe or resend them. (Ticket 1904: Keir said four times it could not open a normal screenshot.)
+- **One spam cap, now complete.** Besides two posts in a row without a person writing, it stops a third post within 30 minutes, a post that repeats an earlier one, and saying a screenshot will not open more than once. Resolutions are exempt. On 1904 every post followed a new player message, so the old two-in-a-row rule never fired.
+
+- **Resolve only when the player is done.** `resolve_ticket` closes a ticket only when the player confirmed after Keir's last post (quoted from their own message), asked to close (quoted), or stayed quiet for 24 hours after that post. Otherwise it refuses and tells the session to set a 24 hour reminder. The fix-live receipt rule is unchanged. (Ticket 1902 was resolved two minutes after the fix went live, with no word from the player.)
+
+- **Nothing from before the slim Keir went live is ever acted on again.** The intake records when it went live and never delivers an older event, even one recorded late; a ticket it first sees after start that opened before go-live gets a takeover wake, never a replay of its old messages. `resolve_ticket` on a ticket that is already resolved sends nothing. (Incident 2026-11-25: eleven old resolution receipts reached the owner; they were sent by the game's ticket bot, whose delivery list is fixed separately to never offer receipts from before the cutover or older than three days.)
+
+- **No needless promote asks.** The game's auto-promoter ships a merged fix from development to staging to main by itself once checks are green, so the slim Keir no longer asks the owner to put a fix live. New read `promotion_status` shows where a fix is (development, staging, main), the open promote pull requests and whether the auto-promoter is held (off switch, timer stopped, a promote pull request that is a draft, labelled hold, conflicted, failing a required check, or named on an "Auto-promote held" card). `request_promote` sends a card only when the promotion is held or for a hotfix that must skip the queue, never when the status cannot be read.
+
+- **Owner approval cards look and work like old Keir's again.** `request_decision`, `request_promote` and `request_compensation` send a card to the owner's direct messages: the question first as the title, a short why, each option as a field with a one-line description (recommended first), and buttons using old Keir's `keir_decision:` ids. A click is recorded the old way: the verdict line the game's bot appends to the card is read back and wakes the ticket. A typed letter, yes or no is a fallback. The copy is checked before sending: plain words, at most three sentences of why, no internal ids or code terms (the approval id lives only in the button ids).
+- **No asking what is already decided.** `request_decision` first looks for an answered or pending request on the same question in the ticket state, then shows the session every owner and staff message on the ticket; it sends nothing until the session confirms none of them already answers it (ticket 1902 asked a question the owner had answered in the channel).
+- A restart in the middle of a wake no longer loses the messages it was working: they are kept on disk and delivered again.
+
+- **Slim Keir can run live.** `bin/keir-slim-serve.js` (unit `keir-slim`, `KEIR_SLIM_MODE=live` only): polls open tickets every 20 s through the ticket history and delivers new player, staff and owner messages to each ticket's session; a ticket already open at start gets one takeover wake; moderation and investigation tickets are never handled. Approval cards go to the owner's direct messages with Keir's bot; the owner replies to a card (a letter, yes or no) and the answer wakes the ticket; `record_owner_answer` records an answer the owner gave in the ticket channel during that wake. Reminders fire after their minutes or after the next game turn. At most 3 sessions run at once. Each ticket's code checkout is a worktree of the game repository on development with the shared dependencies linked, never committed. The service refuses to start if approval cards cannot reach the owner. A heartbeat is written every poll.
+
+- **Slim Keir, built and switched off (stage 2 of the slim-down).** A new, separate Keir in `lib/slim/`: one continuing agent session per ticket (Codex resumed by session id, so the ticket keeps one conversation, compacted by Codex itself; the brief and style guide are standing instructions that survive compaction). A ticket state record the session keeps (established, ruled out, promises, next step and what it waits on, pull requests, approvals, receipts). Ten hard rules in code (`rules.js`: leaks, outcome receipts, the player's name, one spam cap, no promises, no speaking for the owner, pause and kill switch, own channel); everything else is one style guide (`STYLE.md`) and the session's self-review. Approval tools `request_promote`, `request_compensation` and `request_decision` (plain multiple choice). Broad reads (every past ticket through the ticket history, game data, code and git history, the work board, GitHub), tight writes (this ticket's channel, this ticket's checkout, pull requests to development). `KEIR_SLIM_MODE` is `off` by default; `replay` captures every write; only `live` posts. The shared kill switch stops it, `bin/keir-slim.js` pauses or resumes a ticket and records owner answers. It has its own small MCP client (`lib/slim/mcp.js`), not the old broker's. Production error reads (Sentry) are among its read-only servers. `bin/keir-slim-replay.js` replays a past ticket offline: the real messages people wrote, in order and at their real times, from the ticket history; code read from main as it was when the ticket opened; every write captured. Nothing runs it yet: no unit, no intake. Old Keir is unchanged.
+
+## 11.7.8 (2026-11-24)
+
+- Keir's own opener and status card no longer make a ticket look owned by another agent. A new ticket went quiet after its first reply because the opener read as someone else's post (1895).
+
+## 11.7.7 (2026-11-24)
+
+- turn_status is an allowed read in owner app tasks. The scheduled owner brief refused it as a write and finished blocked.
+
+## 11.7.6 (2026-11-24)
+
+- A ticket whose Keir answers were corrected twice hands off to a recheck worker once per new correction. An old count no longer re-fires the "rechecking" line every six hours after the ticket was answered (1884).
+
+## 11.7.5 (2026-11-23)
+
+- **A held ticket's task waits instead of running.** The coordinator hold only blocked posts, so a task on a held ticket still started, read the ticket and retried the blocked post until its deadline (tickets 1884 and 1892, Sentry KEIR-1C). The hold now defers the task the same way an operator shift does; it resumes when the hold is removed or expires.
+
+## 11.7.4 (2026-11-23)
+
+- **A gameplay ticket with a fix on it gets a real answer, not the Ask redirect.** Ticket 1884 was filed as gameplay, so the advice guard allowed only the Ask link even though the player's losses came from our own changes and two fixes had shipped on the ticket. Any fix on the ticket's status card past "found", or a pull request on any task for that ticket, now lifts the redirect; the meantime-steps rule applies instead (owner, 2026-11-23).
+
+## 11.7.3 (2026-11-23)
+
+- **Coordinator hold.** A ticket listed in `coordinator-holds.json` in the state directory gets no Keir post at all, including from tasks the owner started, until the hold is removed or expires. A ticket bot claim in the owner's name let the owner's own task post a wrong correction on ticket 1890 (owner, 2026-11-23).
+
+## 11.7.2 (2026-11-23)
+
+- **The "now live" note waits while the player's question is unanswered.** Keir had read the question, so nothing was left in its inbox, and the note went out over it two minutes later (owner, ticket 1890).
+- **The "now live" note no longer quotes the ticket title as if it were the fix** ("This is now live on the main server: Few issues."). A title-only card item reads "The fix for this ticket is now live on the main server."
+
+## 11.7.1 (2026-11-23)
+
+- **A timer or internal wake does nothing while someone else has the ticket** (a developer agent or staff posted to the player in the last two hours, a running worker, a claimed card or an open PR); Keir looks again in 30 minutes, and a player's message is still answered (owner, ticket 1884).
+- **A handed-back ticket is always Keir's**, even when the developer agent posted to the player just before handing it back.
+
+- **A rule fix whose direction the owner already chose is built by the fix worker too** (owner, 2026-11-23), not only merged; money changes still wait for him.
+
+## 11.7.0 (2026-11-23)
+
+### Keir only interrupts the owner for real decisions (owner, 2026-11-23)
+
+- **North star in KEIR.md**: how the coordinator session behaved overnight is the standard: one place, plain words, act on your own, interrupt only for real decisions, check facts first, push back with evidence, stay quiet when nothing changed.
+- **Owner DMs**: only multiple-choice decisions, the one daily digest, and Keir's direct replies to the owner's own requests. Hand-offs, stalls, escalations, watch alerts, parked and unread notices go to the daily digest ("Handled without you"). No link previews, no raw links, no jargon in owner DMs. Decision questions say what happens if he does nothing.
+- **Phone pushes**: only an answer to something the owner asked, a pending decision, and one quiet morning brief per day. Progress updates, Watchkeeper alerts and goal progress no longer push, and an internal error never reaches the lock screen.
+- **The 30-minute push loop is fixed**: the scheduled morning brief could not use the read-only team_activity tool, failed every day since 11-18, and every retry and restart pushed its error. team_activity is now an allowed read, a scheduled task is never re-run by a release, and there is one brief per Eastern day.
+- **Keir stays quiet when someone already has a ticket**: a developer agent or staff posted to the player in the last two hours, a worker is running on it, a claimed card or an open PR names it. No hand-off, no post, no escalation. Cards Keir filed for itself no longer count as someone covering a ticket.
+- **Challenges and repeated corrections go to a checking worker** (owner: always a worker), with a plain "I am rechecking this" line, never to staff who are not there.
+- **Hand-backs**: a developer agent that writes "HANDOFF TO KEIR" on a ticket's kanban card hands it to Keir. The note reaches the ticket task; each named fix is checked against the live build every 5 minutes, and Keir is told to post "fix is live" only once the running web and turn worker contain the fix's merge commit. A handed-back waiting ticket is never swept or escalated.
+- **Ordinary fixes merge without asking the owner**: once the owner has chosen the direction on a ticket, the fix that carries it out ships under the standing merge permission. Keir no longer asks for "exact execution approval" of ordinary fixes; money, product direction and irreversible removals still ask.
+- **Old decision messages leave the owner's DMs** a day after they end.
+- **Tickets Keir paused with "staff are reviewing" before today are un-paused once at startup** (only Keir's own pauses; a person's pause is never touched), and the task is told Keir owns the ticket again.
+- **Hand-back notes that say "handing ticket N back to Keir"** are read as well. A note's "ask the owner before closing" is overridden by the owner rule: Keir closes waiting tickets itself once the player is quiet.
+- **Guardian checks the checkers' runs**, not just their timers: a failed run is re-run (at most hourly), and a unit that keeps failing gets a fix-it card on the board instead of an owner DM.
+
+## 11.6.0 (2026-11-23)
+
+### Tickets keep moving overnight (owner, 2026-11-23)
+
+- **The wake cap hands a ticket to a worker, not to staff.** When a ticket task hits its wake limit, Keir starts an investigation worker on the ticket and tells the player once, in plain words, that a deeper check has started and it will post when it reports. The ticket is no longer paused with "Staff are reviewing", which was untrue overnight. The staff hand-off runs only when no worker can start.
+- **A stuck ticket waiting on Keir's own card gets a worker before anyone is paged.** The stuck-ticket sweep used to DM the owner "needs a person: waiting on a developer" for cards Keir filed for itself. It now starts a worker on the ticket (with every open card Keir filed in its brief) and has the ticket task tell the player; the owner hears only if no worker could start or the worker came back with nothing.
+- **Broken follow-up promises start a worker.** A promise two wakes could not deliver starts a worker instead of only DMing the owner. "I will follow up when a fix is in" now counts as a fix promise.
+- **Workers can pick up a stalled ticket** whether or not its cause was marked unverified, with one extra run on top of the per-ticket budget.
+
+### No wrong corrections, no asking players for Keir's own lookups (owner, 2026-11-23)
+
+- **Every public "Correction:" is checked first.** A separate one-shot check on the configured Codex route reads the earlier posts, the draft and the records this activation read. Unsupported corrections are refused with the reason (for example a turn's cash change mistaken for a mismatch); uncertain ones are refused once so Keir quotes the record. A correction with no read in the activation is refused. A checker outage lets the post through and is logged.
+- **Replies about harm from our bug or change say what to do meanwhile and when the fix is expected** (owner rule). A reply that explains a loss our fault caused but gives no in-game step for the meantime, or no stage or timing for the fix, is refused (at most twice per activation). Open-ended strategy advice still goes to Ask.
+- **Keir reads every site before answering about a total, and never writes "I still need your ..."** for data it can read. Such posts are refused with what to do instead: read the rest, or say what happens next and when. Players are asked only for what only they know.
+
+### Patch reads no longer time out
+
+- **Sandbox git compares mtime, size and mode only** (`core.checkStat=minimal`). The shared snapshot's index was written as root, so inside the sandbox every file looked changed and each patch read re-hashed the whole game repository, often past the 60 second limit.
+- **Patch reads get three minutes and one retry**, and a timeout says so. Before, it was reported as "larger than 2 MB, split the fix", which sent Keir shrinking small fixes and filing "blocked by delegation errors" cards.
+
+## 11.5.0 (2026-11-23)
+
+### MCPs first, then whatever works (owner, 2026-11-23)
+
+- **Keir tries the MCP that covers a question first**, then falls back at once to the repository snapshot, shell reproduction, ticket history or past tickets when the MCP errors, comes back empty, lacks the field or contradicts other evidence. A failed MCP read is never treated as proof something is absent.
+- **Fallbacks get reported.** The failed call is named in the findings and filed or joined as a capability card, so broken or thin MCP tools get fixed instead of silently worked around.
+
+### One "needs a person" alert per report (owner, 2026-11-23)
+
+- **No repeat DMs.** A needs-a-person handoff sends no second owner DM when one in the last 24 hours, from any task, cites the same Discord message, came from the same reporter's intake, or has a near-identical title. The card is still filed and marked as a repeat. One player's report in #america-chat had produced five DMs in twenty minutes.
+- **Intake can use the message that states the problem.** Automatic intake may open a ticket from another message by the same author in the same channel within 30 minutes of the one that woke it. Before, a report followed by "Im so confused" was refused because the wake landed on the vague message.
+- **"Broke", "bugged" and "glitch" count as problem phrases** for automatic intake.
+
+### Guardrails before Keir is turned back on (owner decision 2026-11-22)
+
+- **Incident context.** Every ticket job is told which incidents are open and which turns failed in the last 24 hours. Keir cannot say an incident or the game has "recovered", "resolved" or "is back to normal" until two clean turns have run after the last failure; if the turn record cannot be read, it says it could not confirm.
+- **Claims need evidence.** A causal or outcome claim about money, cash, production, sales, payments, or something being "running", "fixed", "live" or "paid" is refused unless this activation read a record for the player's own character or company. The old rule that let any verified release on the ticket pass every later outcome claim is gone: the semantic screen's "states an outcome as settled" flag now needs that same read. When a turn failure or open incident overlaps the period, the claim must name the turn range.
+- **One message per reply.** A reply is one Discord message and is split only when it passes 2000 characters. The default cap is 3 posts per ticket per hour with no new player message (`KEIR_TICKET_POSTS_PER_HOUR`), and a closing condition alone no longer licenses a per-turn recap; the player has to have asked or a promise has to be due.
+- **No design or balance work from tickets.** A ticket lane cannot publish a patch or delegate a fix that changes balance, rates, recipes or turn-engine numbers, cannot offer to build a feature or mockup, and cannot quote or describe the owner's intentions. It files one owner card per ticket with the evidence and tells the player staff will review.
+- **Auto-escalation.** After Keir has answered, a player writing "are you sure", "you didn't answer", "that's not true" and similar, a second correction on one ticket, or a wake cap hit posts one short "staff are reviewing" message, files a needsHuman card, alerts the owner and pauses Keir on that ticket.
+- **Route.** The default ticket route is `codex:gpt-6.1-terra@high` (GPT Terra). Release note: set `KEIR_TICKET_PROVIDER=codex:gpt-6.1-terra@high` in both `/etc/keir-operator.env` and `/etc/keir-owner-model.env` (the owner-model file loads last).
+
+### For developers
+
+- `lib/operator/guardrails.js` holds the pure rules (incident context, recovery and claim checks, scope checks, escalation triggers). `broker.js`: `incidentFacts` (60 second cache over `recent_turns`, `turn_failure_detail` and the open incident list), `guardrailGates` (runs in `guardTicketPost` for player-facing ticket jobs), `fileOwnerCard`, `escalateTicket`, `escalationCheck` (called at the start of a ticket activation and on a wake cap), and balance checks in `publish_patch` and `delegate_fix`. `job.ownRecordRead` records that a read this activation named the reporter's character.
+- `replysplit.js` now only splits above 2000 characters, at paragraph boundaries. `postbudget.js` default cap 3; `turnPostVia` no longer returns `closing`.
+- Figures in claims are still checked by the existing number guard; the new gate checks the entity read and the turn range.
+
+- **Keir never calls itself Muse to the owner.** The owner's chats in the Keir app (home, support desk and side chats) now run on the supervisor's full agent, so the operator's owner path only serves the web portal and older app builds. Its persona introduces itself as Keir, and its refusals name the support desk path and point to the app chat instead of "Owner Muse". Staff and player Discord paths and every guard on them are unchanged; a test now checks a staff and a player Discord message keep them.
+
+## 11.4.1 (2026-11-21)
+
+- When the owner tells Keir to close a ticket in that ticket's own channel ("close this ticket please and wrap up"), Keir closes it. The channel names the ticket, so Keir no longer asks the owner to confirm, and the owner's instruction lifts any closure hold an earlier follow-up set on that ticket (cleared on every task for it, with an audit line). If the owner confirms a close Keir asked about, the hold no longer refuses it a second time. Staff still cannot lift the owner's hold (Keir says so at once instead of asking the owner), and "close this" in another ticket's channel closes nothing else. Ticket 1860 stayed open three hours after the owner asked.
+
+## 11.4.0 (2026-11-21)
+
+### For users
+
+- Keir no longer says a problem is "with the developers" when it is fixing it itself. While its own fix is being prepared, tested or waiting for approval it says so in the first person ("I am preparing a fix", "My fix is in testing", "The fix is waiting for approval to ship"). These guards refuse only the false claim, not the words: "You cannot create a second company", "The developers have said this works as intended" and "Your report is with the team now" go out as written. After two refusals in one go, Keir's answer is posted without the false sentence instead of being replaced by "no confirmed answer". "With the developers" now needs a handoff a person on the team actually holds (an item no Keir worker took, a question for a person, or an open owner decision), and it is never said to the owner or a developer who asked Keir to do something: Keir does it, or says in one sentence what blocks it. Who is being answered is read from the message Keir replies to, so a developer asking inside a player's ticket counts as a developer. "I will come back when there is something to try" is now a tracked promise that comes due with the fix.
+- The "From:" line under a ticket answer names what the answer actually rests on: "the game's rules" only for a read of game logic (not the game's network, formatting or other plumbing code, and never for a page fault), "the page's code" for interface code, "a live check of the page" when Keir looked at the page itself, and live records as before. A design suggestion, mockup, apology, status update or question gets no line, and when the code cannot tell what a read was, there is no line.
+- The owner and staff can tell Keir to act on tickets by number, from the app or from Discord, including inside someone else's ticket: open an incident, merge named tickets into an incident or another ticket (each reporter is added there and told where their report went), close or reopen a ticket, and add a person. "Merge the compressed data tickets into one incident" now opens the incident, merges them and replies once with the numbers. Merging more than three tickets the request did not name, or closing any ticket the request did not name, is confirmed with the owner first with the exact list, and a close passes the same checks as any other close (a player still waiting, the grace period after the final answer, a ticket a staff member claimed or the owner held, moderation tickets). A person is added only to the ticket the command names. A player can never direct this, and a message that only claims to be from the owner does not count. Keir no longer says its ticket access is read-only. New switch `crossTicketActions` (`KEIR_CROSS_TICKET_ACTIONS`), on by default, with preview.
+- Asked to show how something would look (a rendered image, a mockup, a screenshot of a proposal), Keir draws it: it writes the proposed screen in the game's style and posts it as an image where it was asked, in Discord or the app. Every such image carries "Preview of the proposed wording, not the live page." drawn into the picture and as its first line, and has no source line. "I cannot render" is no longer something Keir can say when it can; if a drawing really fails, or image delivery is switched off, Keir says once what failed and gives the text. The label sits in a bar above the drawing that nothing in the drawing can cover or remove, and an image whose label did not render is not posted. Keir also no longer refuses "I opened the page" when it actually looked at the page on that ticket. New switch `imageDelivery` (`KEIR_IMAGE_DELIVERY`), on by default, with preview.
+- The owner's Inbox rows are plain. A row says what the work waits on (from its closing condition) in one line, a working row names the step, and there is no "Next" line unless there is a real next step (never on a finished row and never "Keir must record the next milestone"). Commit hashes, file paths with line numbers and task or worker ids are replaced with what they mean ("the live version", "the code", "the coding worker") or dropped. Times shown to the owner (Inbox rows, ticket detail, app messages, owner DMs) are US Eastern and labelled ET, never UTC; only times known to be UTC are converted, to the nearest day, and a time with no zone (or already in ET) is left as written; a UTC time in a Discord message to players becomes Discord's timestamp markup, so each player sees their own time.
+
+### For developers
+
+- `lib/operator/handofftruth.js`: `deflection()` runs in the ticket post guard and on every non-ticket channel and app reply. It refuses a handoff claim with no person-held receipt, a handoff claim while Keir's own coding worker, pull request or pending repair holds the work, any handoff claim to an owner or staff audience (unless it names that person's own receipt), a blanket "I cannot render", and "my ticket access is read-only". Each refusal carries the sentence to use. `ticketEvidence().escalated` no longer counts Keir's own pull requests or worker-held cards; `standdown.currentQuestionReceipt` skips worker-held cards.
+- `lib/operator/ticketcommands.js` and the `ticket_command` tool (ops `open_incident`, `merge`, `resolve`, `reopen`, `add_person`). Authority is checked in code from the real author: an app task needs a valid authenticated owner origin (`ownermuse-policy.origin`); a Discord task's request message is re-read from Discord and its author must be the owner or a configured staff member matching the task's role. Ticket tasks, findings, workers, probes and players are refused. Every write runs through the effect journal (`ticket-command:merge:<source>:<target>` and similar), so retries never repeat it; an already merged ticket reports `already`. The confirmation is one choice decision keyed by op and list. Affected ticket tasks are settled (merged: done with `mergedInto` and `channelClosed`; closed: done; reopened: requeued with a note). The private owner supervisor in `apps/web/keir-supervisor` still has read-only tools and is not changed here.
+- `lib/operator/preview.js` and the `render_preview` tool: HTML is rendered by `computer-worker.js` in the task sandbox (`computer: true`, no network), with a forced label strip; the PNG goes to `artifacts/preview-<job>-<hash>.png` and rides the outbox `files` path charts use (`operator.js` accepts `preview` files; `appchannel.js` shows them in the app). Offered only when the newest owner or staff message asks for an image (`preview.requested`), never for a player's request; kept direct in lean profiles. `conversation.quickQuestion` sends image requests to the work lane. A failed render sets `job.previewFailure`, which lets one plain failure sentence through. `standdown.capabilityClaim` accepts a claim backed by a `view_page` on the ticket and its refusal points at `view_page` instead of saying Keir cannot open the site.
+- `lib/operator/ownercopy.js`: `etTimes`, `discordTimes`, `plain`, `oneLine`. `workqueue.workStatus` builds `reason` from `closing.waitingOn` (or the running step's title), `milestone` from `closing.closesWhen`, and returns an empty `next` by default and for finished work; `apptickets.ticketDetail` plain-filters blockers, status and summaries; `appchannel.deliver` and owner and staff DMs apply `etTimes`; `channel_reply` and ticket public updates apply `discordTimes` (app replies `etTimes`). `knowledge.numbersIn` ignores Discord timestamp markup.
+- Release review fixes: `handofftruth` matches the claim (first person and an image object for "cannot render", present ownership and no negation for handoffs, "read-only" only to the owner or staff with the switch on); `broker.deflectionGate` refuses twice per activation, then posts the message without the false sentences (`withoutDeflections`, audit `deflection_stripped`); `ticket_command resolve` runs `commandClosureRefusal` and goes through `callSupport`; the preview page is Keir's own wrapper around a sandboxed iframe; `investigation-memory` stores a code read's `files` beside the cut result.
+- `lib/operator/sources.js`: code reads (direct and in evidence batches) are labelled by the files they read (`fileKind`, checked against the game repository's layout; a search by its top hit); `view_page` is recorded in the ticket's observations and labelled "a live check of the page"; `factual()` drops proposal, opinion, apology, status and question sentences (and a whole message that opens as a preview or proposal) before sourcing.
+
+## 11.3.0 (2026-11-21)
+
+### For users
+
+- Every new support report now opens with one line saying replies come from Keir, an AI assistant, and that staff review anything needing a decision. A player's very first report still gets the full introduction; returning players, staff and the owner get the one line.
+- When a turn fails, Keir opens the incident itself, in code, the moment it sees the failure: no staff approval, no model, no waiting for the game's own retries. Players get one plain message in the incident channel (which turn, when it failed, which step in plain words, that the game is not advancing, and that Keir is on it), and player reports about it merge into that incident as before. A turn that is overdue with nothing running, a stuck turn, or a game that paused itself because turns stopped finishing counts the same as a failed attempt. On 2026-11-21 this would have opened the turn 108 incident at about 6:32 AM ET instead of 8:04 AM ET. Times in these messages are Discord timestamps, so every player sees them in their own time zone; the title carries no time, and a turn step with no plain name is called "one of the turn's steps".
+- Repeated failures of the same turn add nothing until something changes; another turn failing, a different step stopping it or the game pausing itself adds one update that counts the repeats. When turns run again the incident gets one update with how long the game was stuck, and says follow-up is still in progress only when the turn's own record shows work was skipped; when that record cannot be read it says Keir is checking that the turn's work completed fully. Retry counts include the attempts before the incident opened. Closing stays with the incident's own ticket task.
+- Only three things hold it back, each recorded with its reason: a turn failure incident is already open (Keir's or anyone's, with a turn failure title and opened in the last day or about the same turn; the failure is added to it, after its status is read fresh, so a closed incident never absorbs a new failure), the owner has stopped Keir (kill switch or pause), or the game is paused on purpose or a reset is running. Another coordinator owning support intake does not stop it.
+- The owner gets one alert in the app's incident feed when the incident is opened or joined, and one if it cannot be opened yet (Keir keeps retrying with backoff while the turn is failed). Alert times are in ET. The owner is also told once when a person closes the incident while its turn still fails, when Keir cannot read turn health for five minutes (and when it can again), and when three tries each made a channel but no ticket record, after which Keir stops trying.
+- New switch `turnIncidents` (`KEIR_TURN_INCIDENTS`), on by default, with preview mode; `bin/keir-preview.js` shows what it recorded and would open.
+
+### For developers
+
+- `lib/operator/turnincidents.js`: the deterministic pass. Inputs are turndiag `lock_status` and `turn_failure_detail` and gamestate `game_overview`; a one-minute probe (two small reads) runs the full read only when something looks wrong, the five-minute watch tick and every Watchkeeper turn observation also call it. Once per world and turn: the intent is written to the ledger and to an O_EXCL lock file under `<state dir>/turn-incidents/` before `support_create_ticket`; an uncertain create is reconciled from the open incident list and `support_search` and is retried only after ten minutes and two agreeing empty reads. A failed or list-less read of open incidents is never taken as none open.
+- The opened incident gets a normal ticket task (`keirIncident`, linked to the watch finding and its task) and a `keirIncidents` entry, so the channel scan treats it as Keir's. A severe turn finding is no longer proposed to staff when its incident is already open; the turn incident check runs before the watch tick, and a pending watch proposal for a turn that has Keir's incident is withdrawn instead of opening a second one on approval. When a turn read fails, engine health's last turn log is read as well. Finding tasks keep every tool refusal they had.
+
+## 11.2.1 (2026-11-21)
+
+### For users
+
+- The iPhone app's Inbox and Ops now read one shared set of queue counts and states from Keir, with stalled, blocked and unanswered work reported separately and a structured support queue snapshot in chat.
+- A player-facing reply excerpt in the app is shown only with its verified Discord delivery receipt.
+- When merge checks are stale, the app's approval is held and the owner can request fresh checks; existing approval flows are unchanged.
+- An eligible stalled ticket can be retried from the app, and Keir can open a private side conversation through the signed-in owner session.
+- Approvals surface from both the main conversation and the Inbox, and work that timed out is told apart from work waiting on an owner decision.
+
+## 11.2.0 (2026-11-20)
+
+### For users
+
+- The app's automatic voice model now names the voice route Keir is actually configured to use, instead of a fixed Gemini and DeepSeek label.
+- Staff can say `@Keir stand down until pinged` in a ticket. Keir waits until someone in that channel directly tags it again.
+- A message the owner types in a ticket no longer counts as his answer to an open question unless it is one of its options (its number, its label on its own, or a plain yes or no for a single yes or no question); a Discord reply to the question may also name the option inside a sentence, but never in one that says not, later, maybe, anything but, wrong or asks. A Discord reply to anyone else's message (the player, staff, another post) never answers Keir's question. Anything else stays context and the question stays open; every such message reaches the task that asked, and the owner is told once, in his DMs, which question is still open and how to answer it. When a question really ends (answered, chosen, approved, declined, or withdrawn because its ticket closed or its PR merged or closed), its DM copies lose their buttons and its kanban card is closed with the outcome; an expired or replaced question keeps its card open with a note.
+- No Keir pull request sits silently. Every open Keir PR without a live task gets one approval ask (only when every check is green), a repaired description, or one plain "blocked by" line. Closing (a true duplicate of a merged fix, or stale after five days) and deleting branches of closed, unmerged Keir PRs are off until the owner turns them on; when on, the owner is warned first, the close waits two days after that, and the note on the PR says why and how to undo it. Keir never fights a person: a PR someone reopens or a branch someone restores is left alone for good and the owner hears once. PRs anyone else has pushed to, rebased, commented on or reviewed are never closed. Sharing an issue reference is not enough to call a PR superseded; such a green PR still gets its one ask, with the choice to merge it, close it as a duplicate, or keep it open.
+- Keir follows GitHub for approvals: a PR merged by anyone closes its question, a closed PR withdraws it, and new commits withdraw it and re-ask once. Keir no longer asks, reminds or says "waiting on the owner" about a PR that is already merged or closed.
+- Two Keir tasks never ask the owner about the same pull request or the same repair: the second joins the first question.
+- When Keir tells a player it will come back (after the next turn, after a release, later today), it is woken when that is due even if its task was stuck, and the player gets the follow-up or a plain "I can't confirm this yet", which ends that promise. A new promise made in that reply is tracked too, with its own due time (the turn it names actually running): it is woken once after that, never minutes later, inside the same limits. A ticket gets at most four such wakes and one fallback line a day. If a promise fails twice, staff are told once, with what actually reached the player.
+- Fewer ticket posts: one "now live" announcement per shipped change, turn reports only when the answer changes, and at most four Keir posts an hour without a new player message. A correction, the answer to something the player asked (even when it names a turn), and a due promised follow-up always go out; a turn post made while the player still has an open question goes out and is recorded for review. Keir's answers to the owner or a developer do not count against the player's hour. Every post these rules hold back is recorded with the ticket, the rule and the text.
+- Every pull request Keir opens carries the Conflict of interest section the game repository requires.
+- Keir works toward closing a ticket, not toward the next hourly update. Every ticket and finding task records what would close it and what it is waiting on. When that has not changed, Keir is not woken and posts nothing; after three such checks the task asks the one question that would unblock it, hands its own open pull request to the open-PR pass (only while that pass is on and the wait may park; the task wakes as soon as that pull request is merged or closed), or parks. It parks only when something can still wake it (a turn not yet run, an open PR, its own fix reaching the main server, an answer, a reply, a running worker), is re-checked every two hours (and handed back if its wait can no longer change), and the owner gets one line saying what it waits on and what the player is owed; the app's ticket view shows it. A wait nothing can wake is checked by Keir every two hours instead.
+- Fewer per-turn posts: a turn having run is no longer a reason to post. A turn report goes out only when the player asked, a promise Keir made is due, or the ticket's closing condition names that turn.
+- A long ticket (10 Keir posts, a day open, or 3 corrections) gets one step back: Keir reads the whole ticket, states what the player needs and what is missing, then posts at most one message.
+- An Ask guide correction is "fix in review" until its pull request is merged and live; if the pull request is closed without merging, the item is open again.
+- Old finding tasks with nothing behind them (blocked by Keir itself with no question, parked with nothing changing, or from a world that no longer exists) are closed after 72 hours with a record they can be reopened from, and the owner gets one line per batch. Findings held for a person, waiting on a developer or recently touched are kept.
+- Keir's code says a fix is live on the main server (the status card and its "now live" notice) only for a pull request the ticket's own records tie to its fix, once that exact merge is on main. A number in Keir's wait text, a ticket or issue number, or the same number in another repository is never taken as that pull request.
+- With the open pull request pass in preview, or global preview on, Keir closes and deletes nothing, whatever the close and delete switches say.
+- Keir reads the full list of open pull requests on the game repository. When it cannot read a list in full it does nothing and says so, instead of treating it as empty.
+- A promise to report "after the next turn" comes due when the turn has actually run, read from the game's turn clock, with the old fixed time only as a fallback.
+- Every new automatic behaviour in this release has its own switch, read at each pass from `switches.json` in Keir's state folder or the environment, and stops under the kill switch or a pause. A preview setting makes all of them work out and record what they would do without doing it, and `node bin/keir-preview.js` prints that for the live state, read only. On the first start each pass takes at most three old items per run and nothing older than a week. A switches file that is there but empty, broken or unreadable never turns anything on: every pass goes to preview, closes and branch deletes stay off, the log, the status endpoint and the preview report say so, and it clears as soon as the file is fixed. A missing file still means the defaults.
+
+### For developers
+
+- `lib/operator/standdown.js applyOwnerChannelAnswer` matches a channel message to a decision only by Discord reply (the DM message ids, or a Keir post that quotes the question) or by an unambiguous option match; otherwise it records `channelContext` on the open decisions. `answered` is in the decision cleanup list.
+- `lib/operator/prtruth.js` runs before every decision tick: it reads (cached two minutes, at most 15 reads a pass) every PR a pending decision or an approved or executing action is about, and reconciles: merged to `withdrawn` plus action `done`, closed to `withdrawn`, new head to `withdrawn` plus one re-ask message per head. A `publish_patch` stuck `executing` whose branch has a PR becomes `done`. `orphans.js` archives a reconciled merge as `done` and an unread PR approval as `unverified` instead of `orphaned`. The github merge ask reads the PR first and refuses a merged, closed or moved head.
+- `openDecision` sets a ledger-wide `askKey` (`pr:<repo>:<n>` or `plan:<planDigest>`). A second job joins the open decision as a follower (woken with the outcome, its own action superseded); an approved, not yet carried out ask refuses a repeat; a new head supersedes the old ask.
+- `lib/operator/keirprs.js` (hourly, kill switch respected): adopts orphaned Keir PRs on AHDGame. Limits per pass: 3 closes, 10 branch deletions, 2 asks, 3 owner lines, 3 description repairs. `KEIR_STALE_PR_DAYS` (default 5) counts from the first pass that found the PR orphaned. `ownerwait.js` skips Keir's own PRs and PRs with an open ask.
+- The github merge path reports a refused merge for an owner-wait, adopted or approved PR as one owner line (`pr-blocked:<n>:<reason>:<head>`), or repairs the description when it is Keir's own PR. `prdisclosure.js` adds the section on publish, worker PRs (`codingworkers.js`) and promotion PRs.
+- `lib/operator/decisioncards.js`: decisions keyed `kanban:<id>` complete their card when they leave `pending`; cards someone else holds get a note instead. A sweep at start and every six hours withdraws pending card decisions on closed or resolved tickets.
+- `lib/operator/promises.js`: `recordTicketPost` records follow-up promises (`d.ticketPromises`) with due times (turn 90 min, release 4 h, owner 12 h, today 6 h, tomorrow 24 h, otherwise 4 h). A five minute pass wakes the ticket's root job when due (held tickets are skipped), retries once after 30 minutes, then posts one fallback line through `broker.promiseFallback` and raises `promise-overdue:` once.
+- `lib/operator/postbudget.js` and the post guard: live announcements keyed by the ticket's main release receipt (`card.liveReceipts`), turn reports refused when their outcome words repeat the last report since the player wrote, and an hourly cap (`KEIR_TICKET_POSTS_PER_HOUR`, default 4) with one merged overflow per player message for corrections and owed answers. Refusals name the reason; nothing is dropped silently.
+- `lib/operator/closing.js` (second pass): `job.closing` holds `closesWhen`, `waitingOn` and `on {kind, ref}` (turn, pr, deploy, decision, owner, player, developer, staff, worker, other), set through finish. A ticket or finding finishing waiting or blocked without one is refused twice per activation, then a derived one is recorded (`closing.derived`). `lifecycle.wakeStep` runs `quietWake` on a due timer with an empty inbox, only for the timer that finish set (15 minutes or more): ledger-only checks (turn clock, `prTruth` cache, decisions, messages, worker runs); unchanged means no activation and one `quiet_wake` audit. After `KEIR_QUIET_WAKES` (3) quiet wakes: hand an own open PR to `keirprs` (`closing.handedPrs`, no longer counted as live there), one ask activation for a ticket waiting on the owner with no question open, or park (`closing.parked`, re-checked in code every 6 hours, owner line `parked:<job>`). A named future turn is never escalated. Self-recovery treats checkable or parked waits as known; the hourly wait review skips jobs with a closing condition.
+- Step-back: `d.ticketPace` counts Keir posts and corrections per ticket; at `KEIR_STEPBACK_POSTS` (10), `KEIR_STEPBACK_HOURS` (24) or `KEIR_STEPBACK_CORRECTIONS` (3), doubling after, the next activation gets the ticket timeline and must checkpoint before its one post.
+- `postbudget.turnPostRule` is the one turn rule (replaces the separate repeat check in the post guard): a turn report needs a player message since Keir's last post (or an owed answer), a recorded promise (a turn promise once its turn has run; each promise opens one report and is kept by it), or `closing.closingCallsForTurn` (one report per named turn), and a called-for report still may not repeat the last answer.
+- `prtruth.js` also reads PRs named by waiting jobs and review fix PRs (every 30 minutes each, at most 5 a pass) and keeps `job.reviewFix` (`fix_in_review`, `merged`, `live`, `fixed`, `reopened`); an unmerged close reopens the item once and wakes the review task. `review_item resolve` with outcome fixed is still gated on `reviewFixLive`.
+- `closing.expireFindings` (every 30 minutes, at most 10 a pass) dismisses finding jobs blocked `KEIR_FINDING_EXPIRY_HOURS` (72) with no pending question, action or child, parked that long, or from an old world (`job.world` iteration, or a named turn more than 50 past the current one), with a `finding_expired` audit.
+- `watchTick` stores `d.watch.turnClock` (`turn`, `nextTurn`, `iteration`) from `game_overview`. Turn promises record `afterTurn` and come due when the clock reaches it (8 hour backstop); with a stale clock they fall back to 90 minutes.
+- Third pass, after the independent review (B1 to B3, M1 to M8, m1 to m7). `lib/operator/controls.js`: one switch per behaviour, `on`, `off` or `preview`, from `<state dir>/switches.json` (or `KEIR_SWITCHES_FILE`), then the environment, then the default: `openPrPass` (`KEIR_OPEN_PR_PASS`, on), `openPrCloses` (`KEIR_OPEN_PR_CLOSES`, off), `openPrBranchDeletes` (`KEIR_OPEN_PR_BRANCH_DELETES`, off), `githubReconcile` (`KEIR_GITHUB_RECONCILE`), `promiseWakes` (`KEIR_PROMISE_WAKES`), `postBudget` (`KEIR_POST_BUDGET`), `turnRule` (`KEIR_TURN_RULE`), `decisionCards` (`KEIR_DECISION_CARDS`), `closedTicketSweep` (`KEIR_CLOSED_TICKET_SWEEP`), `quietWakes` (`KEIR_QUIET_WAKE_CHECK`), `stepBack` (`KEIR_STEP_BACK`), `findingExpiry` (`KEIR_FINDING_EXPIRY`), `reviewGate` (`KEIR_REVIEW_ITEM_GATE`), `ownerAnswerNotice` (`KEIR_OWNER_ANSWER_NOTICE`), all on unless named. `preview` (`KEIR_PREVIEW=1`) turns every `on` into `preview`; preview rows go to `ledger.data.preview.items` (one per pass, action and target, with reason and count). Every gate stops on the kill switch or `paused`; closes and branch deletions also wait out the production hold. First start: `controls.history` takes items from before a pass's first real run `KEIR_HISTORY_PER_RUN` (3) at a time and skips those older than `KEIR_HISTORY_DAYS` (7) unless still open. Review 4 N2: `resolve` drops a leading byte-order mark; an existing file that is empty, does not parse, is not an object or cannot be read (`readSwitches`) sets `fileProblem`, `preview: true`, every default-on switch to `preview` (or `off` when its environment variable says off) and every default-off switch to `off`. In a file that parses, unknown keys and unusable values go to `warnings`; an unusable switch value fails safe (`preview` or `off`), an unusable `preview` means preview. `createControls({ log, audit })` reports each change once (`switches_file_unusable`, `switches_file_warnings`, `switches_file_usable`).
+- `keirprs.js` third pass: a PR Keir closed that is open again, or a deleted branch that exists again, sets `handsOff` (never acted on again, one `keir-pr-reversed:` owner line). Closes and deletes record intent before the write; two failed attempts give up with one owner line; `branch_kept` is recorded once per sha. Superseded needs a shared closing keyword (fixes, closes, resolves) on both PRs, that issue closed, and Keir's changed files a subset of the merged PR's; weaker evidence is one `superseded?:` owner question. A close needs `KEIR_PR_CLOSE_GRACE_HOURS` (48) since first sight and since a `will-close:` owner warning, and no person comment or review. `foreignCommit` checks author and committer against Keir's identity (a worker branch also allows its first commit's identity) and ignores commit messages; a new head while orphaned sets `personTouched`. The ask requires every check green; custom-rules red with the section present is a blocked line. GitHub writes need `KEIR_GITHUB_TOKEN`. Branches a live task or worker uses are never deleted.
+- `promises.js` third pass: `notePost(..., { askedAt })` records no promise while a wake is unanswered by a new player or staff message, and "cannot confirm" after a wake ends the woken promise (`ended`). Per ticket per rolling day: 4 wakes (`promise_capped`), 1 fallback line. The owner line goes after the fallback post and says what happened. Negations, quoted text and "see" are not promises. `dueNow` is used by the hourly cap and the quiet-wake check.
+- `standdown.applyOwnerChannelAnswer`: a reply counts only with a named option or a plain yes or no; a label counts when it is the whole message (after lead-ins and politeness) or two or more words in a non-question; a yes or no next to a question or deferral is not an answer. An unmatched message that looks meant for a question (`meantFor`) sends one `owner-unmatched:<decision>` DM per question; mentions of others and unrelated text send nothing. `decisions.tick` closes out DM copies only for 11.2 channel answers (`ticket_channel_reply`, `ticket_channel_option`).
+- `decisions.openDecision`: a duplicate ask is refused only while the approving job is alive; the task whose question a new head superseded becomes a follower of the new one. Follower release and `prtruth.tell` requeue only waiting jobs, or blocked ones whose block is the owner question. `prtruth` searches a never-published `publish_patch` at most every 30 minutes, six times.
+- `decisioncards.js`: completes a card only for `approve`, `reject`, `explain`, `selected`, 11.2 `answered`, or withdrawn because the ticket closed or the PR merged or closed; anything else is a progress note. A card that backs another pending decision is left. The sweep reads the ticket status (also from an MCP content envelope) whenever there is a ticket; only ticketless questions use the task (`the task that asked it ended`).
+- Post guard: posts from a task answering staff carry `staff: true` and are outside `postbudget.recentRun`. A correction, `playerAsked` (a player message after Keir's last non-holding post), an owed answer or `promises.dueNow` pass the hourly cap; holding lines do not count as answers in the turn rule. Refusals by the live rule, turn rule, hourly cap and step-back go to `ledger.data.refusedPosts[ticket]` (7 days, 20 per ticket).
+- `bin/keir-preview.js [--json] [--no-github] [--state-dir D]`: runs every new pass in preview on an in-memory copy of the ledger and prints the would-be actions, the service's own preview rows, recent refused posts and what it could not check. GitHub GET only through the box's `gh` login; no kanban or support reads; nothing written. `/v5/trust/status` shows the switches, preview size and refused post count.
+- Fourth pass, after the second review (N1 to N10, and the first review's partly fixed findings). `closing.PARKING` lists each wait kind, whether it may park and its event; `parkable` needs that event, a readable wait, and for owner or decision waits a pending question. Other waits get `closing.slowed` and a `KEIR_SLOW_WAKE_HOURS` (2) timer that reaches the model. Parked jobs are checked on every `wakeStep` (a changed mark wakes them) and re-checked every `KEIR_PARK_RECHECK_HOURS` (2) for tickets or `KEIR_FINDING_PARK_RECHECK_HOURS` (6) for findings, with no audit, post or run when unchanged; an unreadable wait at that point unparks to the model. `prtruth` reads deploy-waited merges against main (`onMain`), writes a `releaseEvidence` receipt and wakes the job (`deploy_wait_reached_main`). `owedTo` names what a parked ticket owes; it goes in the parked line, `describe`, the app ticket blockers and the report. Handoff needs `config.closing.handoffReady()`; `handedPrs` clear on activation and unpark. Step-backs carry `run` and only bind their own activation (`stepBackActive`), retried once if they never posted. Finding expiry needs `blockedByOwnFinish`, no unreleased `raisedToDevelopers`, no human message within the period, a fresh clock with an iteration; it stores `job.expired` and sends `findings-expired:` once a pass.
+- `promises.notePost` records a promise made after a wake with the woken promise's `wakes` (`chainedFrom`); negation only between the modal and the verb; no half-way keep. Promise wakes never requeue a job held for a person. The fallback state is saved before the post.
+- `postbudget.turnPostVia` takes `answersAsk` (an open asked item, or the latest within six hours, that the post addresses: `ticketcase.openAsk`) and `openAsk`; the second gives `doubt`, posted and recorded in `ledger.data.postDoubts` (`post_rule_doubt`).
+- `standdown.namedOption(..., { reply })`: outside a reply only the whole message; inside one a label in a sentence without negation, deferral or a question. Unmatched messages meant for a question push an `owner-channel` inbox line to the asking job each time.
+- `lib/operator/ghlist.js`: `ghApi` (64 MiB buffer, optional token, read only for the report) for every gh child in `operator.js` and the report; `listAll` pages with a jq field projection and throws `ListReadError` on an unreadable page or a truncated must-be-complete list. keirprs, ownerwait and devmerges use it; keirprs returns and audits `keir_pr_list_unread`.
+- keirprs: a weak overlap sets `supersedeAsk` (cleared on a new head) and changes the ask to three choices instead of blocking it; records with `closedAt`, `closeStartedAt`, `handsOff` or `personTouched` are compacted, never pruned; repairs stop after two failures per head (`repair-failed:`); in preview the whole pass works on a copy of `d.keirPrs`.
+- New switches: `channelAnswers` (`KEIR_CHANNEL_ANSWERS`), `oneAsk` (`KEIR_ONE_ASK`), `finishNeedsCondition` (`KEIR_FINISH_NEEDS_CONDITION`), `mergeDeadEnd` (`KEIR_MERGE_DEAD_END`); the live-notice repeat check is under `postBudget`; ownerwait skips Keir PRs only while `openPrPass` is on; the wait-review and self-recovery exclusions only while `quietWakes` is on. Preview writes nothing outside `ledger.data.preview`: not `controls.since`, the PR read cache, publish search tries, `promiseBudget` or a question's one notice. `test/keir112-preview-noop.test.js` checks it.
+- Fifth pass, after the third review (F1 to F5, m1, m4). `livecoverage.ownedPrs`/`jobOwnsPr`: a PR a job owns is a `pullRequests` URL (repository and number) or an approved, executing or done merge action of that job. `ownMainReceipt(jobs, actions)` needs a main receipt with `pr` for every owned PR (`prtruth`, `codingworkers`, `devmerges` and own `where` receipts now carry `pr`); with no owned PR only a `dev-merges` receipt counts. `prtruth.mainCheck` runs only for an owned PR; `closing.observe` makes a deploy wait on another number unreadable (model wake, no park); `closing.infer` no longer reads a bare `#NNNN` as a PR. `promises.tick` acts on a promise only when due or for its own retry (`wokenAt`); a chained promise starts at one wake. `closing.PARKABLE` replaces `PARKING`: the closed list of parkable wait kinds, each refusing when its event can no longer come (turn reached, PR merged or closed, fix on main, PR closed unmerged, no live worker run or coding child); the safety net unparks a wait that has become final; the parked line names the real event. `standdown`: a reply to any message but the question is context only (no notice, no inbox line); `optionNumber` takes a whole-message number, or "option N" inside a reply to the question with no negation, deferral or question; more rejecting words in `NEGATES`. `controls.nestedGate(parent, child)` is the precedence rule for closes and branch deletes under `openPrPass`. keirprs re-asks a head once when its ask job ended with no `pr:AHDGame:<n>` decision (`askTries`), and pages changed-file lists for the superseded check.
+
+## 11.1.1 (2026-11-20)
+
+### For users
+
+- After you receive an answer in a ticket, a second Keir job can wait for your reply without asking you the same thing or sending a closing reminder.
+
+### For developers
+
+- A reply delivered to a ticket by another job or an operator, cross-checked against the Discord channel (every part present, in order, together exactly the stored update), now stops a closing job from posting a recap or close notice. It never licenses closure: only the ticket's own answer mark or a player confirmation does.
+
+## 11.1.0 (2026-11-20)
+
+### For users
+
+- In the owner app you can take over a ticket, see what its assigned worker has done, send it directions, and hand the conversation back to Support Keir.
+
+- The owner’s Keir iPhone app can show actionable support approvals alongside the existing Discord notifications. Quiet hours apply to each device. When quiet hours end, the app alerts you only for decisions that still need an answer.
+- Connected games shows the A House Divided turn and engine, MetroForge services and city bundles, and Grand Century site and release health. Each card identifies its source and when Keir checked it.
+
+- If a ticket run stalls before Keir sends a reply or takes an external action, Keir can try once more automatically.
+
+- Questions about national GDP, market sales and prices, your shops' sales and profit, and your action points are answered from the measure you asked about, not a nearby one. If a figure is not recorded, Keir says so instead of estimating.
+- A simple "where do I find this" question, a stop or a thanks gets one short answer with no chart, report or extra update.
+- When the numbers over several turns are the answer (market history, your shops' results, your action points), Keir can attach one chart to its answer in your ticket. Long tables get a dated page, linked under the chart; your own ticket's page needs you signed in at lakesidegames.net with the account linked to your Discord. Keir can keep that page updated for up to 24 hours when coming turns may change the answer. It never posts those updates in the channel, and stops on request, at ticket close or when staff take over. Every page opened from a ticket is private to the player who opened it, even when it shows public market data, and stays private if the ticket is later reassigned. If your ticket has no linked game account, Keir answers with the chart alone and does not offer updates.
+
+### For developers
+
+- The owner app serves a fixed catalogue of game reads through the tool broker. Quiet hours use a device time zone and persist delayed approval notifications across restarts.
+
+- The scheduler distinguishes a lane deadline from an owner stop or staff takeover. A ticket can retry one deadline after a minute if no writes or posts occurred. A second deadline alerts the owner.
+
+- Owner ticket supervision (`ticketsupervision.js`, `GET`/`POST /api/keir/app/tickets/:n/supervision`, ops `take`, `message`, `handback`). Take verifies the ticket against the support record and a fresh Discord claim scan, sets the per-ticket owner to `keir-worker:<task>`, withdraws Support Keir's queued replies and starts a separate durable support worker with the coordinator's next action and evidence. Only that worker passes the takeover fence and `supportOwner.deferred`; channel messages route to it (`supporttakeover.publisher`). Handback fences the worker at once, withdraws its queued posts, refuses its late tool calls, and files a Handoff Desk receipt for Support Keir. Staff claims, staff holds, granted approvals and uncertain receipts are never touched; stale revisions and reused request ids are refused. A staff or desk takeover during supervision ends it on the next tick.
+- `support_evidence_lookup` (ops-knowledge) is in support read scope and a player ping may call it, and nothing else in ops-knowledge. `evidencelookup.js` builds its arguments (scrubbed question, country and commodity only, the live gamestate tool list instead of the model's hint) and turns an unlisted read into a stated gap. Quick turns on easily confused measures get a pointer to it; navigation, thanks and stop get none.
+- Reporter-bound reads inject `ticket` and `character` in every role (owner, developer in a public room, player, finding) and every inherited child; no role chooses the identity.
+- Evidence-gap learning: a gap is a candidate until a second reporter hits it, standing caveats and undeployed tools are not failures, and only the reporter's own helpful vote confirms a lesson (an auto-close or thanks does not). `keir-lesson-report` shows confirmed apart from recalled-quiet.
+- Support reads include `market_history` (public) and `reporter_operating_results` and `reporter_action_points` (reporter-bound). The broker injects the ticket reporter's character, refuses any identity or ticket argument that names someone else, and applies the same rule to inherited investigation tasks. They are not in finding scope.
+- Ready-read seeds route level versus growth, sold versus offered, shop profit and action point questions to those reads. Reporter-bound reads never enter the learned example index.
+- `lib/operator/evidencegap.js` records evidence gap reasons (wrong metric, tool discovery, missing data, unclear explanation) per ticket, writes at most one fixed-wording lane lesson per signature with no case text, and counts a lesson as confirmed only on a later clean ticket from a different reporter where it was recalled. Confirmation changes reporting only; no scope or permission follows from it.
+- `present_evidence` (lib/operator/evidencepages.js) builds a chart or table only from `market_history`, `reporter_operating_results`, `reporter_action_points` and `commodity_market` results the broker received (captured by one hook in `tool()`). The model names an `ev_` observation id; links, files, ticket and channel come from the ledger. Reporter evidence is bound to its ticket and channel. The chart is staged, never posted on its own: the answer's delivery path calls `claim` / `verify` / `delivered` / `release`. Pages are write-once files in `EVIDENCE_PAGES_DIR` (default /var/lib/lakeside-evidence); trackers archive at 24 h, stop, close, pause, takeover or Keir stop, via a 60 s sweep that holds across restarts. Monitor helpers: `observe`, `sweep`, `endReason`, `archive`, `TRACK_MS`.
+- Reads are parsed and projected by the typed adapter in lib/operator/evidence-series.js (it fails closed on an unknown contract version, a mismatched metric or unit, or an `asOfTurn` that is not the newest row). Pages show human headings, units, scope, world and time, extra tables, key facts and caveats, and say "not recorded" for empty cells. `commodity_market` is presentable as one dated single-turn table but is refused for trackers.
+- Evidence page privacy and archive revision. Every page opened on a ticket (tracker or report, any data) is `visibility: "ticket"` with `meta.audience` pinned at creation from `support_get` (ticket `createdAt`, character from `reporter.profileUrl`), cross-checked with the task's `reporterCharacter`; the broker passes `readTicket`. No verifiable reporter, or no `EVIDENCE_PUBLIC_BASE` (now no default), means no page, no link and no tracker: the chart is still staged, or the model answers in words. Only a public ping's one-off `market_history` report is public, with no ticket, audience, task or channel in its files. Store writes are write-once and atomic (temp, fsync, link); snapshots are gapless, never rewritten, and refused at or after `meta.expiresAt`; a ledger behind the disk catches up. A failed `archived.json` write leaves `endReason` + `archivePending` (still ended, no appends) and `archivedAt` unset until the sweep's retry succeeds; an `archived.json` already on disk ends the tracker. Stores used by tests must write a real `meta.json` (`kind`, `expiresAt`) and dated snapshots.
+- Evidence delivery is first class for chart only, link only and chart plus link. A dense report with no single-unit chart (a 27-market dated report) stages its report link alone; it rides the answer's first message, after the answer, on both the support (ticket) route and the outbox (ping and channel) route, and an outbox answer carrying evidence is never split. A `linked` receipt needs Discord's stored message id for the posted message that carried the minted link; a chart still needs its attachment id. Report links need `EVIDENCE_PUBLIC_BASE`: there is no default site, unset means no link, and the sign-in note names the configured host. A ticket answer bound to a presentation sends a stable broker-only `update_key` (same key on retry and after restart, never for unrelated answers) and a `reply_to` taken from the stage or the ticket task's own channel; `support_action` strips both, with `evidence`, from model input.
+
+## 11.0.1 (2026-11-20)
+
+### For users
+
+- Keir no longer closes a ticket as "the fix is live" while a newer fix request on that ticket is still open.
+
+### For developers
+
+- The auto-close rule b now requires no unreleased fix handoff, so an older live mark cannot close over a newer request (ticket 1862).
+
+## 11.0.0 (2026-11-20)
+
+<!-- Keir source coverage: 7abbcfc..52524d7. -->
+
+### For users
+
+- You can correct Keir in a ticket while it is investigating. If its coding worker is busy, the same ticket coordinator can answer your question while that work continues. Related points arrive together in one ticket reply.
+- In an enabled Discord channel, you can reply to a particular message and ping Keir. Keir can follow the speaker, reply and nearby screenshots through intervening chatter.
+- Staff can talk to one another in a ticket without prompting an automatic reply. The owner can tell Keir to stop talking in that ticket and it stands down silently.
+
+### For developers
+
+- The coordinator consumes only the inbox rows included in its activation. During a turn, newly arrived human messages fence stale drafts and remain recoverable until the coordinator records its reply. Discord outbox replies carry their source message ID.
+- A spare conversation slot can serve a ticket beside its own coding child. The pass can read and reply, checks ownership, and yields to the ordinary investigation. An unsuccessful pass cannot repeatedly claim a slot for the same message.
+- The ticket case file identifies individual questions by speaker and message. A deferred production notice survives a card transition and can be delivered after the conversation resumes.
+- Owner decisions, coding worker runs and watch findings now use the common status definitions. Live bond pool cash repairs require the ledger repair workflow.
+
+## 10.5.3 (2026-11-19)
+
+- Keir's task and approval statuses are now defined in one place. Every status change is checked against it; an unexpected one is logged for review and still goes ahead, so nothing that worked before is refused. Each task and approval also records when it entered its current status and what it was before.
+- An approval whose write was rejected before anything ran is marked failed on restart. Two such approvals had stayed "in flight" for over a day, which made their tasks look like they were holding an unfinished write.
+- Keir keeps a player's correction open and checks for repeated explanations before replying again.
+
+- Staff commands can open nearby Discord mockups after intervening text replies. Keir passes image references into the work request and counts a screenshot as viewed after a successful download.
+
+- Repeated ticket runs that run out of steps narrow the next retry, then slow down and raise one staff alert if the ticket still makes no progress.
+- Keir support can inspect the Discord bot source when investigating slash commands and can recover team activity lookups sent through the wrong tool.
+
+- A short Markdown welcome explains how Keir helps on a first support ticket, when staff step in, what details to include, and how to rate replies.
+
+## 10.5.2 (2026-11-19)
+
+- A status card no longer moves to live, and no live notice is sent, because a lookup showed someone else's change on the main server (ticket 1859 was told its unfixed bug was live). Only the ticket's own pull request, its own merge or a linked developer change counts.
+
+## 10.5.1 (2026-11-17)
+
+- Keir prepares guide corrections from Ask reviews, asks for approval on the exact PR head, then carries approved changes through normal release checks. A card alone cannot mark a guide fixed.
+- A coding worker report without a PR goes back to the ticket task so Keir can verify it and act on it.
+- Keir checks the institution behind a claim that a legislative chamber is absent before posting it to a player.
+
+## 10.5.0 (2026-11-18)
+
+### For users
+
+- Keir now works through what Ask and Keir itself flag for a human, instead of leaving it on a page nobody opens. Every 30 minutes it collects Ask's doc conflicts and blocked, salvaged or downvoted answers, player thumbs down it did not already act on, and tickets where its own guards refused more than two posts in a day. Each new item becomes one internal task, at most 3 per sweep and 12 per day, that checks the answer or doc against the code and live data, corrects or files a card, and closes the item in Ask. Nothing from these tasks is ever posted to a player.
+
+### For developers
+
+- `lib/operator/reviewsweep.js` and the `reviewsweep` ticker (30 minutes, `KEIR_REVIEW_SWEEP=0` turns it off) create `kind: "finding"` tasks carrying `reviewItem`, deduplicated by source and id in `ledger.data.reviewQueue.seen`. Ask items come from `GET /api/keir-ask/review` with the existing `KEIR_ASK_URL` and `KEIR_ASK_SECRET`; a missing route or secret counts as unavailable and is skipped. Needs the Ask release with the review feed (3.14.5) deployed first.
+- New `review_item` tool (`lib/operator/reviewitem.js`), visible only to review tasks and scoped to the task's own item: `resolve` (Ask resolve endpoint), `lesson` (one line in the ticket case file, rendered as "Lessons from review"), `wake_ticket` (internal inbox note, once an hour per ticket).
+- The shift log gains one line, "Review queue: N open (Ask X, Keir Y), oldest Zh", and its cap goes from 1500 to 1600 characters.
+
+## 10.4.2 (2026-11-18)
+
+### For users
+
+- Keir stays responsive when an expired task has unread mail. The task stays blocked for review.
+
+### For developers
+
+- Skip the inbox wake when the final task deadline has already elapsed. This stops a blocked-to-queued loop that recorded audit events and repeatedly rewrote the ledger. A regression test covers expired findings with unread system mail. See #459.
+
+## 10.4.1 (2026-11-18)
+
+- Closing a ticket no longer counts an owner or staff line as an unread player reply. The close guard read every human message while the player clock (ticket_history) skips staff lines on purpose, so an owner "hello" in ticket 1845 refused every close. It now uses only the player's messages and the newest player time across the ticket's tasks.
+
+## 10.4.0 (2026-11-18)
+
+- Keir answers what the player asked. The case file now opens with "Player asked": the ticket text and each later message that states a problem or asks something, open items first, marked answered when a post covers its subject. A post that redirects ("the real blocker is") or concludes ("working as intended") without touching an open item is refused, at most twice per ticket. Ticket 1852: the player said Sector Tech does nothing at the 30% cap, Keir answered about research points, and the player voted it down as not what they asked.
+- A player thumbs down or report on a ticket answer now goes into the ticket case file (their reason, the answer's first sentence, the asks it touched reopened) and wakes the ticket once an hour with the instruction to answer the missed ask. Owner, staff and moderator votes stay record-only.
+
+## 10.3.1 (2026-11-17)
+
+- The shift log lists game releases before Keir's own; the per-section budget was dropping the game line behind three Keir releases.
+
+## 10.3.0 (2026-11-17)
+
+- team_activity: a read that shows Keir what the rest of the team is already doing about a ticket. It gathers staff, owner, junior developer and moderator messages in the ticket channel since Keir's last post, kanban cards in now, next and blocked that name the ticket or match the topic, running agent workers (claude-* and keir-worker-* units, with a one-line goal from the brief or the ledger) and open PRs on AHDGame and lakeside-ops that match, in about 2,500 characters. Each source degrades to "unavailable" on its own, and results are cached for 60 seconds. On ticket 1852 the owner wrote "I'm fixing" and a card and a fix worker existed, yet Keir kept posting "Answered, no fix needed" and corrections because none of that was visible to it.
+- The evidence pack includes team_activity for every ticket lane (only when a section has content), and the broker runs it before any post that says no fix is needed, calls a ticket answered or posts a correction, including the "Answered" card stage. While staff said they are fixing it, or a card, worker or PR names the ticket, that post is refused with the instruction to tell the player a fix is in progress and who is on it in plain words. Refused at most three times per ticket so a post is never stuck. KEIR.md, KEIR-CORE.md and the bug, question and mechanics playbooks carry the same rule.
+- Durable ticket case file. Keir runs a ticket as many short activations that each start with no memory, so on ticket 1852 it said the player's cards were reachable, then not reachable, repeated a wrong claim and ignored the owner's "I'm fixing". Every ticket now keeps one compact, dated record in the ledger: each claim posted to the player with the read it rested on and its status (standing, corrected, withdrawn), promises and whether they were kept, owner and staff statements in the channel, who is on the fix with its card and PR, and open questions. It is written from the delivery path with no extra model call and rendered at the top of every ticket activation, capped near 2,000 characters (oldest corrected claims collapse first). A post that reverses a standing claim is refused unless it starts with "Correction:", which marks the old claim corrected; check_draft runs the same check.
+- Shift log. A model-free collector refreshes a short world summary every 10 minutes (about 1,500 characters: today's owner decisions, fixes in flight, releases in the last 24 hours, the current turn and failed phases, the top known bugs by title similarity) and injects it after the case file in every ticket activation. Each section degrades to "unavailable" on its own.
+
+## 10.2.3 (2026-11-17)
+
+- The feedback row is back to one per channel, on the newest message. 10.2.1 put the row on every player reply posted by the support service, and those replies never went through Keir's delivery, so nothing removed older rows and every message in a ticket channel kept one. Now both writers enforce the rule from Discord's own state: after a support reply lands (and after any Keir answer), the channel's recent messages are listed and every other row is removed. Keir's 10-minute sweep also re-checks open ticket channels (a few per pass, each at most every 30 minutes) and removes a row after 24 hours even when the support service posted it. `bin/keir-feedback-strip.js` is a one-shot cleanup for rows already out there: dry run by default, `--apply` to strip.
+- Keir treats "no effect" reports as a likely bug first. When a player says a research, upgrade, purchase or action did nothing, Keir checks that the state makes sense for the world (a 2027 company owning 1940s tech) before explaining it as a game rule. Added to the evidence rules and to the bug report and mechanics question checklists.
+
+## 10.2.2 (2026-11-17)
+
+- Refused reads now say what to do. Of 51 "read tool is outside support scope" refusals in three days, 41 were Keir's own tools (turn_status, via a guessed turndiag server) or github actions (deployed, where) sent through read_tool, up to 13 times on one ticket. read_tool turn_status now runs turn_status, and every scope refusal names the right call or the tools the server does offer.
+- sector_builds: a corporation's sites with build queue, construction financing status, pending property transition and for-sale flag. Construction tickets were falling back to raw corporateSectors reads because trace_sector does not carry the build side. The raw-read hints for corporateSectors and gameState name the typed reads. raw_read is unchanged.
+- MCP reads that cannot connect are retried with backoff (1.5, 4 and 10 seconds) instead of once, and the error names the cause and server. A reboot at 15:14Z left every MCP refusing connections for 11 minutes while Keir was already up, which produced the day's 64 "fetch failed" tool errors.
+- Throwaway Claude homes (claude-home-*) are removed when the run ends, and at startup the operator removes ones older than a day that no live process uses. 5275 had piled up in the state directory.
+- The Ops widget line retries an empty or repeated answer up to three times in the same attempt instead of waiting ten minutes, and the failure log carries a fixed class (provider:error_max_turns, rejected, repeated, provider:timeout) instead of only a counter.
+
+## 10.2.1 (2026-11-17)
+
+- Player replies posted by the support service now carry the same feedback row as Keir's own answers, on the last message of the reply. A click on one is recorded exactly like any other: Keir adopts the message when Discord shows it is the game bot's message with these buttons, and takes the ticket from the channel name.
+- Support replies no longer show HTML entities (`state&#39;s`), and a player reply never carries a role, user, @everyone or @here mention.
+
+## 10.2.0 (2026-11-17)
+
+- Answer feedback. Keir's newest answer in a channel carries one row: ⭐ Great, 👍 Helpful, 👎 Not helpful, Report a problem. The row moves to each newer answer in the channel and disappears after a day, so threads stay clean. KEIR_ANSWER_FEEDBACK=0 turns it off.
+- The game bot handles the clicks (private thanks, a reason form for 👎 and Report) and sends only the interaction token to /api/summon/feedback. Keir reads the private reply back from Discord, so the voter, message and vote come from Discord, never from the poke. One vote per person per answer; a changed vote replaces the old one.
+- Each vote stores the model, lane, ticket, work type and release that produced the answer, and the voter group (owner, staff, mod, player). GET /v5/feedback/summary reports helpful rate by week, model, work type, release and voter group, with recent problem reports linked. The morning digest gains a feedback line with the latest reasons.
+
+## 10.1.16 (2026-11-17)
+
+- GitHub housekeeping is Keir's own job. close_issue now works from every lane (engineering, watch, finding, ticket, coding) whenever the fix is live; only the live check guards it. close now also closes a superseded PR from a bot or agent account (never a person's) once a merged PR covers it, with the superseding PR named in the comment; the head branch is deleted only for keir/ branches.
+- raise_to_developers and a needs-owner finish refuse requests to close an issue or PR, delete a branch or re-run a check, and point at the github tool.
+- A finding's prepared repair, and a coding worker's PR that needs the owner, now arrive as an Approve or Decline button instead of a text DM telling the owner to act elsewhere. Approve on a repair runs it through execute_action with a fresh plan and token.
+
+## 10.1.15 (2026-11-17)
+
+- Sentry sweep. Keir no longer reports guard refusals as errors: raw reads that a typed tool covers, authority and scope refusals, "not finished" and unanswered-finish refusals, the assigned-ticket-only read, an unlinked reporter and a refused ticket open are still recorded and listed by keir-failures, but never raise a NEW or SPIKE alert. Network and interrupted-activation blips alert only as a real spike. Real loops and deadlocks built from the same refusals still alert.
+- Reads retry once after a refused or reset connection (an MCP restarting for a deploy). Writes and timed-out reads are never retried.
+- A raw read of a collection that a typed read covers (corporations, corporate sectors, ledger entries, characters, macro countries, party organisation, resource capacity) now says which tool to use. An empty raw read of a collection that does not exist says so and names the close spellings (partyBudgets is partyBudget).
+- map_snapshot with country scope and a world-only metric (parties, players, economy rates) is refused with the metrics that do work, instead of a bare "not available for country maps".
+
+## 10.1.14 (2026-11-17)
+
+- Keir does not repeat itself on a ticket. A second substantive message is refused when the player has not written since Keir's last one and nothing on the ticket changed (handoff filed or released, issue closed, decision opened or answered), so the "both items are settled" message that went to ticket 1836 four times cannot recur. Status cards edited in place are unaffected.
+- "I've passed it to the developers" only goes out when a developer-visible handoff was filed for the player's current question, and the "no confirmed answer yet" line is no longer sent at all when the player's question already has a real answer (the answer record is now kept past the hour that cleared it before).
+- Holding lines say what is being checked and nothing else. A cause or account state stated as fact ("has nothing set aside for logistics", ticket 1845) is refused, and so is any claim Keir cannot make: "loads on a phone for me", "I tested it", "I loaded the page" (ticket 1843).
+- A verdict on a build price must name the largest factor above the base price from the quote breakdown (dominance surcharge, commodity toll, rate, host country, founding, expansion), as ticket 1844 left out a surcharge worth a third of the price.
+- The auto-closer no longer closes an "answered" ticket while the latest staff or bot post promises a follow-up that never came (ticket 1838).
+- An owner decision given in the ticket channel is read as the answer: the open decision is closed, the task wakes with the owner's words, and Keir never again says the ticket "needs the owner's decision" after that (ticket 1842). Decisions that gate an action still need the approval button.
+
+## 10.1.13 (2026-11-17)
+
+- Keir no longer reports or talks about tickets that are already over. Before any owner alert (stuck-ticket watch, "needs a person", the sweeper) the ticket's real status is read, and resolved, closed or merged tickets are skipped. A ticket channel deleted outside Keir counts as resolved: every Keir job on it stops. Once a ticket is resolved, by Keir, staff or the support service, nothing more is posted to the player, so the "still working on it" line after tickets 1842 and 1836 closed cannot happen again. An answered ticket waiting out the closer's quiet hours is no longer flagged as "checked many times and not closed".
+
+## 10.1.12 (2026-11-17)
+
+- A ticket with two changes is only called live when the release proof covers every one of its pull requests. On ticket 1842 one merged change made the whole ticket look live, so a live notice went out for a change still on its way and was corrected three minutes later.
+
+## 10.1.11 (2026-11-17)
+
+- The ticket closer now actually closes. A player's thanks counts as a confirmation even when Keir acknowledged it afterwards. The six quiet hours run from the player's last message or the first answer after it, so later Keir posts and card edits no longer restart them. Replies posted by the bot or staff through any path count as answered, so a ticket is not stuck waiting on "the player wrote after the last reply". Developer handoffs are released when the fix is verified live, the linked GitHub issue is closed, or the kanban card is done, so a shipped fix no longer blocks closing forever.
+
+## 10.1.10 (2026-11-17)
+
+- Keir now closes tickets. An answered ticket is resolved (same resolution receipt and closing message as before, one short line to the player) when the player confirms the fix or answer worked, or when the fix is live and the player has sent nothing for 6 hours, or when a question was answered and the player has been quiet for 6 hours. Tickets with an owner closure hold, an open owner decision, an open developer handoff, a staff takeover or owner pause, or an unanswered last player message are never closed. A bug that is answered but not live is not closed by the quiet rule. Checked every 10 minutes; `KEIR_AUTOCLOSE=0` turns it off. This replaces the "awaiting auto-close" state tickets 1836, 1837, 1838, 1841 and 1842 sat in, where nothing defined how long quiet was.
+
+## 10.1.9 (2026-11-17)
+
+- A green PR Keir opened that its task has no standing authority to merge (a public-page watch finding, an engineering task, a finding whose fix is not display-only) no longer ends as a plain-text "Needs a person" DM (PR 6680). The github merge and promote actions now ask the owner with Approve and Decline buttons, using the same plain-language explanation and reviewed-head pinning as other merge approvals; a later push invalidates the approval, Approve merges under the usual effect fencing and green-check rule, Decline leaves the PR open. Red or still-running checks never produce a button, and rule, balance and economy changes still go through the owner's own approval.
+- raise_to_developers refuses a merge, ship or deploy request about a PR Keir opened and points the task at the github merge action, so such a request can no longer go out as plain text.
+
+## 10.1.8 (2026-11-17)
+
+- A bare @mention in an active channel is answered in the context of the messages since Keir's last post (up to 30 minutes back, evidence only, never inherited as instructions) instead of "Yes, still here". With nothing recent it still answers "Are you there?".
+- Status card item names are stripped of trailing stage labels ("X: Live on the main server"), so a model that copies the public receipt line back as a name no longer doubles the label or defeats the already-announced check that stops a second "now live" notice.
+
+## 10.1.7 (2026-11-17)
+
+- Quick rules-lane answers go through the same claim checks as every other ticket reply (unread claims, bug labels, account facts, settings, prices, contradictions, composition). Only the rule-lookup check still defers to Ask, which is the rule lookup. The lane no longer records its own answer as evidence; only the sources Ask cited count. A refused quick answer goes to the investigating lane.
+
+## 10.1.6 (2026-11-17)
+
+- The quick rules-answer lane only takes pure rules questions. A ticket with a screenshot, any number, or a question about something the player saw happen to their own game ("why did GDP drop", "why is my cash so low") goes to the investigating lane, which reads the live value before replying. The quick lane cannot read live data, so it was answering reports about real numbers with rule explanations (tickets 1838, 1841).
+
+## 10.1.5 (2026-11-17)
+
+- Wrong-looking prices (ticket 1841, same family as 1837). "Why does 1 depot cost 22 million dollars" is now treated as a report of a number that may be wrong, not a rules question: the fast lane no longer answers it and the ticket goes to the investigating lane. An explanation or defence of a price ("is the build price for ...", "priced off ...", "X, Y and Z move it up or down") is refused until a live read exists and backs it, and is always refused when the read shows the price is about twice the company's cash or more; Keir then says it looks wrong, that it is checking it as a possible bug, and raises it to the developers with the figures. The composition check now also catches that phrasing.
+
+## 10.1.4 (2026-11-17)
+
+- Ticket honesty (ticket 1837). A reply that explains what a number is made of ("the total adds X and fees") must now match something Keir read on the ticket, or it is held back and then labelled unconfirmed. A "not confirmed" line is refused when the player was already answered and nothing new was read, and the code-written "no confirmed answer" line is skipped when the player already has a reply. A bug, data or outage task can no longer finish with a summary that names a read it has not done ("next activation", "next investigator to read"); it is refused twice and told to do the read. The owner DM for an unanswered ticket now lists what was checked, the evidence, what the player was told, and the specific blocker.
+
+## 10.1.3 (2026-11-17)
+
+- A bug ticket shows its progress card ("Investigating, looking into this now") within seconds of Keir picking it up, before Keir starts working it. A returning player gets no introduction, so on ticket 1836 the first thing anyone saw was the answer, almost three minutes in. The card updates in place and is not counted as Keir's answer.
+
+## 10.1.2 (2026-11-16)
+
+- Failure tracking reads the message inside an MCP tool error before grouping it. Every tool error had been folded into one group, so the code index outage was reported to Sentry under an unrelated "parties is not available for country maps" title.
+
+## 10.1.1 (2026-11-16)
+
+- An approval DM is only deleted when the person it was sent to answers it. If someone else answers, or it is withdrawn, expires or is replaced, the DM is edited to say how it ended instead of disappearing (owner, 2026-11-16: ticket 1832's question vanished from the owner's DMs after Ariane handled it).
+
+## 10.1.0 (2026-11-16)
+
+- A ticket watchdog checks open tickets every five minutes without using the model and tells the owner once per problem: a new moderation ticket (also sent to the support delegate, and again if still open after four hours), a ticket nobody is on for an hour, Keir checking a ticket repeatedly with nothing new, a player waiting over two hours, and an answered ticket still open six hours later. `KEIR_TICKET_WATCH=0` turns it off.
+- An account action Keir cannot do (relinking a login, lifting a signup block, unbans, VPN access, recovery) is always handed to a person and DMs the owner, even when the model files it as its own to-do.
+- Telling a player the developers or staff have something, or will check or reply, now needs a handoff that reached a person. Keir's own self-assigned card no longer counts, and the future tense no longer gets past the check.
+- Actions and decisions left behind by archived tasks are archived a week later instead of piling up in the ledger. Approved actions are archived as orphaned and never run.
+
+## 10.0.4 (2026-11-16)
+
+- A ticket Keir has answered, with no newer player message, now enters its closing window even when the model forgets to mark the answer as delivered. Ticket 1833 was re-checked every 15 minutes for 12 hours (39 runs, two repeat posts) instead of closing.
+- Account actions (moving a login to a new Discord, lifting a registration block, unbans, VPN access, recovery) must be raised so a person sees them. Ticket 1834's recovery was filed as Keir's own to-do, which alerts nobody, while the player was told the developers had it.
+
+## 10.0.3 (2026-11-16)
+
+- An incident opened from Keir's own monitor is now Keir's to work: it gets a task, routes as an outage, posts a plain status and closes when turns run cleanly. Incidents staff open still belong to staff (ticket 1831 had nobody working it).
+- The monitor holds a turn failure while turns are paused or maintenance is on, instead of proposing an incident during planned work, and describes failures in plain words instead of a JSON stamp.
+
+## 10.0.2 (2026-11-15)
+
+- A promotion to main that Keir starts by hand ships bug and display fixes without asking for a sign-off, the same as its coding worker (owner, 2026-11-15). Economy and turn-engine changes, and rule or balance changes, still ask once.
+- The activity trail reads PostHog US cloud by default, where the game sends its events.
+
+## 10.0.1 (2026-11-15)
+
+- A task that runs out of time twice alerts the owner once. Three background findings were being put back to waiting and re-blocked on every tick, which repeated the alert about once a second. Self-recovery no longer turns such a task back into a developer wait (that was the loop).
+
+## 10.0.0 (2026-11-15)
+
+- How-to, where-is and strategy questions filed in the bug channel are routed as questions (lighter context, answer and close) unless they describe something broken.
+- A defect Keir finds by reading the code can be named to the player once it is filed and Keir's recorded fact cites the file it read; before, only code that labelled its own bug counted, so Keir told players a confirmed fault was unconfirmed.
+- Filing a second, different bug on the same ticket no longer stalls on the first one being offered back as a possible duplicate.
+- A bare "Thanks." after a real answer no longer forces a filler reply from the player-reply wait either.
+
+- Database reads no longer silently drop game settings whose names mention Discord, email or sessions (for example the setting that makes Discord linking required for new characters). Only personal identifiers, contact details and credentials are withheld, and a read now names any field it withheld, so a withheld field is never reported as missing.
+- A bare acknowledgement from the player ("Ok.", "thanks", "will check it out") after a real answer no longer forces Keir to post again before it can finish.
+
+- New tool `check_draft`: Keir can check a draft player post before sending it. It runs every content check a real post runs and lists all the problems at once with a fix for each, plus the post budget. It posts nothing, records nothing and leaves every refusal counter as it was.
+- Two new checks on every player post, also run by `check_draft`: a post that says the opposite of an earlier post on the same ticket (a fix is being built, then no fix is being built; live, then not live; available, then not available; can, then cannot) is refused unless it starts with "Correction:", and a post that calls something available when a read in the same task says it is locked ("not available until", "unlocks in", "opens in <year>") is refused. A "Correction:" post is never treated as a repeat of the post it corrects.
+- The brief now has one shipping rule instead of three: bug and display fixes outside the economy and turn-engine paths ship by themselves on green checks; economy, turn engine, migrations, money heals and rule, balance or economy-behaviour changes need the owner's yes (once per ticket chain unless huge), and main promotions of those wait for the owner's waking hours.
+- Every Muse run keeps its step trail (the text Muse writes between steps and its tool events, in order) so failures and replays can be read step by step. Muse exposes no private reasoning. The trails age out with the other per-run files.
+
+- Every distinct problem raised to the developers gets its own board item. If the board returns an item that already holds a different problem, Keir retries once with a distinguishing title and otherwise records nothing and says why. Only an explicit appendTo joins an existing item.
+- A public issue no longer needs the reporter looked up or linked, so an unlinked reporter's bug can be filed and shipped. The issue still refuses the player's character name, username and channel name.
+- One owner message per ticket: a second owner choice on a ticket that already has one waiting joins the first message (all open questions listed, recommended option first) instead of sending another. Each question stays its own decision, so each answer maps back to its own question. When the first is answered the next one takes over the message. The 12 hour reminder is unchanged.
+- Before its first run on a ticket, Keir gathers the reads that ticket type almost always needs (wiki and code for questions, the reporter and their recent clicks for bugs, turn status for outages, Ask health before a strategy redirect) and starts from them. Lessons from the nightly review now show for the ticket's lane.
+- A tool result marked stale at the top level no longer crashes the call.
+
+- A refused extra post can no longer trap a ticket task. When the player's latest message already has a real answer, a later refused post does not mark the player as owed an answer, and finishing clears a leftover mark. When an answer really is owed, one corrected post gets past the ten minute and three post pacing rules. Pacing refusals now list the post budget (posts left before a pause, when a long post is allowed, whether an answer is owed, the last post).
+- Keir now groups its own failures (reasoning, tool, provider, process, player) into fingerprinted groups in events.db, with the model transcript for each sample. A 15 minute scan files one board card per new, spiking or release-regressing failure; `bin/keir-failures.js` (top, new, release, show, backfill) and `GET /failures` read them. Optional Sentry output with `KEIR_SENTRY_DSN`, optional daily digest with `KEIR_FAILURE_DM=1`. Per-run files older than 14 days are listed daily and deleted only with `KEIR_RETENTION=apply`. The weekly builder brief includes the top reasoning and tool failure groups.
+- New `ask` tool: whether Ask is answering and its recent refusal rate, what Ask told the ticket's reporter, and a desk query to test a question before redirecting. When Ask is failing or down, the advice redirect is switched off and the context says why. Needs two read-only endpoints on the Ask service (branch `keir10/ask-bridge` in ask-site).
+- New `resolve_reporter` tool, and `reporter_state` now falls back to it: finds a reporter's account and current and retired characters from the ticket link, game username, linked Discord account or repeated page visits, without asking the player who they are and without returning emails, sessions or Discord ids.
+- New `player_trail` tool: the reporter's page views, clicks, rage clicks and errors around a time from PostHog, with replay links for developers (needs `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_PROJECT_ID`).
+- New `request_log` tool: the reporter's recent API requests with status from the game's access log (no durations; page loads are not logged).
+- New `turn_status` tool and function: state, current turn, last turn finished, expected next turn, minutes overdue, lock heartbeat age and last failure phase. `request_action` gains kind `turn_lock_reset`: a dry-run plan by default, then an owner-approved heal that clears only the stale lock flag.
+- `github` gains `pr_diff`, `pr_comment` and `rerun_check`. `view_page` takes a path, a device (desktop, iphone, android), reduced motion and dark mode.
+- Ticket tasks can now read a country's military roster, the reporter's own bond positions, a country's fiscal history and the game's lore wiki, glossary, parties and organisations. The alt-ring tools stay staff only.
+- Every closed ticket now gets a score from 0 to 100 from signals Keir already records (reopens, corrections, player complaints, staff feedback, refused tool calls, activations, owner decisions, hours open). The nightly self-review starts from the four lowest-scored tickets of the last three days and files its lessons under the lane they belong to instead of the brief.
+- Capability gaps are ranked: a gap hit by a task on a low-scored ticket counts double. `bin/keir-gaps.js` prints the top ten with their board card ids.
+- `deploy/release.sh --replay-gate` (off by default) runs the known-failure replay set on the live release and on the build and refuses the release if a scenario that passed on live now fails. The weekly builder (`deploy/keir-builder.*`) is in the tree but not installed.
+- The replay benchmark is back in the tree, with seven known-failure scenarios from real tickets (`--set k10`) and a transcript saved per run.
+- Every ticket is routed to one lane before the model runs: question, bug, data repair, outage, people (account, ban, recovery), idea or advice. The router uses the intake tags, the channel, the player's words, open incidents and, for "the turn is stuck" tickets, a live check of the turn lock and recent turns. The lane and its reason are recorded, and a later change needs a stated reason.
+- An outage ticket is worked as one incident and no longer asks for the reporter's corporation or sector records. A question ticket ends when every question is answered: no progress card and no owner decision unless a real defect turned up, which is spun out as its own ticket. After eight questions or a day, the model is told to answer and close, and to offer a fresh ticket for new topics.
+- Ticket context is now sized by lane and wake type. Question, idea, people and advice tickets, and every wake, run on the core brief, the lane's steps, a case file and what changed, instead of the whole manual. Bug, data repair and outage tickets still start with the full context. Skills load only for those three lanes.
+- New case file per ticket: what is known, what the player was told (last eight posts), what was promised, open questions, fixes and their stages, and posts left when the post budget exists. A wake leads with what changed since the last run and skips orientation and read discovery unless the lane changed or six hours passed.
+- Wake cap in code: a ticket job runs the model at most six times an hour and 40 a day unless a human message arrived; beyond that it waits and one `wake_capped` audit row is recorded.
+- The stuck-ticket sweeper skips tickets whose support record is closed, resolved or merged.
+- A one-fix status card now moves forward by itself when its receipt arrives (merged, on the sandbox, live on the main server); the model is woken only when a fix is live and the player's figures must be checked.
+
 ## 9.2.1 (2026-11-15)
 
 ### Fixed
@@ -900,7 +1459,6 @@ speaks every thirty minutes. Keir runs on DeepSeek V4.1 Flash.
 ### For developers
 
 - Isolate each Cursor CLI activation and scope its broker tools to the task.
-
 
 - Route conversation, work, coding, investigation, vision, engineering and voice
   activations through Cursor Auto with per-activation broker grants and isolated

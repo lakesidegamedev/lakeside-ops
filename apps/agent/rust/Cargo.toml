@@ -4,12 +4,11 @@ members = [
     "crates/harness-core",
     "crates/harness-store",
     "crates/harness-runner",
-    "bins/keir-shadow-rs",
     "bins/lakeside",
 ]
 
 [workspace.package]
-version = "9.2.1"
+version = "11.7.8"
 edition = "2021"
 rust-version = "1.91"
 license = "UNLICENSED"

@@ -1,4 +1,5 @@
 "use strict";
+const { JOB_TERMINAL } = require("./machines");
 // Keir 8.4 stuck-ticket sweeper. Owner, 2026-11-06: "this needs to be Keir we can trust in our absence".
 // Tickets went hours with no progress (1766 posted the same non-answer seven times in five hours, 1763
 // stayed open for days). The wait contract in selfrecovery.js bounds how long a task may WAIT; this
@@ -28,7 +29,16 @@ const DEFAULTS = Object.freeze({ staleMs: 6 * HOUR, unansweredMs: 30 * MIN, wind
 // Effects that are chatter or bookkeeping, not progress: a posted update, a reply, a status-card post or edit,
 // the delivery of a notice.
 const NOT_PROGRESS = /^(?:ticket-update|reply|status-card|delivery)(?::|$)/;
-const CLOSED = new Set(["done", "cancelled", "dismissed"]);
+const CLOSED = new Set(JOB_TERMINAL);
+
+// Keir 10: a ticket whose support record says closed, resolved or merged is not stuck, whatever the job state
+// says (1812 was escalated to the owner a day after it was closed). The record status reaches the ledger
+// through ticketoutcomes (the 15 minute reconcile) and through an optional supportClosed(root) hook.
+const SUPPORT_CLOSED = new Set(["resolved", "closed", "merged"]);
+function supportRecordClosed(d, n, root, hook) {
+  if (require("./ticketstate").endedReason(d, n, root)) return true;
+  try { return Boolean(hook?.(root)); } catch { return false; }
+}
 
 function ts(v) { const n = typeof v === "number" ? v : Date.parse(v || ""); return Number.isFinite(n) ? n : 0; }
 
@@ -39,7 +49,7 @@ function inActiveHours(at, cfg = DEFAULTS) {
 }
 
 // Pure decision for one ticket snapshot. Returns { action, reason } where action is one of
-// none | investigate | investigate_worker | escalate_owner | notice_player_once. The 12 h owner re-ping of a pending decision is decisions.js's alone.
+// none | investigate | investigate_worker | escalate_owner | notice_player_once. investigate_worker may carry stall: true. The 12 h owner re-ping of a pending decision is decisions.js's alone.
 function decideTicket(t, now, cfg = DEFAULTS) {
   if (!t.open) return { action: "none", reason: "closed" };
   if (t.held) return { action: "none", reason: `held: ${t.held}` };
@@ -49,6 +59,11 @@ function decideTicket(t, now, cfg = DEFAULTS) {
     return { action: "none", reason: "awaiting the owner's decision" };
   }
   if (t.running) return { action: "none", reason: "being worked" };
+  // Owner rule 2026-11-23: a handed-back ticket that is only waiting (on the player, or on its fix reaching the live game,
+  // which the hand-back ticker watches) is never escalated and never swept; its triggers are armed.
+  if (t.handback && (t.waitingOnPlayer || t.handback.waitingOnLive)) return { action: "none", reason: t.handback.waitingOnLive ? "waiting for the fix to reach the live game (watched)" : "waiting on the player" };
+  // Owner rule 2026-11-23: someone else (a developer agent, staff, a worker, an open PR) already has it: stay quiet.
+  if (t.ownedElsewhere) return { action: "none", reason: `someone else is on it (${t.ownedElsewhere})` };
   if (t.investigationActive) return { action: "none", reason: "a worker run is on it" };
   if (t.lastActionAt && now - t.lastActionAt < cfg.windowMs) return { action: "none", reason: "swept recently" };
   // A self-owned blocking question nobody is working. A worker that just reported gets one window to be acted on.
@@ -64,6 +79,11 @@ function decideTicket(t, now, cfg = DEFAULTS) {
   if (!unanswered && !stale) return { action: "none", reason: t.waitingOnPlayer ? "waiting on the player" : "healthy" };
   const reason = unanswered ? `the player's message has been unanswered for ${Math.round((now - t.lastHumanAt) / MIN)} min` : `no substantive progress for ${Math.round((now - t.lastSubstantiveAt) / HOUR)} h`;
   const investigatedWithoutResult = ["investigate", "investigate_worker", "escalate_owner"].includes(t.lastActionKind) && t.lastActionAt > t.lastSubstantiveAt;
+  // 2026-11-23 (tickets 1884, 1886, 1889): "waiting on a developer" meant a card Keir filed for itself, and nobody was ever
+  // sent; the owner got a DM at 3 a.m. instead. A worker picks the ticket up first; the owner hears only when that could
+  // not start or came back with nothing.
+  if (t.waitingOnDeveloper && !investigatedWithoutResult) return { action: "investigate_worker", stall: true, reason: `${reason}; waiting on a card Keir filed, so a worker picks it up` };
+  if (t.handback && investigatedWithoutResult) return { action: "none", reason: "handed back; a worker already tried, the next player message or live build wakes it" };
   if (investigatedWithoutResult || t.waitingOnDeveloper) {
     if (t.lastEscalationAt && now - t.lastEscalationAt < cfg.ownerRepingMs) return { action: "none", reason: "owner already told" };
     return { action: "escalate_owner", reason: `${reason}${investigatedWithoutResult ? "; a fresh investigation produced nothing substantive" : "; waiting on a developer"}` };
@@ -71,7 +91,7 @@ function decideTicket(t, now, cfg = DEFAULTS) {
   return { action: "investigate", reason };
 }
 
-function createSweeper({ ledger, config, now = () => Date.now(), log = () => {}, held = () => null, killSwitch = null, wake = null, investigate = null, cfg = {} }) {
+function createSweeper({ ledger, config, now = () => Date.now(), log = () => {}, held = () => null, killSwitch = null, wake = null, investigate = null, supportClosed = null, cfg = {} }) {
   const d = ledger.data, c = { ...DEFAULTS, ...cfg };
   const ticketsOf = () => {
     const by = new Map();
@@ -88,7 +108,7 @@ function createSweeper({ ledger, config, now = () => Date.now(), log = () => {},
     const t = trust(d), p = (t.progress[n] ||= {}), sweep = t.sweeps[n] || {};
     const root = jobs.filter((j) => j.kind === "ticket" && j.ticket === n).sort((a, b) => (b.at || 0) - (a.at || 0))[0];
     if (!root) return null;
-    const open = !root.channelClosed && !root.resolved && !CLOSED.has(root.state);
+    const open = !root.channelClosed && !root.resolved && !CLOSED.has(root.state) && !supportRecordClosed(d, n, root, supportClosed);
     const lastHumanAt = Math.max(0, ...jobs.map((j) => Math.max(ts(j.observedPlayerAt), ts(j.lastPlayerAt))));
     const lastReplyAt = Math.max(0, p.lastReplyAt || 0, ...jobs.map((j) => ts(j.lastPublishedAt)));
     const fp = fingerprint(jobs);
@@ -104,6 +124,8 @@ function createSweeper({ ledger, config, now = () => Date.now(), log = () => {},
         playerNotified: sweep.playerNoticedFor === (pending.id || pending.actionId) || t.replies.some((r) => r.ticket === n && r.at >= ts(pending.at)) } : null,
       waitingOnPlayer: root.waitingFor?.kind === "player_reply" && lastReplyAt >= lastHumanAt,
       waitingOnDeveloper: root.waitingFor?.kind === "developer_reply" || (root.raisedToDevelopers || []).some((r) => r.blocking && r.id && !r.releasedAt && !r.selfOwned),
+      handback: root.handback ? { card: root.handback.card, waitingOnLive: Boolean(root.handback.prs?.length && !root.handback.liveAt) } : null,
+      ownedElsewhere: (() => { const o = d.ticketOwners?.[n]; return o?.owned && at - o.at < 30 * MIN ? o.by : null; })(),
       ownQuestion: own ? { id: own.id, at: Number(own.at) || 0 } : null, investigationActive: Boolean(activeRun), lastRunEndedAt: inv.lastEndedAt(d, n),
       lastHumanAt, lastReplyAt, lastSubstantiveAt, inActiveHours: inActiveHours(at, c),
       lastActionAt: sweep.at || 0, lastActionKind: sweep.kind || null, lastEscalationAt: sweep.lastEscalationAt || 0 };
@@ -128,8 +150,13 @@ function createSweeper({ ledger, config, now = () => Date.now(), log = () => {},
       const rec = (t.sweeps[n] ||= {});
       if (decision.action === "investigate" || decision.action === "investigate_worker") {
         let out = null;
-        if (investigate) { try { out = investigate(s.root, { reason: decision.reason }); } catch (e) { log(`sweeper: ticket ${n}: investigation dispatch: ${e.message}`); } }
-        if (out && !out.skipped) { Object.assign(rec, { at, kind: "investigate_worker", reason: decision.reason, runId: out.run?.id }); }
+        if (investigate) { try { out = investigate(s.root, { reason: decision.reason, stall: Boolean(decision.stall) }); } catch (e) { log(`sweeper: ticket ${n}: investigation dispatch: ${e.message}`); } }
+        if (out && !out.skipped) {
+          Object.assign(rec, { at, kind: "investigate_worker", reason: decision.reason, runId: out.run?.id });
+          // The player hears that work continues, once per dispatch, in the ticket task's own words.
+          if (decision.stall) nudge(s.root, "A deeper check of this ticket has just started and will report back to you. Tell the player in one or two plain sentences that you are still on it and will post here when it reports. No internal names, card numbers or tools. Then finish; do not start other work.", at);
+        }
+        else if (out?.active && decision.stall) { Object.assign(rec, { at, kind: "investigate_worker", reason: `${decision.reason}; run ${out.run?.id} is already on it`, runId: out.run?.id }); }
         else if (decision.action === "investigate_worker") {
           // Nothing could be started (switched off, skip list, budget spent): a card must not just wait, so a person is told.
           if (t.sweeps[n]?.lastEscalationAt && at - t.sweeps[n].lastEscalationAt < c.ownerRepingMs) { actions.push({ ticket: n, action: "none", reason: "owner already told" }); continue; }
@@ -161,4 +188,4 @@ function createSweeper({ ledger, config, now = () => Date.now(), log = () => {},
   return { tick, snapshot, status: () => ({ lastSweepAt: trust(d).lastSweepAt || null, tracked: Object.keys(trust(d).sweeps).length }) };
 }
 
-module.exports = { DEFAULTS, decideTicket, inActiveHours, createSweeper };
+module.exports = { supportRecordClosed, DEFAULTS, decideTicket, inActiveHours, createSweeper };

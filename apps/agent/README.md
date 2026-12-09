@@ -11,6 +11,68 @@ harness that routes subagents for any Lakeside work. This component now lives in
 Anything that touches the public game repository (`lakesidegamedev/AHDGame`) goes
 through pull requests Keir opens there.
 
+## Slim Keir model settings
+
+Set the route in the service environment. Remove old model and effort overrides
+to use the selected route's defaults.
+
+| `KEIR_SLIM_PROVIDER` | Default model | Default effort |
+|---|---|---|
+| `codex` | `gpt-6.2-sol` | `low` |
+| `agy` | `gemini-4-neon` | `medium` |
+| `opencode` | `opencode-go/deepseek-v4.1-flash` | Model default |
+
+`KEIR_SLIM_MODEL` and `KEIR_SLIM_EFFORT` override the defaults. The service
+account needs the provider CLI, Bubblewrap for external providers, and a
+working provider credential. Antigravity uses the CLI account's OAuth token.
+OpenCode Go reads `OPENCODE_GO_API_KEY` or the OpenCode Go entry in the service
+account's OpenCode auth file. The studio provider runner needs the
+`opencode-keir` entry point to apply host admission limits.
+
+After a provider change, the new session starts from the saved ticket state
+and can read its conversation in the ticket. Each provider's previous session
+ID is saved for switching back. External providers use the same Keir tools
+for support actions and a network-isolated command tool for ticket checkouts.
+
+## Discord production ramp changes
+
+`KEIR_SLIM_TRUSTED_OPERATIONS_IDS` accepts comma-separated Discord account IDs
+for trusted release and economy operators. The configured owners are also
+authorized. These operators can confirm demand-ramp activation and set its
+maximum rise, maximum lead, or glide share in the configured development
+channel. For example, mention Keir and send
+`set production gameConfig: {"producerDemandScaleRampMaxRise": 0.1}`.
+Keir uses the configured heal-ops writer to dry-run and audit the change, then
+reads the live setting back. Stage 2 must be active and unpaused.
+
+Trusted operators can also name the production contract switch and direction in
+a development chat. The three switches are government contracts, extraction
+issuance, and defence procurement. Keir reads back the result. A generic
+disable request asks which switch to change.
+
+Set `KEIR_SLIM_FULL_OPERATOR_IDS` to grant named Discord accounts the full
+operator command set, including project intake in development chats, live
+operations and moderation commands in the development bot channel. Full
+operators can also answer approval cards in that channel. Owner identity and
+the private approval inbox are configured separately.
+
+For self-merge requests, map each full operator’s Discord account ID to its
+GitHub numeric user ID in `KEIR_SLIM_GITHUB_AUTHORS` as comma-separated
+`discord_id:github_id` pairs. In a development channel, an explicit
+`@Keir merge PR #1234` requests a squash merge of the requester’s PR, or another author’s PR for a verified repository admin, into
+development. Keir waits for required checks on the requested revision and
+reports the merge commit returned by GitHub.
+
+## FOMC channel access
+
+Set `KEIR_SLIM_FOMC_ACCESS_CHANNEL` to the private `central-banks` channel and
+`KEIR_SLIM_FOMC_ACCESS_ROLE` to the `FOMC Member` role. Give that role no
+server-wide permissions and grant it View Channel in `central-banks`.
+Keir checks the live US committee and linked Discord accounts every five
+minutes. It adds the role to seated players in the server and removes it when
+they leave the committee. The sync holds changes during an active turn or when
+the roster or role scope cannot be verified.
+
 ## What runs
 
 | Unit | Entry | Role |
@@ -18,10 +80,9 @@ through pull requests Keir opens there.
 | `keir-operator` | `operator.js` | Durable owner operator and support desk: tickets, owner commands, decisions, publishing, releases |
 | `keir-summon` | `server.js` | Discord `/summon` edge, forwards pokes to the operator |
 | `keir-inbox` | `inbox.js` | Owner DM inbox and reward claims (ops dashboard `/inbox`) |
-| `keir-shadow-rs.timer` | `rust/bins/keir-shadow-rs` | Rust harness shadow pass every ten minutes, published to the ops dashboard |
 | `lakeside-agent` CLI | `rust/bins/lakeside` | Raw task harness; root `lakeside` is the product setup/client CLI |
 
-The live Keir hub is an ops dashboard page, `/keir` (LSGD-ops-dash `keir-hub-*.js`), reading this operator's ledger, usage log, harness database and shadow report.
+The live Keir hub is an ops dashboard page, `/keir` (LSGD-ops-dash `keir-hub-*.js`), reading this operator's ledger, usage log, and harness database.
 
 All units run from a pinned release under `/opt/keir/current` (Node) and
 `/opt/keir/bin` (Rust). Merging to `main` changes nothing live until a release is cut.
@@ -36,7 +97,7 @@ All units run from a pinned release under `/opt/keir/current` (Node) and
   task graph, routing with provider capabilities and data classes, outcome labels,
   metrics), `harness-store` (ledger and event-sink readers, `harness.db`, MCP
   client), `harness-runner` (per-attempt loopback MCP endpoint, tool backends,
-  subscription CLI invocations, traces, admission), `keir-shadow-rs`, `lakeside`.
+  subscription CLI invocations, traces, admission), `lakeside`.
 - **Runner split**: subscriptions only, so each provider CLI (Claude, Codex, Muse,
   Antigravity) owns its model loop with built-in tools off; the harness serves the
   tools over a loopback MCP endpoint and keeps the trace. `KEIR_RUST_RUNNER_LANES`
@@ -55,7 +116,7 @@ operator.js  server.js  inbox.js   entry points
 lib/operator/                     broker, agent, providers, publisher, gates, decisions, store
 lib/inbox/                        inbox ingestion and discovery
 test/                             node:test suites (KEIR_JEV=off, no network)
-rust/                             Cargo workspace: crates/{harness-core,harness-store,harness-runner}, bins/{keir-shadow-rs,lakeside}, deploy/
+rust/                             Cargo workspace: crates/{harness-core,harness-store,harness-runner}, bins/lakeside, deploy/
 deploy/                           release.sh, install.sh, systemd units and env examples
 bin/                              operator scripts (handoff, scores, lessons)
 assets/                           chart fonts and marks

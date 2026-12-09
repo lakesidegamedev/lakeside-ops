@@ -542,7 +542,7 @@ dependencies = [
 
 [[package]]
 name = "harness-core"
-version = "9.2.1"
+version = "11.7.8"
 dependencies = [
  "chrono",
  "regex",
@@ -553,7 +553,7 @@ dependencies = [
 
 [[package]]
 name = "harness-runner"
-version = "9.2.1"
+version = "11.7.8"
 dependencies = [
  "anyhow",
  "axum",
@@ -573,7 +573,7 @@ dependencies = [
 
 [[package]]
 name = "harness-store"
-version = "9.2.1"
+version = "11.7.8"
 dependencies = [
  "anyhow",
  "chrono",
@@ -936,23 +936,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "keir-shadow-rs"
-version = "9.2.1"
-dependencies = [
- "anyhow",
- "chrono",
- "harness-core",
- "harness-store",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "lakeside"
-version = "9.2.1"
+version = "11.7.8"
 dependencies = [
  "anyhow",
  "chrono",

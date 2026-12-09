@@ -251,6 +251,8 @@ test("economy paths or a gated class on the worker PR go to the owner instead of
     await s.cw.tick(); await s.cw.tick();
     assert.equal(r.state, "needs_owner", files[0]); assert.equal((w.merges || []).length, 0);
     assert.match(job.inbox.at(-1).content, /Do not tell the player/);
+    assert.match(job.inbox.at(-1).content, /action merge and number 7/, "the ticket task is told to open the Approve button");
+    assert.equal(Object.keys(s.ledgerData.outbox).filter((k) => /coding-worker/.test(k)).length, 0, "no text DM sends the owner to approve elsewhere");
   }
   const w = world({ prFiles: ["src/lib/foo.ts"] }); w.prs[7].title = "fix: rebalance the thing";
   const s = build(w), job = ticketJob(); s.ledgerData.jobs.job1 = job;
@@ -268,10 +270,12 @@ test("a worker that exits without a PR or report gets one retry with its log tai
   assert.match(w.launches[1].find((a) => a.includes("headless Sonnet worker")), /could not create worktree/);
   finish(w, r, false);
   await s.cw.tick(); assert.equal(r.state, "escalated"); assert.match(r.reason, /twice/);
-  // a report without a PR is an owner question, not a retry
+  // The ticket task gets the report and chooses the next step.
   const w2 = world({ branchPr: [] }), s2 = build(w2), j2 = ticketJob(); s2.ledgerData.jobs.job1 = j2;
   const r2 = (await dispatchOne(s2.cw, j2)).run; finish(w2, r2, true);
-  await s2.cw.tick(); assert.equal(r2.state, "escalated"); assert.equal(r2.attempt, 1);
+  await s2.cw.tick(); assert.equal(r2.state, "reported"); assert.equal(r2.attempt, 1);
+  assert.match(s2.ledgerData.jobs.job1.inbox.at(-1).content, /keep the next step on this task/);
+  assert.equal(Object.keys(s2.ledgerData.outbox).length, 0);
 });
 
 test("resume after a restart: a fresh module on the persisted ledger carries the run to live", async () => {
@@ -384,4 +388,19 @@ test("raise_to_developers with a gated class or a worker that skips falls back t
   const f2 = brokerFixture(t, null);
   const r2 = await f2.broker.tool(f2.job, "raise_to_developers", { title: "Factory output panel shows zero after a retool", detail: detailText, kind: "bug", issue });
   assert.equal(r2.raised, true); assert.equal(r2.codingWorker, undefined);
+});
+
+// Keir 11.2: a worker writes its own PR text; five PRs failed custom-rules for a missing Conflict of interest section.
+test("a worker PR without the Conflict of interest section gets it added once, and promotion PRs carry it", async () => {
+  const w = world(), s = build(w), job = ticketJob(); s.ledgerData.jobs.job1 = job;
+  const r = (await dispatchOne(s.cw, job)).run;
+  finish(w, r);
+  await s.cw.tick(); assert.equal(r.pr, 7);
+  const patches = w.calls.filter((c) => c.method === "PATCH" && /pulls\/7$/.test(c.route));
+  assert.equal(patches.length, 1);
+  assert.match(patches[0].args.join("\n"), /body=Change-class: bugfix\n\n## Conflict of interest\n/);
+  await s.cw.tick(); await s.cw.tick(); await s.cw.tick();
+  assert.equal(w.calls.filter((c) => c.method === "PATCH" && /pulls\/7$/.test(c.route)).length, 1, "checked once per PR");
+  const promote = w.calls.find((c) => c.method === "POST" && c.route.endsWith("/pulls"));
+  assert.match(promote.args.join("\n"), /## Conflict of interest/);
 });

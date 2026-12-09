@@ -1,4 +1,5 @@
 "use strict";
+const { JOB_TERMINAL } = require("./machines");
 // Keir's job lifecycle: the scheduling rules that decide when a job runs, waits,
 // is held, ends or is adopted. operator.js drain() and scan() call these; they
 // were inline there and moved here unchanged. Pure over (data, job, context):
@@ -25,7 +26,9 @@
 //   4. dead-end sweep         blocked probe/benchmark > 1 h, or blocked subworker whose
 //                             report reached its parent > 30 min     -> dismissed, stop
 //   5. directive held         owner directive on the ticket (broker)  -> nothing else runs
-//   6. wake                   waiting and (wakeAt reached, or inbox has mail and no
+//   6. wake                   (a due timer with an empty inbox first runs the closing check, closing.js:
+//                             nothing changed in what the job waits on -> stays waiting, no model run)
+//                             waiting and (wakeAt reached, or inbox has mail and no
 //                             debounceWake)                           -> queued
 //                             blocked with mail, not a subworker or
 //                             probe, channel open                     -> queued
@@ -34,8 +37,9 @@
 //                             a claim or directive never gets here: it stays held and the
 //                             owner is told once (held-deadline:<job>), nothing is posted
 // Run end (onRunError): abort for a pause -> paused; abort for a stop, hold or claim
-//   with no write started -> waiting; transient or provider failure -> waiting (see
-//   recovery.js); anything else -> blocked + owner notice.
+//   with no write started -> waiting; a ticket run cut off by its lane deadline
+//   before any write or post -> one retry; transient or provider failure -> waiting
+//   (see recovery.js); anything else -> blocked + owner notice.
 // Scan: a ticket whose channel Discord reports gone (404) -> done; a ticket with no
 //   channel whose support record is closed -> done; an open ticket channel with no
 //   task -> a new queued ticket job (adoption).
@@ -46,7 +50,7 @@
 //   still wakes it), resolution stall, directive. Admission adds its own holds after
 //   this (staff active, support deferred, owner pause) in admission.js / operator.js.
 
-const TERMINAL = ["done", "cancelled", "dismissed"];
+const TERMINAL = JOB_TERMINAL;
 
 // The one definition of "a human message", shared with the unread watchdog in
 // operator.js: automatic sources (including turn-watch mail) do not count.
@@ -59,6 +63,19 @@ const DEFAULT_WAKE_MS = 4 * 3600000;
 // A support-record read that keeps failing backs the next check and the timer wake
 // off (5 min, doubling, capped at 6 h); the owner hears about it once, at this count.
 const CLOSE_CHECK_BASE_MS = 5 * 60000, CLOSE_CHECK_MAX_MS = 6 * 3600000, CLOSE_CHECK_ALERT_AT = 4;
+
+// Keir 10 wake cap (code, no model): a ticket job runs the model at most 6 times an hour and 40 a day
+// unless a human message arrived. agent.run records each start in job.runStarts. Over the cap the job
+// waits until the oldest counted run ages out, and one "wake_capped" audit row says so.
+const WAKE_CAP = Object.freeze({ perHour: 6, perDay: 40 });
+function wakeCapped(j, now) {
+  const runs = (j.runStarts || []).filter((t) => now - t < 24 * 3600000).sort((a, b) => a - b);
+  const hour = runs.filter((t) => now - t < 3600000);
+  if (hour.length >= WAKE_CAP.perHour) return { window: "hour", count: hour.length, until: hour[hour.length - WAKE_CAP.perHour] + 3600000 };
+  if (runs.length >= WAKE_CAP.perDay) return { window: "day", count: runs.length, until: runs[runs.length - WAKE_CAP.perDay] + 24 * 3600000 };
+  return null;
+}
+const capApplies = (j) => j.kind === "ticket" && j.ticket && !j.codingParent && j.role !== "owner" && !j.internalProbe;
 
 const audit = (kind, detail) => ({ type: "audit", kind, detail });
 const notify = (key, destination, content) => ({ type: "notify", key, destination, content });
@@ -114,11 +131,41 @@ function wakeStep(j, ctx) {
   // While the support record cannot be read, the timer wake backs off with the check;
   // a message still wakes the job.
   const backedOff = j.closeReadFailures > 0 && now < (j.closeCheckAt || 0);
+  const deadlineHold = j.deadlineBlockedAt && j.deadline < now;
+  // Keir 11.2: a timer wake first checks, in code, whether what the job waits on changed (closing.js). Nothing changed:
+  // no model run, the timer is set again, and after a few quiet wakes the job escalates once or parks.
+  // Third pass (review M7): KEIR_QUIET_WAKE_CHECK. Off: every timer wake reaches the model as before. Preview: the check runs
+  // on a copy of the job and what it would have done is recorded; the wake still goes ahead.
+  const qg = (ctx.config?.controls || require("./controls").DEFAULT_CONTROLS).gate("quietWakes");
+  // Fourth pass (review N1): a parked job is checked on every step, not only when its safety-net timer is due, so the event
+  // it waits on (a turn, a merge reaching main, a worker finishing, an answer) wakes it as soon as the ledger shows it.
+  if (j.state === "waiting" && (j.wakeAt <= now || (j.closing?.parked && qg.act)) && !backedOff && !j.inbox?.length && ctx.data && qg.run) {
+    if (qg.act) {
+      const q = require("./closing").quietWake(ctx.data, j, now, ctx.closing);
+      if (q) effects.push(...q.effects);
+    } else {
+      const shadow = JSON.parse(JSON.stringify(j));
+      const q = require("./closing").quietWake(ctx.data, shadow, now, ctx.closing);
+      if (q?.quiet) require("./controls").preview(ctx.data, "quiet-wakes", shadow.closing?.parked ? "park" : "stay quiet", `job ${j.id}`, `nothing changed in ${shadow.closing?.on?.kind || "its wait"}: ${String(shadow.closing?.waitingOn || "").slice(0, 160)}`, {}, now);
+    }
+  }
   if (j.state === "waiting" && ((j.wakeAt <= now && !backedOff) || (j.inbox?.length && !j.debounceWake))) { j.state = "queued"; delete j.debounceWake; }
   // A message that arrived while the task was running (a handoff, a staff
   // note) is still unread when that run settles as blocked; it must wake the
   // task rather than wait for a human.
-  else if (j.state === "blocked" && j.inbox?.length && !j.codingParent && !j.internalProbe && !j.channelClosed) { j.state = "queued"; effects.push(audit("requeued_for_inbox", { job: j.id, ticket: j.ticket || null, messages: j.inbox.length })); }
+  // An exhausted deadline would block the job again in this same pass.
+  else if (j.state === "blocked" && j.inbox?.length && !deadlineHold && !j.codingParent && !j.internalProbe && !j.channelClosed) {
+    j.state = "queued";
+    effects.push(audit("requeued_for_inbox", { job: j.id, ticket: j.ticket || null, messages: j.inbox.length }));
+  }
+  // The wake cap gates every route into "queued": timers, internal mail, sweeper nudges. A human message always passes.
+  if (capApplies(j)) {
+    const cap = j.state === "queued" && !humanInbox(j) ? wakeCapped(j, now) : null;
+    if (cap) {
+      j.state = "waiting"; j.wakeAt = Math.max(cap.until, now + 60000);
+      if (!j.wakeCappedAt) { j.wakeCappedAt = now; effects.push(audit("wake_capped", { job: j.id, ticket: j.ticket, window: cap.window, runs: cap.count, until: j.wakeAt })); }
+    } else if (j.wakeCappedAt && (humanInbox(j) || !wakeCapped(j, now))) delete j.wakeCappedAt;
+  }
   const expiry = require("./deadline").expireDeadline(j, now, { lifetimeMs: ctx.config.taskLifetimeMs });
   if (expiry === "extended") effects.push(audit("deadline_extended", { job: j.id, ticket: j.ticket || null, until: j.deadline }));
   else if (expiry === "blocked") effects.push(notify(`deadline:${j.id}`, "owner", `Task ${j.id}: ${j.summary}`));
@@ -130,6 +177,12 @@ function wakeStep(j, ctx) {
 // claimedBy(channelId), pauseFor(job), staffActiveUntil(job), redact(text) }.
 // Returns null when the run already settled the job (nothing to record or save),
 // else { effects } and the caller saves.
+const DEADLINE_RETRIES = 1;
+// Anything this activation wrote or posted: a retry could repeat it.
+function wroteSince(job, startedAt) {
+  const posted = typeof job.lastPublishedAt === "number" ? job.lastPublishedAt : Date.parse(job.lastPublishedAt || "") || 0;
+  return posted >= startedAt || Object.values(job.effects || {}).some((x) => (x?.at || 0) >= startedAt || ["started", "executing", "uncertain"].includes(x?.state));
+}
 function onRunError(job, e, ctx) {
   // A self-recovery park sets "waiting" or "blocked" before aborting: not an error.
   if (["done", "cancelled", "queued", "paused"].includes(job.state) || (["waiting", "blocked"].includes(job.state) && /^Self-recovery:/.test(job.summary || ""))) return null;
@@ -141,6 +194,17 @@ function onRunError(job, e, ctx) {
   // A stop counts even when the abort arrived as the CLI child dying
   // before the grace period aborted the controller.
   else if ((ctx.aborted || ctx.stopping) && (ctx.paused || ctx.supportDeferred(job) || ctx.stopping || ctx.staffHeld(job) || (job.kind === "ticket" && job.role !== "owner" && ctx.claimedBy(job.channelId))) && !startedHere) { job.state = "waiting"; job.wakeAt = Math.max(ctx.now + 60000, ctx.staffActiveUntil(job)); }
+  // Keir 11.1.1: a ticket activation its lane deadline cut off before it wrote
+  // or posted anything gets one fresh retry. The 2026-11-20 first reply hung in
+  // provider start-up for the full turn limit and was blocked with the player
+  // unanswered. A stop, pause or staff hold is handled above and wins; a second
+  // timeout, or one after any write or post, still blocks and tells the owner.
+  else if (ctx.timedOut && job.kind === "ticket" && job.ticket && !job.codingParent && !(job.deadlineRetries >= DEADLINE_RETRIES) && !wroteSince(job, ctx.startedAt)) {
+    job.deadlineRetries = (job.deadlineRetries || 0) + 1;
+    job.state = "waiting"; job.wakeAt = ctx.now + 60000;
+    job.summary = "The model run hit its turn limit before it wrote or posted anything. Retrying once with a fresh run; nothing external was started.";
+    effects.push(audit("deadline_retry", { job: job.id, ticket: job.ticket, attempt: job.deadlineRetries }));
+  }
   else if (require("./recovery").retryReadFailure(job, e, ctx.now)) {
     effects.push(audit("transient_retry", { job: job.id, attempt: job.transientFailures, emptyWaits: job.emptyWaits }));
     // One owner alert an hour while the provider answers with nothing.
@@ -206,7 +270,7 @@ async function sweepClosedChannel(job, ctx) {
 async function adoptOpenChannel(ch, ctx) {
   const { ledger, config } = ctx, d = ledger.data;
   const n = ctx.ticketNumber(ch.name);
-  if (!n || (["moderation", "incident"].includes(d.channels[ch.id]?.category) && !d.channels[ch.id]?.ownerDirectedAt) || d.channels[ch.id]?.claimedBy) return;
+  if (!n || (["moderation", "incident"].includes(d.channels[ch.id]?.category) && !d.channels[ch.id]?.ownerDirectedAt && !d.keirIncidents?.[n]) || d.channels[ch.id]?.claimedBy) return;
   const known = d.jobs[d.seen[`ticket:${n}`]];
   if (known?.channelClosed && known.channelId !== ch.id) {
     try { await ctx.adoptReopened(n, ch); } catch (e) { ctx.log(`reopened ticket ${n}: ${e.message}`); }
@@ -232,13 +296,19 @@ async function adoptOpenChannel(ch, ctx) {
 // intake card gets a support job. `staff` is the adopted claim, if any.
 function adoptFromIntake(ledger, ch, rows, { staff, category, number, config, now }) {
   const d = ledger.data;
-  if (staff || d.channels[ch.id]?.claimedBy || category === "moderation" || category === "incident" || d.seen[`ticket:${number}`]) return null;
+  // Keir 10.0.3: an incident Keir's own monitor opened is Keir's to work; other incidents stay with staff.
+  const keirIncident = category === "incident" && Boolean(d.keirIncidents?.[number]);
+  if (staff || d.channels[ch.id]?.claimedBy || category === "moderation" || (category === "incident" && !keirIncident) || d.seen[`ticket:${number}`]) return null;
   const card = rows.find((m) => m.author.id === config.botId && m.embeds?.length);
   if (!card) return null;
+  const inc = keirIncident ? d.keirIncidents[number] : null;
   const job = ledger.createJob(`ticket:${number}`, { kind: "ticket", role: "support", ticket: number, channelId: ch.id,
-    source: { channelId: ch.id, channelName: ch.name, content: "New ticket intake; read support_get and ticket_history before acting.", at: card.timestamp }, deadline: now + config.taskLifetimeMs });
-  job.summary = "New ticket needs investigation.";
+    ...(inc ? { keirIncident: true } : {}),
+    source: { channelId: ch.id, channelName: ch.name, content: inc
+      ? `Keir's own monitor opened this incident and Keir owns it: ${inc.title}. ${inc.summary || ""} Read turn_status and the latest turn failure, post one plain status in this channel (what failed, whether turns are moving, what happens next), merge player reports about the same problem into it, and close it once turns run cleanly again.`
+      : "New ticket intake; read support_get and ticket_history before acting.", at: card.timestamp }, deadline: now + config.taskLifetimeMs });
+  job.summary = inc ? "Keir-opened incident: own it until turns run cleanly." : "New ticket needs investigation.";
   return job;
 }
 
-module.exports = { TERMINAL, NOT_HUMAN, humanInbox, applyEffects, wakeStep, onRunError, sweepClosedChannel, adoptOpenChannel, adoptFromIntake };
+module.exports = { WAKE_CAP, wakeCapped, TERMINAL, NOT_HUMAN, humanInbox, applyEffects, wakeStep, onRunError, sweepClosedChannel, adoptOpenChannel, adoptFromIntake };

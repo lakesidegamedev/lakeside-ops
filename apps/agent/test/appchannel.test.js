@@ -154,16 +154,17 @@ test("device registration validates tokens and keeps the last five", () => {
   assert.equal(devices.length, 5); assert.equal(devices.at(-1).prefs.incidents, false); assert.equal(devices.at(-1).prefs.replies, true);
 });
 
-test("pushes cover new Keir replies, open decisions and Watchkeeper incidents once each", () => {
+test("pushes cover answers to the owner and open decisions once each; Watchkeeper incidents go to the digest (owner rule 2026-11-23)", () => {
   const { app, ledger } = setup();
   const d = ledger.data;
   duePushes(d, { now: 1000 }).forEach((p) => p.mark());
   const { jobId } = app.post("What turn is it?");
   app.deliver(`channel-reply:${jobId}:x`, { content: "Turn 202." }, d.jobs[jobId]);
-  d.decisions = { aaaaaaaaaaaa: { id: "aaaaaaaaaaaa", question: "Promote to main?", state: "pending", at: 2000 } };
+  d.jobs.promo = { id: "promo", kind: "command", role: "owner", state: "working", source: {} };
+  d.decisions = { aaaaaaaaaaaa: { id: "aaaaaaaaaaaa", jobId: "promo", question: "Promote to main?", state: "pending", at: 2000 } };
   d.alerts = [{ key: "error:watch-recurring:turn", content: "Turn warning again", at: 3000 }, { key: "digest:2026-10-15", content: "digest", at: 3000 }];
   const due = duePushes(d, { now: 4000 });
-  assert.deepEqual(due.map((p) => p.pref), ["replies", "decisions", "incidents"]);
+  assert.deepEqual(due.map((p) => p.pref), ["replies", "decisions"]);
   assert.equal(due[0].payload.aps.alert.body, "Turn 202.");
   assert.equal(due[1].payload.aps["interruption-level"], "time-sensitive");
   due.forEach((p) => p.mark());
@@ -225,7 +226,7 @@ test("brief Watchkeeper sensor timeouts do not produce lock-screen notifications
   ledger.data.alerts = [sensorAlert(1, 1000000, 940000)];
   assert.equal(duePushes(ledger.data, { now: 1000000 }).filter((p) => p.pref === "incidents").length, 0);
 });
-test("Watchkeeper episode counters are grouped and raw diagnostic JSON stays out of pushes", async () => {
+test("Watchkeeper alerts never push (owner rule 2026-11-23: status goes to the daily digest)", async () => {
   const { ledger, app } = setup();
   app.register("a".repeat(64));
   ledger.data.appThread.push = { seq: 0, decisions: {}, alerts: {}, since: 0 };
@@ -233,10 +234,7 @@ test("Watchkeeper episode counters are grouped and raw diagnostic JSON stays out
   const sent = [];
   const push = createAppPush({ ledger, now: () => 1002000, apns: { send: async (_token, payload, options) => { sent.push({ payload, options }); return { status: 200 }; } } });
   await push.tick(); await push.tick();
-  assert.equal(sent.length, 1);
-  assert.doesNotMatch(sent[0].payload.aps.alert.body, /incidentKey|lastSuccessAt|\{/);
-  assert.match(sent[0].payload.aps.alert.body, /Monitoring/);
-  assert.equal(sent[0].options.collapseId, "watchkeeper:sensor:operator");
+  assert.equal(sent.length, 0);
 });
 
 test("a handed-off voice reply stays correlated with the accepted voice turn", () => {
@@ -359,9 +357,9 @@ test("an ordinary follow-up answer is a new message, not an edit", () => {
   const job = ledger.data.jobs[first.jobId]; job.state = "running";
   app.deliver(`channel-reply:${job.id}:a`, { content: "Turn 364." }, job);
   job.state = "running"; job.inbox = [{ content: "And the next one?", role: "owner", at: new Date().toISOString() }];
-  app.deliver(`channel-reply:${job.id}:b`, { content: "21:00 UTC." }, job);
+  app.deliver(`channel-reply:${job.id}:b`, { content: "Turn 365." }, job);
   const rows = app.view().messages.filter(m => m.role === "keir");
-  assert.equal(rows.length, 2); assert.equal(rows[0].text, "Turn 364."); assert.equal(rows[1].text, "21:00 UTC."); assert.equal(rows[1].editedAt, undefined);
+  assert.equal(rows.length, 2); assert.equal(rows[0].text, "Turn 364."); assert.equal(rows[1].text, "Turn 365."); assert.equal(rows[1].editedAt, undefined);
 });
 
 test("a short remark in the app gets a quick conversational answer, not a silent task", () => {
@@ -450,4 +448,25 @@ test("cancelling an already completed family fences an undelivered answer", () =
   app.deliver(`channel-reply:${child.id}:queued`, { content: "Late answer" }, child);
   assert.equal(app.view().messages.length, before);
   assert.equal(root.state, "done"); assert.equal(child.state, "done");
+});
+
+test("an app merge approval refuses stale or missing check evidence", async () => {
+  const { ledger, conversation } = setup();
+  const now = 1_800_000_000_000;
+  const calls = [];
+  const app = createAppChannel({ ledger, config, conversation, now: () => now, decisions: () => ({
+    applyAuthenticatedApp: async (decision, verdict) => { calls.push(verdict); decision.state = "approved"; },
+  }) });
+  ledger.data.jobs.j = { id: "j", state: "waiting", role: "owner" };
+  const action = { id: "a", kind: "github", jobId: "j", args: { action: "merge" }, state: "pending", expiresAt: now + 3_600_000 };
+  ledger.data.actions.a = action;
+  ledger.data.decisions = { d: { id: "d", actionId: "a", jobId: "j", state: "pending", review: { human: true } } };
+  assert.equal(app.pendingDecisions()[0].canApprove, false);
+  action.checksAt = now - 86_400_000;
+  await assert.rejects(app.answer("d", "approve", "", true), { status: 409 });
+  assert.deepEqual(calls, []);
+  action.checksAt += 1000;
+  assert.equal(app.pendingDecisions()[0].checksStatus, "Checks green");
+  assert.equal((await app.answer("d", "approve", "", true)).state, "approved");
+  assert.deepEqual(calls, ["approve"]);
 });

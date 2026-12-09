@@ -103,7 +103,7 @@ const ticketDiscord = async (_method, url) => (String(url).includes("/guilds/") 
 function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "keir9-readclaim-"));
   const ledger = createLedger(path.join(dir, "ledger.json"));
-  const config = { screenOutgoing: async () => ({ labels: [], refuse: null }), ownerId: "111111111111111111", staffIds: ["222222222222222222"], botId: "333333333333333333", guildId: "444444444444444444", scanChannels: [], taskLifetimeMs: 86400000, closeGraceMs: 3600000, maxIntakePerHour: 4, supportDeferred: () => false };
+  const config = { ownerId: "111111111111111111", staffIds: ["222222222222222222"], botId: "333333333333333333", guildId: "444444444444444444", scanChannels: [], taskLifetimeMs: 86400000, closeGraceMs: 3600000, maxIntakePerHour: 4, supportDeferred: () => false };
   const calls = [];
   const mcp = { servers: () => ["support", "ops-knowledge", "gamestate"], list: async () => ["support_public_update", "support_resolve", "code_search", "trace_sector"].map((name) => ({ name, inputSchema: { type: "object", additionalProperties: true } })),
     call: async (...a) => { calls.push(a); if (a[1] === "trace_sector") return JSON.parse(READ); return { ok: true, id: "card-9", hits: [], delivery: { posted: true, delivery: { status: "posted" } } }; } };
@@ -168,12 +168,12 @@ test("finishing is never blocked by this check", async () => {
   assert.ok(pacing.test(rc.REFUSAL({ clause: "c" })), "the refusal text is listed in PACING_REFUSAL");
 });
 
-test("the fast lane, system posts and staff answers are exempt", async () => {
+test("the fast lane is held to the same check: an unread claim is refused (10.1.7)", async () => {
   const f = setup();
   f.job.fastLane = { escalated: false };
-  await f.broker.tool(f.job, "channel_reply", { message: GUESS });
-  assert.equal(f.posts().length, 1);
-  assert.equal(f.audits("read_claim_refused").length, 0);
+  await assert.rejects(f.broker.tool(f.job, "channel_reply", { message: GUESS }));
+  assert.equal(f.posts().length, 0);
+  assert.equal(f.audits("read_claim_refused").length, 1);
 });
 
 test("a condition or a general instruction is not a claim about a read page (CI, 2026-11-13)", () => {

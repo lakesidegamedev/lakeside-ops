@@ -1,10 +1,13 @@
 "use strict";
+const conversationTurn = require("./conversationturn");
+const evidenceDelivery = require("./evidencedelivery");
+const { JOB_TERMINAL } = require("./machines");
 
 const { noDashes, GITHUB_OWNER, GAME_REPO, canonicalRepository, canonicalGithubUrl, repositoryName, pullRequestNumber } = require("./github");
 // AHDGame's custom-rules check fails any PR without a ticked "Conflict of
 // interest" section, which left promotes blocked. A promote ships commits that
 // already passed review, so it never touches a holding of its own.
-const PROMOTE_COI_SECTION = "\n\n## Conflict of interest\n\n- [x] This change does not directly affect a character, corporation, or other in-game holding of mine\n- [ ] It does, and I have disclosed it below or privately to a maintainer";
+const { DISCLOSURE: NO_CONFLICT_DISCLOSURE, withDisclosure } = require("./prdisclosure");
 // Minutes between checks for a task waiting with nothing subscribed and no
 // reply owed: the first is a normal look, then it settles into a slow recheck.
 const QUIET_WAITS = [15, 30, 60, 120];
@@ -15,18 +18,25 @@ const QUIET_WAITS = [15, 30, 60, 120];
 const trustLimits = require("./limits"), trustlog = require("./trustlog"), changeClassMod = require("./changeclass");
 // A post asking the player who they are (ticket 1829: "If you share your character name here").
 const ASKS_IDENTITY = /\bwhich (?:character|account)\b[^.!\n]{0,40}\?|\b(?:share|tell me|send|give me|let me know|post|confirm|what(?:'|’)?s|what is|which is)\b[^.?!\n]{0,40}\b(?:(?:your|the) )?(?:character(?:'s|’s)? name|character|in-?game name|username|user name|account(?: name)?|ign)\b/i;
-const PACING_REFUSAL = /nothing in this ticket has read the game code|your last message to the player is still the newest|Keir has posted \d+ times in ticket|this task posted in ticket|already got this update|already has this waiting state|waiting on the owner's decision|another Keir task updated ticket|a developer's own task \([^)]*\) is handling a request|not appear in anything this ticket has read|no code lookup on this ticket has returned anything|nothing Keir read on this ticket contains that|this inclusion check asks at most twice|asks the player who they are|states a fact about the player's account|says the account is not linked or has no character|calls behaviour a bug, fault or defect|tells the player to change a setting|page still shows the old figure|contradicts the checked answer/i;
+const PACING_REFUSAL = /read the institution configuration|nothing in this ticket has read the game code|your last message to the player is still the newest|the player was already answered \d+ min ago|Keir has posted \d+ times in ticket|this task posted in ticket|already got this update|already has this waiting state|waiting on the owner's decision|another Keir task updated ticket|a developer's own task \([^)]*\) is handling a request|not appear in anything this ticket has read|no code lookup on this ticket has returned anything|nothing Keir read on this ticket contains that|this inclusion check asks at most twice|asks the player who they are|states a fact about the player's account|says the account is not linked or has no character|calls behaviour a bug, fault or defect|tells the player to change a setting|page still shows the old figure|contradicts the checked answer/i;
+// Refusals that are about pacing, where the post budget tells the model when and whether a retry can succeed.
+const BUDGET_REFUSAL = /this task posted in ticket|Keir has posted \d+ times in ticket|already got this update|another Keir task updated ticket|your last message to the player is still the newest|already has this waiting state|waiting on the owner's decision|told this is live/i;
 // A developer wait with only a filed bug report out: nobody owes a reply, so it backs off.
 const DEVELOPER_QUIET_WAITS = [360, 720, 1440];
 const { createDelegation, childTools } = require("./delegation");
 const prMention = require("./prmention");
 const ruleLookup = require("./rulelookup");
 const readClaim = require("./readclaim");
+const priceReport = require("./pricereport");
 const bugClaim = require("./bugclaim");
+const claimcheck = require("./claimcheck");
 const accountClaim = require("./accountclaim");
 const settingClaim = require("./settingclaim");
+const standdown = require("./standdown");
+const closing = require("./closing");
 const { isQuick } = require("./conversation");
 const { rootJob } = require("./workrecord");
+const evidenceLookup = require("./evidencelookup");
 const crypto = require("node:crypto");
 const { execFile } = require("node:child_process");
 const fs = require("node:fs");
@@ -53,6 +63,7 @@ const sharedAnswer = require("./sharedanswer");
 const { pendingHandoffs, parkedOnHandoffs } = require("./developerwatch");
 const { isAppJob } = require("./appchannel");
 const { createSupportDirectives } = require("./supportdirective");
+const ownerClose = require("./ownerclose");
 const { MUSE_TOOLS } = require("./appmuse");
 const UNANSWERED = /\?|<@!?&?\d+>|^\s*(?:how|what|why|when|where|which|who|can|could|is|are|do|does|if|help)\b/i;
 // A filing that asks for an owner call rather than a fix.
@@ -60,13 +71,24 @@ const UNANSWERED = /\?|<@!?&?\d+>|^\s*(?:how|what|why|when|where|which|who|can|c
 const ASKS_WHICH = /\b(?:which|what)\b[^.?!]{0,50}\b(?:bank|corporation|company|corp|sector|plant|page|screen|tab|country|state|party|character|fund|account)\b[^.!]*\?|\b(?:tell|show|let) me (?:which|what|where)\b[^.?!]{0,50}\b(?:page|screen|tab|sector|company|corporation)\b|\b(?:send|share|post|paste|give)\b[^.?!]{0,40}\b(?:link|url|page)\b/i;
 const DECISION_WORDS = /\b(?:compensat\w*|refund\w*|reimburs\w*|restitution|make (?:them|the player) whole|owner (?:decision|ruling|approval)|please decide|decide whether|needs? (?:a|an) (?:owner |developer )?(?:decision|ruling))\b/i;
 const ordinal = (n) => { const v = n % 100; return `${n}${v >= 11 && v <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th"}`; };
-const DISCLOSURE = "Hi, I'm Keir, the support assistant for A House Divided. I can look into this, help work out whether it's a bug and prepare a fix, but I can't promise it gets resolved until a developer or moderator steps in.";
-const { playerLeak, runtimeTalk, nameMisuse, shapeTicketPost, sentences, isCorrection } = require("./playercopy");
+const DISCLOSURE = [
+  "Hi, I'm Keir, the AI support assistant for A House Divided.",
+  "- **How I help** I can check game rules and records, investigate bugs, and prepare fixes. If my first reply misses something, tell me what to check. I can still gather evidence that helps the developers fix it faster.",
+  "- **When staff step in** Staff handle moderation and changes to account access. Some fixes need their approval before I can apply them.",
+  "- **Details that help** Tell me what happened and what you expected. A screenshot or game link helps.",
+  "- **Rate a reply** Use the buttons under my answers. Pick ⭐ or 👍 if it helped, 👎 if it missed the mark, or **Report a problem** to flag a specific issue.",
+].join("\n");
+// Owner, 2026-11-21 (ticket 1855): every new report says up front that replies come from an AI, not only a player's
+// first one. A returning player, staff and the owner get this one line instead of the full introduction.
+const AI_LINE = "I'm Keir, an AI assistant. Staff review anything that needs a decision.";
+const { playerLeak, runtimeTalk, nameMisuse, shapeTicketPost, sentences, isCorrection, ackOnly } = require("./playercopy");
 
 const SUPPORT_READS = {
   support: ["support_get", "support_search", "support_list"],
   // Keir 2.0: runbooks, design docs and Discord history, not just the code index.
-  "ops-knowledge": ["code_search", "code_read", "code_exact", "knowledge_query", "knowledge_get", "kanban_get"],
+  "ops-knowledge": ["code_search", "code_read", "code_exact", "knowledge_query", "knowledge_get", "kanban_get",
+    // Keir 11.1: the vetted public dictionary of confusable measures. A player ping may call this one tool and no other ops-knowledge read.
+    "support_evidence_lookup"],
   community: ["community_search"],
   // Keir 5.6: raw read-only game records. Ticket tasks filed "developer
   // handoffs" for single-document reads that nobody claimed, and stalled for
@@ -91,7 +113,18 @@ const SUPPORT_READS = {
     // Keir 7 (lakeside-code #69, from Keir's own capability requests): live
     // nominations and their vote deadlines, the reporter's shareholdings
     // (reporter-scoped below), and the public commodity market.
-    "nomination_records", "character_holdings", "commodity_market"],
+    "nomination_records", "character_holdings", "commodity_market",
+    // Keir 10 (W3): military forces, the reporter's own bond positions
+    // (reporter-scoped via PLAYER_PRIVATE) and a country's closed fiscal years.
+    // alt_ring_audit and alt_rank stay staff-only: owner and developer tasks read
+    // them through the full server list, automatic player tasks never do.
+    "military_roster", "trace_bonds", "country_fiscal_history",
+    // Keir 11.1: sourced multi-turn market and economy history (public), and the verified reporter's own
+    // operating results and action points (private, bound to the ticket's reporter below).
+    "market_history", "reporter_operating_results", "reporter_action_points"],
+  // Keir 10 (W3): the game's own lore wiki and glossary, the same public text the
+  // player-facing wiki shows. "How do I ..." tickets had no rulebook to read.
+  lore: ["lore_wiki_search", "lore_wiki_page", "lore_glossary", "lore_country", "lore_parties", "lore_organizations"],
 };
 const META_SUMMARY = /\b(no (further|new|additional) (post|reply|response|message)s? (is |was )?(needed|required|necessary)|nothing (further |more )?to (post|add|say)|already (answered|replied|posted|addressed|handled)\b|source channel|the (player|reporter|owner|developer) (was|has been|is) (told|answered|updated)|(task|activation|job) (finished|complete|completed|done))/i;
 // Raw game-record reads for support tasks. Account, auth, ticket, payment and
@@ -103,6 +136,8 @@ const RAW_READ_CLOSED = /^(users?|accounts?|sessions?|auth.*|.*tokens?|.*secrets
 // tickets kept probing users, adminLogs, actionAuditLog and discord_messages
 // instead of asking for the account state or escalating it (18 refusals
 // across six tasks, 2026-10-25).
+// Keir 10.1: account actions Keir cannot perform itself; a handoff about one always needs a person.
+const ACCOUNT_ACTION = /\b(?:re-?link|unlink|relinking|unban|ban appeal|lift (?:the |a |their )?(?:ban|block)|registration block|signup block|sign-?up block|device block|blocked from (?:registering|signing)|vpn (?:access|exception|whitelist|allowlist)|account recovery|recover (?:the |their |an |his |her )?(?:old )?account|merge (?:the |their )?accounts|transfer (?:the |their )?account|move (?:the |their )?(?:old )?account|change (?:the |their )?(?:login|email|discord))\b/i;
 const RAW_READ_CLOSED_NOTE = "it holds account, sign-in, contact or audit data. On a ticket, read the reporter's character with reporter_state; when the task needs the account record itself, file the exact read with raise_to_developers, kind question and needsHuman true";
 // Anchored where a bare substring would hit game fields: "ip" ends ownership,
 // membership and leadership; "address" is too broad to match anywhere.
@@ -110,10 +145,22 @@ const RAW_FIELD_CLOSED = /(email|password|passhash|hash$|token|secret|apikey|api
 const RAW_OPERATOR_CLOSED = /^\$(where|function|accumulator)$/;
 // Closed fields are also removed from returned documents: a filter check alone
 // cannot stop an unprojected read from returning them.
-function redactRaw(value, depth = 0) {
-  if (depth > 12 || !value || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map((x) => redactRaw(x, depth + 1));
-  return Object.fromEntries(Object.entries(value).filter(([k]) => !RAW_FIELD_CLOSED.test(k)).map(([k, x]) => [k, redactRaw(x, depth + 1)]));
+// Keir 10 (2026-11-15, mod-chat): the closed pattern matched "discord" anywhere, so the game setting
+// discordLinkRequiredForCharacter was silently cut from a gameConfig read and Keir told staff the requirement
+// was off when it was on. A setting is not personal data: a key shaped like a switch, limit or timer whose
+// value is a boolean, number or null stays readable. Identifiers, contact details and credentials stay closed.
+const RAW_SETTING_SHAPE = /(?:Required|Enabled|Allowed|Disabled|Mode|Stage|Gate|Limit|Timeout|Minutes|Hours|Days|Turns|Size|Count|Verification|Policy)(?:[A-Z]\w*)?$/;
+const rawSetting = (k, v) => RAW_SETTING_SHAPE.test(k) && (v === null || ["boolean", "number"].includes(typeof v));
+const rawClosed = (k, v) => RAW_FIELD_CLOSED.test(k) && !rawSetting(k, v);
+function redactRaw(value, depth = 0, hidden = null) {
+  const top = hidden === null; hidden ||= new Set();
+  let out;
+  if (depth > 12 || !value || typeof value !== "object") out = value;
+  else if (Array.isArray(value)) out = value.map((x) => redactRaw(x, depth + 1, hidden));
+  else out = Object.fromEntries(Object.entries(value).filter(([k, x]) => { const c = rawClosed(k, x); if (c) hidden.add(k); return !c; }).map(([k, x]) => [k, redactRaw(x, depth + 1, hidden)]));
+  // Say what was withheld, by name only, so a hidden field is never read as a missing one.
+  if (top && hidden.size && out && typeof out === "object" && !Array.isArray(out)) out = { ...out, withheldFields: [...hidden].slice(0, 20), withheldNote: "These fields exist in the records but are withheld from Keir as private data. Never say they are absent, off or empty; ask a developer if one matters." };
+  return out;
 }
 const oidOf = (v) => v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 1 && typeof v.$oid === "string" ? v.$oid : null;
 // Coerce read arguments to their JSON schema: numbers to strings and numeric
@@ -219,7 +266,7 @@ function rawReadArgs(tool, args) {
   const collection = String(args.collection || "");
   if (!collection) throw new Error("collection: name the game collection to read; heal_collections lists them");
   if (RAW_READ_CLOSED.test(collection)) throw new Error(`collection "${collection}" is closed to support reads: ${RAW_READ_CLOSED_NOTE}`);
-  const walk = (v) => v && typeof v === "object" && Object.entries(v).some(([k, x]) => RAW_FIELD_CLOSED.test(k) || walk(x));
+  const walk = (v) => v && typeof v === "object" && Object.entries(v).some(([k, x]) => RAW_FIELD_CLOSED.test(k) && !RAW_SETTING_SHAPE.test(k) || walk(x));
   if (walk(args.filter) || walk(args.projection)) throw new Error("contact, credential and session fields are closed to support reads");
   // Server-side JavaScript is never a read a support task needs.
   const script = (v) => v && typeof v === "object" && Object.entries(v).some(([k, x]) => RAW_OPERATOR_CLOSED.test(k) || script(x));
@@ -232,14 +279,54 @@ function rawReadArgs(tool, args) {
   }
   return out;
 }
+// Raw collections that a purpose-built read already covers. A raw read of one still works; the note on its result names the
+// typed read so the next task starts there (Sentry KEIR-A/D/F/3/P/2, 2026-11-17: Keir reaches for the raw collection first).
+const TYPED_READS = {
+  corporations: "trace_corp (one corporation) or corporation_rankings (the league table)",
+  corporateSectors: "trace_sector (stakes, capacity, margins) or sector_builds (build queue, construction financing, property transition, for-sale flag)",
+  ledgerEntries: "trace_ledger (a corporation's or character's ledger)",
+  characters: "trace_character (any character, public fields) or reporter_state (the ticket's reporter)",
+  macroCountries: "macro_history or country_fiscal",
+  statePartyOrg: "map_snapshot with scope country and metric party_org",
+  stateResourceCapacity: "extraction_market or map_snapshot with metric sector_specialization",
+  producerEconomyAccounts: "trace_account or trace_corp",
+  gameState: "game_overview (current turn, preset) or engine_health and turn_status (turn lock and processing state)",
+};
+// Close spellings of a collection that does not exist: case, a missing or extra trailing s, or one name containing the other.
+function nearCollections(name, names, limit = 5) {
+  const norm = (x) => String(x).toLowerCase().replace(/s$/, "");
+  const n = norm(name);
+  if (!n) return [];
+  return names.filter((c) => { const k = norm(c); return k === n || (n.length >= 5 && (k.includes(n) || n.includes(k))); }).slice(0, limit);
+}
+const MAP_WORLD_ONLY = new Set(["players", "parties", "gdp_growth", "inflation_rate", "unemployment_rate", "median_income_anchor", "poverty_rate", "cost_of_living", "wage_growth", "trade_growth", "prime_rate", "debt_to_gdp_ratio"]);
+const MAP_COUNTRY_METRICS = "population, approval, lean, economic_lean, social_lean, party_org, house, senate, governor, presidential, sector_specialization, candidate_roster";
+function mapSnapshotScopeCheck(args) {
+  if (args?.scope !== "country" || !MAP_WORLD_ONLY.has(String(args.metric))) return;
+  const extra = args.metric === "parties" ? " For which parties hold a country's regions use metric party_org; for a party list use the parties tool." : args.metric === "players" ? " For player counts by country or state use geo_aggregate." : " For a country's economy use country_fiscal or macro_history.";
+  throw new Error(`${args.metric} is a world-scope map layer, not available for country maps.${extra} Country scope metrics: ${MAP_COUNTRY_METRICS}. Or call map_snapshot with scope world.`);
+}
 // Finding reads are sensor evidence and public game sources only.
 // Keir 5.6.2: findings also read raw game records (same guard as tickets).
 // Without them a finding filed "please run this query" handoffs that nobody
 // claimed overnight (MNM wind-up, unpaid income tax, 2026-10-16).
+// Keir's own tools and github actions that models keep sending through read_tool with a guessed server.
+const NATIVE_NOT_READ = new Set(["turn_status", "sector_builds", "team_activity", "reporter_state", "check_draft", "player_trail", "resolve_reporter", "request_log", "past_ticket", "similar_reports", "ticket_history", "recent_changes", "source_history", "recall", "ask", "view_page", "view_attachment"]);
+const GITHUB_ACTION_NAMES = new Set(["deployed", "where", "status", "ci_failures", "ci_runs", "issues", "history", "watch", "review", "pr_diff"]);
+// A refusal that names the way out. The bare "read tool is outside support scope" was repeated up to 13 times per
+// ticket because nothing in it told the model which call to make instead.
+function outsideScopeMessage(scope, server, tool) {
+  if (NATIVE_NOT_READ.has(tool)) return `read tool is outside support scope: ${tool} is one of Keir's own tools, not a ${server} read. Call ${tool} directly as a tool, not through read_tool.`;
+  if (server === "github" || GITHUB_ACTION_NAMES.has(tool)) return `read tool is outside support scope: github is not a read_tool server. If this task has the github tool, call it with action "${tool}"; otherwise this task cannot read it.`;
+  const allowed = scope[server];
+  if (!allowed) return `read tool is outside support scope: ${server} is not a readable server here. Readable servers: ${Object.keys(scope).join(", ")}.`;
+  return `read tool is outside support scope: ${tool} is not a ${server} read available to this task. Available on ${server}: ${allowed.join(", ")}.`;
+}
 const FINDING_READS = {
   "heal-ops": ["heal_list", "heal_detect", ...SUPPORT_READS["heal-ops"]],
   turndiag: [...SUPPORT_READS.turndiag, "turn_anomalies"],
-  gamestate: [...SUPPORT_READS.gamestate.filter((n) => !["trace_character", "trace_account", "character_balance_sheet", "character_wealth_history", "character_holdings"].includes(n)), "invariant_check"],
+  gamestate: [...SUPPORT_READS.gamestate.filter((n) => !["trace_character", "trace_account", "character_balance_sheet", "character_wealth_history", "character_holdings", "trace_bonds", "reporter_operating_results", "reporter_action_points"].includes(n)), "invariant_check"],
+  lore: SUPPORT_READS.lore,
   engine: SUPPORT_READS.engine,
   sentry: SUPPORT_READS.sentry,
   "ops-knowledge": SUPPORT_READS["ops-knowledge"],
@@ -253,8 +340,14 @@ const QUICK_OWNER_READS = { ...SUPPORT_READS,
 };
 const gameKnowledge = knowledge.gameKnowledge;
 // Reads about one player: automatic tasks may only aim them at the ticket's reporter.
-const PLAYER_PRIVATE = new Set(["trace_character", "trace_account", "character_balance_sheet", "character_wealth_history", "trace_actions", "character_holdings"]);
-const QUICK_TOOLS = ["ticket_performance", "release_efficiency", "chart", "add_to_ticket", "present_choices", "owner_updates", "support_directive", "read_servers", "read_tools", "read_tool", "ticket_history", "source_history", "view_attachment", "task_progress", "channel_reply", "checkpoint", "finish", "handoff", "recall", "calculate", "recent_changes", "similar_reports", "past_ticket"];
+const PLAYER_PRIVATE = new Set(["trace_character", "trace_account", "character_balance_sheet", "character_wealth_history", "trace_actions", "character_holdings", "trace_bonds", "reporter_operating_results", "reporter_action_points"]);
+// Keir 11.1: these reads take no identity from the model at all. The broker injects the ticket reporter's character
+// and refuses any argument that names someone else, in every context that inherits the ticket (investigators included).
+const REPORTER_BOUND = new Set(["reporter_operating_results", "reporter_action_points"]);
+const IDENTITY_ARGS = ["character", "characterId", "character_id", "sequentialId", "id", "name", "player", "playerId", "username", "user", "userId", "account", "accountId", "reporter", "ticket"];
+const NOT_FOUND_LIKE = /outside support scope|not a \S+ read|unknown tool|tool not found|method not found|not available to this task/i;
+const handoffTruth = require("./handofftruth");
+const QUICK_TOOLS = ["render_preview", "ticket_command", "conversation_updates", "check_draft", "ticket_performance", "release_efficiency", "chart", "present_evidence", "add_to_ticket", "present_choices", "owner_updates", "support_directive", "read_servers", "read_tools", "read_tool", "ticket_history", "source_history", "view_attachment", "task_progress", "channel_reply", "checkpoint", "finish", "handoff", "recall", "calculate", "recent_changes", "similar_reports", "past_ticket", "turn_status", "ask"];
 // Owner-set overnight hold: /var/lib/keir-operator/prod-hold holds an ISO expiry.
 // While active, nothing reaches production: no promote to main, no prod heal.
 function prodHold() {
@@ -313,7 +406,13 @@ function localMcpUrl(value) {
   if (url.hostname === "localhost") url.hostname = "127.0.0.1";
   return url.href;
 }
-function createMcp(configFile, readToken, { gate = null } = {}) {
+// Reads that cannot connect are retried with backoff (about 15 seconds in all, inside the 30 second request budget).
+// 2026-11-17: a host reboot left every MCP refusing connections for 11 minutes while Keir was already up, and the single
+// 1.5 second retry spent 64 tool calls on "fetch failed". The retries ride out a service restart; a longer outage is
+// reported to the model as an unreachable server, not as missing data.
+const READ_RETRY_DELAYS_MS = [1500, 4000, 10000];
+const CONNECT_CODES = ["ECONNREFUSED", "ECONNRESET", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT", "EHOSTUNREACH"];
+function createMcp(configFile, readToken, { gate = null, retryDelays = READ_RETRY_DELAYS_MS } = {}) {
   const listCache = new Map(), LIST_TTL_MS = 5 * 60000;
   const servers = JSON.parse(fs.readFileSync(configFile, "utf8")).mcpServers;
   async function rpc(server, method, params, write = false, signal) {
@@ -324,10 +423,24 @@ function createMcp(configFile, readToken, { gate = null } = {}) {
     if (write && gate) gate(`The ${server} write ${params?.name || method}`);
     // Keir 8: a refused or unresolvable connection means the request never left
     // this box, so a write that fails this way provably wrote nothing.
-    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: write ? c.headers.Authorization : `Bearer ${readToken}` },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: AbortSignal.any([AbortSignal.timeout(30000), ...(signal ? [signal] : [])]) }).catch((e) => {
-      const code = e?.cause?.code || e?.code;
-      if (code === "ECONNREFUSED" || code === "ENOTFOUND") e.code = "MCP_CONNECT_REFUSED";
+    const send = () => fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: write ? c.headers.Authorization : `Bearer ${readToken}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: AbortSignal.any([AbortSignal.timeout(30000), ...(signal ? [signal] : [])]) });
+    // A read that failed to connect (an MCP restarting for a deploy) is retried once after a short pause. Writes are never retried,
+    // and neither is a read that timed out or was cancelled: those may have reached the server.
+    const res = await send().catch(async (e) => {
+      const connectFailure = (x) => x?.name === "TypeError" && /fetch failed/i.test(String(x.message)) && CONNECT_CODES.includes(x?.cause?.code || x?.code);
+      if (!write && !signal?.aborted && connectFailure(e)) {
+        for (const delay of retryDelays) {
+          await new Promise((r) => setTimeout(r, delay));
+          if (signal?.aborted) break;
+          try { return await send(); } catch (e2) { e = e2; if (!connectFailure(e2)) break; }
+        }
+      }
+      const c2 = e?.cause?.code || e?.code;
+      if (c2 === "ECONNREFUSED" || c2 === "ENOTFOUND") e.code = "MCP_CONNECT_REFUSED";
+      // Name the cause: a bare "fetch failed" gave the model and the failure counter nothing to go on. The words
+      // "fetch failed" stay in the message because the lifecycle recovery rules match them to retry the task.
+      if (e?.name === "TypeError" && /^fetch failed$/i.test(String(e.message)) && c2) e.message = `fetch failed (${c2} reaching the ${server} MCP server; it may be starting or restarting. An unreachable server says nothing about the data, so do not report records as missing)`;
       throw e; });
     const j = parseRpc(await res.text());
     if (!res.ok || j.error || j.result?.isError) {
@@ -388,7 +501,10 @@ const CLAIMS = [
   // Keir 4.1.7: "the developers have it" needs something that reached them
   // (ticket 1540 said it with nothing filed).
   { kind: "investigating", re: replyPolicy.INVESTIGATOR },
-  { kind: "escalated", re: /\b(?:the )?(?:developers?|devs?|dev team)(?: already)? (?:have|has|are (?:looking at|reviewing|aware of)|got) (?:it|this|that|the)\b|\b(?:it'?s|this is|that is|it is) (?:now )?with the (?:developers?|devs?)\b|\b(?:passed|raised|flagged|sent|reported|put) (?:it |this |that )?(?:on |up )?(?:to|with) the (?:developers?|devs?|dev team)\b|\b(?:developers?|devs?)\b[^.!?]*\b(?:it'?s|it is|that'?s) with them\b/i },
+  { kind: "escalated", re: /\b(?:the )?(?:developers?|devs?|dev team)(?: already)? (?:have|has|are (?:looking at|reviewing|aware of)|got) (?:it|this|that|the)\b|\b(?:it'?s|this is|that is|it is) (?:now )?with the (?:developers?|devs?)\b|\b(?:passed|raised|flagged|sent|reported|put) (?:it |this |that )?(?:on |up )?(?:to|with) the (?:developers?|devs?|dev team)\b|\b(?:developers?|devs?)\b[^.!?]*\b(?:it'?s|it is|that'?s) with them\b|\b(?:passed|raised|flagged|sent|reported|forwarded|handed|given|escalated)\b[^.!?]{0,80}\b(?:to|with) (?:the |our )?(?:developers?|devs?|dev team|staff|moderators?|mods)\b/i },
+  // Keir 10.1 (ticket 1834): "the developers will check" and "when the developers reply" promise a person is on it.
+  // The future tense does not excuse it: it needs the same proof as "the developers have it".
+  { kind: "escalated", always: true, re: /\b(?:the )?(?:developers?|devs?|dev team|staff|moderators?|mods)\b[^.!?]{0,40}\bwill (?:reply|respond|get back|check|look|review|contact|reach out|update)\b|\bwhen (?:the )?(?:developers?|devs?|staff|moderators?|mods) (?:reply|respond|get back|answer)\b/i },
   { kind: "written", re: /\b(?:fix|correction|patch) (?:is|has been|was) (?:now )?(?:written|ready|built|prepared|done)\b|\bhave (?:a|the) (?:fix|correction) (?:ready|written)\b|\b(?:is|are) (?:now )?in testing\b|\bgoing through (?:its |the )?(?:checks|tests)\b|\bpassed (?:its|the|all its) (?:tests|checks)\b/i },
 ];
 // "Should be gone" is the hedge that carried 1763's claims; only these mark a real future step.
@@ -418,7 +534,7 @@ function outcomeClaims(text) {
       // to the end of the claim count.
       const m = c.hedged ? c.re.exec(sentence) : null;
       const upTo = m ? sentence.slice(0, m.index + m[0].length) : sentence;
-      out.push({ kind: c.kind, future: (c.hedged ? STRICT_FUTURE : FUTURE).test(upTo), sentence: sentence.trim().slice(0, 160) });
+      out.push({ kind: c.kind, future: c.always ? false : (c.hedged ? STRICT_FUTURE : FUTURE).test(upTo), sentence: sentence.trim().slice(0, 160) });
     }
     }
   }
@@ -445,10 +561,38 @@ function similarity(a, b) {
   let both = 0; for (const w of x) if (y.has(w)) both++;
   return both / (x.size + y.size - both);
 }
-function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, discord, sandbox, conversation, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), exec = run, notebook = null, effectShadow = null, appChannel = null, appComputer = null, appQuestions = null, appMuse = () => null, codingWorkers = () => null }) {
+function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, discord, sandbox, conversation, now = () => Date.now(), exec = run, notebook = null, effectShadow = null, appChannel = null, appComputer = null, appQuestions = null, appMuse = () => null, codingWorkers = () => null}) {
+  // Keir 11.2: closing-condition settings (KEIR_QUIET_WAKES and friends); tests may pass config.closing.
+  const closingConfig = config.closing || closing.settings(process.env);
+  // Keir 11.2 third pass (review M7): the switches for the post budget, the turn rule, and quiet-wake escalation,
+  // read at each use (lib/operator/controls.js; operator.js puts them on config.controls).
+  const controlsLib = require("./controls");
+  const ctl = () => config.controls || controlsLib.DEFAULT_CONTROLS;
+  // Review M6 and the second pass's soft spot: every post a budget or turn rule holds back is recorded where a
+  // person can read it (ledger.data.refusedPosts, printed by bin/keir-preview.js): which ticket, which rule, the text.
+  function noteRefused(rule, job, ticketNo, message) {
+    const all = (d.refusedPosts ||= {});
+    all[ticketNo] = [...(all[ticketNo] || []).filter((r) => now() - r.at < 7 * 86400000), { at: now(), rule, job: job.id, text: String(message || "").slice(0, 400) }].slice(-20);
+    for (const n of Object.keys(all)) if (!all[n].some((r) => now() - r.at < 7 * 86400000)) delete all[n];
+  }
+  // Fourth pass (review N10): where a post rule cannot tell, the post goes out and the doubt is recorded here (printed by
+  // bin/keir-preview.js), never a refusal.
+  function noteDoubt(rule, job, ticketNo, message) {
+    const all = (d.postDoubts ||= {});
+    all[ticketNo] = [...(all[ticketNo] || []).filter((r) => now() - r.at < 7 * 86400000), { at: now(), rule, job: job.id, text: String(message || "").slice(0, 400) }].slice(-20);
+    for (const n of Object.keys(all)) if (!all[n].some((r) => now() - r.at < 7 * 86400000)) delete all[n];
+    ledger.audit("post_rule_doubt", { job: job.id, ticket: ticketNo, rule });
+  }
   let guildChannelCache = null;
   const reporterCache = new Map();
   const d = ledger.data;
+  async function callSupport(tool, args, write, signal) {
+    if (d.privateEvidenceTickets?.[args.number] && ["support_public_update", "support_resolve"].includes(tool)) {
+      const tools = await mcp.list("support", signal);
+      args = require("./ticketonly").narrowedArgs(args, tools, tool);
+    }
+    return mcp.call("support", tool, args, write, signal);
+  }
   // Deployed-commit probes run through the broker's own exec, like gh.
   const probe = probeWith(exec);
   const verifyLiveFix = (args) => verifyLiveFixWith({ probe, ...args });
@@ -457,6 +601,48 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
   const delegation = createDelegation({ ledger, sandbox, config, now });
   const surge = createSurge({ ledger, mcp, discord, config, now, ...(config.jevAsk ? { ask: config.jevAsk } : {}) });
   let issueFlight = Promise.resolve();
+  // Keir 11.4: owner and staff act on tickets by number (ticketcommands.js); authority is checked there from the real author.
+  const ticketCommands = require("./ticketcommands").createTicketCommands({ ledger, config, mcp, discord, effect: (...a) => effect(...a), now, ticketOf: (j) => j.ticket || ticketNumberOf(j.source?.channelName), ctl: () => ctl(), publicText: (t) => publicText(t),
+    callSupport: (...a) => callSupport(...a), closureRefusal: (...a) => commandClosureRefusal(...a) });
+  // Keir 11.4 review (M2): ticket_command resolve passes the closure guards the single-ticket resolve uses: moderation
+  // tickets, the owner's closure hold, a pending owner decision or a rule that hurts the player, the advice redirect, a
+  // ticket a staff member has claimed, the player's newest message still unanswered (read live from Discord), and the
+  // grace period after the final answer. Returns why ticket n must not be closed now, or null.
+  async function commandClosureRefusal(job, n, message, { named = false } = {}, signal) {
+    const t = await mcp.call("support", "support_get", { kind: "ticket", number: n }, false, signal).catch(() => null);
+    if (!t?.number) return "not found";
+    if (["resolved", "closed"].includes(t.status)) return `already ${t.status}`;
+    const jobs = Object.values(d.jobs).filter((j) => Number(ticketOf(j)) === Number(n));
+    const tj = d.jobs[d.seen[`ticket:${n}`]] || jobs.find((j) => j.kind === "ticket") || null;
+    if (["moderation", "investigation"].includes(t.category) || (tj?.channelId && isModerationChannel(ledger, tj.channelId))) return "moderators handle moderation tickets; Keir does not close them";
+    if (jobs.some((j) => j.ownerClosureHold) && !(job.actorId === config.ownerId && named)) return job.actorId === config.ownerId ? "it has a closure hold from an earlier owner follow-up, and this request neither named it by number nor came from its own channel" : "the owner put a hold on closing it, and only the owner can lift it";
+    const ids = new Set(jobs.map((j) => j.id));
+    const mine = Object.values(d.decisions || {}).filter((x) => ids.has(x.jobId));
+    const ev = ticketEvidence(n);
+    const lastPost = (d.ticketPosts?.[n] || []).filter((p) => !isCardPost(p)).at(-1);
+    const policy = replyPolicy.resolveRefusal({ pendingDecision: mine.some((x) => x.state === "pending"), decided: job.actorId === config.ownerId || mine.some((x) => x.type !== "approval" && ["approved", "selected"].includes(x.state)),
+      fixed: ev.written.done || ev.main.done || ev.money.done, texts: t.category === "suggestion" ? [] : [message, lastPost?.text] });
+    if (policy) return policy.replace(/^Not (?:closed|resolved)[:.]?\s*/i, "");
+    if (tj) { try { require("./advicerouting").guardResolution(tj, d, { message }); } catch (e) { return String(e.message); } }
+    const staffIds = new Set([config.ownerId, ...(config.staffIds || [])].filter(Boolean));
+    if (jobs.some((j) => j.kind === "ticket" && !JOB_TERMINAL.includes(j.state) && Math.max(j.lastPlayerAt || 0, j.observedPlayerAt || 0) > (j.lastPublishedAt || 0))) return "the player is still waiting for an answer";
+    const channels = await discord("GET", `/guilds/${config.guildId}/channels`).catch(() => null);
+    if (!Array.isArray(channels)) return "the ticket channels could not be read, so a newer player message cannot be ruled out";
+    const channel = Array.isArray(channels) ? channels.find((c) => (!tj?.channelId || c.id === tj.channelId) && String(c.name || "").endsWith(`-${n}`)) : null;
+    if (channel) {
+      const rows = await discord("GET", `/channels/${channel.id}/messages?limit=100`).catch(() => null);
+      if (!Array.isArray(rows)) return "its channel could not be read, so a newer player message cannot be ruled out";
+      const claimant = rows.map((m) => ticketClaim(m, config, d.channels[channel.id]?.claimReleasedAt)).find(Boolean) || d.channels[channel.id]?.claimedBy;
+      if (claimant && claimant !== job.actorId) return "a staff member has claimed it; they close it";
+      const ordered = rows.filter((m) => m?.author && m.id).sort((a, b) => BigInt(a.id) < BigInt(b.id) ? -1 : 1);
+      const lastHuman = ordered.filter((m) => !m.author.bot).at(-1);
+      if (lastHuman && !staffIds.has(lastHuman.author.id) && UNANSWERED.test(String(lastHuman.content || "")) && !ordered.some((m) => BigInt(m.id) > BigInt(lastHuman.id) && (m.author.bot || staffIds.has(m.author.id))))
+        return "the player's newest message has no answer yet";
+    }
+    const answerAt = tj?.resolutionReadyAt || 0;
+    if (answerAt && now() - answerAt < config.closeGraceMs) return `the player got the final answer ${Math.max(1, Math.round((now() - answerAt) / 60000))} minutes ago; the closure grace period has ${Math.ceil((config.closeGraceMs - (now() - answerAt)) / 60000)} minutes left`;
+    return null;
+  }
   const ownerDirected = (job) => job.kind === "command" && job.role === "owner" && job.actorId === config.ownerId && job.source?.authorId === config.ownerId;
   const developerTask = (job) => job.kind === "command" && [config.ownerId, ...config.staffIds].includes(job.actorId) && job.source?.authorId === job.actorId && ["owner", "support"].includes(job.role);
   // A ticket a developer opened for their own internal work (its opening request
@@ -471,13 +657,13 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
     if (WRITE_LIKE.test(String(tool || ""))) return false;
     const watch = require("./roles").roleOf(job, ledger.data.jobs) === "watchkeeper";
     if (isQuick(job) && job.role === "owner") return Boolean(QUICK_OWNER_READS[server]?.includes(tool));
-    if (job.role === "player") return server === "gamestate" || (server === "support" && tool === "support_get");
+    if (job.role === "player") return server === "gamestate" || (server === "support" && tool === "support_get") || (server === evidenceLookup.SERVER && tool === evidenceLookup.TOOL);
     if (job.role === "owner" || developerTask(job)) return !watch || Boolean(require("./roles").WATCH_READS[server]?.includes(tool));
     return Boolean(readScope(job)[server]?.includes(tool));
   };
   if (process.env.KEIR_READY_READS === "0") config.readyReads = false;
   const readyReads = require("./readyreads").createReadyReads({ mcp, stateDir: config.stateDir, readable, embed: config.embed || null, log: config.log || (() => {}) });
-  const readServers = (job) => require("./roles").roleOf(job, ledger.data.jobs) === "watchkeeper" ? Object.keys(require("./roles").WATCH_READS) : job.kind === "finding" ? Object.keys(FINDING_READS) : (job.role === "owner" || developerTask(job)) ? (isQuick(job) ? Object.keys(QUICK_OWNER_READS).filter((s) => mcp.servers().includes(s)) : mcp.servers()) : job.role === "player" ? ["gamestate", "support"] : Object.keys(SUPPORT_READS);
+  const readServers = (job) => require("./roles").roleOf(job, ledger.data.jobs) === "watchkeeper" ? Object.keys(require("./roles").WATCH_READS) : job.kind === "finding" ? Object.keys(FINDING_READS) : (job.role === "owner" || developerTask(job)) ? (isQuick(job) ? Object.keys(QUICK_OWNER_READS).filter((s) => mcp.servers().includes(s)) : mcp.servers()) : job.role === "player" ? ["gamestate", "support", evidenceLookup.SERVER] : Object.keys(SUPPORT_READS);
   function active(job, states = ["running"]) {
     // Say why and that the turn is over: the bare phrase kept models calling
     // tools after a merge or finish (replay 2026-10-19: up to 21 calls).
@@ -486,8 +672,14 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
     if (job.deadline < now()) throw new Error("task execution authority is inactive: this task's deadline has passed. Stop now: make no more tool calls.");
     require("./supporttakeover").assertCanAct(d, job);
   }
+  const coordinatorHolds = require("./coordinatorhold").createCoordinatorHolds({ stateDir: config.stateDir, now });
+  function assertNotHeld(ticket) {
+    const hold = coordinatorHolds.held(ticket);
+    if (hold) throw new Error(`The coordinator is answering ticket ${ticket} directly. Post nothing on it; finish now with no further tool calls.`);
+  }
   async function supportAuthority(job, states, { decisionNotice = false } = {}) {
     active(job, states);
+    assertNotHeld(job.ticket);
     if (config.supportDeferred(job)) throw new Error("another coordinator owns the active support shift");
     // A public update while the owner decides follows the same one-notice rule
     // as channel_reply (guardTicketPost); every other support write still waits.
@@ -509,6 +701,10 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
     active(job);
     const old = job.effects[key];
     if (old?.state === "done") return old.result;
+    conversationTurn.check(job);
+    // Keir 10.1.13: nothing is said to a player on a ticket that is over (1842 got "still working on it" a minute after it closed).
+    if (settle?.kind === "reply" && settle.ticket) assertNotHeld(settle.ticket);
+    if (settle?.kind === "reply" && settle.ticket) { const why = require("./ticketstate").endedReason(d, settle.ticket, job); if (why) { ledger.audit("post_blocked_ticket_ended", { job: job.id, ticket: settle.ticket, why }); throw new Error(`Ticket ${settle.ticket} has ended (${why}). Nothing more is posted to the player. Finish now with no further tool calls.`); } }
     // A merge receipt is settled from GitHub by effectrecovery.js; asking the
     // owner to inspect it pinged them about a race that fixes itself (ticket 1619).
     if (old && old.state !== "rejected") throw new Error(require("./effectrecovery").MERGE_KEY.test(key)
@@ -620,15 +816,18 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
       written: { done: written },
       development: { done: merged || release.some((r) => r.development) },
       staging: { done: release.some((r) => r.staging) },
-      main: { done: release.some((r) => r.main) },
+      main: { done: release.some((r) => r.main) && require("./livecoverage").mainCovered(jobs) },
+      mainOwn: { done: require("./livecoverage").ownMainReceipt(jobs, Object.values(d.actions || {})) },
       // "Live, confirmed in game" (review 2026-10-19: 1602's card said it for a
       // change that never moved the player's mine): a turn processed after
       // the fix, then a game read after that turn.
-      verified: { done: release.some((r) => r.main) && jobs.some((j) => (j.turnChecks || []).some((at) => (j.lastGameReadAt || 0) > at)) },
+      verified: { done: release.some((r) => r.main) && require("./livecoverage").mainCovered(jobs) && jobs.some((j) => (j.turnChecks || []).some((at) => (j.lastGameReadAt || 0) > at)) },
       // Keir 8.4 (owner, 2026-11-06): "handed to the developers" needs a real queue item, pull request or
       // decision; "handed to an investigator" needs a real investigation job. Nobody-assigned handoffs
       // were posted on 1766 and 1773.
-      escalated: { done: jobs.some((j) => (j.raisedToDevelopers || []).some((r) => r.id) || (j.pullRequests || []).length || j.trackerRaised) || Object.values(d.decisions || {}).some((x) => ids.has(x.jobId)) },
+      // Keir 10.1 (ticket 1834): Keir's own self-assigned card reaches nobody, so it is not proof.
+      // Keir 11.4 (ticket 1872): a card Keir's own coding worker took, and Keir's own pull request, are Keir's work, not the developers'.
+      escalated: { done: handoffTruth.developerReceipts(d, ticketNo, jobs).length > 0 || jobs.some((j) => j.trackerRaised) || Object.values(d.decisions || {}).some((x) => ids.has(x.jobId)) },
       investigating: { done: jobs.some((j) => (j.investigations || []).some((id) => d.jobs[id])) },
     };
   }
@@ -642,21 +841,21 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
     main: "\"live\" needs github where to show the fix on main (and turn-worker/production for turn fixes).",
     verified: "saying it is fixed, working, gone or now shows correctly needs the fix live on main, a turn processed on it, and a read of this player's own figures after that turn and after their last message. Until then say it is released and ask them to check after the next turn, or check it yourself first.",
     investigating: "\"handed to an investigator\" needs a real investigation job: call delegate_investigation with one bounded question first. Until then say you are digging into it yourself.",
-    escalated: "\"the developers have it\" needs something that reached them: call raise_to_developers (or sync the ticket tracker, or open a decision). Until then say you will pass it on.",
+    escalated: "\"the developers have it\" needs a handoff a person holds: a raised item no Keir worker took, a question with needsHuman, or an open owner decision. If your own coding worker or pull request has it, say \"I am preparing a fix\" or \"My fix is in testing\" instead.",
   };
   // One public voice per ticket: no near-duplicate updates, and no second task
   // talking over the one that just posted (tickets 1500, 1506, 1507).
   // Keir 2.0: every checkable figure in a public post must come from something
   // read this activation (or a registered calculation over such figures).
   function guardNumbers(job, message) {
-    const missing = knowledge.unsupportedNumbers(message, job.evidence || []);
+    const missing = knowledge.unsupportedNumbers(message, job.evidence || [], job.typedFacts || []);
     if (missing.length) throw new Error(`Not posted: ${missing.slice(0, 5).join(", ")} ${missing.length === 1 ? "does" : "do"} not appear in anything you read this activation. If you worked it out from figures you read, call calculate with that expression (for example "41288610 / 312540") and post the same reply; it then passes. Otherwise read the figure with a tool first or leave it out. Never hand the arithmetic to the player instead.`);
   }
   // Keir 9: ticket posts get the same number check, against everything this ticket has read (earlier
   // activations included). Refused at most twice per ticket, then skipped and audited (no loops, no
   // silenced player).
   function guardTicketNumbers(job, ticketNo, message) {
-    const missing = require("./sources").unsupported(message, require("./sources").ticketEvidence(ledger, job, ticketNo));
+    const missing = require("./sources").unsupported(message, require("./sources").ticketEvidence(ledger, job, ticketNo), require("./sources").ticketFacts(ledger, job, ticketNo));
     if (!missing.length) return;
     const counts = (d.numberCheckRefused ||= {});
     if ((counts[ticketNo] || 0) >= require("./sources").MAX_REFUSALS) {
@@ -674,14 +873,8 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
     if (hit) { ledger.audit("second_look_refused", { job: job.id, ticket: ticketNo, idea: hit.idea }); throw new Error(`Not posted: "${hit.sentence}" brings back an idea this ticket already ruled out ("${hit.idea}"). If you have new evidence, record it as a fact first and close the ruled-out entry; otherwise drop the claim.`); }
   }
   // Keir 4.0 (owner, 2026-10-14): the first thing Keir says in a ticket sets
-  // expectations. It can look into the problem, work out whether it is a bug
-  // and prepare a fix, but it cannot promise an outcome without a developer
-  // or moderator. Posted once per ticket, before Keir's first post there;
-  // tickets Keir already spoke in are left as they are.
-  // Owner, 2026-10-14: Keir remembers people across tickets. A player hears
-  // the introduction once, on their first ticket; after that a returning
-  // player is welcomed back with the count of tickets they have filed. Staff
-  // filing a ticket get no introduction at all.
+  // expectations before its first real reply. First-time players get the
+  // welcome once. Returning players and staff go straight to the reply.
   async function openingFor(n) {
     const one = await mcp.call("heal-ops", "heal_query", { env: "prod", collection: "tickets", filter: { ticketNumber: n }, projection: { discordUserId: 1, discordDisplayName: 1, discordUsername: 1, "publicUpdates.key": 1 }, limit: 1 }, false);
     const t = one?.docs?.[0];
@@ -692,7 +885,7 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
     if (Array.isArray(t?.publicUpdates) && t.publicUpdates.length) return { text: null, answered: true };
     if (!t?.discordUserId) return { text: DISCLOSURE };
     const uid = String(t.discordUserId);
-    if (uid === config.ownerId || (config.staffIds || []).includes(uid)) return { text: null, staff: true };
+    if (uid === config.ownerId || (config.staffIds || []).includes(uid)) return { text: AI_LINE, staff: true };
     const prior = await mcp.call("heal-ops", "heal_query", { env: "prod", collection: "tickets", filter: { discordUserId: uid, ticketNumber: { $lt: n } }, projection: { ticketNumber: 1 }, limit: 200 }, false);
     const count = Number(prior?.matched ?? (prior?.docs || []).length) + 1;
     const introduced = (d.introduced ||= {})[uid] || (prior?.docs || []).some((x) => d.disclosed?.[x.ticketNumber]?.posted);
@@ -702,13 +895,16 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
     // was not filed by the player. "This is your 23rd ticket, thank you for
     // submitting it" read as shaming there, so it gets no count and no thanks.
     const keirOpened = Object.values(d.jobs).some((j) => Object.values(j.openedTickets || {}).some((r) => Number(r?.number) === n));
-    if (keirOpened) return { text: introduced ? "I opened this ticket from your message so it can be tracked here." : `${DISCLOSURE} I opened this ticket from your message so it can be tracked here.` };
+    if (keirOpened) {
+      const openedFromChat = "I opened this ticket from your message so it can be tracked here.";
+      return { text: introduced ? `${AI_LINE} ${openedFromChat}` : DISCLOSURE.replace("\n", `\n${openedFromChat}\n`) };
+    }
     // Review 2026-11-01 (owner): the ticket count and thanks were padding
     // ahead of the answer ("Welcome back, Larry Fink. This is your 58th
     // ticket"). A new player hears the introduction once; a returning player
     // gets no opener, and Keir's first real post is the answer.
     if (!introduced) return { text: DISCLOSURE, count };
-    return { text: null, returning: true, count };
+    return { text: AI_LINE, returning: true, count };
   }
   async function ensureDisclosure(ticketNo) {
     const n = Number(ticketNo);
@@ -722,7 +918,7 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
     if (!opening.text) { d.disclosed[n] = { at: now(), posted: false, ...(opening.answered ? { answered: true } : opening.returning ? { returning: true, count: opening.count } : { staff: true }) }; ledger.save(); return; }
     try {
       require("./supporttakeover").assertCanAct(d, { ticket: n });
-      await mcp.call("support", "support_public_update", { kind: "ticket", number: n, message: opening.text, deliver: true, update_kind: "progress", delivery_mode: "reply" }, true);
+      await callSupport("support_public_update", { kind: "ticket", number: n, message: opening.text, deliver: true, update_kind: "progress", delivery_mode: "reply" }, true);
       d.disclosed[n] = { at: now(), posted: true, ...(opening.count ? { count: opening.count } : {}) }; ledger.save();
       ledger.audit("disclosure_posted", { ticket: n, count: opening.count || null, returning: !opening.text.startsWith("Hi, I'm Keir") });
     } catch (e) { d.disclosed[n] = { at: now(), posted: false, error: String(e.message).slice(0, 200) }; ledger.save(); }
@@ -764,7 +960,7 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
       st.turns += 1;
       if (!st.plainPosted) {
         st.plainPosted = true;
-        try { await mcp.call("support", "support_public_update", { kind: "ticket", number: ticketNo, message: pc.PLAIN, deliver: true, update_kind: "progress", delivery_mode: "reply" }, true); }
+        try { await callSupport("support_public_update", { kind: "ticket", number: ticketNo, message: pc.PLAIN, deliver: true, update_kind: "progress", delivery_mode: "reply" }, true); }
         catch (e) { st.plainPosted = false; ledger.audit("page_check_post_failed", { ticket: ticketNo, error: String(e.message).slice(0, 160) }); }
       }
       if (job && ["waiting", "blocked"].includes(job.state)) { job.state = "queued"; job.wakeAt = 0; }
@@ -790,8 +986,212 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
       ? "Not posted: the player's page still shows the old figure after the fix and a turn on it, so it is not fixed. The player has been told the change is out and you are checking why. Find the cause; do not say it is fixed until the figure changes."
       : "Not posted: the player's own page could not be re-read to confirm the fix, so it cannot be called fixed. Say the change is released and ask them to check after the next turn.");
   }
+  // Keir 10.4 (ticket 1852): never tell the player "no fix needed" or post a correction while staff, a card, a worker or a PR
+  // is already on the issue. Reads team_activity (cached 60 s); a failed read lets the post through. Refused at most three
+  // times per ticket, so a post is never stuck on it.
+  async function teamCoverGate(job, ticketNo, message, opts = {}, kindOverride = null) {
+    if (opts.system || opts.collect || job.kind !== "ticket" || job.role === "player" || !ticketNo) return;
+    const teamCover = require("./teamcover"), kind = kindOverride || teamCover.conclusionOf(message);
+    if (!kind) return;
+    const refused = (d.teamCoverRefusals ||= {});
+    if ((refused[ticketNo] || 0) >= 3) return;
+    job.teamActivityAt = now();
+    const activity = await w3.teamActivity(job, { ticket: ticketNo }).catch((e) => { ledger.audit("team_activity_failed", { job: job.id, ticket: ticketNo, error: String(e.message).slice(0, 200) }); return null; });
+    const why = teamCover.refusal(kind, activity);
+    if (!why) return;
+    refused[ticketNo] = (refused[ticketNo] || 0) + 1; ledger.save();
+    ledger.audit("team_cover_refused", { job: job.id, ticket: ticketNo, conclusion: kind, attempt: refused[ticketNo], staffSaidFixing: Boolean(activity.staffSaidFixing) });
+    throw new Error(`${why}\n${activity.report}`);
+  }
+  // Keir 11.4 review: what the deflection guard needs to tell a false claim from a true one.
+  function deflectionContext(job, ticketNo) {
+    const previewLib = require("./preview");
+    return { d, job, ticketNo: ticketNo || null, jobs: ticketNo ? Object.values(d.jobs).filter((j) => ticketOf(j) === ticketNo) : [], config,
+      previewFailed: Boolean(job.previewFailure), renderOffered: previewLib.requested(job, config) || (job.role === "owner" && job.replyChannel === "app"),
+      ticketCommandsOn: ctl().gate("crossTicketActions").run && !ticketCommands.refusal(job) };
+  }
+  // Keir 11.4 review (B1, M1): a refusal is never the end of an answer. The first two deflection refusals in an activation
+  // name the true sentence to use; after that the message goes out without the sentences that make the false claim, so a
+  // player owed an answer gets it instead of the code's "no confirmed answer" line. Returns the text to post.
+  function deflectionGate(job, ticketNo, message) {
+    const ctx = deflectionContext(job, ticketNo);
+    const t = handoffTruth.deflection(message, ctx);
+    if (!t) return message;
+    const kind = /you can render/.test(t) ? "render" : /ticket_command/.test(t) ? "read_only" : "handoff";
+    const budget = job.deflectionRefusals?.at === (job.startedAt || 0) ? job.deflectionRefusals : (job.deflectionRefusals = { at: job.startedAt || 0, n: 0 });
+    if (budget.n < 2) {
+      budget.n += 1; ledger.audit("deflection_refused", { job: job.id, ticket: ticketNo || null, kind, attempt: budget.n }); ledger.save();
+      throw new Error(t);
+    }
+    const kept = handoffTruth.withoutDeflections(message, ctx);
+    if (!kept) { ledger.audit("deflection_refused", { job: job.id, ticket: ticketNo || null, kind, attempt: budget.n + 1, empty: true }); throw new Error(`${t} Nothing else in the message is left to post.`); }
+    ledger.audit("deflection_stripped", { job: job.id, ticket: ticketNo || null, kind }); ledger.save();
+    return kept;
+  }
+  // Keir guardrails (owner decision 2026-11-22, audit sections 4 and 6). Pure rules live in guardrails.js.
+  // Incident facts: open incidents and turn failures of the last 24 hours, cached for a minute across jobs.
+  const guardrails = require("./guardrails");
+  let incidentCache = { at: 0, ctx: null };
+  async function incidentFacts(job, signal) {
+    if (!(incidentCache.ctx && now() - incidentCache.at < 60000)) {
+      const [recent, detail, open] = await Promise.allSettled([mcp.call("engine", "recent_turns", { limit: 30 }, false, signal), mcp.call("turndiag", "turn_failure_detail", { attempts: 8 }, false, signal), incidents.openIncidents(mcp, { now: now(), signal })]);
+      const readable = recent.status === "fulfilled" || detail.status === "fulfilled";
+      const rows = [...(recent.status === "fulfilled" ? guardrails.turnRows(recent.value) : []), ...(detail.status === "fulfilled" ? guardrails.failureRows(detail.value) : [])];
+      incidentCache = { at: now(), ctx: guardrails.incidentContext({ incidents: open.status === "fulfilled" ? open.value : [], rows, now: now(), readable }) };
+    }
+    if (job) job.incidentContext = incidentCache.ctx;
+    return incidentCache.ctx;
+  }
+  // A ticket lane that player-facing guardrails apply to: not the owner, not a developer's own task.
+  const playerFacing = (job) => job.kind === "ticket" && !job.codingParent && job.role !== "owner" && !developerTask(job);
+  // A needsHuman card for a person, filed straight on the board (not through raise_to_developers, whose own gates send an
+  // owner-decision question back to the model) with one owner alert. Returns the card id or null.
+  async function fileHumanCard(job, ticketNo, key, title, detail) {
+    let id = null;
+    try { const r = await mcp.call("ops-knowledge", "kanban_add", { product: "a-house-divided", title: String(title).slice(0, 300), detail: `${detail}\n\nRaised by Keir from ticket ${ticketNo}.`, kind: "task", lane: "next", actor: "keir" }, true); id = r?.id ?? null; }
+    catch (e) { ledger.audit("human_card_failed", { job: job.id, ticket: ticketNo, key, error: String(e.message).slice(0, 200) }); }
+    ledger.notify(`${key}:${ticketNo}`, "owner", `Ticket ${ticketNo} needs a person: ${title}\n\n${String(detail).slice(0, 900)}`);
+    ledger.save();
+    return id;
+  }
+  // One owner card per ticket for balance, design or intent questions, then a staff-review line for the player.
+  async function fileOwnerCard(job, ticketNo, why, detail) {
+    const cards = (d.ownerCards ||= {});
+    if (cards[ticketNo]) return cards[ticketNo];
+    const body = guardrails.ownerCardBody({ ticket: ticketNo, why, detail });
+    cards[ticketNo] = { at: now(), why: String(why).slice(0, 120), id: null }; ledger.save();
+    cards[ticketNo].id = await fileHumanCard(job, ticketNo, "ownercard", body.title, body.detail);
+    ledger.audit("owner_card_filed", { job: job.id, ticket: ticketNo, why: String(why).slice(0, 120), card: cards[ticketNo].id }); ledger.save();
+    return cards[ticketNo];
+  }
+  // Auto-escalate: one short "staff are reviewing" post, needsHuman card (alerts the owner), then Keir stops on the ticket.
+  async function escalateTicket(job, ticketNo, why, detail) {
+    const record = (d.ticketEscalations ||= {});
+    if (!ticketNo || record[ticketNo]) return record[ticketNo] || null;
+    if (await ownedElsewhere(job, ticketNo)) { ledger.audit("escalation_quiet_owned", { job: job.id, ticket: ticketNo, why }); return null; }
+    record[ticketNo] = { at: now(), why, detail: String(detail || "").slice(0, 300) }; ledger.save();
+    try {
+      await callSupport("support_public_update", { kind: "ticket", number: ticketNo, message: guardrails.STAFF_REVIEWING, deliver: true, update_kind: "progress", delivery_mode: "reply" }, true);
+      recordTicketPost(job, ticketNo, guardrails.STAFF_REVIEWING);
+    } catch (e) { ledger.audit("escalation_post_failed", { job: job.id, ticket: ticketNo, error: String(e.message).slice(0, 200) }); }
+    record[ticketNo].card = await fileHumanCard(job, ticketNo, "escalation", `Ticket ${ticketNo}: staff review needed (${why.replace(/_/g, " ")})`, `Keir stopped posting on this ticket because ${detail}. A person should read the ticket and answer the player.`);
+    if (job.channelId) { try { require("./ticketpause").setPause(ledger, job.channelId, ticketNo, true, { authorId: "keir-escalation", messageId: null, at: new Date(now()).toISOString() }, now()); } catch (e) { ledger.audit("escalation_pause_failed", { job: job.id, ticket: ticketNo, error: String(e.message).slice(0, 200) }); } }
+    ledger.audit("ticket_escalated", { job: job.id, ticket: ticketNo, why, detail: String(detail || "").slice(0, 200) }); ledger.save();
+    return record[ticketNo];
+  }
+  // A rule direction the owner already chose for this ticket (an answered choice in the last 14 days), or null.
+  function ruleDirectionChosen(job) {
+    const n = ticketOf(job), ids = new Set(Object.values(d.jobs).filter((j) => j.id === job.id || (n && ticketOf(j) === n) || j.id === job.codingParent).map((j) => j.id));
+    return Object.values(d.decisions || {}).find((x) => (ids.has(x.jobId) || (n && Number(x.ticket) === n)) && x.options && ["selected", "answered", "approved"].includes(x.state) && now() - (x.answeredAt || x.at || 0) < 14 * 86400000) || null;
+  }
+  // Owner rule 2026-11-23 (ticket 1884: a "needs a person (wake cap)" DM while a developer agent was posting to the player):
+  // before Keir steps in on a ticket, it checks whether someone already has it. A worker or agent unit on the ticket, a
+  // staff "I'm fixing it", a card or PR naming the ticket (team_activity), or a public update in the last two hours that
+  // Keir did not post. If so, Keir stays quiet: no hand-off, no post, no owner message. The answer is cached on the
+  // ledger for the sweeper (d.ticketOwners), which has no network of its own.
+  const OWNED_MS = 2 * 3600000;
+  const normPost = (t) => String(t || "").toLowerCase().replace(/\s+/g, " ").slice(0, 120);
+  async function ownedElsewhere(job, ticketNo) {
+    // A ticket handed back to Keir (handback.js) is Keir's, whoever posted on it last.
+    const root = d.jobs[d.seen?.[`ticket:${ticketNo}`]];
+    if (job.handback || root?.handback) { (d.ticketOwners ||= {})[ticketNo] = { at: now(), owned: false, handback: true }; return null; }
+    let who = null;
+    try {
+      const act = await w3.teamActivity(job, { ticket: ticketNo });
+      if (act?.covered) who = { by: act.staffSaidFixing ? "staff" : "team", detail: String(act.report || "").split("\n").slice(1, 4).join(" ").slice(0, 300) };
+    } catch (e) { ledger.audit("ownership_check_failed", { ticket: ticketNo, source: "team_activity", error: String(e.message).slice(0, 160) }); }
+    if (!who) {
+      try {
+        const rec = await mcp.call("support", "support_get", { kind: "ticket", number: ticketNo }, false);
+        const mine = new Set((d.ticketPosts?.[ticketNo] || []).map((p) => normPost(p.text)));
+        const other = (rec?.publicUpdates || []).filter((u) => now() - Date.parse(u.at || 0) < OWNED_MS && u.delivery?.status === "posted" && !mine.has(normPost(u.message))
+          && ![guardrails.STAFF_REVIEWING, guardrails.CAP_HANDOFF_LINE, guardrails.RECHECK_LINE, AI_LINE, DISCLOSURE].includes(u.message)
+          // Keir's own opener and status card are posted outside ticketPosts; they are not another agent owning the ticket.
+          && !String(u.message || "").startsWith("Hi, I'm Keir") && !String(u.key || "").startsWith("status-card:")).at(-1);
+        if (other) who = { by: "agent", detail: `posted to the player at ${String(other.at).slice(11, 16)} UTC: "${String(other.message).slice(0, 160)}"` };
+      } catch (e) { ledger.audit("ownership_check_failed", { ticket: ticketNo, source: "support_get", error: String(e.message).slice(0, 160) }); }
+    }
+    (d.ticketOwners ||= {})[ticketNo] = { at: now(), owned: Boolean(who), ...(who || {}) }; ledger.save();
+    return who;
+  }
+  // 2026-11-23 (ticket 1891, owner "always a worker"): the wake cap, a player challenging Keir and a second correction all
+  // hand the ticket to a worker run, never to staff who are not there. The task waits as before; the worker's report wakes
+  // it. The player gets one plain line (recorded as a promise by the post path). At most one hand-off per ticket and reason
+  // in HANDOFF_MS. Only when no worker can start does the old staff escalation run, and then without an owner DM.
+  const HANDOFF_MS = 6 * 3600000;
+  async function workerHandoff(job, ticketNo, why, detail) {
+    const rec = (d.capHandoffs ||= {}), key = why === "wake_cap" ? String(ticketNo) : `${ticketNo}:${why}`;
+    const prev = rec[key];
+    if (prev && now() - prev.at < HANDOFF_MS) return null;
+    const owner = await ownedElsewhere(job, ticketNo);
+    if (owner) { rec[key] = { at: now(), quiet: owner.by }; ledger.audit("handoff_quiet_owned", { job: job.id, ticket: ticketNo, why, by: owner.by }); ledger.save(); return null; }
+    const cw = codingWorkers();
+    const reason = why === "wake_cap" ? `Keir's ticket task hit its retry limit (${(job.runStarts || []).filter((t) => now() - t < 3600000).length} runs in the last hour) without settling the ticket`
+      : why === "player_challenge" ? `The player disputed Keir's answer (${detail}). Recheck every claim Keir made on this ticket against the code and live data, and say plainly which were right and which were wrong`
+      : `Keir corrected itself more than once on this ticket (${detail}). Recheck every claim it made against the code and live data`;
+    let out = null;
+    try { out = cw ? cw.queueInvestigation({ job, reason, stall: true }) : null; }
+    catch (e) { ledger.audit("cap_handoff_failed", { job: job.id, ticket: ticketNo, why, error: String(e.message).slice(0, 200) }); }
+    const run = out?.run || null;
+    if (!run) {
+      ledger.audit("cap_handoff_failed", { job: job.id, ticket: ticketNo, why, reason: String(out?.reason || "coding workers are not running").slice(0, 200) });
+      return escalateTicket(job, ticketNo, why, `${detail}; no worker could be started (${out?.reason || "coding workers are not running"})`);
+    }
+    rec[key] = { at: now(), run: run.id, existing: Boolean(out.skipped) }; ledger.save();
+    if (!out.skipped) {
+      const line = why === "wake_cap" ? guardrails.CAP_HANDOFF_LINE : guardrails.RECHECK_LINE;
+      try {
+        await callSupport("support_public_update", { kind: "ticket", number: ticketNo, message: line, deliver: true, update_kind: "progress", delivery_mode: "reply" }, true);
+        recordTicketPost(job, ticketNo, line);
+      } catch (e) { ledger.audit("cap_handoff_post_failed", { job: job.id, ticket: ticketNo, error: String(e.message).slice(0, 200) }); }
+    }
+    ledger.audit("cap_handoff", { job: job.id, ticket: ticketNo, why, run: run.id, existing: Boolean(out.skipped) }); ledger.save();
+    return { why, handedTo: run.id };
+  }
+  // Called when a ticket job wakes (player message) and when the wake cap trips. Returns the escalation if one just happened.
+  async function escalationCheck(job, { wakeCapped = false } = {}) {
+    const ticketNo = ticketOf(job);
+    if (!ticketNo || !playerFacing(job) || job.role === "player") return null;
+    const checked = (d.escalationChecked ||= {});
+    const human = [job.source, ...(job.requestInbox || []), ...(job.inbox || [])].filter((m) => m && m.content && m.role !== "system" && !["owner", "support", "developer"].includes(m.role) && !m.investigationResult && !m.codingResult && ![config.ownerId, ...config.staffIds, config.botId].includes(m.authorId));
+    const fresh = human.filter((m) => m.messageId && !checked[m.messageId]);
+    for (const m of fresh) checked[m.messageId] = now();
+    for (const k of Object.keys(checked)) if (now() - checked[k] > 7 * 86400000) delete checked[k];
+    const corrections = (d.ticketPosts?.[ticketNo] || []).filter((p) => /^correction\b/i.test(String(p.text || "").trim())).length + ((ledger.data.audit || []).filter((a) => a.kind === "correction_posted" && a.ticket === ticketNo).length);
+    // A challenge only counts once Keir has answered: an opening report that says "this is wrong" is the bug report itself.
+    const replied = Boolean(job.lastPublishedAt) || (d.ticketPosts?.[ticketNo] || []).length > 0 || Boolean(d.lastSubstantive?.[ticketNo]);
+    // Corrections hand off once per new correction: an old count must not re-fire a recheck every HANDOFF_MS after the
+    // ticket was answered (1884 got a "rechecking" line hours after staff confirmed the answer).
+    const handled = (d.correctionHandoffs ||= {})[ticketNo] || 0;
+    const newCorrections = corrections >= guardrails.CORRECTIONS_LIMIT && corrections > handled ? corrections : 0;
+    if (newCorrections) d.correctionHandoffs[ticketNo] = corrections;
+    const e = guardrails.escalation({ playerText: replied ? fresh.map((m) => m.content).join("\n") : "", corrections: newCorrections, wakeCapped, already: Boolean(d.ticketEscalations?.[ticketNo]) });
+    ledger.save();
+    return e ? workerHandoff(job, ticketNo, e.why, e.detail) : null;
+  }
+  // Everything a player-facing post must pass for the incident, claim and scope guardrails. Throws a refusal.
+  async function guardrailGates(job, ticketNo, message, opts = {}) {
+    if (!playerFacing(job) || job.role === "player") return;
+    const esc = d.ticketEscalations?.[ticketNo];
+    if (esc && !opts.escalation) { ledger.audit("post_blocked_escalated", { job: job.id, ticket: ticketNo, why: esc.why }); throw new Error(`Ticket ${ticketNo} was handed to staff (${esc.why.replace(/_/g, " ")}). Nothing more is posted to the player. Finish now with no further tool calls.`); }
+    const scope = guardrails.scopeProblem(message);
+    if (scope) {
+      ledger.audit("scope_refused", { job: job.id, ticket: ticketNo, kind: scope.kind });
+      await fileOwnerCard(job, ticketNo, scope.kind === "offer" ? "feature or design request" : "question about the owner's intent", `What the player asked and what the lane drafted:\n${String(job.source?.content || "").slice(0, 600)}\n\nDraft: ${String(message).slice(0, 600)}`);
+      throw new Error(`${scope.refusal} An owner card is filed for this ticket; ${guardrails.STAFF_REVIEW_LINE}`);
+    }
+    if (!guardrails.recoveryClaim(message) && !guardrails.claimSentences(message).length) return;
+    const ctx = job.incidentContext && now() - (job.incidentContextAt || 0) < 120000 ? job.incidentContext : await incidentFacts(job).then((c) => { job.incidentContextAt = now(); return c; });
+    const rec = guardrails.recoveryRefusal(ctx, message);
+    if (rec) { ledger.audit("recovery_refused", { job: job.id, ticket: ticketNo, clean: ctx?.cleanTurnsSinceLastFailure ?? null, last: ctx?.lastFailureTurn ?? null }); throw new Error(rec); }
+    const problems = guardrails.claimProblems({ message, evidence: job.evidenceText, reporter: job.reporterCharacter, incident: ctx, ownRead: Boolean(job.ownRecordRead) });
+    if (problems.length) { ledger.audit("claim_refused", { job: job.id, ticket: ticketNo, why: problems[0].why, sentence: problems[0].sentence.slice(0, 120) }); throw new Error(guardrails.claimRefusal(problems)); }
+  }
   async function guardTicketPost(job, ticketNo, message, opts = {}) {
     killSwitch?.assertClear("A post to the player");
+    { const why = require("./ticketstate").endedReason(d, ticketNo, job); if (why) { ledger.audit("post_blocked_ticket_ended", { job: job.id, ticket: ticketNo, why }); throw new Error(`Ticket ${ticketNo} has ended (${why}). Nothing more is posted to the player. Finish now with no further tool calls.`); } }
+    if (!opts.system) message = deflectionGate(job, ticketNo, message);
+    if (!opts.system && !opts.collect) await guardrailGates(job, ticketNo, message, opts);
     notePageSymptom(ticketNo, message);
     await pageGate(job, ticketNo, message);
     guardTicketNumbers(job, ticketNo, message);
@@ -807,6 +1207,7 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
         throw new Error("Not posted: this asks the player who they are, but their game account is linked to this ticket. Look it up with reporter_state (it returns the linked account and its characters) and never ask a linked player for their character name, username or account. Ask only for what you cannot read.");
       }
     }
+    await teamCoverGate(job, ticketNo, message, opts);
     guardTicketPostRules(job, ticketNo, message, opts);
     // Keir 9 (feature B): a draft that contradicts the checked answer already given on the same fault is refused
     // once, with both texts; the next post goes out whether it aligns or explains why this case differs.
@@ -815,22 +1216,95 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
       const clash = sharedAnswer.contradiction(message, { ticket: reuse.from, answer: reuse.answer });
       if (clash) { reuse.refused = true; ledger.audit("shared_answer_contradiction_refused", { job: job.id, ticket: ticketNo, from: reuse.from }); ledger.save(); throw Object.assign(new Error(clash), { screened: true }); }
     }
-    // Keir 4.0: a typed semantic read of the draft (Jev). Decisive leaks are
-    // refused; everything else is a proposed label in the event sink.
-    try {
-      const screen = await (config.screenOutgoing || require("./jevgate").screenOutgoing)({ text: message, request: String(job.source?.content || "").slice(0, 800), ticket: ticketNo });
-      if (screen.labels.length || screen.refuse) ledger.audit("post_screened", { job: job.id, ticket: ticketNo, labels: screen.labels, refused: Boolean(screen.refuse), model: screen.model });
-      if (screen.refuse) throw Object.assign(new Error(screen.refuse), { screened: true });
-      // Keir 8.2: ten drafts on 2026-11-05 scored 0.95 to 0.97 for asserting an outcome as settled
-      // and went out anyway; one was reported wrong by the player. Without a verified receipt, refuse.
-      const certain = screen.labels.find((l) => l.label === "certaintyWithoutReceipt" && l.probability >= 0.9);
-      if (certain && !ticketEvidence(ticketNo).verified.done && !ticketEvidence(ticketNo).main.done) {
-        ledger.audit("certainty_refused", { job: job.id, ticket: ticketNo, probability: certain.probability });
-        throw Object.assign(new Error("Not posted: this states an outcome (fixed, live, changed, paid) as settled fact, and this ticket has no release or verification behind it. Say what you found and what happens next, or verify it first."), { screened: true });
-      }
-    } catch (e) { if (e.screened) throw e; }
     await guardNeedlessClarification(job, ticketNo, message);
     if (!require("./advicerouting").requiresRedirect(job, d)) await ensureDisclosure(ticketNo);
+    return message;
+  }
+  // Keir 10 claim check: check_draft runs every content guard a real post runs, against a draft, and lists all the problems at
+  // once with a fix for each. It posts nothing, records nothing, spends no post budget and leaves every refusal counter as it was,
+  // so the answer it gives is the answer the real post will get.
+  const DRAFT_STATE = ["ruleLookupRefusals", "ruleLookupRefused", "inclusionRefusals", "readClaimRefusals", "bugClaimRefusals", "accountClaimRefusals", "settingClaimRefusals", "identityAskRefusals", "numberCheckRefused", "numberCheckGaveUp", "sharedAnswers", "ticketSymptoms"];
+  const DRAFT_FIXES = {
+    length: "Cut it to at most five short sentences: the answer first, then what happens next. The detail goes on the status card note.",
+    technical: "Rewrite for the player: what was wrong and where the fix stands, in the words on the game's screens. No PR or issue numbers, links, checks, branches or code.",
+    register: "Say what it means for the player in the words the game's own screens use. No paths, hosts, tool names, usernames or Keir's own runtime.",
+    numbers: "Read the figure with a tool first, or call calculate with the expression you used, then post the same figure.",
+    "outcome claim": "Say only what is verified: what you found and what happens next. Say a fix is live only after the release and the check on a turn.",
+    "identity ask": "Look the reporter up with reporter_state; never ask a linked player who they are.",
+    "settings claim": "Name a setting only if a read in this ticket shows it controls the behaviour; otherwise say you have not confirmed the cause.",
+    "bug claim": "Say it is a bug only when a read marks it a fault, or say plainly that it is not confirmed.",
+    "account claim": "Read the reporter's account (reporter_state) before saying anything about their link or characters, or say it was not checked.",
+    "read claim": "Quote only what a read of this ticket shows on that page or record, or say it is not confirmed.",
+    "rule before code": "Search the game code first (ops-knowledge code_search, claimType mechanic), then answer from what it says, or say plainly the rule is not confirmed.",
+    "timid answer": "Read the code that decides it and answer from it instead of hedging.",
+    "either/or question": "The ticket already names what is wrong. Investigate each issue it names and answer, instead of asking the player to pick.",
+    contradiction: "Start the post with \"Correction:\" and say what changed and why, or drop the claim that clashes with the earlier post.",
+    "locked claim": "Say it is not available yet and what it waits on, using the lock you read.",
+    pacing: "Wait, or post a one or two sentence correction or a question. See the post budget below.",
+    "ruled out": "Record new evidence as a fact and close the ruled-out entry first, or drop the claim.",
+  };
+  const classifyProblem = (m) => /sentences, \d+ characters/.test(m) ? "length" : /player's ticket channel|PR or issue numbers/.test(m) ? "technical"
+    : /do(?:es)? not appear in anything/.test(m) ? "numbers" : /outcome Keir has no receipt|states an outcome|told this is live/.test(m) ? "outcome claim"
+    : /asks the player who they are/.test(m) ? "identity ask" : /tells the player to change a setting/.test(m) ? "settings claim"
+    : /calls behaviour a bug|bug, fault or defect/.test(m) ? "bug claim" : /account is not linked|fact about the player's account/.test(m) ? "account claim"
+    : /says what a page|nothing Keir read on this ticket contains that|page still shows|not appear in anything this ticket has read/.test(m) ? "read claim"
+    : /states a game rule or a cause|read the game code|inclusion check/.test(m) ? "rule before code" : /hedg|timid|readable code|guess/i.test(m) ? "timid answer"
+    : /already names what is wrong|pick between/.test(m) ? "either/or question" : /contradicts what the player was told|contradicts the checked answer/.test(m) ? "contradiction"
+    : /says .* is available, but a read/.test(m) ? "locked claim" : /ruled out/.test(m) ? "ruled out"
+    : /posted in ticket|Keir has posted|already got this update|another Keir task|still the newest|waiting on the owner's decision|already has this waiting state|asked the player this|correction is one or two sentences|a developer's own task|still checking/.test(m) ? "pacing"
+    : /private details|internal or engine jargon|runtime|Players never see|not this player's name|tool-call text|Keir's own tool/.test(m) ? "register" : "other";
+  async function draftCheck(job, input) {
+    const raw = input?.message;
+    if (typeof raw !== "string" || !raw.trim()) throw new Error("check_draft needs the draft text in message");
+    const ticketNo = job.ticket || ticketNumberOf(job.source?.channelName);
+    const problems = [], seen = new Set();
+    const add = (m, forced) => { const text = String(m).replace(/^Not posted: /, "").trim(); const check = forced || classifyProblem(m); const key = `${check}:${text.slice(0, 80)}`; if (seen.has(key)) return; seen.add(key); problems.push({ check, problem: text.slice(0, 700), fix: DRAFT_FIXES[check] || "Fix what the problem names, then check the draft again." }); };
+    const snap = Object.fromEntries(DRAFT_STATE.map((k) => [k, d[k] === undefined ? undefined : JSON.stringify(d[k])]));
+    const jobSnap = { unreadContextRefusals: job.unreadContextRefusals, lookupRefusals: job.lookupRefusals };
+    const realAudit = ledger.audit, realSave = ledger.save;
+    let message = raw, shaped = null;
+    // Everything in this block is synchronous, so nothing else can run while the audit and save calls are muted.
+    ledger.audit = () => {}; ledger.save = () => {};
+    try {
+      try { message = publicText(raw); } catch (e) { add(e.message, "register"); message = raw; }
+      if (ticketNo) {
+        try { shaped = shapeTicketPost(message); message = shaped; } catch (e) { add(e.message, "length"); }
+        if (TECHNICAL.test(message)) add("This is the player's ticket channel. Rewrite for the player: no PR or issue numbers, links, CI, checks, merges, branches, commits, file names or code.", "technical");
+        try { guardTicketNumbers(job, ticketNo, message); } catch (e) { add(e.message); }
+        try { secondLook(job, ticketNo, message); } catch (e) { add(e.message, "ruled out"); }
+        const reuse = d.sharedAnswers?.[ticketNo];
+        if (reuse && !reuse.refused) { try { const clash = sharedAnswer.contradiction(message, { ticket: reuse.from, answer: reuse.answer }); if (clash) add(clash, "contradiction"); } catch {} }
+        const found = []; try { guardTicketPostRules(job, ticketNo, message, { collect: found }); } catch (e) { found.push(e.message); }
+        for (const m of found) add(m);
+      } else {
+        try { guardNumbers(job, message); } catch (e) { add(e.message); }
+        try { guardPlayerRegister(job, null, message); } catch (e) { add(e.message); }
+      }
+    } finally {
+      ledger.audit = realAudit; ledger.save = realSave;
+      for (const k of DRAFT_STATE) { if (snap[k] === undefined) delete d[k]; else d[k] = JSON.parse(snap[k]); }
+      Object.assign(job, jobSnap);
+    }
+    if (ticketNo) {
+      try {
+        if (ASKS_IDENTITY.test(message) && job.kind === "ticket") {
+          const reporter = await reporterOf(job).catch(() => null);
+          if ((reporter?.username || reporter?.id) && (d.identityAskRefusals?.[ticketNo] || 0) < 2) add("Not posted: this asks the player who they are, but their game account is linked to this ticket.", "identity ask");
+        }
+      } catch { /* the check is advisory */ }
+      try {
+        const clarify = require("./clarify");
+        if (job.role !== "owner" && clarify.isBareEitherOr(message)) {
+          const t = await mcp.call("support", "support_get", { kind: "ticket", number: ticketNo }, false).catch(() => null);
+          const texts = [job.source?.content, ...(job.requestInbox || []).map((m) => m?.content), ...(job.inbox || []).filter((m) => m && m.role !== "system" && m.role !== "assistant").map((m) => m.content)].filter(Boolean);
+          const refusal = clarify.needlessClarification({ message, texts, visits: t?.supportRecentVisits || [] });
+          if (refusal) add(refusal, "either/or question");
+        }
+      } catch { /* the check is advisory */ }
+    }
+    const budget = ticketNo ? postBudget(job) : null;
+    return { ok: problems.length === 0, problems, ...(problems.length === 0 && shaped ? { wouldPost: shaped } : {}), ...(budget ? { postBudget: budget, postBudgetNote: budgetLine(budget) } : {}),
+      note: problems.length ? "Fix every problem listed, then check the draft again before posting. Nothing was posted." : "This draft passes every check run here. The outgoing screen runs once more when you post it with channel_reply." };
   }
   // Keir 8.4.1 (owner, ticket 1781): a reply that only asks the player to pick between issues
   // they already raised is not posted. The ticket text, its channel and the page visits are read
@@ -871,6 +1345,58 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
   }
   // The newest thing a human said in this ticket, across every task on it.
   const humanAt = (ticketNo) => Math.max(0, ...Object.values(d.jobs).filter((j) => ticketOf(j) === ticketNo).map((j) => Math.max(j.observedPlayerAt || 0, j.lastPlayerAt || 0)));
+  // Keir 10: the text of the latest human message on a ticket, so a bare "Ok." or "thanks" is not treated as owed an answer.
+  const lastHumanText = (ticketNo) => {
+    let best = null;
+    for (const j of Object.values(d.jobs)) {
+      if (ticketOf(j) !== ticketNo) continue;
+      for (const m of [j.source, ...(j.requestInbox || []), ...(j.inbox || [])]) {
+        if (!m || ["system", "assistant"].includes(m.role) || m.investigationResult || m.codingResult || m.bot) continue;
+        const at = Date.parse(m.at || "") || 0;
+        if (!best || at >= best.at) best = { at, text: m.content || m.text || "" };
+      }
+    }
+    return best?.text || "";
+  };
+  // Keir 10 (post path): a holding line is not an answer. One test for the finish rule, the refusal flag and the post budget.
+  const holdingPost = (text) => isStall(text) || /^hi,? i(?:'|’)?m keir\b/i.test(String(text || "").trim()) || /^i haven(?:'|’)?t got a confirmed answer for you yet/i.test(String(text || "").trim()) || sentences(String(text || "")).length <= 1 && /^(?:i(?:'|’)?m|i am|we(?:'|’)?re|still) (?:looking|checking|digging|investigating|reading)\b|\b(?:will|i(?:'|’)?ll) (?:tell|update|let) you\b/i.test(String(text || "").trim());
+  // True when the player's latest message already has a real answer posted (any task on the ticket). With no player message on
+  // record, only this job's own earlier real post counts. An extra refused post after that owes the player nothing.
+  const playerAnswered = (ticketNo, job) => {
+    const h = humanAt(ticketNo);
+    return (d.ticketPosts?.[ticketNo] || []).some((p) => !isCardPost(p) && !holdingPost(p.text) && (h > 0 ? p.at >= h : Boolean(job && p.jobId === job.id)));
+  };
+  // Keir 10: what the post rules will allow on this ticket right now, so the model plans instead of retrying blindly.
+  // There is no hard 24 hour count in code: the live limits are the monologue cap (three posts since the player wrote) and
+  // ten minutes between long posts from one task. Both are reported here, plus whether the player is owed an answer.
+  function postBudget(job) {
+    const ticketNo = ticketOf(job);
+    if (!ticketNo) return null;
+    const human = humanAt(ticketNo), posts = (d.ticketPosts?.[ticketNo] || []).filter((p) => !isCardPost(p));
+    const last = posts.at(-1), mine = posts.filter((p) => p.jobId === job.id).at(-1), run = d.monologue?.[ticketNo];
+    const owed = !playerAnswered(ticketNo, job) && (human > 0 || Boolean(job.replyRefusedPending));
+    const sinceHuman = run && run.humanAt === human ? run.count : 0;
+    const capped = sinceHuman >= MONOLOGUE_CAP && now() - run.at < 10 * 60000;
+    const longWait = !owed && mine && !(human > mine.at) ? Math.max(0, 10 * 60000 - (now() - mine.at)) : 0;
+    return {
+      ticket: ticketNo,
+      posts24h: posts.filter((p) => now() - p.at < 24 * 3600000).length,
+      postsLeftBeforePause: Math.max(0, MONOLOGUE_CAP - sinceHuman),
+      pausedForSec: owed || !capped ? 0 : Math.ceil((10 * 60000 - (now() - run.at)) / 1000),
+      longPostInSec: Math.ceil(longWait / 1000),
+      replyOwed: owed,
+      correctionAllowed: owed || !capped,
+      lastPost: last ? { ageSec: Math.max(0, Math.round((now() - last.at) / 1000)), text: String(last.text || "").slice(0, 300) } : null,
+    };
+  }
+  function budgetLine(b) {
+    if (!b) return "";
+    const bits = [b.replyOwed ? "the player is owed an answer, so one corrected post goes out now" : `${b.postsLeftBeforePause} post${b.postsLeftBeforePause === 1 ? "" : "s"} left before a ten minute pause`];
+    if (b.pausedForSec) bits.push(`paused for ${b.pausedForSec}s`);
+    if (b.longPostInSec) bits.push(`a long post is allowed in ${b.longPostInSec}s (a short line is fine now)`);
+    if (b.lastPost) bits.push(`last post ${b.lastPost.ageSec}s ago: "${b.lastPost.text.slice(0, 160)}"`);
+    return `Post budget: ${bits.join("; ")}. Do not retry the same text.`;
+  }
   // Keir 9: any human in the ticket channel (player, owner, developer, moderator) after a time, from the
   // channel record. Staff addressing Keir are news the same as the player, so the update-spam rule and the
   // finish rule no longer contradict each other (8.4 deadlock).
@@ -890,6 +1416,19 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
     const live = (jobs || []).flatMap((j) => String(j.evidenceText || "").split(/\n\[([a-z_]+)\] /).slice(1).reduce((acc, v, i, all) => (i % 2 === 0 && !SELF_READS.has(v) ? [...acc, all[i + 1] || ""] : acc), []));
     return [...live, ...(d.ticketObservations?.[ticketNo] || []).filter((o) => !SELF_READS.has(o.tool)).map((o) => o.result)];
   }
+  // Keir 10 (replay 2026-11-15): code rarely labels its own bug, so a defect found by reading code could never be named, and Keir
+  // told a player "I have not confirmed this is a fault" after confirming it. A filed bug on this ticket plus a recorded fact whose
+  // source is a file this ticket actually read backs the label. An opinion about what the rule ought to be still has neither.
+  function filedBugBacking(ticketNo, jobs) {
+    const filed = Object.values(d.keirIssues || {}).some((x) => x.ticket === ticketNo || x.tickets?.includes(ticketNo)) || (jobs || []).some((j) => (j.issues || []).length);
+    if (!filed) return [];
+    // Files this ticket read: in the read texts of this activation, and in the evidence receipts, which survive wakes.
+    const reads = [ticketReadTexts(ticketNo, jobs).join("\n"), ...(jobs || []).flatMap((j) => (j.evidenceBatches || []).flatMap((b) => (b.queries || []).map((q) => q.path || "")))].join("\n");
+    return (knowledge.ticketRecord(ledger, ticketNo).facts || []).filter((f) => !f.closedAt && f.source && f.text).filter((f) => {
+      const files = String(f.source).match(/[\w./-]+\.(?:ts|tsx|js|jsx|mjs|cjs|rs|py|json)\b/g) || [];
+      return files.some((file) => reads.includes(file));
+    }).map((f) => `bug: ${f.text}`);
+  }
   const ticketPlayerText = (job) => [job.source?.content, ...(job.requestInbox || []).map((m) => m?.content), ...(job.inbox || []).filter((m) => m && m.role === "player").map((m) => m.content),
     ...(d.channelContext?.[job.channelId || job.replyChannel] || []).filter((m) => m.role !== "assistant" && m.authorId !== config.botId).slice(-15).map((m) => m.content)].filter(Boolean).join(" ");
   // The reads on this ticket that say anything about the reporter's account: reporter_state results and users or characters queries.
@@ -904,7 +1443,7 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
   }
   // After the second refusal the clause goes out labelled as unconfirmed, by code, rather than as a recorded fact.
   function softenUnreadClaims(job, ticketNo, message) {
-    if ((job.fastLane && !job.fastLane.escalated) || (d.readClaimRefusals?.[ticketNo] || 0) < readClaim.MAX_REFUSALS) return message;
+    if ((d.readClaimRefusals?.[ticketNo] || 0) < readClaim.MAX_REFUSALS) return message;
     const bad = readClaim.unbackedClaims(message, ticketReadTexts(ticketNo, Object.values(d.jobs).filter((j) => ticketOf(j) === ticketNo)), ticketPlayerText(job));
     if (!bad.length) return message;
     ledger.audit("read_claim_hedged", { job: job.id, ticket: ticketNo, clause: bad[0].clause.slice(0, 160) });
@@ -912,7 +1451,7 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
   }
   // Keir 9.0.4: after two refusals, an account fact with no read in this activation goes out labelled as not checked.
   function softenAccountClaims(job, ticketNo, message) {
-    if ((job.fastLane && !job.fastLane.escalated) || (d.accountClaimRefusals?.[ticketNo] || 0) < accountClaim.MAX_REFUSALS) return message;
+    if ((d.accountClaimRefusals?.[ticketNo] || 0) < accountClaim.MAX_REFUSALS) return message;
     const claim = accountClaim.unbackedAccountClaim(message, ticketAccountReads(ticketNo, job));
     if (!claim) return message;
     ledger.audit("account_claim_labelled", { job: job.id, ticket: ticketNo, claim: claim.kind, reason: claim.reason });
@@ -920,8 +1459,9 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
   }
   // Same for a sentence that calls behaviour a bug or says it needs a code change with no read marking it a fault.
   function softenBugClaims(job, ticketNo, message) {
-    if ((job.fastLane && !job.fastLane.escalated) || (d.bugClaimRefusals?.[ticketNo] || 0) < bugClaim.MAX_REFUSALS) return message;
-    const claim = bugClaim.unbackedBugClaim(message, ticketReadTexts(ticketNo, Object.values(d.jobs).filter((j) => ticketOf(j) === ticketNo)), ticketPlayerText(job));
+    if ((d.bugClaimRefusals?.[ticketNo] || 0) < bugClaim.MAX_REFUSALS) return message;
+    const tj = Object.values(d.jobs).filter((j) => ticketOf(j) === ticketNo);
+    const claim = bugClaim.unbackedBugClaim(message, [...ticketReadTexts(ticketNo, tj), ...filedBugBacking(ticketNo, tj)], ticketPlayerText(job));
     if (!claim) return message;
     ledger.audit("bug_claim_hedged", { job: job.id, ticket: ticketNo, sentence: claim.sentence.slice(0, 160) });
     return bugClaim.hedge(message, claim, require("./playercopy").MAX_CHARS);
@@ -935,15 +1475,32 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
   const settingReadTexts = (ticketNo, jobs) => ticketReadTexts(ticketNo, jobs).filter((t) => !PLAYER_RECORD.test(String(t)));
   // Same for an instruction to change a setting that no read on the ticket names (Keir 9.0.4, ticket 1829).
   function softenSettingClaims(job, ticketNo, message) {
-    if ((job.fastLane && !job.fastLane.escalated) || (d.settingClaimRefusals?.[ticketNo] || 0) < settingClaim.MAX_REFUSALS) return message;
+    if ((d.settingClaimRefusals?.[ticketNo] || 0) < settingClaim.MAX_REFUSALS) return message;
     const bad = settingClaim.unbackedSettingClaims(message, settingReadTexts(ticketNo, Object.values(d.jobs).filter((j) => ticketOf(j) === ticketNo)));
     if (!bad.length) return message;
     ledger.audit("setting_claim_hedged", { job: job.id, ticket: ticketNo, phrase: bad[0].phrase.slice(0, 160) });
     return settingClaim.hedge(message, bad, require("./playercopy").MAX_CHARS);
   }
+  // opts.collect (check_draft): every refusal is recorded and the checks carry on, so one call lists all the problems.
+  // Without it the first refusal throws, exactly as before.
   function guardTicketPostRules(job, ticketNo, message, opts = {}) {
-    require("./advicerouting").guard(job, d, message);
-    guardPlayerRegister(job, ticketNo, message);
+    const refuse = (text) => { if (opts.collect) { opts.collect.push(String(text)); return; } throw new Error(text); };
+    const attempt = (fn) => { try { fn(); } catch (e) { if (!opts.collect) throw e; opts.collect.push(String(e.message)); } };
+    attempt(() => require("./advicerouting").guard(job, d, message));
+    attempt(() => guardPlayerRegister(job, ticketNo, message));
+    // Keir 10.1.14 (live ledger 2026-11-17): nothing-new posts, guessed causes and capability claims in holding lines,
+    // incomplete build price verdicts, and "waiting on the owner" after the owner answered in the channel.
+    if (!opts.system) {
+      const sameJobs = Object.values(d.jobs).filter((j) => ticketOf(j) === ticketNo);
+      const staffAsked = (job.role === "owner" || developerTask(job)) && Math.max(job.observedPlayerAt || 0, Date.parse(job.source?.at || "") || 0) > (job.lastPublishedAt || 0);
+      attempt(() => { const t = standdown.holdingClaimRefusal(message); if (t) { ledger.audit("holding_guess_refused", { job: job.id, ticket: ticketNo }); throw new Error(t); } });
+      attempt(() => { const t = standdown.capabilityClaim(message, { pageViewed: (d.ticketObservations?.[ticketNo] || []).some((o) => o.tool === "view_page") }); if (t) { ledger.audit("capability_claim_refused", { job: job.id, ticket: ticketNo }); throw new Error(t); } });
+      attempt(() => { const refusals = (d.priceVerdictRefusals ||= {}); if ((refusals[ticketNo] || 0) >= 3) return;
+        const t = standdown.priceVerdictRefusal(message, ticketReadTexts(ticketNo, sameJobs)); if (t) { refusals[ticketNo] = (refusals[ticketNo] || 0) + 1; ledger.save(); ledger.audit("price_verdict_refused", { job: job.id, ticket: ticketNo }); throw new Error(t); } });
+      // Keir 11.2: "waiting on the owner" needs an open question. GitHub-reconciled decisions (prtruth.js) close when the PR merged or closed.
+      attempt(() => { if (standdown.claimsOwnerWait(message) && !Object.values(d.decisions || {}).some((x) => x.state === "pending" && (ticketOf(d.jobs[x.jobId] || {}) === ticketNo || Number(x.ticket) === ticketNo)) && !standdown.ownerAnsweredSince(d, ticketNo)) { ledger.audit("owner_wait_claim_refused", { job: job.id, ticket: ticketNo, reason: "no open question" }); throw new Error("Not posted: nothing on this ticket is waiting on the owner; no question to them is open (a PR it was about may have merged or closed on GitHub). Say what is actually happening now."); } });
+      attempt(() => { if (standdown.claimsOwnerWait(message) && standdown.ownerAnsweredSince(d, ticketNo)) { ledger.audit("owner_wait_claim_refused", { job: job.id, ticket: ticketNo }); throw new Error("Not posted: the owner already answered the open decision in this ticket's channel, so it is not waiting on them. Read their message in the channel and act on it, or say what you are doing now."); } });
+    }
     // The owner or a developer asking Keir directly in a ticket is owed the answer now. The
     // pacing rules below (another task just posted, the monologue cap, ten-minute spacing)
     // held the owner's answer back on ticket 1757 (2026-11-03) and read as Keir going silent.
@@ -957,7 +1514,7 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
     if (!question && require("./supportblockers").unchangedWait(message)) {
       const old = d.supportWaitingNotices?.[ticketNo];
       if (old?.stage === waitingStage(ticketNo) && humanAt(ticketNo) <= old.humanAt)
-        throw new Error("Not posted: the player already has this waiting state. Keep working privately; post a new finding or verified milestone, not another unchanged deployment notice.");
+        refuse("Not posted: the player already has this waiting state. Keep working privately; post a new finding or verified milestone, not another unchanged deployment notice.");
     }
     const pending = Object.values(d.decisions || {}).find((x) => x.state === "pending" && ticketOf(d.jobs[x.jobId] || {}) === ticketNo);
     if (pending) {
@@ -966,7 +1523,7 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
       const noticed = (d.ticketPosts?.[ticketNo] || []).filter((p) => p.at >= pending.at && !isCardPost(p)).at(-1) || (d.monologue?.[ticketNo]?.decisionNoticeAt >= pending.at ? { at: d.monologue[ticketNo].decisionNoticeAt } : null);
       if (noticed && !question && !playerSpokeAfter(noticed.at) &&
           (PENDING_APPROVAL.test(message) || require("./supportblockers").unchangedWait(message)))
-        throw new Error(`Not posted: ticket ${ticketNo} is waiting on the owner's decision (asked ${Math.round((now() - pending.at) / 60000)} min ago) and the player already has one notice about it. Do not repeat this wait; independent findings and answers may still be posted.`);
+        refuse(`Not posted: ticket ${ticketNo} is waiting on the owner's decision (asked ${Math.round((now() - pending.at) / 60000)} min ago) and the player already has one notice about it. Do not repeat this wait; independent findings and answers may still be posted.`);
     }
     // Monologue cap (ticket 1514: 52 Keir messages to 4 human). After three
     // consecutive Keir posts, pause ten minutes instead of silencing the ticket indefinitely.
@@ -979,49 +1536,146 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
     // Keir 9.0.2 (ticket 1829): while the player is owed an answer (the unanswered-player rule has refused a finish for
     // their latest message, or an answer to it was refused), pacing never holds the answer back. On 1829 the cause was found,
     // the first draft was refused by the screen, the rewrite was held by both pacing rules, and the player got "no confirmed answer".
+    // Keir 10 (ticket 1812): an armed replyRefusedPending means a corrected answer is owed, so pacing lets one through. Once the
+    // player's latest message has a real answer, nothing is owed and a refused extra post unlocks nothing.
     const owedNow = (() => { const h = humanAt(ticketNo), rec = d.unansweredFinishes?.[ticketNo];
-      return h > 0 && ((rec && rec.humanAt === h && rec.refused > 0 && !rec.limitationPostedAt) || Object.values(d.jobs).some((j) => ticketOf(j) === ticketNo && (j.replyAttemptRefusedAt || 0) > h)); })();
+      if (playerAnswered(ticketNo, job)) return false;
+      return Boolean(job.replyRefusedPending) || h > 0 && ((rec && rec.humanAt === h && rec.refused > 0 && !rec.limitationPostedAt) || Object.values(d.jobs).some((j) => ticketOf(j) === ticketNo && (j.replyAttemptRefusedAt || 0) > h)); })();
     if (!answeringStaff && !owedNow && mine && now() - mine.at < 10 * 60000 && !question && !playerSpokeAfter(mine.at) && sentences(message).length >= 3)
-      throw new Error(`Not posted: this task posted in ticket ${ticketNo} ${Math.max(1, Math.round((now() - mine.at) / 60000))} min ago. A short line is fine; anything longer waits ten minutes unless the player writes. If the last post was wrong, say so in one short sentence; the detail goes on the status card note.`);
+      refuse(`Not posted: this task posted in ticket ${ticketNo} ${Math.max(1, Math.round((now() - mine.at) / 60000))} min ago. A short line is fine; anything longer waits ten minutes unless the player writes. If the last post was wrong, say so in one short sentence; the detail goes on the status card note.`);
     // The same question again (1592 asked one question four times in 31
     // hours): asking twice is a reminder, a third time is not progress.
     const asked = repeatedQuestion(ticketNo, message);
-    if (asked >= 2) throw new Error(`Not posted: you have already asked the player this ${asked} times. Do not ask again; work with what you have, say what you will assume, or finish waiting for their reply.`);
+    if (asked >= 2) refuse(`Not posted: you have already asked the player this ${asked} times. Do not ask again; work with what you have, say what you will assume, or finish waiting for their reply.`);
     if (isCorrection(message) && sentences(message).length > 2)
-      throw new Error("Not posted: a correction is one or two sentences, what was wrong and what is right. The explanation goes on the status card note, not in the channel.");
+      refuse("Not posted: a correction is one or two sentences, what was wrong and what is right. The explanation goes on the status card note, not in the channel.");
     const run = d.monologue?.[ticketNo];
-    if (!answeringStaff && run && run.humanAt === humanAt(ticketNo) && run.count >= MONOLOGUE_CAP && now() - run.at < 10 * 60000 && !question)
-      throw new Error(`Not posted: Keir has posted ${run.count} times in ticket ${ticketNo} since the player last wrote. Wait ten minutes before another substantive update unless the player writes or you need to ask them something. Do not claim the answer was delivered by editing a status card.`);
+    if (!answeringStaff && !owedNow && run && run.humanAt === humanAt(ticketNo) && run.count >= MONOLOGUE_CAP && now() - run.at < 10 * 60000 && !question)
+      refuse(`Not posted: Keir has posted ${run.count} times in ticket ${ticketNo} since the player last wrote. Wait ten minutes before another substantive update unless the player writes or you need to ask them something. Do not claim the answer was delivered by editing a status card.`);
     // A developer asking Keir in the ticket gets one answer, from their own task.
     // The automatic ticket task must not answer it over them (ticket 1510).
     if (job.kind === "ticket") {
-      const dev = Object.values(d.jobs).find((j) => j.id !== job.id && j.kind === "command" && j.ticket === ticketNo && [config.ownerId, ...config.staffIds].includes(j.actorId) && !["done", "dismissed", "cancelled"].includes(j.state) && humanAt(ticketNo) <= (Date.parse(j.source?.at || "") || now()));
-      if (dev) throw new Error(`Not posted: a developer's own task (${dev.id}) is handling a request in ticket ${ticketNo}. Do not answer or refuse developer requests here; leave them to that task. Finish waiting.`);
+      const dev = Object.values(d.jobs).find((j) => j.id !== job.id && j.kind === "command" && j.ticket === ticketNo && [config.ownerId, ...config.staffIds].includes(j.actorId) && !JOB_TERMINAL.includes(j.state) && humanAt(ticketNo) <= (Date.parse(j.source?.at || "") || now()));
+      if (dev) refuse(`Not posted: a developer's own task (${dev.id}) is handling a request in ticket ${ticketNo}. Do not answer or refuse developer requests here; leave them to that task. Finish waiting.`);
+    }
+    // Keir 11.4 (owner, 2026-11-21): "with the developers" only when a person holds it and never to the person who asked;
+    // no blanket "I cannot render" or "read-only". Each refusal names the true sentence to use.
+    // Real posts run deflectionGate in guardTicketPost (it may post the answer without the false sentence); check_draft lists it here.
+    if (!opts.system && opts.collect) {
+      const t = handoffTruth.deflection(message, deflectionContext(job, ticketNo));
+      if (t) refuse(t);
     }
     const ev = ticketEvidence(ticketNo);
     const claims = outcomeClaims(message);
     const verifiedNow = ev.verified.done && Object.values(d.jobs).some((j) => ticketOf(j) === ticketNo && (j.lastGameReadAt || 0) > humanAt(ticketNo) && (j.turnChecks || []).some((at) => (j.lastGameReadAt || 0) > at));
     const missing = claims.filter((c) => c.kind === "money" ? !(c.future ? ev.money.agreed : ev.money.done) : c.kind === "verified" ? !c.future && !verifiedNow : !c.future && !ev[c.kind].done);
-    if (missing.length) throw new Error(`Not posted: this states an outcome Keir has no receipt for ("${missing[0].sentence}"). ${[...new Set(missing.map((c) => NEED[c.kind]))].join(" ")} Say only what is verified.`);
-    guardTicketQuality(job, ticketNo, message, ev);
+    if (missing.length) refuse(`Not posted: this states an outcome Keir has no receipt for ("${missing[0].sentence}"). ${[...new Set(missing.map((c) => NEED[c.kind]))].join(" ")} Say only what is verified.`);
+    attempt(() => guardTicketQuality(job, ticketNo, message, ev));
     const posts = (d.ticketPosts ||= {})[ticketNo] || [];
     // Keir 8.2 (ticket 1763, 2026-11-05 13:32): two tasks told the player "the fix is live" 20 seconds apart.
     // One release or fix announcement per ticket per 30 minutes, whichever task makes it.
     if (claims.some((c) => (c.kind === "main" || c.kind === "verified") && !c.future)) {
       const said = posts.find((p) => now() - p.at < 30 * 60000 && !isCardPost(p) && outcomeClaims(p.text).some((c) => (c.kind === "main" || c.kind === "verified") && !c.future) && !playerSpokeAfter(p.at));
-      if (said) throw new Error(`Not posted: ticket ${ticketNo} was told this is live ${Math.max(1, Math.round((now() - said.at) / 60000))} min ago ("${said.text.slice(0, 160)}"). Do not announce it again; post only what is new.`);
+      if (said) refuse(`Not posted: ticket ${ticketNo} was told this is live ${Math.max(1, Math.round((now() - said.at) / 60000))} min ago ("${said.text.slice(0, 160)}"). Do not announce it again; post only what is new.`);
     }
-    guardStall(job, ticketNo, message, posts);
-    const other = answeringStaff ? null : posts.filter((p) => p.jobId !== job.id && now() - p.at < 3 * 60000 && !isCardPost(p) && !playerSpokeAfter(p.at)).at(-1);
-    if (other) throw new Error(`Not posted: another Keir task updated ticket ${ticketNo} ${Math.round((now() - other.at) / 1000)}s ago: "${other.text.slice(0, 300)}". Do not repeat or contradict it. If you have something materially new, wait a few minutes and post one message that builds on it, or record it with checkpoint for the ticket task.`);
+    attempt(() => guardStall(job, ticketNo, message, posts));
+    // Keir 11.2 post budget (postbudget.js): one live announcement per shipped change, turn reports only when the answer
+    // changed, and an hourly cap without a new player message whose overflow is one merged correction or answer.
+    if (!opts.system && !answeringStaff) {
+      const pb = require("./postbudget"), h = humanAt(ticketNo);
+      // A rule in force refuses (and the refusal is recorded); a rule in preview records what it would have refused and lets
+      // the post through; a rule switched off does nothing.
+      const rule = (name, kind, text) => {
+        const g = ctl().gate(name);
+        if (!g.run) return;
+        ledger.audit(kind, { job: job.id, ticket: ticketNo, ...(g.act ? {} : { preview: true }) });
+        if (opts.collect) { if (g.act) refuse(text); return; }
+        if (!g.act) { controlsLib.preview(d, "post-rules", `would refuse (${kind})`, `ticket ${ticketNo}`, String(message).slice(0, 300), {}, now()); return; }
+        noteRefused(kind, job, ticketNo, message);
+        refuse(text);
+      };
+      // Second pass soft spot: what always gets through, in some form, whatever the budget or turn rule says: a correction,
+      // the answer to something the player asked since Keir last really answered (holding lines do not count as answers),
+      // and a follow-up Keir promised. These three are never refused by the rules below.
+      const correction = isCorrection(message);
+      const promiseDue = require("./promises").calledFor(d, ticketNo, now()) || owedNow;
+      const answerPosts = posts.filter((p) => !isCardPost(p) && !holdingPost(p.text));
+      const ls = d.lastSubstantive?.[ticketNo];
+      const paceAt = (d.ticketPace?.[ticketNo]?.log || []).filter((p) => !holdingPost(p.text)).at(-1)?.at || 0;
+      const lastAnswerAt = Math.max(answerPosts.at(-1)?.at || 0, ls && !ls.holding ? ls.at : 0, paceAt);
+      const playerAsked = h > 0 && h > lastAnswerAt;
+      if (pb.liveClaim(message) && !correction) {
+        const said = pb.liveAlreadySaid({ posts, receipt: pb.mainReceipt(Object.values(d.jobs).filter((j) => ticketOf(j) === ticketNo)), humanAt: h });
+        if (said) rule("postBudget", "live_repeat_refused", `Not posted: the player was already told this release is live ("${String(said.text).slice(0, 140)}"). Do not announce it again; post only what is new.`);
+      }
+      // Keir 11.2: one turn rule (postbudget.turnPostRule): turn commentary only when the player asked, a recorded promise is
+      // due, or the closing condition calls for that turn's result; and never the same answer twice.
+      // An answer the player is owed (owedNow) passes like a due promise: it answers them.
+      const root = d.jobs[d.seen?.[`ticket:${ticketNo}`]];
+      const calledFor = closing.closingCallsForTurn(d, job, now()) || (root && root !== job && closing.closingCallsForTurn(d, root, now()));
+      // Review N10: an open player question this post answers makes it an answer; any open question makes a doubt, not a refusal.
+      const ask = require("./ticketcase").openAsk(d, ticketNo, message, now());
+      const turnArgs = { posts: answerPosts, humanAt: h, message, correction, promiseDue, calledFor, lastKeirAt: lastAnswerAt, answersAsk: ask.answers, openAsk: ask.open > 0 };
+      const turnRule = pb.turnPostRule(turnArgs);
+      if (turnRule) rule("turnRule", turnRule.why === "same turn answer" ? "turn_repeat_refused" : "turn_post_not_called_for", turnRule.refusal);
+      else if (!opts.collect) { const via = pb.turnPostVia(turnArgs); if (via === "closing") job.turnReportViaClosing = true; else if (via === "promise" && !owedNow) job.turnReportViaPromise = true; else if (via === "doubt" && ctl().gate("turnRule").run) noteDoubt("turn_rule", job, ticketNo, message); } // a report uses up what called for it
+      const cap = Number(config.ticketPostsPerHour) || pb.DEFAULT_PER_HOUR;
+      const r = pb.hourly({ posts, humanAt: h, now: now(), cap, essential: owedNow || correction || playerAsked || ask.answers || require("./promises").dueNow(d, ticketNo, now()), overflowUsedAt: d.postOverflow?.[ticketNo]?.at || null });
+      if (!r.allow) rule("postBudget", "hourly_post_cap_refused", pb.hourlyRefusal(r, cap));
+    }
+    // Keir 10: a post must not contradict this ticket's earlier posts without saying "Correction:", and must not call something
+    // available that a read in this activation says is locked. check_draft runs the same two checks.
+    if (!opts.system) {
+      const clash = claimcheck.contradiction(message, posts, { now: now() });
+      if (clash) { ledger.audit("contradiction_refused", { job: job.id, ticket: ticketNo, pred: clash.pred }); refuse(claimcheck.contradictionRefusal(clash)); }
+      const locked = claimcheck.unlockConflict(message, job.evidenceText);
+      if (locked) { ledger.audit("unlock_claim_refused", { job: job.id, ticket: ticketNo, noun: locked.noun }); refuse(claimcheck.unlockRefusal(locked)); }
+      // Keir 10.3: the durable case file keeps every claim made to the player (ticketPosts only keeps a day), so a reversal
+      // of a standing claim is refused unless the post starts "Correction:" (ticket 1852: "reachable", then "not reachable").
+      if (!clash) {
+        const caseClash = require("./ticketcase").contradiction(d, ticketNo, message, { now: now() });
+        if (caseClash) { ledger.audit("case_contradiction_refused", { job: job.id, ticket: ticketNo, claim: caseClash.claimId }); refuse(require("./ticketcase").contradictionRefusal(caseClash)); }
+      }
+      // Keir 10.4 (ticket 1852): answer what the player asked before anything else. A post that redirects ("the real blocker is")
+      // or concludes ("working as intended") without touching an open asked item is refused, at most twice per ticket so it never sticks.
+      // Staff-directed tasks answer staff, not the player's open items. check_draft (collect) reports it without spending the budget.
+      // 2026-11-23 (ticket 1884, owner): never phrase Keir's own lookups as something the player must supply, and never
+      // answer for one site of many while saying the rest is still "needed". Read it, or say what happens next and when.
+      if (!answeringStaff && playerFacing(job)) {
+        const own = require("./ownlookups"), miss = own.ownLookupProblem(message);
+        if (miss) { ledger.audit("own_lookup_refused", { job: job.id, ticket: ticketNo, shape: miss.kind, sentence: miss.sentence.slice(0, 120), collect: Boolean(opts.collect) || undefined }); refuse(own.ownLookupRefusal(miss)); }
+        // Owner rule 2026-11-23: a reply explaining harm from our bug or change also says what the player can do meanwhile
+        // and when the fix is expected (harmreply.js). Refused at most twice per activation, so it never stalls a ticket.
+        const tjobs = Object.values(d.jobs).filter((j) => ticketOf(j) === ticketNo);
+        const bugContext = tjobs.some((j) => (j.raisedToDevelopers || []).some((r) => r && r.id && !r.selfOwned) || (j.pullRequests || []).length) || Object.values(d.codingWorkers?.runs || {}).some((r) => String(r.ticket) === String(ticketNo) && r.kind !== "investigate");
+        const harm = require("./harmreply").harmProblem(message, { bugContext });
+        if (harm) {
+          const hb = job.harmRefusals?.at === (job.startedAt || 0) ? job.harmRefusals : (job.harmRefusals = { at: job.startedAt || 0, n: 0 });
+          if (hb.n < 2) { if (!opts.collect) hb.n += 1; ledger.audit("harm_reply_refused", { job: job.id, ticket: ticketNo, missing: harm.missing.join("+"), attempt: hb.n, collect: Boolean(opts.collect) || undefined }); refuse(require("./harmreply").harmRefusal(harm)); }
+          else ledger.audit("harm_reply_allowed", { job: job.id, ticket: ticketNo, missing: harm.missing.join("+") });
+        }
+      }
+      if (!answeringStaff) {
+        const tcase = require("./ticketcase");
+        const deflect = tcase.deflectionBudgetLeft(d, ticketNo) ? tcase.deflection(d, ticketNo, message) : null;
+        if (deflect) {
+          if (!opts.collect) { tcase.noteDeflectionRefusal(d, ticketNo); ledger.save(); }
+          ledger.audit("asked_deflection_refused", { job: job.id, ticket: ticketNo, phrase: deflect.phrase, collect: Boolean(opts.collect) || undefined });
+          refuse(tcase.deflectionRefusal(deflect));
+        }
+      }
+    }
+    const other = answeringStaff || owedNow ? null : posts.filter((p) => p.jobId !== job.id && now() - p.at < 3 * 60000 && !isCardPost(p) && !playerSpokeAfter(p.at)).at(-1);
+    if (other) refuse(`Not posted: another Keir task updated ticket ${ticketNo} ${Math.round((now() - other.at) / 1000)}s ago: "${other.text.slice(0, 300)}". Do not repeat or contradict it. If you have something materially new, wait a few minutes and post one message that builds on it, or record it with checkpoint for the ticket task.`);
     // Ticket 1773 (2026-11-05): a developer's ping started a second task that restated the ticket task's
     // answer 15 seconds later (similarity 0.5). Paraphrased repeats measure 0.41 to 0.79 and unrelated
     // replies 0.05 or less, so within five minutes 0.4 is a repeat, whoever is being answered.
-    const dup = posts.find((p) => now() - p.at < 30 * 60000 && similarity(p.text, message) >= 0.6 || !isCardPost(p) && now() - p.at < 5 * 60000 && similarity(p.text, message) >= 0.4);
-    if (dup) throw new Error(`Not posted: ticket ${ticketNo} already got this update ${Math.round((now() - dup.at) / 60000)} min ago. Post only something new.`);
+    // Keir 10: a post that starts "Correction:" restates the thing it corrects, so it is never a repeat.
+    const dup = isCorrection(message) ? null : posts.find((p) => now() - p.at < 30 * 60000 && similarity(p.text, message) >= 0.6 || !isCardPost(p) && now() - p.at < 5 * 60000 && similarity(p.text, message) >= 0.4);
+    if (dup) refuse(`Not posted: ticket ${ticketNo} already got this update ${Math.round((now() - dup.at) / 60000)} min ago. Post only something new.`);
     // Keir 8.4 (owner, 2026-11-06): hedging away from readable code, and update spam.
     const timid = replyPolicy.timidRefusal(message, { lookups: Math.max(0, ...Object.values(d.jobs).filter((j) => ticketOf(j) === ticketNo).map((j) => j.codeLookups || 0)) });
-    if (timid) { ledger.audit("timid_answer_refused", { job: job.id, ticket: ticketNo }); throw new Error(timid); }
+    if (timid) { ledger.audit("timid_answer_refused", { job: job.id, ticket: ticketNo }); refuse(timid); }
     const lastPost = posts.filter((p) => !isCardPost(p)).at(-1);
     const sameTicketJobs = Object.values(d.jobs).filter((j) => ticketOf(j) === ticketNo);
     const spam = opts.system || owedNow ? null : replyPolicy.milestoneRefusal({ message, lastPost, claims, answeringStaff, correction: isCorrection(message),
@@ -1029,7 +1683,11 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
       humanSpokeAfter: lastPost ? humanInChannelSince(job, lastPost.at) : false,
       approvedActionSince: lastPost ? approvedActionSince(ticketNo, lastPost.at) : false,
       newReadSince: lastPost ? sameTicketJobs.some((j) => (j.lastGameReadAt || 0) > lastPost.at || (j.lastCodeReadAt || 0) > lastPost.at) : false });
-    if (spam) { ledger.audit("update_spam_refused", { job: job.id, ticket: ticketNo }); throw new Error(spam); }
+    if (spam) { ledger.audit("update_spam_refused", { job: job.id, ticket: ticketNo }); refuse(spam); }
+    if (!opts.system) {
+      const chamber = ruleLookup.chamberRefusal(message, d.ticketObservations?.[ticketNo] || [], job.observedPlayerAt || 0);
+      if (chamber) refuse(chamber);
+    }
     // Keir 9: a rule or a cause stated before anything in this ticket read the game code is refused once per
     // ticket, so the answer rests on the code and not on the data on screen. Never again after that (no loops).
     // The fast lane posts an Ask answer that is already grounded in the code index, so it is exempt.
@@ -1045,70 +1703,82 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
         if (n === 0 || (n === 1 && !unconfirmed)) {
           refusals[ticketNo] = n + 1; (d.ruleLookupRefused ||= {})[ticketNo] = now(); ledger.save();
           ledger.audit("rule_lookup_required", { job: job.id, ticket: ticketNo, claim: claim.kind, pattern: claim.pattern, attempt: n + 1 });
-          throw new Error(n === 0 ? ruleLookup.REFUSAL : ruleLookup.REFUSAL_UNCONFIRMED);
+          refuse(n === 0 ? ruleLookup.REFUSAL : ruleLookup.REFUSAL_UNCONFIRMED);
         }
+      }
+    }
+    // Keir 10.2.1 (ticket 1841): a player asking "why does 1 depot cost 22 million dollars" is reporting a suspect number. An
+    // explanation or defence of the price needs a live read first, and is refused outright when that read shows the price is out of
+    // proportion to the company's cash. Refused at most three times per ticket (no loops); the read-claim gate then hedges it.
+    if (!opts.system) {
+      const refusals = (d.priceReportRefusals ||= {});
+      if ((refusals[ticketNo] || 0) < 3) {
+        const playerText = ticketPlayerText(job), texts = ticketReadTexts(ticketNo, sameTicketJobs);
+        const text = priceReport.refusal(message, { playerText, reads: texts, gameRead: sameTicketJobs.some((j) => j.lastGameReadAt) || texts.length > 0,
+          backed: !readClaim.unbackedClaims(message, texts, playerText).length });
+        if (text) { refusals[ticketNo] = (refusals[ticketNo] || 0) + 1; ledger.save(); ledger.audit("price_report_refused", { job: job.id, ticket: ticketNo, attempt: refusals[ticketNo] }); refuse(text); }
       }
     }
     // Keir 9 (replay 2026-11-13): "X already includes Y, so counting both double counts" is refused, at most twice per
     // ticket, when what this ticket read says the inclusion is only partial, or says nothing about it. Same exemptions as above.
-    if (!opts.system && !(job.fastLane && !job.fastLane.escalated)) {
+    if (!opts.system) {
       const refusals = (d.inclusionRefusals ||= {});
       if ((refusals[ticketNo] || 0) < 2) {
         const texts = [...(ledger.data.ticketObservations?.[ticketNo] || []).map((r) => r.result), ...knowledge.ticketRecord(ledger, ticketNo).facts.filter((f) => !f.closedAt).map((f) => f.text)];
         const refusal = ruleLookup.inclusionRefusal(message, texts);
-        if (refusal) { refusals[ticketNo] = (refusals[ticketNo] || 0) + 1; ledger.save(); ledger.audit("inclusion_claim_refused", { job: job.id, ticket: ticketNo, attempt: refusals[ticketNo] }); throw new Error(refusal); }
+        if (refusal) { refusals[ticketNo] = (refusals[ticketNo] || 0) + 1; ledger.save(); ledger.audit("inclusion_claim_refused", { job: job.id, ticket: ticketNo, attempt: refusals[ticketNo] }); refuse(refusal); }
       }
     }
     // Keir 9: a sentence that says what a page, record or panel shows must rest on a read of this ticket that contains those
     // words (replay tickets: "the tile reads how much you put up for sale", "your record says inputs held the run back", when
     // the reads showed neither). Refused at most twice per ticket; after that the code labels the clause unconfirmed (see
     // softenUnreadClaims) so the player still gets the answer. Never blocks finishing: the text is in PACING_REFUSAL.
-    if (!opts.system && !(job.fastLane && !job.fastLane.escalated)) {
+    if (!opts.system) {
       const bad = readClaim.unbackedClaims(message, ticketReadTexts(ticketNo, sameTicketJobs), ticketPlayerText(job));
       const refusals = (d.readClaimRefusals ||= {});
       if (bad.length && (refusals[ticketNo] || 0) < readClaim.MAX_REFUSALS) {
         refusals[ticketNo] = (refusals[ticketNo] || 0) + 1; ledger.save();
         ledger.audit("read_claim_refused", { job: job.id, ticket: ticketNo, attempt: refusals[ticketNo], clause: bad[0].clause.slice(0, 160) });
-        throw new Error(readClaim.REFUSAL(bad[0]));
+        refuse(readClaim.REFUSAL(bad[0]));
       }
     }
     // Keir 9 (replay 2026-11-13): "this is a bug" / "needs a code change" is a claim. A sentence that labels behaviour a defect
     // needs a read on this ticket that marks it a fault, or plain "not confirmed" wording; otherwise refused, at most twice per
     // ticket, then labelled unconfirmed by code (softenBugClaims). Never blocks finishing: the text is in PACING_REFUSAL.
-    if (!opts.system && !(job.fastLane && !job.fastLane.escalated)) {
+    if (!opts.system) {
       const refusals = (d.bugClaimRefusals ||= {});
       if ((refusals[ticketNo] || 0) < bugClaim.MAX_REFUSALS) {
-        const claim = bugClaim.unbackedBugClaim(message, ticketReadTexts(ticketNo, sameTicketJobs), ticketPlayerText(job));
+        const claim = bugClaim.unbackedBugClaim(message, [...ticketReadTexts(ticketNo, sameTicketJobs), ...filedBugBacking(ticketNo, sameTicketJobs)], ticketPlayerText(job));
         if (claim) {
           refusals[ticketNo] = (refusals[ticketNo] || 0) + 1; ledger.save();
           ledger.audit("bug_claim_refused", { job: job.id, ticket: ticketNo, attempt: refusals[ticketNo], pattern: claim.pattern });
-          throw new Error(bugClaim.REFUSAL(claim));
+          refuse(bugClaim.REFUSAL(claim));
         }
       }
     }
     // Keir 9.0.3 (owner, 2026-11-13): a statement about the player's account link or character ("not linked", "no Discord link",
     // "has no character") needs a read on this ticket that shows it. Whoever asked, in any task posting here. Refused once per ticket.
-    if (!opts.system && !(job.fastLane && !job.fastLane.escalated)) {
+    if (!opts.system) {
       const refusals = (d.accountClaimRefusals ||= {});
       if ((refusals[ticketNo] || 0) < accountClaim.MAX_REFUSALS) {
         const claim = accountClaim.unbackedAccountClaim(message, ticketAccountReads(ticketNo, job));
         if (claim) {
           refusals[ticketNo] = (refusals[ticketNo] || 0) + 1; ledger.save();
           ledger.audit("account_claim_refused", { job: job.id, ticket: ticketNo, claim: claim.kind, reason: claim.reason });
-          throw new Error(accountClaim.REFUSAL(claim));
+          refuse(accountClaim.REFUSAL(claim));
         }
       }
     }
     // Keir 9.0.4 (ticket 1829): "turn off X in Settings" says what controls the behaviour. It needs a read on this ticket that
     // names that setting; otherwise refused, at most twice per ticket, then labelled unconfirmed by code (softenSettingClaims).
-    if (!opts.system && !(job.fastLane && !job.fastLane.escalated)) {
+    if (!opts.system) {
       const refusals = (d.settingClaimRefusals ||= {});
       if ((refusals[ticketNo] || 0) < settingClaim.MAX_REFUSALS) {
         const bad = settingClaim.unbackedSettingClaims(message, settingReadTexts(ticketNo, sameTicketJobs));
         if (bad.length) {
           refusals[ticketNo] = (refusals[ticketNo] || 0) + 1; ledger.save();
           ledger.audit("setting_claim_refused", { job: job.id, ticket: ticketNo, attempt: refusals[ticketNo], phrase: bad[0].phrase.slice(0, 160) });
-          throw new Error(settingClaim.REFUSAL(bad[0]));
+          refuse(settingClaim.REFUSAL(bad[0]));
         }
       }
     }
@@ -1116,6 +1786,16 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
       ledger.audit("handoff_claim_backed", { job: job.id, ticket: ticketNo, refs: replyPolicy.handoffRefs(sameTicketJobs, d.jobs) });
     // A status card is edited in place and a human question deserves an answer,
     // so neither holds a reply back (ticket 1602: the owner asked twice, Keir
+    // Keir 10.1.14: nothing new from the player and no state change since the last substantive post. Runs after every more
+    // specific rule so their refusals read first. Not while an answer is owed, and a human speaking in the channel, an approved
+    // action that ran, a new read or a new independent finding counts as new.
+    if (!opts.system && !owedNow && !job.replyRefusedPending && !/\?/.test(message)) {
+      const lp = d.lastSubstantive?.[ticketNo];
+      const something = lp && (humanInChannelSince(job, lp.at) || approvedActionSince(ticketNo, lp.at));
+      const newRead = lp && sameTicketJobs.some((j) => (j.lastGameReadAt || 0) > lp.at || (j.lastCodeReadAt || 0) > lp.at);
+      if (!something) attempt(() => { const t = standdown.noNewRefusal({ newRead, last: lp, humanAt: humanAt(ticketNo), fp: standdown.stateFingerprint(d, ticketNo), message, answeringStaff, now: now() });
+        if (t) { ledger.audit("no_new_post_refused", { job: job.id, ticket: ticketNo }); throw new Error(t); } });
+    }
     // drafted twice and stayed silent behind the coordinator's card).
   }
   // Keir 8.2 (ticket 1766, 2026-11-05): seven posts in five hours said "I haven't found what
@@ -1124,8 +1804,30 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
   // The next needs new code reads since the last one or a running investigator; a third needs the investigator.
   const STALL = /\b(?:haven'?t|have not|has not|hasn'?t|not)\s+(?:yet\s+)?(?:found|confirmed|pinned down|traced|worked out|identified|settled|checked)\b|\bwon'?t (?:guess|name a cause|claim a cause|speculate)\b|\bstill (?:checking|tracing|investigating|looking(?: into)?|working (?:out|on)) \b|\bno confirmed cause\b|\bso I won'?t guess\b/i;
   const isStall = (text) => STALL.test(String(text || "")) && !/\?/.test(String(text || "")) && !outcomeClaims(text).length;
+  // Keir 10.2 (ticket 1837): the owner DM said only "next investigator to read build dialog pricing". An escalation says what was
+  // checked, what it showed, and the specific blocker, so the person starts from findings and not from the player's question.
+  const clipText = (t, n) => String(t || "").replace(/\s+/g, " ").slice(0, n);
+  function escalationBrief(job, ticketNo, summary) {
+    const jobs = Object.values(d.jobs).filter((j) => ticketOf(j) === ticketNo);
+    return require("./escalationbrief").build({
+      ticket: ticketNo, summary,
+      playerAsked: String(ticketPlayerText(job) || "").slice(0, 300),
+      reads: (d.ticketObservations?.[ticketNo] || []).filter((o) => !SELF_READS.has(o.tool)).map((o) => ({ input: o.input, result: o.result })),
+      codeLookups: Math.max(0, ...jobs.map((j) => j.codeLookups || 0)), codeRead: jobs.some((j) => j.lastCodeReadAt),
+      posts: (d.ticketPosts?.[ticketNo] || []).filter((p) => !isCardPost(p)).map((p) => p.text),
+    });
+  }
   function guardStall(job, ticketNo, message, posts) {
     if (!isStall(message)) return;
+    // Keir 10.2 (ticket 1837): a "not confirmed" line 3 seconds after an answer contradicts it, and a second holding line 15 seconds
+    // later repeated it. Until there are findings the player gets ONE reply per message of theirs: a stall is refused when anything
+    // (not the intro, not a card) was already posted since the player last wrote and nothing new was read since that post.
+    const since = humanAt(ticketNo);
+    const lastReal = posts.filter((p) => !isCardPost(p) && !/^hi,? i(?:'|’)?m keir\b/i.test(String(p.text || "").trim()) && (since ? p.at >= since : p.jobId === job.id)).at(-1);
+    if (lastReal && !Object.values(d.jobs).some((j) => ticketOf(j) === ticketNo && Math.max(j.lastGameReadAt || 0, j.lastCodeReadAt || 0) > lastReal.at)) {
+      ledger.audit("holding_reply_refused", { job: job.id, ticket: ticketNo });
+      throw new Error(`Not posted: the player was already answered ${Math.max(1, Math.round((now() - lastReal.at) / 60000))} min ago ("${String(lastReal.text).slice(0, 140)}") and nothing new has been read since. One reply per player message until you have findings: do not post a second holding or "not confirmed" line. Do the investigation instead (read_tool ops-knowledge code_exact or code_search for the code that decides it), then post what you found. If that earlier post was wrong, start with "Correction:" and give the verified fact.`);
+    }
     const recent = posts.filter((p) => !isCardPost(p) && now() - p.at < 24 * 3600000);
     let run = 0; for (let i = recent.length - 1; i >= 0 && isStall(recent[i].text); i--) run++;
     if (!run) return;
@@ -1178,7 +1880,7 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
       if (ticketNo) {
         text = shapeTicketPost(text);
         if (TECHNICAL.test(text)) throw new Error("Ticket finish copy must use the player's register, without technical release details.");
-        await guardTicketPost(job, ticketNo, text);
+        text = await guardTicketPost(job, ticketNo, text);
         recordTicketPost(job, ticketNo, text);
       }
       return text;
@@ -1194,7 +1896,7 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
     if (!Array.isArray(items) || !items.length || items.length > 10) throw new Error("a status card lists 1 to 10 fixes");
     const ev = ticketEvidence(ticketNo);
     return items.map((raw) => {
-      const item = { name: String(raw?.name || "").trim().slice(0, 120), stage: String(raw?.stage || ""), blocked: raw?.blocked === true, note: String(raw?.note || "").trim().slice(0, 200) };
+      const item = { name: statusCard.cleanName(raw?.name).slice(0, 120), stage: String(raw?.stage || ""), blocked: raw?.blocked === true, note: String(raw?.note || "").trim().slice(0, 200) };
       if (!item.name) throw new Error("every fix on the card needs a short player-facing name");
       const ok = statusCard.stageAllowed(item.stage, ev);
       if (!ok.ok) throw new Error(`Not posted: ${item.name}: ${ok.reason}.`);
@@ -1269,7 +1971,7 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
       if (items.some((i) => i.stage !== "found" && statusCard.stageIndex(i.stage) > statusCard.stageIndex((card.items || []).find((o) => o.name === i.name)?.stage || "found"))) { try { trustlog.markProgress(d, Number(ticketNo), now(), "status card stage"); } catch {} }
       // The public receipt keeps the history the card overwrites.
       const text = items.map((i) => `${i.name}: ${i.blocked ? `paused${i.note ? ` (${i.note})` : ""}` : (i.stage === "confirmed" ? "Live, confirmed in game" : i.stage === "answered" ? "Answered, no fix needed" : statusCard.labelOf(i.stage))}`).join("; ");
-      mcp.call("support", "support_public_update", { kind: "ticket", number: Number(ticketNo), message: text.slice(0, 1400), deliver: false, update_kind: "progress" }, true).catch(() => {});
+      callSupport("support_public_update", { kind: "ticket", number: Number(ticketNo), message: text.slice(0, 1400), deliver: false, update_kind: "progress" }, true).catch(() => {});
       recordTicketPost(effectJob, ticketNo, text, "status_card");
     }
     await liveNotice(effectJob, ticketNo, card.items || [], items);
@@ -1283,20 +1985,61 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
     const live = (i) => !i.blocked && (i.stage === "main" || i.stage === "confirmed");
     const card = d.statusCards?.[ticketNo]; if (!card) return false;
     // Keir 8.4: an update_kind "production" post is a claim about the deployed revision. Without the main-release receipt it is not sent.
-    if (!ticketEvidence(ticketNo).main.done) { ledger.audit("live_notice_skipped", { job: effectJob.id, ticket: ticketNo, reason: "no main release evidence" }); return false; }
-    const told = new Set([...(card.liveNotified || []), ...before.filter(live).map((i) => i.name)]);
-    const fresh = after.filter((i) => live(i) && !told.has(i.name));
+    const evNow = ticketEvidence(ticketNo);
+    if (!evNow.main.done || !evNow.mainOwn.done) { ledger.audit("live_notice_skipped", { job: effectJob.id, ticket: ticketNo, reason: "no main release evidence" }); return false; }
+    const pending = card.pendingLiveNotice;
+    const told = new Set([...(card.liveNotified || []), ...before.filter(live).map(i => i.name)].map(statusCard.cleanName));
+    for (const name of pending?.names || []) told.delete(name);
+    const fresh = after.filter((i) => live(i) && !told.has(statusCard.cleanName(i.name)));
     if (!fresh.length) return false;
-    card.liveNotified = [...told, ...fresh.map((i) => i.name)].slice(-20); ledger.save();
-    const said = (d.ticketPosts?.[ticketNo] || []).some((p) => now() - p.at < 15 * 60000 && !isCardPost(p) && /\blive\b|\b(?:fix|change) is working\b|\bnow works\b|\bis fixed\b|\bworking for you\b/i.test(p.text)); // ticket 1755: "The fix is working for you" then a contradicting live notice
-    if (said) { ledger.audit("live_notice_skipped", { job: effectJob.id, ticket: ticketNo, reason: "already said" }); return false; }
+    const root = d.jobs[d.seen[`ticket:${ticketNo}`]];
+    const openAsk = d.ticketCases?.[ticketNo]?.asked?.some(ask => !ask.answeredAt);
+    // Keir 11.7.2 (ticket 1890, 2026-11-23): the player asked a question at 10:14, the model had read it (so the inbox was
+    // empty) but not answered, and the notice went out at 10:16 over the unanswered question. An unanswered player message
+    // holds the notice exactly like one still in the inbox.
+    const owesAnswer = humanAt(ticketNo) > 0 && !playerAnswered(ticketNo);
+    if (root && (conversationTurn.inFlight(root) || root.inbox?.some(m => conversationTurn.human(root, m)) || owesAnswer || (openAsk && !pending))) {
+      const names = fresh.map(i => statusCard.cleanName(i.name));
+      if (!pending || names.some(n => !pending.names.includes(n))) {
+        card.pendingLiveNotice = { names, at: pending?.at || now() };
+        (root.inbox ||= []).push({ role: "system", authorId: "stage-engine", at: new Date(now()).toISOString(),
+          content: "A change is verified live: " + names.join(", ") + ". If relevant, incorporate that in your answer. Verify the player's actual outcome separately." });
+        ledger.audit("live_notice_deferred_to_conversation", { job: root.id, ticket: ticketNo });
+        ledger.save();
+      }
+      return false;
+    }
+
+    // Keir 11.2: one live notice per ticket per shipped change (main release receipt). A model post that already said it is
+    // live for this release counts: the card notice and the model never both announce the same thing (ticket 1868).
+    // Fourth pass (review N7): this suppression belongs to the post budget switch; off or in preview the notice goes out as
+    // before (preview records that it would have been held).
+    const pbGate = ctl().gate("postBudget");
+    const receipt = require("./postbudget").mainReceipt(Object.values(d.jobs).filter((j) => ticketOf(j) === ticketNo));
+    const announcedRaw = receipt && (card.liveReceipts || []).includes(receipt.key);
+    const saidSinceRaw = receipt && (d.ticketPosts?.[ticketNo] || []).some((p) => p.at >= receipt.at && !isCardPost(p) && require("./postbudget").liveClaim(p.text));
+    if ((announcedRaw || saidSinceRaw) && pbGate.run && !pbGate.act) controlsLib.preview(d, "post-rules", "would hold live notice", `ticket ${ticketNo}`, announcedRaw ? "this release was already announced" : "the model already said it is live", {}, now());
+    const announced = pbGate.act && announcedRaw, saidSince = pbGate.act && saidSinceRaw;
+    const said = announced || saidSince || (d.ticketPosts?.[ticketNo] || []).some((p) => now() - p.at < 15 * 60000 && !isCardPost(p) && /\blive\b|\b(?:fix|change) is working\b|\bnow works\b|\bis fixed\b|\bworking for you\b/i.test(p.text)); // ticket 1755: "The fix is working for you" then a contradicting live notice
+    if (said) { delete card.pendingLiveNotice; card.liveNotified = [...told, ...fresh.map(i => statusCard.cleanName(i.name))].slice(-20); ledger.save(); ledger.audit("live_notice_skipped", { job: effectJob.id, ticket: ticketNo, reason: "already said" }); return false; }
     const names = fresh.map((i) => i.name.replace(/[.\s]+$/, ""));
-    const message = (names.length === 1 ? `This is now live on the main server: ${names[0]}.` : `These are now live on the main server:\n${names.map((n) => `- ${n}`).join("\n")}`)
+    // Keir 11.7.2 (ticket 1890): a card built from a hand-back can carry the ticket title as its one item ("Few issues"),
+    // and "This is now live on the main server: Few issues." read as a canned reply. A title-only name is not quoted.
+    let ticketTitle = "";
+    if (names.length === 1) {
+      try { ticketTitle = String((await callSupport("support_get", { kind: "ticket", number: Number(ticketNo) }, false))?.title || ""); } catch {}
+    }
+    const norm = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const titleOnly = names.length === 1 && ticketTitle && norm(names[0]) === norm(ticketTitle);
+    const message = (titleOnly ? "The fix for this ticket is now live on the main server." : names.length === 1 ? `This is now live on the main server: ${names[0]}.` : `These are now live on the main server:\n${names.map((n) => `- ${n}`).join("\n")}`)
       + "\n\nIf you still see the problem, reply here.";
     try {
       guardPlayerRegister(effectJob, ticketNo, message);
       const key = `live-notice:${ticketNo}:${crypto.createHash("sha1").update(names.join("|")).digest("hex").slice(0, 10)}`;
-      await effect(effectJob, key, () => mcp.call("support", "support_public_update", { kind: "ticket", number: Number(ticketNo), message, deliver: true, update_kind: "production", delivery_mode: "reply" }, true), { kind: "reply", ticket: Number(ticketNo), text: message });
+      await effect(effectJob, key, () => callSupport("support_public_update", { kind: "ticket", number: Number(ticketNo), message, deliver: true, update_kind: "production", delivery_mode: "reply" }, true), { kind: "reply", ticket: Number(ticketNo), text: message });
+      delete card.pendingLiveNotice;
+      card.liveNotified = [...told, ...fresh.map((i) => statusCard.cleanName(i.name))].slice(-20);
+      if (receipt) card.liveReceipts = [...(card.liveReceipts || []), receipt.key].slice(-20);
       effectJob.lastPublishedAt = now(); recordTicketPost(effectJob, ticketNo, message);
       ledger.audit("live_notice", { job: effectJob.id, ticket: ticketNo, items: names.length }); ledger.save();
       return true;
@@ -1304,6 +2047,26 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
       ledger.audit("live_notice_failed", { job: effectJob.id, ticket: ticketNo, reason: String(error.message).slice(0, 300) }); ledger.save();
       return false;
     }
+  }
+  // Keir 11.2 (promises.js): after two wakes failed to deliver a promised follow-up, the player gets one plain line from code.
+  // Staff ownership, a takeover, the kill switch and an ended ticket all stop it; it is never retried after delivery.
+  async function promiseFallback(ticketNo, message) {
+    killSwitch?.assertClear("A promise follow-up");
+    const n = Number(ticketNo), root = cardOwnership(n);
+    const ended = require("./ticketstate").endedReason(d, n, root);
+    if (ended) throw new Error(`ticket ended (${ended})`);
+    const notice = ledger.createJob(`promise-fallback:${n}:${Math.floor(now() / 3600000)}`, { kind: "notice", role: "support", ticket: n, internalProbe: true, channelId: root.channelId, deadline: now() + 300000, source: {} });
+    if (notice.state === "done") return { already: true };
+    notice.state = "running";
+    try {
+      guardPlayerRegister(notice, n, message);
+      await effect(notice, `promise-fallback:${n}`, () => callSupport("support_public_update", { kind: "ticket", number: n, message, deliver: true, update_kind: "progress", delivery_mode: "reply" }, true), { kind: "reply", ticket: n, text: message });
+      notice.state = "done"; notice.summary = "Promise fallback delivered.";
+      recordTicketPost(notice, n, message);
+      ledger.audit("promise_fallback_posted", { ticket: n, job: notice.id });
+      return { posted: true };
+    } catch (e) { notice.state = "blocked"; notice.summary = String(e.message).slice(0, 300); throw e; }
+    finally { ledger.save(); }
   }
   // Ownership checks without a running task (admin path and CI waits).
   function cardOwnership(ticketNo) {
@@ -1314,6 +2077,29 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
     if (d.channels[job.channelId]?.claimedBy) throw new Error("staff own this ticket");
     return job;
   }
+  // Keir 10.1.3 (owner, 2026-11-17, ticket 1836): a returning player gets no opener (owner rule 2026-11-01), so the
+  // first thing they saw was the answer, about three minutes after opening, and the owner read it as no response.
+  // On a bug ticket's first activation, before preflight, code posts the in-place progress card: one card, not a
+  // chat line, so it is not padding. It never counts as Keir's answer (lastPublishedAt is untouched), and the
+  // model's own status_card replaces its item.
+  async function instantCard(job) {
+    const n = ticketOf(job);
+    if (!n || job.kind !== "ticket" || job.codingParent || job.internalProbe) return { skipped: "not a ticket task" };
+    if (d.statusCards?.[n]?.messageId) return { skipped: "card exists" };
+    if (Object.values(d.jobs).some((j) => ticketOf(j) === n && (j.lastPublishedAt || j.progressMessageId || j.channelReplyQueued))) return { skipped: "already spoke" };
+    const ch = d.channels?.[job.channelId] || {};
+    if (ch.claimedBy) return { skipped: "staff claimed" };
+    if (ch.category !== "bug" && job.lane !== "bug") return { skipped: "not a bug ticket" };
+    let name = "Your report";
+    try {
+      const t = await mcp.call("support", "support_get", { kind: "ticket", number: n }, false, AbortSignal.timeout(5000));
+      const title = String(t?.title || "").replace(/[*_`~|<>@#]/g, "").trim().slice(0, 80);
+      if (title.length >= 4 && !TECHNICAL.test(title) && !JARGON.test(title)) name = title;
+    } catch { /* the generic name is fine */ }
+    const r = await upsertCard(job, n, { items: [{ name, stage: "found" }], status: "Looking into this now." });
+    ledger.audit("instant_card_posted", { job: job.id, ticket: n });
+    return { posted: true, ...r };
+  }
   async function adminStatusCard(ticketNo, { items, status }) {
     const job = cardOwnership(Number(ticketNo));
     const checked = cardItemsAllowed(Number(ticketNo), items);
@@ -1323,6 +2109,61 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
     notice.state = "running";
     try { const r = await upsertCard(notice, Number(ticketNo), { items: checked, status: s }); notice.state = "done"; ledger.save(); return r; }
     catch (e) { notice.state = "blocked"; notice.summary = String(e.message).slice(0, 300); ledger.save(); throw e; }
+  }
+
+  // Keir 10 wait engine: where code already knows a stage change (a PR merged, a release on the sandbox or the
+  // main server), the card moves without a model run. The card's own evidence gate still applies, and a card
+  // never moves back here. evidence is only recorded for the audit row.
+  async function advanceCardStage(ticketNo, itemName, stage, evidence = {}) {
+    const n = Number(ticketNo), card = d.statusCards?.[n];
+    if (!card?.items?.length) return { advanced: false, reason: "no card" };
+    const item = card.items.find((i) => i.name === itemName);
+    if (!item) return { advanced: false, reason: "no such item" };
+    if (item.blocked || ["answered", "confirmed"].includes(item.stage) || statusCard.stageIndex(stage) <= statusCard.stageIndex(item.stage)) return { advanced: false, reason: "not forward" };
+    const items = card.items.map((i) => (i === item ? { ...i, stage } : i));
+    try {
+      const r = await adminStatusCard(n, { items, status: card.status || "" });
+      ledger.audit("card_stage_advanced", { ticket: n, item: itemName, from: item.stage, to: stage, evidence: JSON.stringify(evidence).slice(0, 200) });
+      return { advanced: true, ...r };
+    } catch (e) { return { advanced: false, reason: String(e.message).slice(0, 200) }; }
+  }
+  async function stageTick() {
+    const moved = [];
+    for (const [n, card] of Object.entries(d.statusCards || {})) {
+      const root = d.jobs[d.seen[`ticket:${n}`]];
+      if (card.pendingLiveNotice && root && ["queued", "waiting", "blocked"].includes(root.state) &&
+          !root.channelClosed && !root.resolved && !root.ticketPaused && !(root.staffActiveUntil > now()) &&
+          !root.inbox?.some(m => conversationTurn.human(root, m)) && !d.paused && !config.supportDeferred(root)) {
+        // A card that already moved will never advance again. Retry its deferred
+        // notice under a stable effect owner after the person has had their turn.
+        try {
+          cardOwnership(n);
+          const pending = card.pendingLiveNotice;
+          const notice = ledger.createJob(`live-notice:${n}:${pending.at}`, { kind: "notice", role: "support", ticket: Number(n), internalProbe: true, channelId: root.channelId, source: {} });
+          notice.state = "running";
+          try { await liveNotice(notice, Number(n), card.items || [], card.items || []); }
+          finally { notice.state = "done"; ledger.save(); }
+        } catch { /* a staff claim or ownership handoff holds delivery */ }
+      }
+      // Evidence is per ticket, not per fix, so only a one-fix card moves by itself; a card with several fixes stays with the model.
+      if (!root || ["done", "cancelled", "dismissed", "paused"].includes(root.state) || root.channelClosed || root.resolved || !card.messageId || (card.items || []).length !== 1) continue;
+      const ev = ticketEvidence(Number(n));
+      if (ev.main.done && !ev.mainOwn.done) ev.main = { done: false }; // a lookup of someone else's change is not this ticket's fix (1859)
+      const target = statusCard.stageFromEvidence(ev, null);
+      if (!target) continue;
+      for (const item of card.items || []) {
+        const r = await advanceCardStage(n, item.name, target, { stage: target }).catch(() => ({ advanced: false }));
+        if (!r.advanced) continue;
+        moved.push({ ticket: Number(n), item: item.name, stage: target });
+        // Only a fix reaching the main server needs the model: it must check the player's own figures and tell them.
+        if (target === "main") {
+          root.inbox = [...(root.inbox || []), { role: "system", authorId: "stage-engine", at: new Date(now()).toISOString(), content: `The fix for "${item.name}" is live on the main server. After the next turn, read the player's own figures, then tell them plainly whether it is fixed.` }].slice(-20);
+          if (root.state === "waiting") { root.state = "queued"; delete root.wakeAt; }
+        }
+      }
+    }
+    if (moved.length) ledger.save();
+    return moved;
   }
 
   async function waitingUpdate(job, info) {
@@ -1369,7 +2210,7 @@ function createBroker({ killSwitch = null, limits = null, ledger, config, mcp, d
     try {
       const result = await effect(notice, "delivery", () => editing
         ? discord("PATCH", `/channels/${old.channelId}/messages/${old.messageId}`, { content: message, allowed_mentions: { parse: [] } })
-        : mcp.call("support", "support_public_update", { kind: "ticket", number: job.ticket, message, deliver: true, update_kind: "progress", delivery_mode: "reply" }, true));
+        : callSupport("support_public_update", { kind: "ticket", number: job.ticket, message, deliver: true, update_kind: "progress", delivery_mode: "reply" }, true));
       const delivery = result.delivery?.delivery || result.delivery || {};
       const delivered = editing || ["posted", "delivered", "sent", "already_posted"].includes(delivery.status) || result.delivery?.posted === true;
       if (!delivered) throw new Error("Waiting update delivery is unconfirmed; inspect receipt.");
@@ -1400,12 +2241,26 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
   function outputBlocked() { return Boolean(killSwitch?.state().engaged); }
   function recordTicketPost(job, ticketNo, message, kind = "reply") {
     const card = kind === "status_card";
+    if (!card) {
+      // Keir 11.2: the post that goes past the hourly cap is the one merged overflow message for this player message.
+      try { const pb = require("./postbudget"), h = humanAt(ticketNo); if (pb.recentRun(d.ticketPosts?.[ticketNo], h, now()).length >= (Number(config.ticketPostsPerHour) || pb.DEFAULT_PER_HOUR)) (d.postOverflow ||= {})[ticketNo] = { at: now(), humanAt: h }; } catch {}
+      // Keir 11.2: every follow-up promise Keir makes is recorded with a due time by the post path itself (promises.js).
+      if (job.kind !== "notice") { try { const askedAt = Math.max(humanAt(ticketNo), ...Object.values(d.jobs).filter((j) => ticketOf(j) === ticketNo && j.kind === "command" && !j.internalProbe).map((j) => Date.parse(j.source?.at || "") || 0)); const p = require("./promises").notePost(d, ticketNo, job, message, now(), { askedAt }); if (p && p.at === now()) ledger.audit("promise_recorded", { job: job.id, ticket: ticketNo, kind: p.kind, dueAt: p.dueAt, afterTurn: p.afterTurn ?? null }); } catch {} }
+      // Keir 11.2: the ticket's pace (posts, corrections); a turn report the closing condition called for uses that call up.
+      try { closing.notePost(d, ticketNo, message, { now: now(), correction: isCorrection(message) }); } catch {}
+      if (job.turnReportViaPromise) { delete job.turnReportViaPromise; require("./promises").keepForReport(d, ticketNo, now()); }
+      if (job.turnReportViaClosing) { delete job.turnReportViaClosing; const root = d.jobs[d.seen?.[`ticket:${ticketNo}`]]; for (const j of [job, root]) if (j && closing.closingCallsForTurn(d, j, now())) closing.noteTurnReport(d, j, now()); }
+    }
     try { trustlog.recordReply(d, { ticket: ticketNo, jobId: job.id, text: message, at: now(), card }); } catch {}
+    try { require("./ticketcase").recordPost(d, job, message, { now: now(), card }); } catch {} // Keir 10.3: durable case file
     if (message === require("./advicerouting").REPLY) job.adviceRedirectedAt = now();
     if (require("./supportblockers").unchangedWait(message)) {
       (d.supportWaitingNotices ||= {})[ticketNo] = { stage: waitingStage(ticketNo), humanAt: humanAt(ticketNo), at: now() };
     }
-    if (!card) { try { require("./ticketlearn").notePost(d, ticketNo, message, now()); } catch {} }
+    if (!card) { try { require("./ticketlearn").notePost(d, ticketNo, message, now()); } catch {}
+    if (!card) { try { require("./evidencegap").notePost(d, ticketNo, message, require("./playercopy").isCorrection(message), now()); } catch {} } }
+    // Keir 10.1.14: durable record of the last substantive post (ticketPosts is pruned after an hour of silence), with the ticket state it was made in.
+    if (!card && !/^hi,? i(?:'|’)?m keir\b/i.test(String(message || "").trim())) { const ls = (d.lastSubstantive ||= {}); ls[ticketNo] = { at: now(), text: String(message || "").slice(0, 800), fp: standdown.stateFingerprint(d, ticketNo), holding: holdingPost(message), question: /\?/.test(String(message || "")) }; for (const n of Object.keys(ls)) if (now() - ls[n].at > 14 * 86400000) delete ls[n]; }
     if (!card) { try { sharedAnswer.noteAnswer(d, ticketNo, message, { at: now(), jobId: job.id }); } catch {} }
     // A reply delivered on this ticket supersedes any over-long draft stored by any of its tasks.
     if (!card) for (const j of Object.values(d.jobs)) if (ticketOf(j) === ticketNo && j.lastTooLongDraft) { delete j.lastTooLongDraft; delete j.lastTooLongDraftAt; }
@@ -1415,8 +2270,12 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
     }
     if (String(message || "").trim() && !card) { job.lastAskAt = now(); delete job.replyRefusedPending; }
     if (!card && /\blive on the main server\b|\b(?:is|are) (?:now )?live\b/i.test(String(message || ""))) { const live = (d.liveSaid ||= {}); live[ticketNo] = now(); for (const n of Object.keys(live)) if (now() - live[n] > 7 * 86400000) delete live[n]; }
+    // Keir 10: a correction means an earlier post was wrong; the failure tracker groups these.
+    if (!card && isCorrection(message)) ledger.audit("correction_posted", { job: job.id, ticket: ticketNo, lane: job.lane || null });
     const posts = (d.ticketPosts ||= {});
-    posts[ticketNo] = [...(posts[ticketNo] || []).filter((p) => now() - p.at < 24 * 3600000), { at: now(), jobId: job.id, kind, text: message.slice(0, 600) }].slice(-40);
+    // Review M6: a post made by a task answering the owner or a developer is marked, so it never counts against the player's hourly budget.
+    const toStaff = job.role === "owner" || developerTask(job);
+    posts[ticketNo] = [...(posts[ticketNo] || []).filter((p) => now() - p.at < 24 * 3600000), { at: now(), jobId: job.id, kind, text: message.slice(0, 600), ...(toStaff ? { staff: true } : {}) }].slice(-40);
     for (const n of Object.keys(posts)) if (!posts[n].some((p) => now() - p.at < 3600000)) delete posts[n];
     // Keir 4.0: consecutive Keir posts since the player last spoke, kept
     // beyond the one-hour post window so a slow monologue still counts.
@@ -1509,7 +2368,9 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       ledger.audit("owner_muse_proposed", { job: job.id, action: action.id, decision: decision.id, digest: sealed.policy.digest }); ledger.save();
       return { action: action.id, decision: decision.id, digest: sealed.policy.digest, state: "pending", instruction: "An exact approval card is available in the app. Nothing changed. Finish waiting until an authenticated human answers; a preference choice or typed yes is not consent." };
     }
-    if (job.kind === "finding" && kind !== "heal") throw new Error("Keir own findings prepare heals and draft PRs only");
+    // Keir 10.1.9: the one exception is the owner's Approve / Decline question about a merge of the finding's own PR.
+    const ownPrMerge = kind === "github" && args?.action === "merge" && (job.pullRequests || []).some((u) => Number(/\/pull\/(\d+)\s*$/.exec(String(u))?.[1]) === Number(args.number));
+    if (job.kind === "finding" && kind !== "heal" && !ownPrMerge) throw new Error("Keir own findings prepare heals and draft PRs only");
     if (job.kind === "candidate" && !job.ticket) throw new Error("finish intake first; a candidate cannot request privileged execution");
     // 2026-10-12: six heal approvals were re-planned into the same token-shape
     // rejection. Planning again cannot fix a caller bug.
@@ -1560,11 +2421,14 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         return { action: a.id, state: a.state, instruction: "The owner's own request authorizes this. Call execute_action now." };
       }
       // Keir 5.0: a finding prepares a heal; only the owner applies it.
-      if (job.kind === "finding") {
-        a.state = "prepared";
-        ledger.notify(`prepared-heal:${a.id}`, "owner", `Prepared repair from Keir monitoring. ${String(reason).slice(0, 700)}\n\nThis finding cannot apply it. Review and apply through heal-ops, or direct a developer task to re-plan and apply it. No game data changed.\n\nExact specification:\n\`\`\`json\n${JSON.stringify(args.spec, null, 2)}\n\`\`\``);
-        ledger.audit("requested", { action: a.id, job: job.id, digest, prepared: true }); ledger.save();
-        return { action: a.id, state: a.state, instruction: "The repair specification was sent to the owner for manual application with a fresh plan. This artifact is not executable or awaiting approval. Nothing changed; continue the draft fix or finish with the handoff." };
+      // Keir 10.2 (owner, 2026-11-17): the owner never applies it by hand elsewhere. The prepared repair is an
+      // Approve / Decline question; Approve runs the exact plan through execute_action under a fresh plan and token.
+      if (job.kind === "finding" && !ownPrMerge) {
+        a.state = "pending"; a.expiresAt = now() + 24 * 3600000;
+        const spec = JSON.stringify(args.spec?.description || args.spec?.title || "a prepared repair").slice(1, -1);
+        openDecision(ledger, config, { jobId: job.id, actionId: a.id, question: `Keir monitoring prepared a repair: ${String(reason).slice(0, 500)} (${spec.slice(0, 160)}). Approve to apply it now with a fresh plan and checks, or Decline to leave game data as it is.`, signoff: true });
+        ledger.audit("requested", { action: a.id, job: job.id, digest, prepared: true, decision: true }); ledger.save();
+        return { action: a.id, state: a.state, instruction: "The repair is with the owner as an Approve / Decline button. Nothing changed. Finish waiting; on Approve you are woken, then call execute_action with this action id." };
       }
       const label = { heal: "Heal", host_command: "Host command", mcp_write: "Write" }[kind] || kind;
       // A ticket's repair is the owner's call, never the reporter's: it goes to
@@ -1614,7 +2478,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
     });
     await exec("/usr/bin/git", ["-C", wt, "apply", "--index", a.args.patchFile], { signal });
     await exec("/usr/bin/git", ["-C", wt, "-c", "core.hooksPath=/dev/null", "-c", "user.name=Keir", "-c", `user.email=${config.keirGitEmail || "keir@localhost"}`, "commit", "-m", a.args.title + "\n\nPrepared by Keir for task " + job.id + "."], { signal });
-    a.args.title = noDashes(a.args.title); a.args.body = noDashes(a.args.body);
+    a.args.title = noDashes(a.args.title); a.args.body = withDisclosure(noDashes(a.args.body));
     fs.writeFileSync(bodyFile, a.args.body, { mode: 0o600 });
     } catch (e) {
       // child_process errors carry a numeric exit code, so test for our own classes, not for "no code".
@@ -1670,9 +2534,59 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
     }
     return job.reporterCharacter;
   }
+  // The task that owns the ticket for this one: itself, or the nearest ancestor of a coding or investigation child.
+  function ticketScopeOf(job) {
+    let scope = job;
+    for (let i = 0; i < 6 && scope && !scope.ticket; i++) scope = scope.codingParent ? d.jobs[scope.codingParent] : null;
+    return scope?.ticket ? scope : null;
+  }
+  // Keir 11.1: reporter-bound reads (reporter_operating_results, reporter_action_points). No role chooses the identity: the
+  // owner, a developer in a public room, a player task, a finding and every inherited child get the ticket's verified reporter
+  // injected, and anything that names someone else is refused before a call is made. The game server verifies the pair again.
+  async function bindReporterRead(job, tool, args, signal) {
+    const scope = ticketScopeOf(job);
+    if (!scope) throw new Error(`${tool} reads a ticket's verified reporter and this task has no assigned ticket. Work it from the ticket, or say the figures were not read; do not ask for them.`);
+    const rep = await reporterOf(scope, signal);
+    const mine = (v) => v !== undefined && v !== null && String(v).trim() !== "" && ((rep.id && String(v) === String(rep.id)) || (rep.name && String(v).trim().toLowerCase() === rep.name.toLowerCase()));
+    for (const k of IDENTITY_ARGS) {
+      if (args[k] === undefined) continue;
+      if (k === "ticket" ? Number(args[k]) !== scope.ticket : !mine(args[k])) throw new Error(`${tool} reads only this ticket's verified reporter (${rep.name || "unknown"}); it takes no ${k}. Call it with the period you need and nothing that names a person.`);
+      delete args[k];
+    }
+    if (!rep.id) throw new Error(`${tool} needs the reporter's linked character, and this ticket has none. Say the figures cannot be read until the account is linked; do not ask for them.`);
+    args.character = String(rep.id); args.ticket = scope.ticket;
+  }
+  // The gamestate tools this task can call right now (live list, inside its read scope), or null when the list cannot be read.
+  async function listedGamestate(job, hasTicket, signal) {
+    try { return new Set(evidenceLookup.callableTools(await mcp.list("gamestate", signal), { readable: (n) => readable(job, "gamestate", n), hasTicket })); }
+    catch { return null; }
+  }
+  // Keir 10 (W3): ask, player_trail, resolve_reporter, turn_status, request_log.
+  const w3 = require("./w3tools").createW3Tools({ config, mcp, ...(config.w3Fetch ? { fetcher: config.w3Fetch } : {}), staff: (job) => job.role === "owner" || developerTask(job), now, log: (m) => config.log?.(m), discord, exec, ledger, isModerator: (id) => conversation?.isModerator?.(id) || false });
   // Keir 2.0: the numbers and text of everything read this activation are the
   // evidence a public post may quote (see guardNumbers and secondLook).
-  const NO_EVIDENCE = new Set(["channel_reply", "progress_update", "checkpoint", "finish", "handoff", "task_progress", "ticket_record", "remember"]);
+  const NO_EVIDENCE = new Set(["check_draft", "channel_reply", "progress_update", "checkpoint", "finish", "handoff", "task_progress", "ticket_record", "remember"]);
+  // Names of the game collections, kept ten minutes: lets an empty raw read say "that collection does not exist, did you mean ..." (KEIR-R read partyBudgets; the collection is partyBudget).
+  let collectionCache = null;
+  async function rawReadHint(collection, empty, signal) {
+    const parts = [];
+    if (TYPED_READS[collection]) parts.push(`A purpose-built read covers this: ${TYPED_READS[collection]}. Prefer it; it returns the shaped, public fields.`);
+    if (empty && typeof collection === "string" && collection) {
+      try {
+        if (!collectionCache || Date.now() - collectionCache.at > 600000) {
+          const r = await mcp.call("heal-ops", "heal_collections", { env: "prod" }, false, signal);
+          const names = (r?.collections || []).map((c) => c?.name).filter(Boolean);
+          if (names.length) collectionCache = { at: Date.now(), names };
+        }
+        const names = collectionCache?.names;
+        if (names?.length && !names.includes(collection)) {
+          const near = nearCollections(collection, names);
+          parts.push(`No collection is named "${collection}", so an empty result means nothing.${near.length ? ` Did you mean: ${near.join(", ")}?` : " Run heal_collections for the exact names."}`);
+        }
+      } catch {}
+    }
+    return parts.join(" ") || null;
+  }
   async function tool(job, name, input, signal) {
     require("./roles").roleGuard(job, name, input, ledger.data.jobs);
     if (signal?.aborted) throw new Error("activation aborted");
@@ -1682,10 +2596,11 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
     const callId = appMuse()?.startTool?.(job, name, input);
     const safeLogInput = musePolicy.logInput(input);
     let result;
-    try { result = await toolInner(job, name, input, signal); musePolicy.clearBlocker(ledger, job, name); appMuse()?.noteTool(job, name, safeLogInput, true, now() - started, callId); }
+    try { result = await conversationTurn.forCall(job, () => toolInner(job, name, input, signal)); musePolicy.clearBlocker(ledger, job, name); appMuse()?.noteTool(job, name, safeLogInput, true, now() - started, callId); }
     catch (e) {
       appMuse()?.noteTool(job, name, safeLogInput, false, now() - started, callId);
       // Every refusal is evidence for the nightly self-review (bin/keir-self-review.js).
+      if (name === "read_tool") { try { const ctx = NOT_FOUND_LIKE.test(String(e.message)) && input?.server === "gamestate" ? { callable: await listedGamestate(job, true, signal) } : {}; require("./evidencegap").noteRead(d, job, input, null, e.message, now(), ctx); } catch {} }
       try { ledger.audit("tool_refused", { job: job.id, ticket: job.ticket || null, jobKind: job.kind, tool: name, ...(name === "read_tool" && input?.server && input?.tool ? { target: `${input.server}/${input.tool}` } : {}), error: redactSecrets(String(e.message)).slice(0, 240) }); } catch {}
       // Keir 6.1: a refused answer to the player is owed until one is posted
       // (KBX3: Sonnet's reply was refused for length, then it finished done).
@@ -1696,15 +2611,19 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       // player is owed an answer, even before anything was read (the unanswered-player rule at finish keys on it).
       if (job.kind === "ticket" && job.ticket && (name === "channel_reply" || name === "progress_update" || name === "support_action" && input?.tool === "support_public_update")) { job.replyAttemptRefusedAt = now(); try { ledger.save(); } catch {} }
       if (e?.code === "TICKET_POST_TOO_LONG" && e.draft && job.kind === "ticket") { job.lastTooLongDraft = String(e.draft).slice(0, 4000); job.lastTooLongDraftAt = now(); try { ledger.save(); } catch {} }
-      if (job.kind === "ticket" && job.ticket && (name === "channel_reply" || name === "progress_update" || name === "support_action" && input?.tool === "support_public_update") && !/authority is inactive|moderation ticket|no authenticated reply channel|ticket channel is absent|channel no longer exists/i.test(String(e.message)) && !PACING_REFUSAL.test(String(e.message)) && !(e.code === "KILL_SWITCH")) { job.replyRefusedPending = true; try { ledger.save(); } catch {} }
+      if (job.kind === "ticket" && job.ticket && (name === "channel_reply" || name === "progress_update" || name === "support_action" && input?.tool === "support_public_update") && !/authority is inactive|moderation ticket|no authenticated reply channel|ticket channel is absent|channel no longer exists/i.test(String(e.message)) && !PACING_REFUSAL.test(String(e.message)) && !(e.code === "KILL_SWITCH") && !playerAnswered(job.ticket, job)) { job.replyRefusedPending = true; try { ledger.save(); } catch {} }
+      // Keir 10: every refusal of a post carries the budget, so the retry is planned and not blind.
+      if (job.kind === "ticket" && job.ticket && BUDGET_REFUSAL.test(String(e?.message)) && !/Post budget:/.test(String(e.message)) && ["channel_reply", "progress_update", "support_action"].includes(name)) {
+        try { e.message = `${e.message} ${budgetLine(postBudget(job))}`.trim(); } catch {}
+      }
       throw e;
     }
     if (name === "read_tool" && !/(?:_catalog|_tools|_servers)$|^heal_collections$/.test(input.tool || "") || name === "ticket_record" && input.op === "read" || name === "evidence_batch" && input.queries?.some(q => q.op !== "catalog")) job.activationFreshRead = true;
     // Review 2026-11-01 (ticket 1742): an empty lookup asked the wrong way
     // became "nothing is signed". Empty reads are remembered so a claim that
     // something does not exist needs a second, differently shaped read.
-    if (name === "read_tool" && config.readyReads !== false && result != null && !require("./ticketquality").emptyResult(result) && !/(?:_catalog|_tools|_servers)$/.test(input.tool || "")) {
-      try { readyReads.learn(job, input.server, input.tool); } catch {}
+    if (name === "read_tool" && !NATIVE_NOT_READ.has(input.tool) && config.readyReads !== false && result != null && !require("./ticketquality").emptyResult(result) && !/(?:_catalog|_tools|_servers)$/.test(input.tool || "")) {
+      if (!REPORTER_BOUND.has(input.tool) && input.tool !== evidenceLookup.TOOL) { try { readyReads.learn(job, input.server, input.tool); } catch {} }
     }
     // Keir 9 audit: a refused, failed or empty code lookup is not a code read. Only a finished call that returned a result counts.
     if (name === "read_tool" && input?.server === "ops-knowledge" && /^code_/.test(String(input.tool)) && ruleLookup.codeResultHasContent(result)) {
@@ -1716,12 +2635,15 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
     }
     if (!NO_EVIDENCE.has(name) && result != null) {
       // Images carry base64 digits, not evidence; leave them out.
-      let text = ""; try { text = typeof result === "string" ? result : JSON.stringify(result, (k, v) => (v && typeof v === "object" && (v.stale || v.conflict || v.supersededBy)) || (k === "image" || k === "_images" || k === "data" && typeof v === "string" && v.length > 2000) ? undefined : v); } catch {}
+      let text = ""; try { text = typeof result === "string" ? result : JSON.stringify(result, (k, v) => (v && typeof v === "object" && (v.stale || v.conflict || v.supersededBy)) || (k === "image" || k === "_images" || k === "data" && typeof v === "string" && v.length > 2000) ? undefined : v) ?? ""; } catch {}
       job.evidence = [...(job.evidence || []), ...knowledge.numbersIn(text).map((n) => n.value)].slice(-8000);
       job.evidenceText = (String(job.evidenceText || "") + `\n[${name}] ` + text.slice(0, 6000)).slice(-20000);
+      if (!job.ownRecordRead && job.reporterCharacter && guardrails.entityRead(text, job.reporterCharacter)) job.ownRecordRead = true;
+      if (name === "read_tool") { try { const f = require("./typedfacts").fromRead(input, result); if (f.length) job.typedFacts = [...(job.typedFacts || []), ...f].slice(-200); } catch {} }
     }
     require("./investigation-memory").record(ledger, job, name, input, result, now());
     try { require("./ticketlearn").noteRead(d, job, name, input, result, now()); } catch {}
+    if (name === "read_tool") { try { require("./evidencegap").noteRead(d, job, input, result, null, now()); } catch {} }
     return result;
   }
   async function toolInner(job, name, input, signal) {
@@ -1768,6 +2690,23 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
     if (name === "support_updates") return supportDirectives.updates(job);
     if (supportDirectives.held(job)) throw new Error("Support directive is held by an existing approval, staff, category or conversation hold; no tool may bypass it.");
     if ((job.inbox || []).some((r)=>r.directiveId)) throw new Error("New owner guidance arrived from the app. Read support_updates before your next tool or external action.");
+    if (conversationTurn.foreground.has(job) && !conversationTurn.foregroundTools.has(name))
+      throw new Error("The worker owns this investigation. This activation can answer the current conversation only.");
+    if (name === "read_tool" && conversationTurn.foreground.has(job) && !conversationTurn.readAllowed(job, input?.server, input?.tool))
+      throw new Error("This quick answer may read only the evidence dictionary (ops-knowledge support_evidence_lookup) and the vetted game reads market_history, commodity_market, reporter_operating_results, reporter_action_points and country_fiscal (gamestate). Anything wider belongs to the worker: say what you could not check and that the investigation is continuing.");
+    if (name === "conversation_updates") {
+      if (!conversationTurn.eligible(job)) throw new Error("This task has no Discord conversation.");
+      const rows = conversationTurn.read(job);
+      if (rows.length) {
+        if (job.ticket) require("./ticketcase").syncActivation(d, job, { now: now(), ownerId: config.ownerId, botId: config.botId });
+        ledger.audit("conversation_interrupted", { job: job.id, count: rows.length });
+        ledger.save();
+      }
+      return { messages: rows, instruction: "Answer the latest person first. Reconcile any correction with your evidence and keep earlier promises open." };
+    }
+    conversationTurn.check(job);
+    if (name === "finish" && conversationTurn.owes(job))
+      throw new Error("This person is still waiting for your answer in Discord. Send it with channel_reply before finishing. A private finish summary does not reach them.");
     if (name === "present_choices") {
       if (job.role !== "owner") throw new Error("Owner task required for choices");
       if (job.replyChannel === "app") {
@@ -1803,13 +2742,14 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       if (!config.roleSnapshot || !["watchkeeper", "engineering"].includes(require("./roles").roleOf(job, ledger.data.jobs))) throw new Error("Operator role state is restricted to observer and engineering tasks");
       return config.roleSnapshot();
     }
-    if (job.kind === "finding" && ["channel_reply", "progress_update", "status_card", "chart", "support_action", "open_ticket", "open_suggestion", "merge_related", "merge_into_incident", "execute_action"].includes(name)) throw new Error("finding tasks never post in Discord or execute privileged actions");
+    if (job.kind === "finding" && ["channel_reply", "progress_update", "status_card", "chart", "render_preview", "ticket_command", "support_action", "open_ticket", "open_suggestion", "merge_related", "merge_into_incident", "execute_action"].includes(name)
+      && !(name === "execute_action" && (() => { const x = ledger.data.actions?.[input.action]; return x && x.jobId === job.id && x.kind === "heal" && x.state === "approved" && x.approvedBy === config.ownerId; })())) throw new Error("finding tasks never post in Discord or execute privileged actions");
     if (job.prMention && !prMention.PR_MENTION_TOOLS.includes(name)) throw new Error("A PR review task only reads the pull request and the code, and posts one review comment on it");
     if (job.codingParent && !childTools(job).includes(name)) throw new Error(job.investigation ? "Investigators only read: code in the snapshot, live game state, history and past tickets. The worker handles fixes, publication and communication." : "Coding subworkers only edit and test their isolated snapshot; the worker handles investigation, publication and communication.");
     if (name === "recent_changes") return capabilities.recentChanges({ days: input.days, query: input.query, path: input.path });
     if (name === "view_page") {
       if (job.role === "player") throw new Error("players cannot render pages through Keir");
-      const r = await capabilities.viewPage(input.url);
+      const r = await require("./pageview").render(input);
       return { ...r, image: r.image };
     }
     if (name === "watch_turn") {
@@ -1829,6 +2769,16 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         resolution: t.resolution?.message ? String(t.resolution.message).slice(0, 1500) : null,
         // The whole public timeline, as the receipt page shows it (2.3).
         publicUpdates: (t.publicUpdates || []).filter((u) => u.kind !== "heal").slice(-30).map((u) => ({ at: u.at, message: String(u.message || "").slice(0, 600) })) };
+    }
+    if (name === "ticket_command") {
+      if (input.op === "add_person") {
+        // Keir 11.4 review (M6): preview mode changes nothing, and the person is added only to the ticket the command names.
+        const r = await ticketCommands.run(job, input, signal);
+        if (r.preview) return r;
+        if (!r.ticket) throw new Error("Name the ticket to add them to, by number, in tickets.");
+        return tool(job, "add_to_ticket", { user: String(input.user || ""), ticket: r.ticket }, signal);
+      }
+      return ticketCommands.run(job, input, signal);
     }
     if (name === "merge_into_incident") {
       const target = Number(input.incident);
@@ -1852,7 +2802,9 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       // away; a rule, balance or economy behaviour change waits for his answer.
       const changeClass = replyPolicy.normalizeChangeClass(input.changeClass) || (input.kind === "bug" ? "bugfix" : null);
       if (["decision", "enhancement"].includes(input.kind) && !changeClass) throw new Error(`Not raised: say what kind of change this is. Set changeClass to ${replyPolicy.CHANGE_CLASSES.join(", ")}. Bug and display fixes and documented data heals may ship while the owner is away; rule, balance and economy changes wait for his decision.`);
-      const ownerRequired = changeClass ? replyPolicy.requiresOwner(changeClass) : false;
+      // Owner, 2026-11-23: a rule fix whose direction the owner already chose on this ticket is built and shipped without
+      // asking again (ruleDirectionChosen); money (balance, economy) still waits for him.
+      const ownerRequired = changeClass ? replyPolicy.requiresOwner(changeClass) && !(changeClassMod.normalizeClass(changeClass) === "rule" && ruleDirectionChosen(job)) : false;
       if (changeClass) { job.changeClass = changeClass; job.requiresOwner = ownerRequired || job.requiresOwner === true; }
       if (input.kind === "decision") {
         require("./decisionpolicy").requireRealDecision(`${input.title || ""}. ${input.question || input.detail || ""}`);
@@ -1874,7 +2826,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       // refund, a design or balance ruling) also opens a decision DM, so it
       // shows on the hub as waiting on him instead of sitting on the kanban.
       const askOwner = (id, t, why) => {
-        const decision = openDecision(ledger, config, { jobId: job.id, decisionKey: `kanban:${id || t}`, options: input.options, question: `${ticketOf(job) ? `Ticket ${ticketOf(job)}: ` : ""}${t}. ${why}`.slice(0, 900) });
+        const decision = openDecision(ledger, config, { jobId: job.id, ticket: ticketOf(job) || null, decisionKey: `kanban:${id || t}`, options: input.options, question: `${ticketOf(job) ? `Ticket ${ticketOf(job)}: ` : ""}${t}. ${why}`.slice(0, 900) });
         // Owner policy 2026-11-06: an unanswered owner decision holds. It never expires, is re-asked every 12 hours,
         // and nothing on the ticket is decided or resolved meanwhile (decisions.js tick, resolve guard).
         Object.assign(decision, { ownerHold: true, changeClass: changeClass || null, requiresOwner: ownerRequired, ticket: ticketOf(job) || null });
@@ -1900,6 +2852,21 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         ledger.audit("raised_to_developers", { job: job.id, ticket: n || null, item: id, title, appended: Boolean(input.appendTo) });
         ledger.save();
       };
+      // Keir 10 (ticket 1812): one card was returned for five unrelated titles, which tangled the owner's decision history.
+      // A new item that comes back with the id of a card Keir already raised under a different title is a reused card, not a new
+      // item. Retry once with a distinguishing title; if the board still hands back the old id, refuse instead of recording a lie.
+      // Only an explicit appendTo (handled before this) joins an existing item.
+      const takenIds = () => new Map(Object.values(d.jobs).flatMap((j) => (j.raisedToDevelopers || []).filter((x) => x.id).map((x) => [x.id, x.title])));
+      async function addDistinctCard(args) {
+        let card = await mcp.call("ops-knowledge", "kanban_add", args, true, signal);
+        const clash = (c) => { const had = takenIds().get(c?.id); return had !== undefined && similarity(had, title) <= 0.6; };
+        if (clash(card)) {
+          ledger.audit("kanban_card_reused", { job: job.id, ticket: n || null, item: card.id, title: title.slice(0, 120) });
+          card = await mcp.call("ops-knowledge", "kanban_add", { ...args, title: `${args.title} [separate item ${Date.now().toString(36).slice(-4)}]`.slice(0, 300) }, true, signal);
+          if (clash(card)) throw new Error(`The board returned item ${card.id}, which already holds a different problem ("${String(takenIds().get(card.id)).slice(0, 80)}"). Nothing was recorded. Each problem gets its own item: if this is the same problem, call raise_to_developers again with appendTo ${card.id}; otherwise retry in a minute.`);
+        }
+        return card;
+      }
       // Keir 4.2: a bug or enhancement is a public AHDGame issue in the house
       // shape, linked from the developers' queue. Questions stay queue-only.
       const gh = async (args) => JSON.parse(await exec("/usr/bin/gh", ["api", ...args], isKeirWrite(args) ? asKeir({ timeout: 60000, signal }) : { timeout: 60000, signal }) || "null");
@@ -1925,7 +2892,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         if (out.skipped) { ledger.save(); return null; }
         if (rec) { rec.workerRun = out.run.id; rec.workerSeen = true; }
         ledger.save();
-        return { codingWorker: out.run.id, instruction: `Filed, and a coding worker (${out.run.id}) is building the fix now. Keir merges it, promotes it and verifies it live on its own once the required checks are green; you will be woken at each end state. Tell the player a fix is being built, not that it is live. Say it is live only after the wake that says it is live.` };
+        return { codingWorker: out.run.id, instruction: `Filed, and a coding worker (${out.run.id}) is building the fix now. Keir merges it, promotes it and verifies it live on its own once the required checks are green; you will be woken at each end state. Tell the player in the first person: "I am preparing a fix", not that it is live and never that the developers have it (no developer does). Say it is live only after the wake that says it is live.` };
       }
       async function ensureIssueCard(number, url, issueTitle, fresh = false) {
         const issue = d.keirIssues[number];
@@ -1933,7 +2900,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         if (!id) {
           const open = await mcp.call("ops-knowledge", "kanban_list", { product: "a-house-divided", limit: 200 }, false, signal);
           const rows = Array.isArray(open) ? open : open?.items || [];
-          id = rows.find((x) => [`${GITHUB_OWNER}/AHDGame#${number}`, `Egg3901/AHDGame#${number}`].includes(x.github) || canonicalGithubUrl(x.github_url) === canonicalGithubUrl(url))?.id;
+          id = rows.find((x) => [`${GITHUB_OWNER}/AHDGame#${number}`, `Egg3901/AHDGame#${number}`].includes(x.github) || (x.github_url && url && canonicalGithubUrl(x.github_url) === canonicalGithubUrl(url)))?.id;
         }
         if (!id) {
           const card = await mcp.call("ops-knowledge", "kanban_add", { product: "a-house-divided", title: issueTitle || title, detail: `${detail}\n\nRaised by Keir${n ? ` from ticket ${n}` : ""}.`, kind: input.kind === "enhancement" ? "feature" : "bug", lane: "next", actor: "keir", github: `${GITHUB_OWNER}/AHDGame#${number}` }, true, signal);
@@ -1949,9 +2916,9 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         const target = await gh([`repos/${GITHUB_OWNER}/AHDGame/issues/${number}`]);
         if (!target || target.pull_request || target.state !== "open") throw new Error(`#${number} is not an open AHDGame issue`);
         const reporter = await reporterOf(job, signal);
-        if (job.ticket && !reporter?.name) throw new Error("public issue publication needs a verified reporter identity");
+        // Keir 10 (ticket 1829): a public issue never names the reporter, so an unlinked reporter does not block filing it.
         const note = noDashes(issues.render({ kind: input.kind === "enhancement" ? "enhancement" : "bug", fields: { summary: `Another report of this. ${String(input.issue?.summary || "").trim()}`.trim(), expected: input.issue?.expected || "", actual: input.issue?.actual || "", steps: input.issue?.steps, where: input.issue?.where, impact: input.issue?.impact || "Same as above.", notes: input.issue?.notes } }));
-        const bad = issues.leak(note, [reporter?.name, job.source?.author]);
+        const bad = issues.leak(note, [reporter?.name, job.source?.author, ticketUsername(n)].filter(Boolean));
         if (bad) throw new Error(`AHDGame is public: the comment mentions "${bad}". Remove it and add it again.`);
         await effect(job, `issue-comment:${number}:${hash(note)}`, () => gh(["-X", "POST", `repos/${GITHUB_OWNER}/AHDGame/issues/${number}/comments`, "-f", `body=${note}`]));
         recordIssue(number, target.html_url, true); job.issueEvidenceAdded = true; ledger.save();
@@ -1962,8 +2929,8 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         if (!input.issue) throw new Error("a bug or enhancement also files a public GitHub issue: add issue (summary, steps, expected, actual, where, impact)");
         if (title.length < 8 || detail.length < 40) throw new Error("give a short title and the evidence: what happens, where in the code or data, and the question for the developers");
         const reporter = await reporterOf(job, signal);
-        if (job.ticket && !reporter?.name) throw new Error("public issue publication needs a verified reporter identity");
-        const built = issues.build({ ...input.issue, title, kind: input.kind }, [reporter?.name, job.source?.author], { origin: job.kind === "finding" ? "watch" : "report" });
+        // Keir 10 (ticket 1829): a public issue never names the reporter, so an unlinked reporter does not block filing it.
+        const built = issues.build({ ...input.issue, title, kind: input.kind }, [reporter?.name, job.source?.author, ticketUsername(n)].filter(Boolean), { origin: job.kind === "finding" ? "watch" : "report" });
         built.title = noDashes(built.title); built.body = noDashes(built.body);
         // Keir 5.1: a finding whose root cause already has an open issue joins
         // it. Three findings of one line of credit fault filed #4140, #4141 and
@@ -1978,13 +2945,16 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         // are checked locally and force does not skip them. distinctFrom lists
         // the ones the caller has read and judged a different problem.
         const distinct = new Set((Array.isArray(input.distinctFrom) ? input.distinctFrom : []).map(Number));
+        // Keir 10 (replay 2026-11-15): the loose GitHub search (score 0.08) offered back the issue this task had just filed for a
+        // different defect on the same ticket. Those are excluded from the search only; the local check above still compares them.
+        const ownFiled = new Set((job.issues || []).map(Number));
         const recent = Object.values(d.keirIssues || {}).filter((x) => x.state === "open" && now() - (x.at || 0) < 86400000 && !distinct.has(x.number) && x.title && similarity(x.title, built.title) >= 0.2);
         if (recent.length) return { raised: false, issueCandidates: recent.slice(0, 3).map((x) => ({ number: x.number, title: x.title })), instruction: "Keir filed these issues in the last day and they may be this problem. If one is, call raise_to_developers again with issueNumber set to it. If none is, call again with distinctFrom listing their numbers." };
         if (!input.force) {
           const q = [...words(built.title)].slice(0, 6).join(" ");
           const found = await gh([`search/issues?q=${encodeURIComponent(`repo:${GITHUB_OWNER}/AHDGame is:issue is:open ${q}`)}&per_page=10`]);
           if (!Array.isArray(found?.items)) throw new Error("duplicate search unavailable; retry before filing a public issue");
-          const candidates = (found?.items || []).map((i) => ({ number: i.number, title: i.title, score: similarity(`${i.title} ${String(i.body || "").slice(0, 600)}`, `${built.title} ${built.body.slice(0, 600)}`) })).filter((i) => i.score >= 0.08).sort((a, b) => b.score - a.score).slice(0, 3);
+          const candidates = (found?.items || []).filter((i) => !ownFiled.has(Number(i.number))).map((i) => ({ number: i.number, title: i.title, score: similarity(`${i.title} ${String(i.body || "").slice(0, 600)}`, `${built.title} ${built.body.slice(0, 600)}`) })).filter((i) => i.score >= 0.08).sort((a, b) => b.score - a.score).slice(0, 3);
           if (candidates.length) return { raised: false, issueCandidates: candidates.map(({ number, title }) => ({ number, title })), instruction: "These open GitHub issues may be the same problem. If one is, call raise_to_developers again with issueNumber set to it and your evidence in issue. If none is, call again with force: true." };
         }
         // Keir 8: a hidden marker lets an uncertain filing be found again on GitHub.
@@ -2015,14 +2985,32 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
           const candidates = items.map((k) => ({ id: k.id, title: k.title, score: similarity(`${k.title} ${String(k.detail || "").slice(0, 600)}`, `${title} ${detail.slice(0, 600)}`) })).filter((k) => k.score >= 0.06).sort((a, b) => b.score - a.score).slice(0, 3);
           if (candidates.length) return { raised: false, candidates: candidates.map(({ id, title }) => ({ id, title })), instruction: "These open capability requests may be the same gap. If one is, call raise_to_developers again with appendTo set to its id and your evidence as detail. If none is, call again with force: true." };
         }
-        const r = await mcp.call("ops-knowledge", "kanban_add", { product: "lakeside-mcp", title, detail: `${detail}\n\nRaised by Keir${n ? ` from ticket ${n}` : ""}.`, kind: "capability", lane: "next", actor: "keir" }, true, signal);
+        const r = await addDistinctCard({ product: "lakeside-mcp", title, detail: `${detail}\n\nRaised by Keir${n ? ` from ticket ${n}` : ""}.`, kind: "capability", lane: "next", actor: "keir" });
         record(r?.id || null);
         return { raised: true, id: r?.id || null, instruction: "Filed on the MCP capability board (product lakeside-mcp, kind capability). Filing is not a fix: work around it with the tools you have, note the card id on the ticket record, and keep the ticket moving. Do not wait on the card." };
       }
+      // Keir 10.2 (owner, 2026-11-17): GitHub housekeeping is Keir's own job, never a card or a "needs a person" DM.
+      { const kind = require("./prhousekeeping").housekeepingRequest(`${title} ${detail}`); if (kind && !["bug", "enhancement"].includes(input.kind)) throw new Error(require("./prhousekeeping").INSTRUCTION(kind)); }
       if (title.length < 8 || detail.length < 40) throw new Error("give a short title and the evidence: what happens, where in the code or data, and the question for the developers");
       if (DECISION_WORDS.test(`${title} ${detail}`) && input.kind !== "decision" && input.kind !== "bug")
         throw new Error("This asks for an owner decision (compensation, refund, approval or a ruling). Call again with kind: \"decision\" and a concise question plus options: two to six named choices with the outcome of each in its detail. Preference selection is not execution approval.");
       if (input.kind === "decision" && String(input.question || "").trim().length < 15) throw new Error("a decision needs a concise question and two to six named options, each explaining its outcome");
+      // Keir 10.1.9 (owner, 2026-11-17, PR 6680): a request to merge, ship or deploy a PR Keir opened is never plain text.
+      // It goes through the github merge action, which puts Approve and Decline buttons in the owner's DMs.
+      {
+        const text = `${title} ${detail}`;
+        if (/\b(?:merge|merged|merging|ship|promote|promotion|deploy|release|ready for merge|approve|approval)\b/i.test(text)) {
+          for (const m of text.matchAll(/(?:\bPR\b|pull request|\/pull\/)\s*#?(\d{1,7})/gi)) {
+            const num = Number(m[1]);
+            const own = Object.values(d.jobs).some((j) => (j.pullRequests || []).some((u) => Number(/\/pull\/(\d+)\s*$/.exec(String(u))?.[1]) === num));
+            if (own) throw new Error(`PR ${num} is one Keir opened, and a merge or deploy request for it is never sent as plain text. Call the github tool with action merge and number ${num} (add an explanation once it asks): when its checks are green the owner gets an Approve or Decline button, and the merge runs when they approve. If the checks are not green yet, fix or wait for them first. Do not call raise_to_developers for this.`);
+          }
+        }
+      }
+      if ((input.kind || "question") === "question" && input.needsHuman === true
+          && (job.reviewItem?.kind === "doc_conflict" || changeClass === "display")) {
+        throw new Error("Keep this correction on your task. Use repository_snapshot and shell or delegate_fix to prepare a patch, then publish_patch. Then merge it with github merge once its required checks are green: ordinary fixes ship under the standing merge permission without asking the owner.");
+      }
       const prior = (job.raisedToDevelopers || []).find((r) => similarity(r.title, title) > 0.6);
       if (prior) return { raised: true, id: prior.id, duplicate: true };
       if (!input.force && !filedIssue) {
@@ -2036,17 +3024,29 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       // not a queue for the owner. A question Keir files is Keir's own work
       // item: it lands in "now", assigned to Keir, and the filing task keeps
       // working it instead of waiting for someone to accept it.
-      const selfOwned = (input.kind || "question") === "question" && input.needsHuman !== true;
-      const r = await mcp.call("ops-knowledge", "kanban_add", { product: "a-house-divided", title: `${title}${label}`, detail: `${detail}\n\nRaised by Keir${n ? ` from ticket ${n}` : ""}.`, kind: input.kind === "bug" ? "bug" : input.kind === "enhancement" ? "feature" : "task", lane: selfOwned ? "now" : "next", actor: "keir", ...(selfOwned ? { assigned_to: "keir", start: true, summary: `Keir is working this${n ? ` for ticket ${n}` : ""}.` } : {}), ...(filedIssue ? { github: `${GITHUB_OWNER}/AHDGame#${filedIssue.number}` } : {}) }, true, signal);
+      // Keir 10.1 (ticket 1834, 2026-11-16): an account action Keir cannot perform is never its own to-do,
+      // whatever the model set. The handoff DMs the owner once so a person actually sees it.
+      const needsHuman = input.needsHuman === true || ((input.kind || "question") === "question" && ACCOUNT_ACTION.test(`${title} ${detail}`));
+      const selfOwned = (input.kind || "question") === "question" && !needsHuman;
+      const r = await addDistinctCard({ product: "a-house-divided", title: `${title}${label}`, detail: `${detail}\n\nRaised by Keir${n ? ` from ticket ${n}` : ""}.`, kind: input.kind === "bug" ? "bug" : input.kind === "enhancement" ? "feature" : "task", lane: selfOwned ? "now" : "next", actor: "keir", ...(selfOwned ? { assigned_to: "keir", start: true, summary: `Keir is working this${n ? ` for ticket ${n}` : ""}.` } : {}), ...(filedIssue ? { github: `${GITHUB_OWNER}/AHDGame#${filedIssue.number}` } : {}) });
       record(r?.id || null);
       if (selfOwned && r?.id) { const rec = job.raisedToDevelopers.find((x) => x.id === r.id); if (rec) { rec.selfOwned = true; ledger.save(); } }
+      if (!selfOwned && (input.kind || "question") === "question" && r?.id) {
+        const rec = job.raisedToDevelopers.find((x) => x.id === r.id);
+        const refs = handoffRefs(detail, new Set([job.source?.channelId, job.replyChannel].filter(Boolean)));
+        const repeat = repeatedHandoff(d.jobs, job, title, refs, now());
+        if (rec) { rec.needsHuman = true; rec.notifiedAt = now(); rec.refs = refs; if (repeat) { rec.dmSkipped = true; rec.repeatOf = repeat.id; } }
+        if (repeat) ledger.audit("handoff_dm_repeat", { job: job.id, ticket: n || null, item: r.id, repeatOf: repeat.id });
+        else if (!(n && require("./ticketstate").endedReason(d, n, job))) ledger.notify(`handoff:${r.id}`, "owner", `${n ? `Ticket ${n} needs a person: ` : "Needs a person: "}${title}\n\n${detail.slice(0, 900)}`);
+        ledger.save();
+      }
       if (input.kind === "decision") {
         const asked = askOwner(r?.id || null, title, String(input.question).trim());
-        return { raised: true, id: r?.id || null, decision: asked, instruction: "Filed, and the owner has it as a decision DM. Tell the player the decision is with the developers, without promising the outcome (one public notice is allowed). Until the owner answers, status_card and other support writes are refused, so do not call them; finish waiting. Keep the ticket open: the answer wakes this task, then act on it." };
+        return { raised: true, id: r?.id || null, decision: asked, ...(d.decisions[asked]?.digestOf ? { digested: true, digestNote: "The owner already has a DM open for this ticket; this question was added to it, so they see every open question in one message. Do not open more decisions for the same ticket." } : {}), instruction: "Filed, and the owner has it as a decision DM. Tell the player the decision is with the developers, without promising the outcome (one public notice is allowed). Until the owner answers, status_card and other support writes are refused, so do not call them; finish waiting. Keep the ticket open: the answer wakes this task, then act on it." };
       }
       const worker = await startWorker(r?.id || null, filedIssue?.number || null);
       if (worker) return { raised: true, id: r?.id || null, ...(filedIssue ? { issue: filedIssue.number, url: filedIssue.url } : {}), ...worker };
-      return { raised: true, id: r?.id || null, ...(filedIssue ? { issue: filedIssue.number, url: filedIssue.url } : {}), instruction: (input.kind || "question") === "question" ? "Filed on your own board as your work item (lane now, assigned to you). Nobody else will pick it up: keep working it yourself now. Read the game records you need with the heal-ops read tools (heal_query, heal_count), keep the player updated, and add findings with raise_to_developers appendTo. The card closes with your task. Do not wait on it and do not claim filing fixed the problem." : "Filed for the developers. Filing is not a fix. Filing does not repair stored data. If the fault is in a record, now call request_heal with its collection, exact filter and value; the owner approves it before anything changes. Verify the reported problem is actually resolved before closing; optional feature proposals may remain on the developer queue." };
+      return { raised: true, id: r?.id || null, ...(filedIssue ? { issue: filedIssue.number, url: filedIssue.url } : {}), instruction: (input.kind || "question") === "question" ? "Filed on your own board as your work item (lane now, assigned to you). Nobody else will pick it up: keep working it yourself now. Read the game records you need with the heal-ops read tools (heal_query, heal_count), keep the player updated, and add findings with raise_to_developers appendTo. The card closes with your task. Do not wait on it and do not claim filing fixed the problem. No human sees this card: do not tell the player the developers have it. If the answer needs an account action you cannot do (relink a login, lift a block, unban, VPN access, recovery), call raise_to_developers again with needsHuman true." : "Filed for the developers. Filing is not a fix. Filing does not repair stored data. If the fault is in a record, now call request_heal with its collection, exact filter and value; the owner approves it before anything changes. Verify the reported problem is actually resolved before closing; optional feature proposals may remain on the developer queue." };
       } finally { releaseIssue(); }
     }
     if (name === "merge_related") {
@@ -2121,7 +3121,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       const record = knowledge.readTicketRecord(ledger, n, job);
       return receipt ? {...record, supportDirective:receipt} : record;
     }
-    const participantTools = ["read_servers", "read_tools", "read_tool", "ticket_history", "source_history", "view_attachment", "channel_reply", "checkpoint", "finish", "task_progress"];
+    const participantTools = ["read_servers", "read_tools", "read_tool", "ticket_history", "source_history", "view_attachment", "channel_reply", "checkpoint", "finish", "task_progress", "present_evidence"];
     if (job.role === "player" && !participantTools.includes(name)) throw new Error("players can discuss and supply evidence, but cannot authorize actions");
     if (isQuick(job) && !QUICK_TOOLS.includes(name)) throw new Error("quick conversations cannot execute actions; hand off authenticated work instead");
     if (name === "task_progress") return conversation?.progress(job) || [];
@@ -2151,18 +3151,37 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       if (!job.channelReplyQueued && worker.replyChannel && !(appChannel && isAppJob(job))) worker.needsAck = true;
       ledger.save(); return { taskId: worker.id, state: worker.state };
     }
-    if (name === "delegate_fix") return delegation.delegate(job, input.instructions, signal);
+    if (name === "delegate_fix") {
+      if (job.kind === "ticket" && ticketOf(job) && playerFacing(job)) {
+        const why = guardrails.balanceChange({ texts: [input.instructions] });
+        if (why) {
+          ledger.audit("balance_delegate_refused", { job: job.id, ticket: ticketOf(job), why: why.slice(0, 160) });
+          await fileOwnerCard(job, ticketOf(job), "balance or economy change", `A ticket lane asked a coding worker for a change and was stopped because ${why}.\n\nInstructions:\n${String(input.instructions).slice(0, 1800)}`);
+          throw new Error(`Not delegated: ${why}. Ticket lanes do not change balance, rates, recipes or turn-engine numbers. An owner card is filed with your evidence. ${guardrails.STAFF_REVIEW_LINE}`);
+        }
+      }
+      return delegation.delegate(job, input.instructions, signal);
+    }
     if (name === "delegate_investigation") return delegation.investigate(job, input.question);
     if (name === "review_fix") return delegation.review(job, input, signal);
     if (name === "read_servers") return readServers(job);
+    if (name === "check_draft") return draftCheck(job, input);
     if (name === "channel_reply") {
       if (job.kind === "ticket" && isModerationChannel(ledger, job.channelId || job.replyChannel)) throw new Error("This is a moderation ticket. Moderators handle it; Keir does not reply in it. Finish without acting.");
       if (!job.replyChannel || job.replyChannel !== job.source?.channelId) throw new Error("no authenticated reply channel");
       if (require("./toolmarkup").leaked(input.message)) throw new Error("This message contains tool-call markup. Call the tool through the tool interface instead of writing it out, then reply with the result.");
       let message = publicText(input.message);
+      // Keir 11.4: a UTC time in a Discord message becomes Discord's timestamp markup; the app gets ET.
+      message = job.replyChannel === "app" ? require("./ownercopy").etTimes(message, now()) : require("./ownercopy").discordTimes(message, now());
+      if (job.startedAt && job.unavailableScreenshotTurn === job.startedAt &&
+          /\b(?:should (?:now )?(?:appear|show|see|be visible)|(?:now|currently) (?:lists?|shows?|appears?|displays?)|you(?:'ll| will) see)\b/i.test(message))
+        throw new Error("The referenced screenshot is unavailable. Explain what you meant by the earlier reference. Leave the current screen unverified, or check it before claiming what appears there.");
       if (job.replyChannel !== "app" && Boolean(job.ticket || job.source?.channelName) && /\bintake\s+persisted|\b(?:support|ticket['’]s own)\s+task\b|receipt and intake card|intake card delivered/i.test(message))
         throw new Error("Public ticket acknowledgements should give the ticket link in one short sentence. Keep intake bookkeeping and task handoffs private.");
       require("./advicerouting").guard(job, d, message);
+      if (!(job.ticket || ticketNumberOf(job.source?.channelName))) {
+        message = deflectionGate(job, null, message);
+      }
       if (/^(?:i['’]m on it|on it|looking into it|will do)[.!]*$/i.test(message.trim())) return { skipped: "generic acknowledgment suppressed; use progress_update with a specific line" };
       const ticketNo = job.ticket || ticketNumberOf(job.source?.channelName);
       if (ticketNo) message = shapeTicketPost(message); // short, in paragraphs, or refused
@@ -2179,7 +3198,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         // A ticket channel belongs to the player, whoever asked. Player-register
         // copy only; the technical trail lives in the PR.
         if (TECHNICAL.test(message)) throw new Error("This is the player's ticket channel. Rewrite for the player in one to three sentences: what was wrong and where the fix is (being built / in testing on dev / on sandbox / live on the main server). No PR or issue numbers, links, CI, checks, merges, branches, commits, file names or code.");
-        await guardTicketPost(job, ticketNo, message);
+        message = await guardTicketPost(job, ticketNo, message);
         message = softenSettingClaims(job, ticketNo, softenAccountClaims(job, ticketNo, softenBugClaims(job, ticketNo, softenUnreadClaims(job, ticketNo, message))));
         message = require("./sources").appendChecked(message, ledger.data.ticketObservations?.[ticketNo]);
         // Owner, 2026-10-14 (ticket 1553): Keir asked "which bank" when the
@@ -2194,23 +3213,23 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         }
         if (job.kind !== "conversation") {
           // Substantive updates are sent and attached to the ticket record.
-          // Keir 8.4.1: a reply goes out as a few short messages in order, one update to every
-          // guard above and to the caps below. The first is the tracked update; the rest follow it.
-          const parts = require("./replysplit").splitReply(message);
-          let result = null;
-          for (let i = 0; i < parts.length; i++) {
-            const args = { kind: "ticket", number: ticketNo, message: parts[i], deliver: true, update_kind: "progress", delivery_mode: "reply" };
-            if (i > 0) await sleep(require("./replysplit").GAP_MS);
-            const sent = await effect(job, `ticket-update:${hash(args)}`, () => mcp.call("support", "support_public_update", args, true, signal), { kind: "reply", ticket: ticketNo, text: parts[i] });
-            const delivery = sent.delivery;
-            const posted = delivery?.posted === true || delivery?.alreadyPosted === true || ["posted", "sent", "delivered", "already_posted"].includes(delivery?.status) || delivery?.delivery?.status === "posted";
-            if (!posted || delivery?.via === "intake-card") throw new Error("Ticket answer delivery is not confirmed as a new channel message. Do not mark the player answered or start closure grace; inspect the delivery receipt first.");
-            result ||= sent;
-          }
+          const args = { kind: "ticket", number: ticketNo, message, deliver: true, update_kind: "progress", delivery_mode: "reply" };
+          // Keir 11.1: a chart staged by present_evidence in this activation rides on this answer (the support service verifies and attaches it).
+          const evidence = evidenceDelivery.claimTicket(ledger, job, { config, key: `ticket-update:${hash(args)}`, ticket: ticketNo, at: now() });
+          // A stable update key for an answer bound to a presentation (a retry lands on the same update), and the verified request it answers.
+          const extra = evidenceDelivery.ticketArgs(ledger, job, { key: `ticket-update:${hash(args)}`, evidence });
+          let sent;
+          try { sent = await effect(job, `ticket-update:${hash(args)}`, () => callSupport("support_public_update", { ...args, ...extra, ...(evidence ? { evidence } : {}) }, true, signal), { kind: "reply", ticket: ticketNo, text: message }); }
+          catch (e) { evidenceDelivery.settleTicket(ledger, job, { id: evidence, error: e, at: now() }); throw e; }
+          evidenceDelivery.settleTicket(ledger, job, { id: evidence, result: sent, at: now() });
+          const delivery = sent.delivery;
+          const posted = delivery?.posted === true || delivery?.alreadyPosted === true || ["posted", "sent", "delivered", "already_posted"].includes(delivery?.status) || delivery?.delivery?.status === "posted";
+          if (!posted || delivery?.via === "intake-card") throw new Error("Ticket answer delivery is not confirmed as a new channel message. Do not mark the player answered or start closure grace; inspect the delivery receipt first.");
+          conversationTurn.answered(job);
           job.channelReplyQueued = true; job.lastPublishedAt = now(); recordTicketPost(job, ticketNo, message);
           const ticketTask = d.jobs[d.seen[`ticket:${ticketNo}`]]; if (ticketTask) ticketTask.lastPublishedAt = now();
           ledger.save();
-          return { published: true, attachedToTicket: ticketNo, messages: parts.length, delivery: result.delivery?.status || "submitted" };
+          return { published: true, attachedToTicket: ticketNo, messages: 1, delivery: sent.delivery?.status || "submitted" };
         }
       }
       // Owner, 2026-10-23: a waiting app task re-posted the same "Railway is
@@ -2226,18 +3245,21 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         }
         job.appReplies = [...sent, { at: now(), text: message.slice(0, 2000) }].slice(-5); job.appRepeats = 0; job.lastPublishedAt = now();
       }
-      const key = `channel-reply:${job.id}:${hash(message)}`;
+      conversationTurn.check(job);
+      const answerTo = conversationTurn.eligible(job) ? conversationTurn.latestSource(job) : null;
+      const key = `channel-reply:${job.id}:${answerTo && answerTo !== job.source?.messageId ? answerTo + ":" : ""}${hash(message)}`;
       if (ticketNo) recordTicketPost(job, ticketNo, message);
-      ledger.notify(key, `channel:${job.id}`, message);
+      ledger.notify(key, `channel:${job.id}`, message, answerTo ? { answerTo } : {});
+      conversationTurn.answered(job);
       job.channelReplyQueued = true; job.channelRepliedAt = now(); ledger.save();
       return { queued: true, delivery: "durable channel outbox" };
     }
     if (name === "read_tools") {
       if (job.role !== "owner" && !developerTask(job) && !readScope(job)[input.server]) throw new Error("read server is outside support scope");
-      if (job.role === "player" && !["support", "gamestate"].includes(input.server)) throw new Error("player conversation reads are limited to its ticket and public game state");
+      if (job.role === "player" && !["support", "gamestate", evidenceLookup.SERVER].includes(input.server)) throw new Error("player conversation reads are limited to its ticket and public game state, including the public evidence dictionary");
       if (isQuick(job) && job.role === "owner" && !QUICK_OWNER_READS[input.server]) throw new Error("server is outside quick read scope");
       const list = await mcp.list(input.server);
-      const listed = list.filter((t) => (!musePolicy.origin(d, job).scoped || musePolicy.MCP_READS[input.server]?.includes(t.name)) && (job.role !== "player" || input.server !== "support" || t.name === "support_get") && ((job.role === "owner" || developerTask(job)) ? (!isQuick(job) || QUICK_OWNER_READS[input.server].includes(t.name)) : readScope(job)[input.server].includes(t.name))).map((t) => ({ name: t.name, description: t.description, schema: t.inputSchema }));
+      const listed = list.filter((t) => (!musePolicy.origin(d, job).scoped || musePolicy.MCP_READS[input.server]?.includes(t.name)) && (job.role !== "player" || input.server !== "support" || t.name === "support_get") && (job.role !== "player" || input.server !== evidenceLookup.SERVER || t.name === evidenceLookup.TOOL) && ((job.role === "owner" || developerTask(job)) ? (!isQuick(job) || QUICK_OWNER_READS[input.server].includes(t.name)) : readScope(job)[input.server].includes(t.name))).map((t) => ({ name: t.name, description: t.description, schema: t.inputSchema }));
       // KBX2: a second listing of the same server in one activation costs a full
       // round and repeats a large schema dump; return the names and point back.
       job.listedTools ||= {};
@@ -2246,6 +3268,13 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       return listed;
     }
     if (name === "read_tool") {
+      // 2026-11-17: 33 of 51 "read tool is outside support scope" refusals were DeepSeek calling read_tool
+      // turndiag/turn_status (a Keir tool, not a turndiag one) up to 13 times in a row on one ticket, because the
+      // refusal never said where the tool lives. turn_status is read-only and already visible to this task, so run it.
+      if (input.tool === "turn_status" && job.role !== "player") return await w3.call(job, "turn_status", {}, signal);
+      if (input.tool === "team_activity" && require("./w3tools").createVisible(job, "team_activity")) {
+        return tool(job, "team_activity", input.args || {}, signal);
+      }
       // read_tool is a read path for every role, owner included: write-like tools
       // (heal applies, creates, deletes, sends, merges) go through their own gated
       // tools (request_heal, github, support_action). KBX3 2026-10-28: an owner task
@@ -2270,6 +3299,9 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       // heal-ops passes filters through verbatim, so {"$oid": id} is an unknown
       // operator. Match the id as text instead: ids are stored both ways.
       if (input.server === "heal-ops" && ["heal_query", "heal_count"].includes(input.tool) && args.filter && typeof args.filter === "object") args.filter = oidFilter(args.filter);
+      // map_snapshot accepts one metric list for two scopes; the country scope has no world-only layers, and its refusal names
+      // none of the valid ones. 43 Sentry events (KEIR-7) were Keir asking for "parties" with scope country. Say what works.
+      if (input.server === "gamestate" && input.tool === "map_snapshot") mapSnapshotScopeCheck(args);
       // Keir 7: a raw database read is a workaround for a missing purpose-built
       // read; capabilitygaps.js turns repeats into capability requests.
       if (input.server === "heal-ops" && ["heal_query", "heal_count"].includes(input.tool) && typeof args.collection === "string") { try { ledger.audit("raw_read", { job: job.id, ticket: job.ticket || null, collection: args.collection.slice(0, 80) }); } catch {} }
@@ -2284,9 +3316,22 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         if (!seen.includes(key)) { seen.push(key); if (seen.length > 200) seen.shift(); job.distinctReads = (job.distinctReads || 0) + 1; } }
       if (isQuick(job) && job.role === "owner" && !QUICK_OWNER_READS[input.server]?.includes(input.tool)) throw new Error("tool is outside quick read scope");
       if (LOOKUP_READS[input.server]?.includes(input.tool)) job.lookupReads = (job.lookupReads || 0) + 1;
-      if (job.role === "player" && !(input.server === "gamestate" || (input.server === "support" && input.tool === "support_get"))) throw new Error("player conversation reads are limited to its ticket and public game state");
+      if (job.role === "player" && !(input.server === "gamestate" || (input.server === "support" && input.tool === "support_get") || (input.server === evidenceLookup.SERVER && input.tool === evidenceLookup.TOOL))) throw new Error("player conversation reads are limited to its ticket and public game state, including the public evidence dictionary");
+      // Keir 11.1: the evidence dictionary gets only what the broker builds: scrubbed wording, public identifiers and the live tool list.
+      const isLookup = input.server === evidenceLookup.SERVER && input.tool === evidenceLookup.TOOL;
+      let lookupCallable = null;
+      if (isLookup) {
+        const scopeJob = ticketScopeOf(job);
+        lookupCallable = await listedGamestate(job, Boolean(scopeJob), signal);
+        const rep = scopeJob ? await reporterOf(scopeJob, signal).catch(() => null) : null;
+        const built = evidenceLookup.lookupArgs(args, { names: [rep?.name, rep?.username].filter(Boolean), availableTools: lookupCallable ? [...lookupCallable] : undefined });
+        for (const k of Object.keys(args)) delete args[k];
+        Object.assign(args, built);
+      }
+      // Keir 11.1: reporter-bound reads take their identity from the broker alone, in every role and in every inherited child task.
+      if (input.server === "gamestate" && REPORTER_BOUND.has(input.tool)) await bindReporterRead(job, input.tool, args, signal);
       if (job.role !== "owner" && !developerTask(job)) {
-        if (!readScope(job)[input.server]?.includes(input.tool)) throw new Error("read tool is outside support scope");
+        if (!readScope(job)[input.server]?.includes(input.tool)) throw new Error(outsideScopeMessage(readScope(job), input.server, input.tool));
         if (input.server === "ops-knowledge" && input.tool === "kanban_get") {
           const root = rootJob(job, d.jobs);
           const ownEngineeringCard = root?.operatorRole === "engineering" && args.id === (root.engineeringKanbanId || config.engineeringKanbanId);
@@ -2309,7 +3354,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
           return input.tool === "knowledge_get" ? (kept || { error: "not game knowledge; unavailable to support tasks" }) : kept;
         }
         // An investigator reads for its ticket task: same ticket, same reporter, read-only.
-        const scope = !job.ticket && job.investigation && d.jobs[job.codingParent]?.ticket ? d.jobs[job.codingParent] : job;
+        const scope = !job.ticket && job.investigation ? (ticketScopeOf(job) || job) : job;
         if (PLAYER_PRIVATE.has(input.tool)) {
           if (!scope.ticket) throw new Error("player history reads need an assigned ticket");
           await reporterOf(scope, signal);
@@ -2323,7 +3368,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
             if (alias) { args.character = args[alias]; delete args[alias]; }
             else if (scope.reporterCharacter?.id) args.character = String(scope.reporterCharacter.id);
           }
-          if (args.ticket !== undefined && Number(args.ticket) === scope.ticket) delete args.ticket;
+          if (args.ticket !== undefined && Number(args.ticket) === scope.ticket && !REPORTER_BOUND.has(input.tool)) delete args.ticket;
           const want = String(args.character || "").trim().toLowerCase(), r = scope.reporterCharacter;
           if (!want || !((r.id && want === String(r.id)) || (r.name && want === r.name.toLowerCase()))) throw new Error(`player history is limited to this ticket's reporter (${r.name || "unknown"}${r.id ? `, id ${r.id}` : ""})`);
         }
@@ -2342,7 +3387,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
           return items.map((r) => ({ number: r.number, category: r.category, status: r.status })).slice(0, 60);
         }
       }
-      let result;
+      let result, sentArgs = args;
       try { result = await mcp.call(input.server, input.tool, args, false, signal); }
       catch (error) {
         // A schema rejection with the schema attached is fixable in one retry;
@@ -2354,21 +3399,23 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         // those against the schema and retry once instead of spending a round.
         const fixed = schema ? coerceArgs(args, schema) : null;
         if (fixed) {
-          try { result = await mcp.call(input.server, input.tool, fixed, false, signal); }
+          try { result = await mcp.call(input.server, input.tool, fixed, false, signal); sentArgs = fixed; }
           catch (retry) { if (!/-32602|Input validation error/.test(String(retry.message))) throw retry; }
         }
         if (result === undefined) throw new Error(String(error.message).slice(0, 600) + (schema ? ` Expected arguments for ${input.tool}: ${JSON.stringify({ properties: schema.properties, required: schema.required || [] }).slice(0, 1500)}` : ""));
       }
       if (signal?.aborted && input.server === "ops-knowledge" && input.tool.startsWith("knowledge_")) throw new Error("knowledge read cancelled");
       if (input.server === "heal-ops" && ["heal_query", "heal_count"].includes(input.tool)) {
+        const hint = await rawReadHint(args.collection, emptyRead(result), signal);
+        const withHint = (r) => (hint ? { ...r, collectionNote: hint } : r);
         const asIds = emptyRead(result) ? hexIdFilter(args.filter) : null;
         if (asIds) {
           const again = await mcp.call(input.server, input.tool, { ...args, filter: asIds.filter }, false, signal).catch(() => null);
           const names = asIds.fields.join(", ");
-          if (again && !emptyRead(again)) return redactRaw({ ...again, note: `Nothing matched ${names} as plain text; these rows match it as a record id.` });
-          return redactRaw({ ...result, note: `Nothing matched, including ${names} read as a record id. Check the filter against a record you know exists before saying none exist.` });
+          if (again && !emptyRead(again)) return withHint(redactRaw({ ...again, note: `Nothing matched ${names} as plain text; these rows match it as a record id.` }));
+          return withHint(redactRaw({ ...result, note: `Nothing matched, including ${names} read as a record id. Check the filter against a record you know exists before saying none exist.` }));
         }
-        return redactRaw(result);
+        return withHint(redactRaw(result));
       }
       if (job.role === "player" && input.server === "support") {
         const cardId = result.intake?.cardMessageId;
@@ -2380,6 +3427,22 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       }
       // Whole runbooks for every hit crowded out the rest of the context.
       if (input.server === "ops-knowledge" && ["knowledge_query", "knowledge_get"].includes(input.tool)) return knowledge.shapeKnowledge(result, input.tool, { limit: Number(args.limit) || 8, bodyChars: input.tool === "knowledge_get" ? 20000 : 3000 }) || result;
+      if (isLookup) return evidenceLookup.degrade(result, lookupCallable);
+      if (input.server === "gamestate") {
+        if (REPORTER_BOUND.has(input.tool) && sentArgs.ticket && result && !result.isError && !result.error) {
+          // Keep subsequent replies private even across a restart or task handoff.
+          (d.privateEvidenceTickets ||= {})[sentArgs.ticket] = true;
+          ledger.save();
+        }
+        // Trackers must remember the authorized scope the MCP actually read.
+        const observation = require("./evidencepages").observe(ledger, job, name, { ...input, args: sentArgs }, result, now());
+        if (observation && result && typeof result === "object" && !Array.isArray(result)) {
+          const instruction = input.tool === "commodity_market" && result.commodities?.length >= 12
+            ? "For a market-wide question, call present_evidence now with this observation. It stages the full dated table on your next reply. Lead with the actual shortage/surplus counts and the main exceptions from summary. The market snapshot cannot show who made a profit."
+            : "For a trend or a large comparison, stage this observation with present_evidence before channel_reply. Give the finding in the message. A tracker is appropriate only if future turns can answer an open question.";
+          return { presentation: { observation, instruction }, ...result };
+        }
+      }
       return result;
     }
     if (name === "support_tools") {
@@ -2416,10 +3479,21 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       // Keir 9.0.2 (ticket 1829, 2026-11-13): tickets now carry the reporter's linked game username without a character
       // profile link. Resolve the account and its characters from the username (read-only) instead of reporting "not linked",
       // which made Keir ask a linked player for their character name.
+      // Keir 10 (W3): an unlinked reporter falls back to the narrow resolver (character link, game
+      // username, linked Discord account, repeated visits) instead of "not linked" or raw reads.
+      const viaResolver = async (why) => {
+        const r = await w3.resolveIdentity(job, signal);
+        if (!r.matched || inspectedTicket !== job.ticket) throw new Error(why);
+        const account = { linked: true, discordLinked: Boolean(r.account?.discordLinked) };
+        const characters = r.current.map((c) => ({ name: c.name, sequentialId: c.id, countryId: c.country, homeState: c.state, currentOffice: c.office }));
+        job.reporterInspection = { at: now(), ticket: inspectedTicket, account, characters }; ledger.save();
+        return { environment: "prod", ticket: inspectedTicket, checkedAt: now(), account, characters, retiredCharacters: r.retired, matchedBy: r.via, ...w3presented(r) };
+      };
+      const w3presented = (r) => { const out = require("./resolvereporter").createResolver({ mcp, now }).present(r); return { instruction: out.instruction }; };
       if (!ticket.reporter?.profileUrl && ticket.reporter?.username) {
         const username = String(ticket.reporter.username);
         const users = await mcp.call("heal-ops", "heal_query", {env:"prod", collection:"users", filter:{username}, projection:{_id:1, username:1, discordId:1, discordLinkedAt:1}, limit:2}, false, signal);
-        if (users.docs?.length !== 1 || users.docs[0].username !== username) throw new Error("the ticket's linked game username did not match exactly one account");
+        if (users.docs?.length !== 1 || users.docs[0].username !== username) return viaResolver("the ticket's linked game username did not match exactly one account");
         const userId = String(users.docs[0]._id);
         // Keir 9.0.4 (owner): whether the account has a Discord link, and since when. The Discord id itself is never returned.
         const discordLinked = Boolean(users.docs[0].discordId), discordLinkedAt = discordLinked && users.docs[0].discordLinkedAt ? String(users.docs[0].discordLinkedAt).slice(0, 10) : null;
@@ -2436,7 +3510,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         return {environment:"prod", ticket:inspectedTicket, checkedAt:now(), account, characters,
           instruction: characters.length ? "The reporter's linked account and its characters, from the live game. Never ask the player who they are or for their character name." : "The reporter's account is linked but has no current character. Never ask the player who they are; ask only for what you cannot read, if anything."};
       }
-      let profile; try { profile = new URL(ticket.reporter?.profileUrl); } catch { throw new Error("ticket has no linked character profile"); }
+      let profile; try { profile = new URL(ticket.reporter?.profileUrl); } catch { return viaResolver("ticket has no linked character profile"); }
       if (!/^https:$/.test(profile.protocol) || !["www.ahousedividedgame.com", "ahousedividedgame.com"].includes(profile.hostname) || !/^\/character\/[1-9]\d*$/.test(profile.pathname)) throw new Error("ticket character profile is not canonical");
       const characterId = Number(profile.pathname.split("/").at(-1));
       if (!Number.isSafeInteger(characterId)) throw new Error("invalid linked character identity");
@@ -2485,6 +3559,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       const url = r?.url || r?.liveUrl || `https://ops.lakesidegames.net/reports/${slug}`;
       return { published: true, slug, public: wantsPublic, url, instruction: "Give the requester the URL in one line with the headline finding." };
     }
+    if (w3.has(name)) { w3.refreshAskHealth(); if (name === "team_activity") job.teamActivityAt = now(); return w3.call(job, name, input, signal); }
     if (name === "sentry") {
       if (!developerTask(job) && !developerTicket(job) && job.kind !== "finding") throw new Error("Sentry reads are for developer-directed tasks and Keir's own findings");
       const token = process.env.SENTRY_API_TOKEN, base = (process.env.SENTRY_API_URL || "https://sentry.io").replace(/\/$/, ""), org = process.env.SENTRY_ORG;
@@ -2542,7 +3617,8 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       throw new Error("action must be issues, issue, note or resolve");
     }
     if (name === "github") {
-      const readOnly = ["review", "status", "where", "deployed", "ci_failures", "ci_runs", "issues", "watch", "history", "close_issue"].includes(input.action);
+      if (job.repository === "adhd-bot" && !input.repository) throw new Error("The Discord bot snapshot is source-only. Use a bot maintainer for bot GitHub work, or name AHDGame explicitly to inspect its API.");
+      const readOnly = ["review", "status", "where", "deployed", "ci_failures", "ci_runs", "issues", "watch", "history", "close_issue", "pr_diff"].includes(input.action);
       // A ticket can span the game and the desktop client (1514 does); an
       // explicit repository wins over the task's default.
       if (input.repository && !["AHDGame", "AHDClient"].includes(input.repository)) throw new Error("repository must be AHDGame or AHDClient");
@@ -2552,6 +3628,12 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       // The owner's own button approval of this exact merge (Keir 8.2): the owner's GitHub review is submitted for him.
       let ownerConsent = null;
       const apiKeir = async (args) => JSON.parse(await exec("/usr/bin/gh", ["api", ...args], asKeir({ timeout: 60000 })) || "null");
+      if (require("./githubextras").ACTIONS.includes(input.action)) {
+        const staffSide = developerTask(job) || ownerDirected(job) || job.prMention || (job.kind === "ticket" && job.role === "support");
+        const mine = (n, pr) => ownerDirected(job) || developerTask(job) || (job.pullRequests || []).some((x) => Number(x?.number ?? x) === n) || /^keir\//.test(String(pr?.head?.ref || ""));
+        return require("./githubextras").run(input.action, { job, input, repo, api, post: (args) => exec("/usr/bin/gh", ["api", ...args], asKeir({ timeout: 60000 })).then((t) => { try { return JSON.parse(t || "null"); } catch { return null; } }), allowed: input.action === "pr_comment" ? (developerTask(job) || ownerDirected(job)) : input.action === "pr_diff" ? job.role !== "player" : Boolean(staffSide) && job.role !== "player",
+          opened: mine, leak: (t) => require("./issues").leak(t, []) || publicPatchLeak(`+${t.replace(/\n/g, "\n+")}`), redactSecrets, noDashes, effect, hash, audit: (k, v) => ledger.audit(k, v) });
+      }
       // A PR review asked for by @mention reads that one PR and posts one review on it.
       if (job.prMention) {
         if (!prMention.PR_MENTION_GITHUB.includes(input.action)) throw new Error("A PR review task only reads the pull request and posts one review on it");
@@ -2587,7 +3669,9 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         return { posted: true, number, head, url: posted?.html_url || pr.html_url };
       }
       const ownPrAction = input.action === "close";
-      if (input.action === "close_issue" && (job.role === "player" || !["ticket", "command"].includes(job.kind))) throw new Error("close_issue needs a staff-side ticket or developer task");
+      // Keir 10.2 (owner, 2026-11-17): closing a fixed issue is Keir's own housekeeping from every lane (engineering,
+      // watch, finding, ticket, coding). The live-fix check below is the guard, not the lane. Players never get it.
+      if (input.action === "close_issue" && job.role === "player") throw new Error("close_issue needs a staff-side task");
       // Ticket and developer tasks ship their own fixes (owner rule: agents merge
       // and promote when the gate is green). Failures never merge; only a
       // proven identical staging qualification can bypass duplicate pending checks.
@@ -2595,18 +3679,30 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       // (copy, layout, styling); everything else stays a draft PR.
       const ownFindingPr = (number) => (job.pullRequests || []).some((u) => canonicalGithubUrl(u) === `https://github.com/${repo}/pull/${Number(number)}`);
       if (job.kind === "finding" && input.action === "merge" && !ownFindingPr(input.number)) throw new Error("a finding only merges its own exact PR");
+      const docReview = job.kind === "finding" && job.reviewItem?.kind === "doc_conflict";
       const findingShip = ["merge", "promote"].includes(input.action) && job.kind === "finding" && Boolean(job.pullRequests?.length);
       const shipsOwnFix = (["merge", "promote"].includes(input.action) && job.kind === "ticket" && Boolean(job.pullRequests?.length)) || findingShip;
       const keirMade = Object.values(d.jobs).some((j) => (j.pullRequests || []).some((u) => canonicalGithubUrl(u) === `https://github.com/${repo}/pull/${Number(input.number)}`));
       // An owner-approval task (ownerwait.js) may ask about the one developer PR it was made for; the merge still needs his button.
       const ownerWaitPr = job.ownerWaitPr && Number(job.ownerWaitPr) === Number(input.number);
-      if (input.action === "merge" && !ownerDirected(job) && !keirMade && !ownerWaitPr) throw new Error("merge only PRs Keir opened unless the owner asked");
+      // Keir 11.2: the open-PR pass (keirprs.js) adopts a green Keir PR whose task ended; its one task asks the owner about that PR.
+      const adoptedPr = job.adoptedPr && Number(job.adoptedPr) === Number(input.number);
+      // Keir 10.1.9 (owner, 2026-11-17, PR 6680): a green PR Keir opened that this task has no standing authority to merge
+      // (a watch finding, an engineering task) goes to the owner as an Approve / Decline question, never as plain text.
+      const staffSide = job.role !== "player" && ["ticket", "command", "finding"].includes(job.kind);
+      const hasStandingAuthority = ownerDirected(job) || shipsOwnFix || Boolean(ownerWaitPr && input.action === "merge");
+      let askForAuthority = ["merge", "promote"].includes(input.action) && staffSide && !hasStandingAuthority
+        && (input.action === "merge" ? keirMade || Boolean(job.pullRequests?.length) : Boolean(job.pullRequests?.length));
+      if (docReview && input.action === "merge") askForAuthority = true;
+      if (adoptedPr && input.action === "merge") askForAuthority = true;
+      if (input.action === "merge" && !ownerDirected(job) && !keirMade && !ownerWaitPr && !adoptedPr) throw new Error("merge only PRs Keir opened unless the owner asked");
       // Reading where a change is, its checks or its failures is open to every
       // staff-side task: a ticket inherited from another operator has no PRs of
       // its own yet still has to know whether the fix is live (2026-10-13: four
       // tickets stalled on "PR inaccessible"). Players never get it.
-      const readAllowed = job.role !== "player" && (developerTask(job) || developerTicket(job) || job.pullRequests?.length || ["ticket", "command", "finding"].includes(job.kind));
-      if (ownPrAction ? !(developerTask(job) || job.pullRequests?.length) : readOnly ? !readAllowed : !(ownerDirected(job) || shipsOwnFix || (ownerWaitPr && input.action === "merge"))) throw new Error(readOnly || ownPrAction ? "PR tools need a developer task or a task that opened PRs" : "merging and promotion run only on the owner's own request");
+      const readAllowed = job.role !== "player" && (developerTask(job) || developerTicket(job) || job.pullRequests?.length || ["ticket", "command", "finding"].includes(job.kind) || input.action === "close_issue");
+      // Keir 10.2: closing a superseded bot PR is housekeeping open to every staff-side lane; the checks live in the close branch.
+      if (ownPrAction ? job.role === "player" : readOnly ? !readAllowed : !(hasStandingAuthority || askForAuthority)) throw new Error(readOnly || ownPrAction ? "PR tools need a developer task or a task that opened PRs" : "merging and promotion run only on the owner's own request");
       // Every changed file. null means the list could not be read completely,
       // which counts as sensitive: the gate fails closed. PR files page up to
       // 3000; a compare lists at most 300 files, all on its first page.
@@ -2626,10 +3722,53 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       }
       // Keir 8.4: what kind of change this merge or promotion ships (changeclass.js). Set once the file list is known.
       let shipClass = null;
+      let findingMergeApproval = null;
+      // A doc-review promotion may carry a guide's code-backed copy after the owner
+      // approved its exact feature PR. Require every squash commit in the range to
+      // be that task's approved work, and keep the ordinary promotion gates.
+      async function checkFindingCommits(commits, cap) {
+        if (!Array.isArray(commits) || !commits.length || commits.length > cap) throw new Error("finding promotion scope is unverified");
+        const approvedDocs = [];
+        for (const commit of commits) {
+          if ((commit.parents || []).length > 1) continue;
+          const prs = await api([`repos/${repo}/commits/${commit.sha}/pulls`]).catch(() => null);
+          if (!Array.isArray(prs) || !prs.some((pr) => ownFindingPr(pr.number))) throw new Error("finding promotion carries unrelated changes");
+          if (!docReview) continue;
+          const approved = prs.find((pr) => ownFindingPr(pr.number) && pr.merged_at && pr.merge_commit_sha === commit.sha
+            && Object.values(d.actions).some((a) => a.jobId === job.id && a.kind === "github" && a.state === "approved"
+              && a.approvedBy === config.ownerId && a.approvalMessage && a.args.repository === repo
+              && a.args.action === "merge" && a.args.number === pr.number && a.args.head === pr.head?.sha
+              && a.digest === hash({ kind: a.kind, args: a.args })));
+          if (!approved) throw new Error("finding promotion needs the exact approved merge for each correction it carries");
+          approvedDocs.push(approved.number);
+        }
+        if (docReview && approvedDocs.length !== 1) throw new Error("doc review promotion needs exactly one approved correction");
+        return approvedDocs[0];
+      }
+      function diffContents(files) {
+        if (!Array.isArray(files) || !files.length) return null;
+        const rows = [];
+        for (const f of files) {
+          if (typeof f.patch !== "string" || f.status !== "modified" || f.previous_filename) return null;
+          const lines = f.patch.split("\n").filter(line => /^[+-]/.test(line));
+          const added = lines.filter(line => line.startsWith("+")).length;
+          if (!lines.length || added !== f.additions || lines.length - added !== f.deletions) return null;
+          rows.push([f.filename, lines]);
+        }
+        return JSON.stringify(rows.sort((a, b) => a[0].localeCompare(b[0])));
+      }
       const ownerGuard = () => { if (shipClass) changeClassMod.assertShippable(d, { ...shipClass, now: now(), inPerson: process.env.KEIR_GATED_OWNER_IN_PERSON === "1" }); };
       // Source evidence goes to the worker, never directly into an owner card.
       async function requestGithubApproval(args, reason) {
         const copy=require("./approvalcopy");
+        // Keir 11.2: GitHub is the truth before any ask. A PR merged or closed by anyone, or moved to a new head, is not asked about.
+        if(args.action==="merge" && Number(args.number)) {
+          const live=await api([`repos/${repo}/pulls/${Number(args.number)}`]).catch(()=>null);
+          if(!live) throw new Error(`GitHub could not be read for PR ${Number(args.number)}; nothing was sent to the owner. Try again in a few minutes.`);
+          if(live.merged || live.merged_at) return { number: Number(args.number), merged: true, already: true, sha: live.merge_commit_sha, nextMove: "Already merged on GitHub. Nothing to ask; treat the merge as done." };
+          if(live.state && live.state!=="open") throw new Error(`PR ${Number(args.number)} is closed on GitHub; nothing was sent to the owner.`);
+          if(args.head && live.head?.sha && live.head.sha!==args.head) throw new Error(`PR ${Number(args.number)} moved to a new head (${live.head.sha.slice(0,10)}) since it was read; nothing was sent. Re-read it and ask for the current head.`);
+        }
         const existing=Object.values(d.actions).find(a=>a.jobId===job.id && a.kind==="github" && JSON.stringify(musePolicy.normalized(a.args))===JSON.stringify(musePolicy.normalized(args)) && a.expiresAt>now());
         if(existing && ["approved","done","rejected"].includes(existing.state)) return request(job,"github",args,reason,existing.explanation);
         const liveQuestion=existing && Object.values(d.decisions||{}).some(x=>x.actionId===existing.id&&x.state==="pending");
@@ -2653,15 +3792,53 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
           return {needsExplanation:true,approvalRequired:false,reviewedHead:copy.headOf(args),destination:args.to||"development",evidence,
             instruction:"Nothing was sent for approval. Read these source changes, then call the same github action with explanation: reviewedHead exactly as returned, change (the problem and fix in ordinary language), impact (who notices and how), risk (verified risk or uncertainty). Cover every change in this version. No file paths, formulas, PR numbers, staging/development or developer jargon. Continue preparing now; do not wait for the owner or invent a recommendation."};
         }
+        let checksAt, checksGreen;
+        if (["merge", "merge-set"].includes(args.action)) {
+          const targets = args.prs || [args];
+          const verified = [];
+          checksGreen = true;
+          for (const target of targets) {
+            const pr = await api([`repos/${repo}/pulls/${target.number}`]).catch(() => null);
+            if (pr?.head?.sha && (pr.head.sha !== target.head || pr.state === "closed")) {
+              return { approvalRequired: false, checksReady: false, nextMove: "Review the current open pull request and its exact head." };
+            }
+            const inspected = pr?.head?.sha ? await inspectChecks(pr).catch(() => null) : null;
+            const runs = inspected?.runs || [];
+            const times = runs.map(run => run.status === "completed" ? Date.parse(run.completed_at) : NaN);
+            const at = times.length && times.every(Number.isFinite) ? Math.min(...times) : null;
+            const fresh = require("./appdecision").mergeChecksFresh({ checksAt: at }, now());
+            const refresh = job.mergeCheckRefresh;
+            if (!fresh && refresh?.repository === repo && refresh.heads.includes(target.head)) {
+              refresh.rerun ||= [];
+              const workflowRuns = new Set(runs.map(run => /\/actions\/runs\/(\d+)/.exec(run.details_url || "")?.[1]).filter(Boolean));
+              for (const id of workflowRuns) {
+                if (refresh.rerun.includes(id)) continue;
+                const run = await api([`repos/${repo}/actions/runs/${id}`]).catch(() => null);
+                if (run?.head_sha !== target.head || run.status !== "completed") continue;
+                await api(["-X", "POST", `repos/${repo}/actions/runs/${id}/rerun`]);
+                refresh.rerun.push(id); ledger.save();
+              }
+              return { approvalRequired: false, checksReady: false,
+                nextMove: "Wait for the new checks on this exact head, then ask for approval again." };
+            }
+            if (at) verified.push(at);
+            checksGreen &&= Boolean(inspected?.result.ready && !inspected?.result.pending.length);
+          }
+          if (verified.length === targets.length) checksAt = Math.min(...verified);
+        }
         const human=copy.explanation(value,args);
         if(existing?.state==="pending" && (!existing.explanation || !liveQuestion)) {
           for(const old of Object.values(d.decisions||{})) if(old.actionId===existing.id && old.state==="pending") {old.state="withdrawn";old.withdrawnReason="Needs a plain-language explanation";}
           existing.explanation=human;
+          if (checksAt) { existing.checksAt = checksAt; existing.checksGreen = checksGreen; }
           const decision=openDecision(ledger,config,{jobId:job.id,actionId:existing.id,question:"Review this change",signoff:true});
           if(existing.ownerMuse) existing.ownerMuseDecision=decision.id;
           ledger.save();return {action:existing.id,decision:decision.id,state:"pending"};
         }
-        return request(job,"github",args,reason,human);
+        const proposal = await request(job,"github",args,reason,human);
+        const action = d.actions[proposal.action];
+        if (action && checksAt) { action.checksAt = checksAt; action.checksGreen = checksGreen; ledger.save(); }
+        return proposal;
       }
       const scopedOwner = musePolicy.origin(d, job).scoped;
       let scopedConsent = null;
@@ -2676,8 +3853,8 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         if (pr && pr.base?.ref !== to) throw new Error("This PR targets an unexpected branch");
         const args = { repository: repo, action: input.action, head, base, to, ...(pr ? {number:Number(input.number)} : {from}) };
         const asked = await requestGithubApproval(args, "Exact owner GitHub operation");
-        if (asked.needsExplanation) return asked;
-        if (asked.state !== "approved") return asked.needsExplanation ? asked : { approvalRequired: true, ...asked };
+        if (asked.needsExplanation || asked.checksReady === false) return asked;
+        if (asked.state !== "approved") return asked.needsExplanation || asked.checksReady === false ? asked : { approvalRequired: true, ...asked };
         scopedConsent = d.actions[asked.action];
         musePolicy.validate(d, config, job, scopedConsent, now(), true);
       }
@@ -2697,18 +3874,33 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
             shipClass = { declared: input.changeClass, body: prd?.body, title: prd?.title, blastClass: Array.isArray(files) ? blast.classify(files).cls : "economy", ownerId: config.ownerId, action: input.action, number: input.action === "merge" ? Number(input.number) : null, to };
             klass = changeClassMod.classifyChange(shipClass);
             if (klass.needsDeclaration) { if (input.action === "merge") changeClassMod.assertShippable(d, shipClass); shipClass = null; }
+            // Owner, 2026-11-23 (ticket 1886): once the owner has chosen the direction for a rule question on this ticket, the
+            // fix that carries it out ships under the standing merge permission; he is not asked again to approve the merge.
+            // Money (balance, economy) and the sensitive paths below still ask.
+            if (klass.gated && klass.cls === "rule") {
+              const chosen = ruleDirectionChosen(job);
+              if (chosen) { klass = { ...klass, gated: false, direction: chosen.id }; shipClass = null; delete job.requiresOwner; ledger.audit("rule_direction_ships", { job: job.id, ticket: ticketOf(job) || null, decision: chosen.id, number: Number(input.number) || null }); }
+            }
           }
           if (findingShip && input.action === "promote" && files?.length) {
             const range = await api([`repos/${repo}/compare/${to}...${from}`]).catch(() => null);
-            const commits = range?.commits;
-            if (!Array.isArray(commits) || !commits.length || commits.length > 60) throw new Error("finding promotion scope is unverified; leave promotion to developers");
-            for (const commit of commits) {
-              if ((commit.parents || []).length > 1) continue;
-              const prs = await api([`repos/${repo}/commits/${commit.sha}/pulls`]).catch(() => null);
-              if (!Array.isArray(prs) || !prs.some((pr) => ownFindingPr(pr.number))) throw new Error("finding promotion carries unrelated changes; leave promotion to developers");
-            }
+            await checkFindingCommits(range?.commits, 60);
           }
-          if (findingShip && (blast.classify(files).cls !== "copy" || !blast.displayOnlyDiff(input.action === "merge" ? await prFiles(Number(input.number), true) : await rangeFiles(to, from, true)).allowed)) throw new Error("Keir's own findings ship only display-only changes (pages, components, styles, text). This one is not: leave the PR as a draft for the developers, raise it with raise_to_developers, and finish.");
+          const approvedDocPromotion = docReview && input.action === "promote" && blast.classify(files).cls === "copy";
+          if (findingShip && !approvedDocPromotion && (blast.classify(files).cls !== "copy" || !blast.displayOnlyDiff(input.action === "merge" ? await prFiles(Number(input.number), true) : await rangeFiles(to, from, true)).allowed)) {
+            // Findings outside the automatic display path can ask to merge their own PR.
+            if (input.action !== "merge" || !keirMade) throw new Error("Keir's own findings ship only display-only changes (pages, components, styles, text). This one is not: leave the PR as a draft for the developers, raise it with raise_to_developers, and finish.");
+            askForAuthority = true;
+          }
+          // Red or still-running checks never get an approval button: the owner is asked only about a PR that is ready to merge.
+          if (askForAuthority && input.action === "merge") {
+            const prNow = await api([`repos/${repo}/pulls/${Number(input.number)}`]);
+            if (prNow.merged) return { number: prNow.number, merged: true, already: true, sha: prNow.merge_commit_sha };
+            if (prNow.state !== "open") throw new Error(`PR ${prNow.number} is ${prNow.state}`);
+            const g = await gate(prNow);
+            if (!g.ready) await mergeDeadEnd(prNow, g);
+            if (!g.ready) return { number: prNow.number, merged: false, url: prNow.html_url, ...g, approvalRequired: false, nextMove: g.failed.length || g.mergeable === false ? "Red or conflicted: investigate and fix. The owner is only asked about a PR whose checks are green." : "Checks are not all green yet: finish waiting with a wakeup of about 10 minutes and call merge again. The owner is only asked once they are green." };
+          }
           // A task that judges its own change economy-affecting (prices, money,
           // budgets, procurement, balance) gates it even when no path matches.
           const sensitive = files ? ((input.economy === true || klass.gated) && !files.some(isHugePath) ? files.map((f) => `${f} (${klass.gated ? `${klass.cls} change` : "declared economy change"})`) : files.filter(isHugePath)) : null;
@@ -2719,8 +3911,10 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
           let consent = scopedConsent;
           // An empty range ships nothing, so it asks nothing (ticket 1514: a
           // redundant ask then held back the closing message).
-          const shipSignoff = input.action === "promote" && to === "main" && Array.isArray(sensitive) && !sensitive.length && files.length > 0;
-          if (!scopedOwner && (!sensitive || sensitive.length || shipSignoff)) {
+          // Keir 10.0.2 (owner, 2026-11-15): a hand promotion of non-sensitive changes ships without a sign-off, like the coding
+          // worker path. Economy and turn-engine files still ask (sensitive above); a rule or balance change on this task still asks.
+          const shipSignoff = input.action === "promote" && to === "main" && Array.isArray(sensitive) && !sensitive.length && files.length > 0 && job.requiresOwner === true;
+          if (!scopedOwner && (!sensitive || sensitive.length || shipSignoff || askForAuthority)) {
             const list = sensitive ? sensitive.slice(0, 6).join(", ") + (sensitive.length > 6 ? ` and ${sensitive.length - 6} more` : "") : "file list unavailable";
             const what = input.action === "merge" ? `PR ${Number(input.number)} changes` : `Promoting ${from} to ${to} carries changes to`;
             const shipWhat = `Ship to the live server${job.ticket ? ` for ticket ${job.ticket}` : ""}.`;
@@ -2735,9 +3929,9 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
             // still live in the owner's DMs and its task is still open; a dead
             // one from a finished task blocked every staging promotion
             // (ticket 1537, 2026-10-14).
-            const liveAsk = (a) => !["done", "dismissed", "cancelled"].includes(d.jobs[a.jobId]?.state)
+            const liveAsk = (a) => !JOB_TERMINAL.includes(d.jobs[a.jobId]?.state)
               && Object.values(d.decisions || {}).some((x) => x.state === "pending" && x.actionId === a.id);
-            const same = (a) => a.kind === "github" && a.digest === hash({ kind: a.kind, args: a.args }) && a.args.action === args.action &&
+            const same = (a) => a.kind === "github" && a.digest === hash({ kind: a.kind, args: a.args }) && (!docReview || a.args.repository === args.repository) && a.args.action === args.action &&
               a.args.head === head && (args.action === "merge" ? a.args.number === args.number : a.args.to === args.to);
             for (const a of Object.values(d.actions)) {
               if (!same(a) || a.state !== "approved" || a.approvedBy !== config.ownerId || !a.approvalMessage || a.approvalMessage === job.source?.messageId || a.expiresAt < now()) continue;
@@ -2785,7 +3979,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
               }
               if (prs.length > 1) {
                 const asked = await requestGithubApproval({ repository:repo, action: "merge-set", ticket: job.ticket, prs, summary: `Ticket ${job.ticket}: ${prs.length} related economy PRs (${prs.map((p) => "#" + p.number).join(", ")}) change the turn engine or economy, including ${list}.` }, "economy feature merge");
-                return asked.needsExplanation ? asked : { approvalRequired: true, ...asked };
+                return asked.needsExplanation || asked.checksReady === false ? asked : { approvalRequired: true, ...asked };
               }
             }
             // Keir 5.1 chain consent (owner, 2026-10-15): a promotion that carries
@@ -2840,11 +4034,12 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
               // No file list means the blast radius is unverified, not that it is economy code;
               // say so, or the owner hears "touches the economy" about a badge fix (KBX4 2026-11-02).
               const unverified = !sensitive;
-              const summary = shipSignoff ? `${shipWhat}${carries}` : unverified ? `${what.replace(/ changes$| carries changes to$/, "")}: GitHub did not list its changed files, so Keir cannot confirm it stays out of the economy and turn engine.${carries} Head ${head.slice(0, 10)}` : `${what} high-impact code: ${list}.${carries} Head ${head.slice(0, 10)}`;
-              const asked = await requestGithubApproval({ ...args, summary }, shipSignoff ? "ship to the live server" : unverified ? "merge or promotion with an unverified file list" : "economy merge or promotion");
-              return asked.needsExplanation ? asked : { approvalRequired: true, ...(unverified ? { reason: "file_list_unavailable", instruction: "The changed files could not be listed, so this needs the owner's yes. Tell the owner that; do not say it touches the economy." } : {}), ...asked };
+              const summary = askForAuthority && Array.isArray(sensitive) && !sensitive.length ? `${what.replace(/ changes$| carries changes to$/, "")}: Keir found and fixed this itself and every check passed, but Keir has no standing permission to merge it without your yes.${carries} Head ${head.slice(0, 10)}` : shipSignoff ? `${shipWhat}${carries}` : unverified ? `${what.replace(/ changes$| carries changes to$/, "")}: GitHub did not list its changed files, so Keir cannot confirm it stays out of the economy and turn engine.${carries} Head ${head.slice(0, 10)}` : `${what} high-impact code: ${list}.${carries} Head ${head.slice(0, 10)}`;
+              const asked = await requestGithubApproval({ ...args, summary }, askForAuthority && Array.isArray(sensitive) && !sensitive.length ? "merge of a green PR Keir opened without standing authority" : shipSignoff ? "ship to the live server" : unverified ? "merge or promotion with an unverified file list" : "economy merge or promotion");
+              return asked.needsExplanation || asked.checksReady === false ? asked : { approvalRequired: true, ...(unverified ? { reason: "file_list_unavailable", instruction: "The changed files could not be listed, so this needs the owner's yes. Tell the owner that; do not say it touches the economy." } : {}), ...asked };
             }
             if (consent.approvedBy === config.ownerId && !consent.approvedOnBehalfBy && consent.args?.action === "merge") ownerConsent = consent;
+            if (askForAuthority && input.action === "merge") findingMergeApproval = consent;
             ledger.audit(shipSignoff ? "ship_signoff" : "economy_consent", { action: consent.id, job: job.id, approvalMessage: consent.approvalMessage, ...args });
           }
           // Keir 4.0 blast radius (owner, 2026-10-14, after ticket 1498): an
@@ -2962,12 +4157,34 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       }
       if (input.action === "close") {
         const pr = await api([`repos/${repo}/pulls/${Number(input.number)}`]);
-        if (!/^keir\//.test(pr.head.ref)) throw new Error("Keir only closes its own PRs (branches starting keir/)");
         if (pr.state !== "open") return { number: pr.number, state: pr.state };
-        if (input.comment) await exec("/usr/bin/gh", ["api", "-X", "POST", `repos/${repo}/issues/${pr.number}/comments`, "-f", `body=${noDashes(redactSecrets(String(input.comment))).slice(0, 2000)}`], asKeir());
+        if (pr.merged) return { number: pr.number, state: "merged" };
+        // Keir 10.2 (owner, 2026-11-17): closing a superseded bot or agent PR is Keir's own housekeeping. Never a human's PR.
+        const verdict = require("./prhousekeeping");
+        const author = String(pr.user?.login || "");
+        const ownBranch = /^keir\//.test(String(pr.head?.ref || ""));
+        if (!ownBranch && !verdict.botAuthor(pr.user, config.agentLogins)) throw new Error(`PR ${pr.number} is by ${author || "a person"}. Keir closes only its own PRs and superseded PRs from bot or agent accounts, never a person's.`);
+        const by = Number(input.supersededBy || input.fix || 0);
+        let superseding = null;
+        if (by) {
+          superseding = await api([`repos/${repo}/pulls/${by}`]);
+          if (!superseding?.merged) throw new Error(`PR ${by} is not merged, so it does not supersede PR ${pr.number}`);
+          const covered = verdict.sameIssue(pr, superseding) || await (async () => {
+            for (const b of ["development", "main"]) {
+              try { const c = await api([`repos/${repo}/compare/${encodeURIComponent(b)}...${pr.head.sha}`]); if (["behind", "identical"].includes(c.status)) return true; } catch {}
+            }
+            return false;
+          })();
+          if (!covered) throw new Error(`PR ${by} does not cover PR ${pr.number}: they link no common issue and PR ${pr.number}'s changes are not contained in development or main. Check the diff, or leave it open.`);
+        } else if (!ownBranch) throw new Error("give supersededBy: the merged PR that covers the same fix. Without one, only Keir's own keir/ PRs can be closed.");
+        const note = noDashes(redactSecrets(String(input.comment || "").trim() || verdict.closingComment(pr.number, superseding ? by : null))).slice(0, 2000);
+        const text = superseding && !new RegExp(`#${by}\\b`).test(note) ? `${note}\n\nSuperseded by #${by}.` : note;
+        await commentOnce(job, `close-pr-comment:${pr.number}`, api, `repos/${repo}/issues/${pr.number}`, `<!-- keir:closed-pr:${pr.number} -->`,
+          (marker) => apiKeir(["-X", "POST", `repos/${repo}/issues/${pr.number}/comments`, "-f", `body=${text}\n\n${marker}`]));
         await effect(job, `close-pr:${pr.number}`, () => apiKeir(["-X", "PATCH", `repos/${repo}/pulls/${pr.number}`, "-f", "state=closed"]));
-        try { await exec("/usr/bin/gh", ["api", "-X", "DELETE", `repos/${repo}/git/refs/heads/${pr.head.ref}`]); } catch {}
-        return { number: pr.number, closed: true };
+        if (ownBranch) { try { await exec("/usr/bin/gh", ["api", "-X", "DELETE", `repos/${repo}/git/refs/heads/${pr.head.ref}`]); } catch {} }
+        ledger.audit("pr_closed_superseded", { job: job.id, pr: pr.number, by: by || null, author });
+        return { number: pr.number, closed: true, ...(superseding ? { supersededBy: by } : {}), branchDeleted: ownBranch };
       }
       // Keir 4.2: close the issues a fix PR references (Refs/Fixes #N in its
       // body, or Keir's own issues for the ticket that opened it) once the fix
@@ -3039,24 +4256,71 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         }
         out.meaning = desktop ? "main means the desktop fix is merged in source, not necessarily released or installed. Verify a client release before claiming it is live." : "main = merged for web; it is live once github deployed shows the main server running a commit that contains it. turn-worker/production = turn processing source; it is live once github deployed shows the turn worker running it. Web-only fixes are live with main; turn fixes are live only once turn-worker/production contains them. staging = the fix is in the sandbox release line, but the sandbox server is rebuilt by hand and can lag staging by days: never wait for it to update, and do not ask anyone to start it. Once main contains a fix and github deployed shows it running, the sandbox step is done; verify on the main server instead.";
         // Release claims in ticket copy are checked against these receipts.
-        (job.releaseEvidence ||= {})[out.sha] = { at: now(), development: out.development === true, staging: out.staging === true, main: !desktop && out.main === true, repository: repo, turnWorker: out["turn-worker/production"] === true };
+        // Review 3 F1: owned means this repository and this number, held by the job (not the same number in another repo).
+        const ownPr = input.number && require("./livecoverage").jobOwnsPr(d, job, repo, input.number);
+        // Review 4 m4: a later lookup of the same commit merges into the receipt; it never drops its PR or turns an owned
+        // receipt into a lookup.
+        const prior = (job.releaseEvidence ||= {})[out.sha] || {};
+        const owned = ownPr || (Number(prior.pr) > 0 && prior.source !== "lookup");
+        const receipt = { ...prior, at: now(), development: out.development === true, staging: out.staging === true, main: !desktop && out.main === true, repository: repo, turnWorker: out["turn-worker/production"] === true, ...(input.number ? { pr: Number(input.number) } : {}), source: owned ? prior.source : "lookup" };
+        if (!receipt.source) delete receipt.source;
+        job.releaseEvidence[out.sha] = receipt;
         ledger.save();
         if (!desktop && input.number && out.main === true && !musePolicy.origin(d, job).scoped) {
           const { closed, live, closureHeld } = await closeFixedIssues(Number(input.number));
           out.fixLive = live;
+          if (docReview && ownFindingPr(input.number)) {
+            if (live) job.reviewFixLive = { number: Number(input.number), at: now() };
+            else if (job.reviewFixLive?.number === Number(input.number)) delete job.reviewFixLive;
+            ledger.save();
+          }
           if (closureHeld) out.issueClosureHeld = true;
           if (closed.length) out.issuesClosed = closed;
         }
         return out;
       }
-      async function gate(pr) {
+      async function gate(pr) { return (await inspectChecks(pr)).result; }
+      async function inspectChecks(pr) {
         const runs = (await api([`repos/${repo}/commits/${pr.head.sha}/check-runs?per_page=100`])).check_runs || [];
         const pending = runs.filter((r) => r.status !== "completed").map((r) => r.name);
         const failed = require("./github").redChecks(runs).map((r) => `${r.name}: ${r.conclusion}`);
+        if (docReview && input.action === "merge" && !desktop) {
+          const required = require("./codingworkers").exactGreen(runs);
+          for (const check of required.pending) if (!pending.includes(check)) pending.push(check);
+          for (const check of required.failed) if (!failed.some((f) => f.startsWith(`${check}:`))) failed.push(`${check}: ${required.detail[check]}`);
+        }
         const qualification = failed.length ? { qualified: false } : await require("./qualification").promotionQualification({ api, pr, runs, repository: repo });
-        return { checks: runs.length, pending, failed, mergeable: pr.mergeable, mergeableState: pr.mergeable_state,
+        return { runs, result: { checks: runs.length, pending, failed, mergeable: pr.mergeable, mergeableState: pr.mergeable_state,
           ...(qualification.qualified ? { qualification } : {}),
-          ready: runs.length > 0 && (!pending.length || qualification.qualified) && !failed.length && pr.mergeable === true };
+          ready: runs.length > 0 && (!pending.length || qualification.qualified) && !failed.length && pr.mergeable === true } };
+      }
+      // Keir 11.2 (audit P1-1, H5): a merge Keir was asked to carry out and GitHub refuses (red check, conflict, missing
+      // section) used to end as a silent "probe" dismissal. The owner now gets one plain line per PR, head and reason. When
+      // the only blocker is Keir's own PR description, Keir repairs it instead.
+      async function mergeDeadEnd(pr, g) {
+        try {
+          const n = Number(pr.number), head = pr.head?.sha || "";
+          const approved = Object.values(d.actions).some((a) => a.kind === "github" && a.args?.action === "merge" && Number(a.args.number) === n && ["approved", "executing"].includes(a.state));
+          if (!(job.ownerWaitPr || job.adoptedPr || approved) || repo !== GAME_REPO || input.action !== "merge") return;
+          if (!g.failed.length && g.mergeable !== false) return; // still running: not a dead end yet
+          const names = g.failed.map((f) => String(f).split(":")[0]);
+          const keirPrs = require("./keirprs");
+          const why = keirPrs.plainReason(names, g.mergeable);
+          // Fourth pass (review N7, m6): a switch (KEIR_MERGE_DEAD_END), preview, and the repair only as Keir's own account.
+          const dg = ctl().gate("mergeDeadEnd");
+          if (!dg.run) return;
+          if (why.key === "custom-rules" && !require("./prdisclosure").hasDisclosure(pr.body)) {
+            if (keirPrs.isKeirPr(pr, d) && dg.act && config.githubReviewerToken) {
+              await effect(job, `disclosure:${n}:${head}`, async () => JSON.parse(await exec("/usr/bin/gh", ["api", "-X", "PATCH", `repos/${repo}/pulls/${n}`, "-f", `body=${withDisclosure(pr.body)}`], asKeir({ timeout: 60000 })) || "null"), { kind: "github", text: `describe PR ${n}` });
+              ledger.audit("keir_pr_description_repaired", { job: job.id, pr: n, head });
+              return;
+            }
+            why.text = keirPrs.isKeirPr(pr, d) ? "its description is missing the Conflict of interest section, and Keir has no token of its own to add it" : "its description is missing the Conflict of interest section, which its author has to add";
+          }
+          if (!dg.act) { controlsLib.preview(d, "merge-dead-end", "owner line", `#${n}`, `ready but blocked: ${why.text}`, {}, now()); return; }
+          ledger.notify(`pr-blocked:${n}:${why.key}:${head}`, "owner", `PR #${n} (${String(pr.title || "").slice(0, 100)}) is ready to merge but blocked: ${why.text}. Nothing was merged.`);
+          ledger.audit("merge_dead_end_reported", { job: job.id, pr: n, head, reason: why.key });
+        } catch (e) { ledger.audit("merge_dead_end_report_failed", { job: job.id, pr: Number(pr.number), reason: String(e.message).slice(0, 200) }); }
       }
       async function mergeWhenGreen(number, method, expectBase) {
         let pr = await api([`repos/${repo}/pulls/${number}`]);
@@ -3064,19 +4328,21 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         if (pr.state !== "open") throw new Error(`PR ${number} is ${pr.state}`);
         if (expectBase && pr.base.ref !== expectBase) throw new Error(`PR ${number} targets ${pr.base.ref}, expected ${expectBase}`);
         if (pr.mergeable === null) { await new Promise((r) => setTimeout(r, 3000)); pr = await api([`repos/${repo}/pulls/${number}`]); }
-        if (findingShip) {
-          const verdict = blast.displayOnlyDiff(await prFiles(number, true));
+        if (findingMergeApproval && findingMergeApproval.args.head !== pr.head.sha) throw new Error("The PR changed after approval. Review the current head before merging.");
+        if (findingShip && !askForAuthority) {
+          const files = await prFiles(number, true);
+          let approvedDoc = null;
+          let displayAllowed;
           if (input.action === "promote") {
             const commits = await api([`repos/${repo}/pulls/${number}/commits?per_page=100`]);
-            if (!Array.isArray(commits) || !commits.length || commits.length >= 100) throw new Error("finding promotion scope is unverified");
-            for (const commit of commits) {
-              if ((commit.parents || []).length > 1) continue;
-              const prs = await api([`repos/${repo}/commits/${commit.sha}/pulls`]);
-              if (!Array.isArray(prs) || !prs.some((p) => ownFindingPr(p.number))) throw new Error("finding promotion carries unrelated changes");
+            approvedDoc = await checkFindingCommits(commits, 99);
+            if (approvedDoc) {
+              const diff = diffContents(files);
+              displayAllowed = Boolean(diff && diff === diffContents(await prFiles(approvedDoc, true)));
             }
           }
           const latest = await api([`repos/${repo}/pulls/${number}`]);
-          if (!verdict.allowed || latest.head?.sha !== pr.head.sha || latest.base?.sha !== pr.base.sha) throw new Error("Finding diff changed or is not display-only; inspect the current PR before shipping");
+          if (!(approvedDoc ? displayAllowed : blast.displayOnlyDiff(files).allowed) || latest.head?.sha !== pr.head.sha || latest.base?.sha !== pr.base.sha) throw new Error("Finding diff changed or is not in the approved display scope; inspect the current PR before shipping");
         }
         if (scopedConsent) {
           musePolicy.validate(d, config, job, scopedConsent, now(), true);
@@ -3101,6 +4367,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
           }
         }
         const g = await gate(pr);
+        if (!g.ready) await mergeDeadEnd(pr, g);
         if (!g.ready) return { number, merged: false, url: pr.html_url, ...g, nextMove: g.failed.length || g.mergeable === false ? "Red or conflicted: investigate and fix, do not merge." : g.pending.length ? "Checks still running: finish waiting with a wakeup of about 10 minutes and call this again." : g.checks ? "Every check finished green, but GitHub has not reported this PR as mergeable yet. Finish waiting about 5 minutes and call merge again; do not tell the owner checks are running." : "No checks have reported on this head yet: finish waiting about 10 minutes and call this again." };
         const mergeOnce = () => api(["-X", "PUT", `repos/${repo}/pulls/${number}/merge`, "-f", `merge_method=${method}`, "-f", `sha=${pr.head.sha}`]);
         // 405/409/422 are GitHub refusing the merge: nothing merged. "Base branch
@@ -3118,7 +4385,9 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
               try { return await mergeOnce(); } catch (second) { if (!refused(second)) throw second; last = second; }
             }
             const error = new Error(`GitHub refused the merge and nothing merged (${redactSecrets(String(last.message)).slice(0, 200)}). Re-read the PR; once it is green and mergeable at the same head, call merge again under the same approval. This needs no owner inspection.`);
-            error.code = "GITHUB_MERGE_REFUSED"; throw error;
+            error.code = "GITHUB_MERGE_REFUSED";
+            await mergeDeadEnd(latest || pr, { failed: [`merge: ${String(last.message).slice(0, 80)}`], mergeable: latest?.mergeable ?? pr.mergeable });
+            throw error;
           }
         });
         if (scopedConsent && result?.merged) { scopedConsent.state = "done"; scopedConsent.completedAt = now(); ledger.save(); }
@@ -3149,7 +4418,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
           trustLimits.recordCounter(d, "deploy", key, now()); ledger.save();
         }
         let pr = (await api([`repos/${repo}/pulls?state=open&base=${to}&head=${GITHUB_OWNER}:${from}`]))[0];
-        if (!pr) pr = await effect(job, `promote-pr:${from}:${to}:${ahead.merge_base_commit?.sha}`, () => apiKeir(["-X", "POST", `repos/${repo}/pulls`, "-f", `title=chore: promote ${from} to ${to}`, "-f", `head=${from}`, "-f", `base=${to}`, "-f", `body=Promotion requested by the owner via Keir. ${ahead.ahead_by} commits.\n\n${(ahead.commits || []).slice(-30).map((c) => "- " + c.commit.message.split("\n")[0]).join("\n")}${PROMOTE_COI_SECTION}`]));
+        if (!pr) pr = await effect(job, `promote-pr:${from}:${to}:${ahead.merge_base_commit?.sha}`, () => apiKeir(["-X", "POST", `repos/${repo}/pulls`, "-f", `title=chore: promote ${from} to ${to}`, "-f", `head=${from}`, "-f", `base=${to}`, "-f", `body=Promotion requested by the owner via Keir. ${ahead.ahead_by} commits.\n\n${(ahead.commits || []).slice(-30).map((c) => "- " + c.commit.message.split("\n")[0]).join("\n")}${NO_CONFLICT_DISCLOSURE}`]));
         const result = await mergeWhenGreen(pr.number, "merge", to);
         return { ...result, from, to, commits: ahead.ahead_by, nextMove: result.merged ? (to === "staging" ? "Promote to main once staging looks right." : "Check with github deployed that the main server (and the turn worker for turn code) runs the new commit, then tell the requester.") : result.nextMove };
       }
@@ -3160,10 +4429,18 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
     // player to a ticket or incident channel by name.
     if (name === "add_to_ticket") {
       const staffAsk = [config.ownerId, ...config.staffIds].includes(job.actorId) && job.source?.authorId === job.actorId && job.role !== "player";
-      if (!developerTask(job) && !(job.kind === "conversation" && staffAsk)) throw new Error("only the owner or a developer can have someone added to a ticket channel");
-      const ticketNo = Number(input.ticket) || ticketOf(job) || ticketNumberOf(d.jobs[job.id]?.source?.channelName);
+      if (!developerTask(job) && !(job.kind === "conversation" && staffAsk) && ticketCommands.refusal(job)) throw new Error("only the owner or a developer can have someone added to a ticket channel");
+      const ownTicket = ticketOf(job) || ticketNumberOf(d.jobs[job.id]?.source?.channelName);
+      const ticketNo = Number(input.ticket) || ownTicket;
       if (!ticketNo) throw new Error("name the ticket number to add them to");
-      const channelId = (job.channelId && ticketNumberOf((await discord("GET", `/channels/${job.channelId}`))?.name) === ticketNo) ? job.channelId
+      // Keir 11.4 review (M6): adding someone to a ticket other than the one this request came from is a cross-ticket
+      // action, held by the same switch as ticket_command (off refuses, preview changes nothing).
+      if (Number(ticketNo) !== Number(ownTicket || 0)) {
+        const g = ctl().gate("crossTicketActions");
+        if (!g.run) throw new Error(`Not done: ticket commands are off right now (${g.why}). Tell the requester exactly that.`);
+        if (!g.act) { controlsLib.preview(d, "ticket-command", "add_person", String(ticketNo), `requested by ${job.actorId}`, {}, now()); ledger.save(); return { preview: true, instruction: "Ticket commands are in preview: nobody was added. Tell the requester that in one line." }; }
+      }
+      const channelId = (job.channelId && snowflake(job.channelId) && ticketNumberOf((await discord("GET", `/channels/${job.channelId}`))?.name) === ticketNo) ? job.channelId
         : d.jobs[d.seen[`ticket:${ticketNo}`]]?.channelId;
       const ch = channelId && await discord("GET", `/channels/${channelId}`);
       if (!ch || ch.guild_id !== config.guildId || ticketNumberOf(ch.name) !== ticketNo) throw new Error(`no open channel found for ticket ${ticketNo}`);
@@ -3198,6 +4475,48 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       d.summonedChannels[job.replyChannel] = { actorId: job.actorId, at: now(), until: now() + minutes * 60000 };
       ledger.audit("open_channel", { job: job.id, channel: job.replyChannel, minutes }); ledger.save();
       return { open: true, minutes, instruction: "Players addressing you in this channel get replies until then." };
+    }
+    if (name === "present_evidence") {
+      // Keir 11.1: a chart built only from a game read this ticket received, attached under Keir's answer,
+      // plus a dated report or 24 h tracker page for dense data. The model names an observation, nothing else.
+      // Private pages are pinned to the ticket's original reporter from the support service's own ticket row.
+      return require("./evidencepages").present({ ledger, config, job, input: input || {}, now: now(),
+        readTicket: (number) => mcp.call("support", "support_get", { kind: "ticket", number }, false, signal) });
+    }
+    if (name === "render_preview") {
+      // Keir 11.4 (ticket 1875): a labelled interface preview from HTML Keir writes, posted as an image where it is answering.
+      const previewLib = require("./preview");
+      if (job.role === "player" || job.kind === "finding" || job.codingParent || job.internalProbe) throw new Error("previews are drawn for the owner and staff");
+      const g = ctl().gate("imageDelivery");
+      // Keir 11.4 review (B1): switched off is a true reason; record it so "I can't draw it right now" is not refused.
+      if (!g.run) { job.previewFailure = { at: now(), why: `image delivery is off (${g.why})` }; ledger.save(); throw new Error(`Not drawn: image delivery is off right now (${g.why}). Say that once and give the proposed wording as text.`); }
+      const caption = input.caption ? publicText(String(input.caption)).replace(/(?:^|\n+)\s*(?:From|Source|Sources|Checked):[^\n]*$/i, "").trim().slice(0, 600) : "";
+      const ticketNo = ticketOf(job);
+      if (caption) { const t = handoffTruth.deflection(caption, { d, job, ticketNo, jobs: ticketNo ? Object.values(d.jobs).filter((j) => ticketOf(j) === ticketNo) : [], config }); if (t) throw new Error(t); }
+      if (!g.act) { job.previewFailure = { at: now(), why: "image delivery is in preview" }; controlsLib.preview(d, "image-delivery", "post preview", `job ${job.id}`, caption || previewLib.LABEL, {}, now()); ledger.save(); return { preview: true, instruction: "Image delivery is in preview: nothing was posted. Give the proposed wording as text." }; }
+      let out;
+      try { out = await previewLib.render({ sandbox, jobId: job.id, html: input.html, signal }); }
+      catch (e) {
+        job.previewFailure = { at: now(), why: String(e.message).slice(0, 160) }; ledger.save();
+        ledger.audit("preview_failed", { job: job.id, ticket: ticketNo || null, why: job.previewFailure.why });
+        throw new Error(`The preview could not be drawn: ${job.previewFailure.why}. Say once, plainly, what failed and give the proposed wording as text. Do not say you cannot render in general.`);
+      }
+      delete job.previewFailure;
+      const dir = path.join(config.stateDir, "artifacts"); fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const digest = hash({ html: input.html, caption });
+      const file = path.join(dir, `preview-${job.id}-${digest.slice(0, 12)}.png`);
+      fs.writeFileSync(file, out.png, { mode: 0o600 });
+      // The label always leads the message; it is not a claim about the game, so no source line.
+      const text = `${previewLib.LABEL}${caption ? `\n\n${caption}` : ""}`;
+      const destination = job.replyChannel ? `channel:${job.id}` : job.actorId === config.ownerId ? "owner" : job.actorId;
+      const key = `chart:preview:${job.id}:${digest.slice(0, 16)}`;
+      ledger.notify(key, destination, text.slice(0, 1800));
+      if (d.outbox[key]) { d.outbox[key].files = [{ path: file, name: "keir-preview.png", preview: true }]; d.outbox[key].preview = true; }
+      if (job.replyChannel) { job.channelReplyQueued = true; job.channelRepliedAt = now(); }
+      if (ticketNo && job.replyChannel && job.replyChannel !== "app") recordTicketPost(job, ticketNo, text);
+      ledger.audit("preview_posted", { job: job.id, ticket: ticketNo || null });
+      ledger.save();
+      return { posted: true, label: previewLib.LABEL, renderedText: out.text.slice(0, 1500), instruction: "The preview is posted as an image with its label. Do not post the same wording again as text unless asked; answer anything else they asked, then finish." };
     }
     if (name === "chart") {
       // An AHD house-style chart, posted where the conversation is happening.
@@ -3240,6 +4559,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         const claim = outcomeClaims(text).find((c) => c.kind === "money" ? !(c.future ? ev.money.agreed : ev.money.done) : !c.future && !ev[c.kind].done);
         if (claim) throw new Error(`Not posted: "${claim.sentence}" states an outcome Keir has no receipt for. ${NEED[claim.kind]}`);
       }
+      if (items.some((i) => i.stage === "answered")) await teamCoverGate(job, ticketNo, "answered, no fix needed", {}, "no_fix");
       const r = await upsertCard(job, ticketNo, { items, status });
       job.lastPublishedAt = now(); ledger.save();
       return { [r.posted ? "posted" : "updated"]: true, bumped: r.bumped, fixes: items.length };
@@ -3318,9 +4638,12 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       // Keir 8.4.2: an image posted earlier in this channel (context.recentImages) can be opened by its message id.
       const earlier = input.messageId && input.messageId !== job.source.messageId;
       if (earlier && !(conversation?.recentImages?.(job) || []).some((i) => i.messageId === input.messageId && i.index === Number(input.index))) throw new Error("messageId is not one of context.recentImages");
-      const original = await discord("GET", `/channels/${job.source.channelId}/messages/${earlier ? input.messageId : job.source.messageId}`);
+      const original = await discord("GET", `/channels/${job.source.channelId}/messages/${earlier ? input.messageId : job.source.messageId}`).catch(error => {
+        if (!/\b404\b/.test(String(error.message))) throw error;
+        job.unavailableScreenshotTurn = job.startedAt;
+        throw new Error("The original Discord screenshot is unavailable. If the person is challenging an earlier claim about what they can see, say what you meant and withdraw any unverified claim. Ask for the missing evidence only if it would change your answer.");
+      });
       const a = original.attachments?.[Number(input.index)];
-      (job.viewedImages ||= []).includes(original.id) || job.viewedImages.push(original.id);
       if (!a && job.ticket) {
         const image = await reportImage();
         if (image) return {image, from: "ticket report"};
@@ -3332,6 +4655,8 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       if (!r.ok || !/^image\/(png|jpeg|webp|gif)$/.test(r.headers.get("content-type") || "")) throw new Error("image download failed");
       const bytes = Buffer.from(await r.arrayBuffer());
       if (bytes.length > 4 * 1024 * 1024) throw new Error("image is oversized");
+      delete job.unavailableScreenshotTurn;
+      (job.viewedImages ||= []).includes(original.id) || job.viewedImages.push(original.id);
       return { image: { type: "base64", media_type: a.content_type, data: bytes.toString("base64") } };
     }
     if (name === "open_suggestion") {
@@ -3409,7 +4734,14 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         const channel = await discord("GET", `/channels/${job.source.channelId}`);
         if (channel.guild_id !== config.guildId) throw new Error("ticket report channel is outside the configured guild");
         reportId = input.reportMessageId || job.source.replyTo || request.messageId;
-      } else if (input.reportMessageId && input.reportMessageId !== reportId) throw new Error("automatic intake cannot change its reporter");
+      } else if (input.reportMessageId && input.reportMessageId !== reportId) {
+        // Owner, 2026-11-23: a player often states the problem a few messages before the one that woke intake
+        // ("Something broke, how am I VP" then "Im so confused"). Automatic intake may bind to another message by the
+        // same author in the same channel within INTAKE_REPORT_WINDOW; the author check below still holds the reporter.
+        if (!snowflake(input.reportMessageId) || Math.abs(snowflakeTime(input.reportMessageId) - snowflakeTime(reportId)) > INTAKE_REPORT_WINDOW)
+          throw new Error("automatic intake can only use another message by the same author in this channel from within 30 minutes of the one it woke on");
+        reportId = input.reportMessageId;
+      }
       if (!snowflake(reportId)) throw new Error("select an actual source-channel report message");
       const original = await discord("GET", `/channels/${reportChannelId}/messages/${reportId}`);
       if (original.id !== reportId || original.webhook_id || !original.author || original.author.bot || !snowflake(original.author.id) || (!commanded && original.author.id !== job.source.authorId)) throw new Error("reporter provenance changed");
@@ -3430,7 +4762,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       function attachCommandTicket(number, channelId) {
         if (developerTask(job) && authority.grant(d, config, number, { by: job.actorId, messageId: job.source?.messageId, how: "directed", at: now() })) ledger.audit("ticket_authority_granted", { ticket: number, by: job.actorId, job: job.id, how: "directed" });
         let child = d.jobs[d.seen[`ticket:${number}`]];
-        if (!child || ["done", "cancelled", "dismissed"].includes(child.state)) {
+        if (!child || JOB_TERMINAL.includes(child.state)) {
           child = ledger.createJob(`requested-ticket:${job.id}:${reportId}`, { kind: "ticket", role: "support", actorId: original.author.id,
             ticket: number, channelId, source: reportSource, deadline: now() + config.taskLifetimeMs });
           d.seen[`ticket:${number}`] = child.id;
@@ -3494,13 +4826,22 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       // Weaker models name the tool loosely ("public_update", an MCP prefix,
       // `name` instead of `tool`); map those, and say exactly what is allowed
       // (ticket 1542: Spark was refused twice and the answer waited).
+      // Keir 10 (replay 2026-11-15): Muse sent the whole call one level down, {args: {tool, args}}; unwrap it.
+      if (!input.tool && !input.name && input.args && typeof input.args === "object" && (input.args.tool || input.args.name)) { const inner = input.args; for (const k of Object.keys(input)) delete input[k]; Object.assign(input, inner); }
       { const want = String(input.tool || input.name || "").replace(/^mcp__\w+__/, "").trim();
         input.tool = SUPPORT_WRITES.includes(want) ? want : SUPPORT_WRITES.includes(`support_${want}`) ? `support_${want}` : want; }
       if (!SUPPORT_WRITES.includes(input.tool)) throw new Error(`support write is outside standing permission: tool must be one of ${SUPPORT_WRITES.join(", ")}. To answer the player: tool "support_public_update", args {"message": "..."}.`);
 
       const rows = await supportAuthority(job, undefined, { decisionNotice: input.tool === "support_public_update" });
-      if (input.tool === "support_resolve" && (job.ownerClosureHold || d.jobs[d.seen[`ticket:${job.ticket}`]]?.ownerClosureHold)) throw new Error("Ticket closure is held by an explicit owner follow-up. Continue investigating and communicating; do not resolve or close it.");
+      if (input.tool === "support_resolve" && (job.ownerClosureHold || d.jobs[d.seen[`ticket:${job.ticket}`]]?.ownerClosureHold)) {
+        // Ticket 1860: the owner asking in this ticket's own channel to close it lifts the hold; anyone else is still held.
+        const ownerAsked = ownerClose.ownerChannelClose(config, job);
+        if (ownerAsked && ownerAsked === Number(job.ticket)) ownerClose.liftOwnerHold(ledger, ownerAsked, { by: job.actorId, job: job.id, how: "owner asked in the ticket channel" });
+        else if (job.actorId === config.ownerId) throw new Error(`Not closed: ticket closure is held by an explicit owner follow-up on ticket ${job.ticket}, and this request did not come from the owner in that ticket's own channel or name it by number. Tell the owner exactly that in one line; use ticket_command op resolve with the ticket number if they asked to close it.`);
+        else throw new Error("Ticket closure is held by an explicit owner follow-up. Continue investigating and communicating; do not resolve or close it.");
+      }
       const args = { ...(input.args || {}), number: job.ticket };
+      delete args.evidence; delete args.update_key; delete args.reply_to; // Keir 11.1: only the broker names a staged chart, an update key or a reply target, never the model.
       if (input.tool !== "support_resolve") args.kind = "ticket";
       // Models name the update text loosely ("body", "text"); the service needs `message`.
       if (input.tool === "support_public_update" && args.message === undefined) for (const k of ["body", "text", "content"]) if (typeof args[k] === "string") { args.message = args[k]; delete args[k]; break; }
@@ -3515,7 +4856,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       if (input.tool === "support_public_update" && TECHNICAL.test(args.message || "")) throw new Error("Ticket updates are for the player: no PR or issue numbers, links, CI, merges, branches, commits or code. Say what was wrong and where the fix is (being built / in testing on dev / on sandbox / live on the main server).");
       if (args.followUp) args.followUp = publicText(args.followUp);
       if (args.actions) args.actions = args.actions.map(publicText);
-      if (input.tool === "support_public_update") { args.deliver = true; args.delivery_mode = "reply"; args.update_kind = "progress"; args.message = shapeTicketPost(args.message || ""); await guardTicketPost(job, job.ticket, args.message); args.message = softenSettingClaims(job, job.ticket, softenAccountClaims(job, job.ticket, softenBugClaims(job, job.ticket, softenUnreadClaims(job, job.ticket, args.message)))); args.message = require("./sources").appendChecked(args.message, ledger.data.ticketObservations?.[job.ticket]); }
+      if (input.tool === "support_public_update") { args.deliver = true; args.delivery_mode = "reply"; args.update_kind = "progress"; args.message = shapeTicketPost(require("./ownercopy").discordTimes(args.message || "", now())); args.message = await guardTicketPost(job, job.ticket, args.message); args.message = softenSettingClaims(job, job.ticket, softenAccountClaims(job, job.ticket, softenBugClaims(job, job.ticket, softenUnreadClaims(job, job.ticket, args.message)))); args.message = require("./sources").appendChecked(args.message, ledger.data.ticketObservations?.[job.ticket]); }
       if (input.tool === "support_set_status" && !["open", "triaging", "in_progress", "blocked", "parked"].includes(args.status)) {
         // Models reach for "waiting_on_player" or "answered", which are not statuses
         // at all; calling them terminal sent them round again (replay 2026-10-19: 15 runs).
@@ -3538,8 +4879,12 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
             texts: category === "suggestion" ? [] : [args.message, args.followUp, ...(args.actions || []), lastPost?.text] });
           if (refuse) { ledger.audit("resolve_refused_policy", { job: job.id, ticket: job.ticket, category: category || null }); throw new Error(refuse); }
         }
-        const recent = rows.filter((m) => !m.author.bot).sort((a, b) => BigInt(a.id) < BigInt(b.id) ? -1 : 1).at(-1);
-        if (recent && Date.parse(recent.timestamp) > (job.observedPlayerAt || job.lastPlayerAt || 0)) throw new Error("new player reply must be investigated before closure");
+        // Keir 10.4.1 (ticket 1845): only the player's own messages count, the same rule ticket_history uses for
+        // observedPlayerAt (9.0.2). An owner or staff line ("hello") is never recorded there, so it refused every close.
+        // Any ticket job may have read the player's newest message, not only this one.
+        const closeStaff = new Set([config.ownerId, ...(config.staffIds || [])].filter(Boolean));
+        const recent = rows.filter((m) => !m.author.bot && !closeStaff.has(m.author.id)).sort((a, b) => BigInt(a.id) < BigInt(b.id) ? -1 : 1).at(-1);
+        if (recent && Date.parse(recent.timestamp) > Math.max(job.observedPlayerAt || 0, job.lastPlayerAt || 0, humanAt(job.ticket))) throw new Error("new player reply must be investigated before closure");
         // Keir 4.1.10 (owner, ticket 1542): a question or a call for staff
         // that nobody answered is still open, however long the silence. The
         // last human word must not be an unanswered question or ping.
@@ -3552,9 +4897,25 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         const coordinator = ownerDirected(job) && d.jobs[d.seen[`ticket:${job.ticket}`]];
         const sharedAnswerAt = coordinator?.kind === "ticket" && coordinator.ticket === job.ticket && coordinator.channelId === job.channelId ? coordinator.resolutionReadyAt || 0 : 0;
         const answerAt = sharedAnswerAt || job.resolutionReadyAt;
+        // Keir 11.1.1: a reply delivered to this ticket's channel by another job or an operator, cross-checked against Discord,
+        // only stops this job from posting a recap or a close notice. It never licenses closure: a progress note proves a message
+        // was sent, not that it solved the case. Closure still needs this ticket's own answer mark or a player confirmation.
+        if (!answerAt) {
+          const ticket = await mcp.call("support", "support_get", { kind: "ticket", number: job.ticket }, false, signal).catch(() => null);
+          const receipt = require("./answerreceipt").verifiedAnswerAfterRequest({ ticket, number: job.ticket, channelId: job.channelId, rows,
+            isAnswerSide: (m) => Boolean(m.author?.bot) || closeStaff.has(m.author?.id), isHolding: holdingPost });
+          if (receipt) {
+            ledger.audit("ticket_answer_receipt_seen", { job: job.id, ticket: job.ticket, messageId: receipt.messageId, key: receipt.key, at: receipt.at, complete: receipt.complete });
+            throw new Error("Not closed: the player already has a delivered reply after their latest message, but nothing confirms it solved their question. Do not post another recap or a notice that you will close. Finish waiting with waitFor \"player_reply\"; close only after the player confirms or you hold a verified outcome for this request.");
+          }
+        }
         // The task wakes when the grace ends, not on a long reply wait (ticket 1755 was due to
         // close two hours after its fix and slept nine).
-        if (!answerAt || now() - answerAt < config.closeGraceMs) { if (answerAt) job.closeReadyAt = answerAt + config.closeGraceMs; throw new Error("give the player the final answer and wait for the closure grace period"); }
+        if (!answerAt) throw new Error("give the player the final answer and wait for the closure grace period");
+        if (now() - answerAt < config.closeGraceMs) {
+          job.closeReadyAt = answerAt + config.closeGraceMs;
+          throw new Error("The player already has the final answer. Wait silently for the closure grace period or a new player reply.");
+        }
         // Review 2026-10-19: 1610 resolved one minute after "live", 1611 52
         // minutes after (the player's deliveries had fallen), 1630 before the
         // change shipped. After a fix goes live the player gets a turn to see
@@ -3571,17 +4932,27 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         if (!ticket.trackerItemId) throw new Error("Ticket has no linked tracker item. Use support_tracker_sync first, then support_tracker_note with body; investigation and public updates can continue meanwhile.");
       }
       if (input.tool === "support_tracker_sync" && args.status && !["open", "active", "blocked"].includes(args.status)) throw new Error("terminal tracker statuses require a resolution receipt");
-      const result = await effect(job, hash({ tool: input.tool, args }), () => mcp.call("support", input.tool, args, true, signal),
-        input.tool === "support_public_update" && args.kind === "ticket" && typeof args.message === "string" && args.message.trim() ? { kind: "reply", ticket: Number(job.ticket), text: args.message } : null);
+      // Keir 11.1: a delivered reply carries a chart staged in this activation; a card edit never does.
+      const effectKey = hash({ tool: input.tool, args });
+      const evidence = input.tool === "support_public_update" && args.deliver === true && (args.delivery_mode || "reply") === "reply"
+        ? evidenceDelivery.claimTicket(ledger, job, { config, key: effectKey, ticket: job.ticket, at: now() }) : null;
+      const extra = input.tool === "support_public_update" && args.deliver === true && (args.delivery_mode || "reply") === "reply" ? evidenceDelivery.ticketArgs(ledger, job, { key: effectKey, evidence }) : {};
+      let result;
+      try {
+        result = await effect(job, effectKey, () => callSupport(input.tool, { ...args, ...extra, ...(evidence ? { evidence } : {}) }, true, signal),
+          input.tool === "support_public_update" && args.kind === "ticket" && typeof args.message === "string" && args.message.trim() ? { kind: "reply", ticket: Number(job.ticket), text: args.message } : null);
+      } catch (e) { evidenceDelivery.settleTicket(ledger, job, { id: evidence, error: e, at: now() }); throw e; }
+      evidenceDelivery.settleTicket(ledger, job, { id: evidence, result, at: now() });
       if (["support_tracker_sync", "support_tracker_note"].includes(input.tool)) { job.trackerRaised = true; ledger.save(); }
       if (input.tool === "support_public_update") {
         const delivered = ["sent", "delivered", "posted", "already_posted"].includes(result.delivery?.status) || result.delivery?.alreadyPosted === true || result.delivery?.posted === true || result.delivery?.delivery?.status === "posted";
-        if (delivered) { job.channelReplyQueued = true; job.lastPublishedAt = now(); recordTicketPost(job, job.ticket, args.message || ""); }
+        if (delivered) { conversationTurn.answered(job); job.channelReplyQueued = true; job.lastPublishedAt = now(); recordTicketPost(job, job.ticket, args.message || ""); }
         else ledger.notify(`delivery:${job.id}:${hash(args)}`, "owner", `Ticket ${job.ticket}: public update delivery needs verification.`);
       }
       if (input.tool === "support_resolve") {
         if (result?.ok !== true) throw new Error("support resolution was not confirmed; no success recorded");
         job.resolutionSubmitted = true; job.resolutionSubmittedAt ||= now();
+        require("./ticketstate").closeTicketJobs(ledger, job.ticket, "resolved", { except: job });
         if (result.receipt?.receiptId) job.resolutionReceiptId = result.receipt.receiptId;
         if (result.receipt?.receiptId) {
           require("./ticketoutcomes").observeTicket(d, job, { number: job.ticket, status: result.status || "resolved",
@@ -3591,6 +4962,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         // Keir 2.0: every resolution becomes a recallable note.
         // Keir 9: and at most one verified mechanic (plus a lesson after a retraction) from the code the ticket read.
         try { require("./ticketlearn").keep({ d, notebook, ticket: job.ticket, audit: (k, v) => ledger.audit(k, v) }); } catch {}
+        try { const r = await reporterOf(job, signal).catch(() => null); require("./evidencegap").settle({ d, notebook, ticket: job.ticket, reporter: r?.id || null, audit: (k, v) => ledger.audit(k, v), now }); } catch {}
         try { notebook?.remember({ kind: "resolution", text: `Ticket ${job.ticket}: ${String(args.message || job.summary || "").slice(0, 600)}`, ticket: job.ticket, by: job.id }); } catch {}
         try { const r = await reporterOf(job, signal); if (r?.id) notebook?.remember({ kind: "player", player: r.id, text: `${r.name || "Player"} raised ticket ${job.ticket}${r.title ? ` ("${String(r.title).slice(0, 80)}")` : ""}; resolved: ${String(args.message || job.summary || "").slice(0, 400)}`, ticket: job.ticket, by: job.id }); } catch {}
       }
@@ -3626,7 +4998,9 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
     if (name === "shell") return sandbox.run(job.id, input.command, signal, { deps: job.repository && sandbox.deps?.(job.repository), timeoutMs: Math.min(300, Math.max(10, Number(input.timeoutSeconds) || 60)) * 1000 });
     if (name === "repository_snapshot") {
       const repository = config.repositories[input.repository];
-      if (!repository || (job.role !== "owner" && input.repository !== "AHDGame" && !(input.repository === "AHDClient" && (developerTask(job) || developerTicket(job))))) throw new Error("unknown repository; registered: " + Object.keys(config.repositories).join(", "));
+      const developer = developerTask(job) || developerTicket(job);
+      const botSupport = input.repository === "adhd-bot" && job.role !== "player" && (developer || job.kind === "ticket" && Boolean(job.ticket));
+      if (!repository || (job.role !== "owner" && input.repository !== "AHDGame" && !(input.repository === "AHDClient" && developer) && !botSupport)) throw new Error("unknown repository; registered: " + Object.keys(config.repositories).join(", "));
       const branch = input.repository === "AHDGame" ? (input.ref === "development" ? "development" : "main") : "main";
       if (job.repository === input.repository && job.repositoryRef?.branch === branch && !input.refresh) {
         // A task's snapshot does not follow the branch. Say when it has moved so a
@@ -3690,10 +5064,13 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         if (input.args.argv.some((x) => x.includes(path.join(config.stateDir, "workspaces")))) throw new Error("mutable workspace files cannot be executed on the host; publish a frozen patch instead");
       } else if (input.kind === "mcp_write") {
         if (!input.args?.server || !input.args.tool || typeof input.args.args !== "object") throw new Error("invalid MCP write request");
+      } else if (input.kind === "turn_lock_reset") {
+        return w3.turnLockReset(job, input, signal, (spec) => toolInner(job, "request_heal", spec, signal));
       } else throw new Error("unknown privileged action kind");
       return request(job, input.kind, input.args, input.reason);
     }
     if (name === "publish_patch") {
+      if (job.repository === "adhd-bot") throw new Error("Discord bot patches require a maintainer to publish from arle-bina/adhd-bot. Give them the exact patch and test results.");
       if (!job.repository) throw new Error("load a repository snapshot first");
       if (typeof input.title !== "string" || !/^(fix|feat|chore|docs|refactor|test)(\([^\n]+\))?: .{3,150}$/.test(input.title) || typeof input.body !== "string" || input.body.length > 6000) throw new Error("use a conventional commit title and bounded PR description");
       // Format changed files the way CI checks them, so formatting never turns
@@ -3710,6 +5087,17 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       // seeded without a market-mode stamp. Economy patches carry the world
       // cases they were tested against, so review can see what was covered.
       const economyFiles = [...patch.matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]).filter((f) => ECONOMY_PATHS.test(f));
+      // Keir guardrails (2026-11-22): a ticket lane never opens a PR that changes balance, rates, recipes or turn-engine numbers.
+      // It files one owner card with the evidence and tells the player staff will review.
+      if (job.kind === "ticket" && ticketOf(job) && playerFacing(job) && !(job.role === "owner")) {
+        const changed = [...patch.matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]);
+        const why = guardrails.balanceChange({ files: changed, texts: [input.title, input.body], economyPaths: ECONOMY_PATHS, workerPaths: blast.WORKER_PATHS });
+        if (why) {
+          ledger.audit("balance_pr_refused", { job: job.id, ticket: ticketOf(job), why: why.slice(0, 160) });
+          await fileOwnerCard(job, ticketOf(job), "balance or economy change", `A ticket lane prepared a change and was stopped because ${why}.\n\nTitle: ${String(input.title).slice(0, 200)}\n\nDescription:\n${String(input.body).slice(0, 1800)}\n\nFiles: ${changed.slice(0, 12).join(", ")}`);
+          throw new Error(`Not published: ${why}. Ticket lanes do not change balance, rates, recipes or turn-engine numbers. An owner card is filed with your evidence. ${guardrails.STAFF_REVIEW_LINE} Do not offer to build it and do not say what the owner will decide.`);
+        }
+      }
       if (job.repository === "AHDGame" && economyFiles.length && !/^#{2,3}\s*World validation\b[\s\S]{80,}/im.test(input.body || "")) throw new Error(`This patch changes the turn engine or economy (${economyFiles.slice(0, 4).join(", ")}). Before publishing, add tests that run it against the world states it will meet: existing and newly founded sector cohorts, worlds seeded without the stamps or flags your code reads, and the first turn after the switch. Then add a "## World validation" section to the PR body listing each case and its result. The owner approves economy changes; promotion to the main server waits for the owner's waking hours unless they grant a night pass.`);
       const dir = path.join(config.stateDir, "artifacts"); fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       const digest = crypto.createHash("sha256").update(patch).digest("hex");
@@ -3735,6 +5123,8 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         if (refs) body = `${body.trimEnd()}\n\n${refs}`;
         body = body.replace(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/gi, "Refs #$1");
       }
+      // Keir 11.2: every PR Keir opens carries the Conflict of interest section custom-rules requires (prdisclosure.js).
+      body = withDisclosure(body);
       // Revise the open PR for this work unless the change is a genuinely
       // separate fix. That PR may belong to another task on the same ticket
       // (2026-10-12: ticket 1506's ticket task and a developer task each
@@ -3847,6 +5237,29 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       ledger.save(); return { saved: true };
     }
     if (name === "finish") {
+      // Keir 11.2: after the state and timer are settled, record the wait for the code check and escalate quiet waits once.
+      const settleClosing = () => {
+        const startedAt = job.startedAt || job.lastRunStartedAt || 0;
+        const acted = (job.lastPublishedAt || 0) >= startedAt || Object.values(job.effects || {}).some((e) => (e?.at || 0) >= startedAt)
+          || Object.values(d.decisions || {}).some((x) => x.jobId === job.id && (x.at || x.createdAt || 0) >= startedAt);
+        // Third pass (review M7): quiet-wake escalation and parking have a switch; off or in preview the wait is still
+        // recorded for the code check, but nothing escalates or parks (preview records that it would have).
+        const qg = ctl().gate("quietWakes");
+        const out = closing.afterFinish(d, job, { acted, now: now(), config: qg.act ? closingConfig : { ...closingConfig, quietWakes: Infinity } });
+        if (!qg.act && qg.run && (job.closing?.quietWakes || 0) >= closingConfig.quietWakes) controlsLib.preview(d, "quiet-wakes", "escalate or park", `job ${job.id}`, `${job.closing.quietWakes} quiet wakes waiting on ${String(job.closing.waitingOn || "").slice(0, 160)}`, {}, now());
+        if (out?.effects) require("./lifecycle").applyEffects(ledger, out.effects);
+      };
+      if (conversationTurn.foreground.has(job)) {
+        if (input.state !== "waiting" || input.needsOwner) throw new Error("Finish waiting for the delegated worker.");
+        if (!(job.lastPublishedAt >= job.startedAt)) throw new Error("Answer the current question before yielding to the worker.");
+        job.state = job.inbox?.length ? "queued" : "waiting";
+        delete job.wakeAt;
+        job.history = [...(job.history || []), { at: new Date(now()).toISOString(), kind: "finish", state: job.state, summary: String(input.summary || "").slice(0, 1000) }].slice(-20);
+        ledger.audit("conversation_yielded_to_worker", { job: job.id });
+        ledger.save();
+        return { state: job.state };
+      }
+      if (input.needsOwner) { const hk = require("./prhousekeeping").housekeepingRequest(input.summary); if (hk) throw new Error(require("./prhousekeeping").INSTRUCTION(hk)); }
       if (input.needsOwner && !job.ownerMuseBlocker && !d.channels?.[job.channelId]?.claimedBy && !appQuestions?.list(job.appThread||"main").some(q=>q.jobId===job.id&&q.state==="pending") && !Object.values(d.decisions||{}).some(x=>x.jobId===job.id&&x.state==="pending")) throw new Error("Prepare a readable owner request first: use github merge/promote with explanation for an action, or present_choices/raise_to_developers with named policy options. A technical finish summary is not an approval request.");
       if (require("./toolmarkup").hasToolMarkup(input.summary)) throw new Error("Tool-call markup is not a completion summary. Call tools through their interface and preserve the last verified conclusion.");
       if (job.ownerMuseBlocker) {
@@ -3875,6 +5288,13 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       }
       if (developerTask(job) && ["done", "waiting", "blocked"].includes(state) && /offered (?:a |the )?patch|waiting for (?:her|his|their|your) (?:answer|reply).*patch|(?:ask|asking).*(?:whether|if).*(?:prepare|write|make).*(?:patch|fix)/i.test(input.summary || "") && !Object.values(d.actions).some(a => a.jobId === job.id && a.state === "pending")) throw new Error("Prepare the reviewable patch and focused validation now. Patch preparation already has developer authorization; use publish_patch for exact review before publication. Do not wait merely for permission to prepare it.");
       if (!["done", "waiting", "blocked", "dismissed"].includes(state)) throw new Error("invalid task state");
+      // Keir 11.2 (closing.js): a ticket or finding waits only with a stated closing condition and what it waits on.
+      // Fourth pass (review N7): the refusal has its own switch (KEIR_FINISH_NEEDS_CONDITION). Off or in preview the finish is
+      // never refused (the condition is derived from the summary); preview records that it would have been.
+      { const fg = ctl().gate("finishNeedsCondition"), pendingDecision = Object.values(d.decisions || {}).some((x) => x.state === "pending" && x.jobId === job.id);
+        if (fg.run && !fg.act && closing.fromFinish(d, JSON.parse(JSON.stringify(job)), input, now(), { pendingDecision })) controlsLib.preview(d, "finish-condition", "would refuse finish", `job ${job.id}`, "finish without closesWhen and waitingOn", {}, now());
+        const why = closing.fromFinish(d, job, input, now(), { pendingDecision, refuse: fg.act });
+        if (why) { ledger.audit("closing_condition_refused", { job: job.id, ticket: job.ticket || null }); throw new Error(why); } }
       // Keir 8.3 (owner, 2026-11-05: "tickets just sitting"): tickets 1766, 1773 and 1774 filed an issue,
       // told the player the cause was not yet found, and parked on developer_reply for hours. While
       // Keir's own last word is "haven't found it", the cause is Keir's job: an investigator must be on it.
@@ -3893,10 +5313,25 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         job.findingEvidenceAsked = true; ledger.save();
         throw new Error(`Not finished: open issue #${citedIssue} already covers this finding, but nothing from it was added there. Add this finding's new evidence (counts, users, versions, timing) with raise_to_developers issueNumber ${citedIssue}, then finish done. If it is noise, finish dismissed with the reason instead.`);
       }
+      // Keir 10.2 (ticket 1837): the task finished "blocked on reading the build dialog in the next activation" after 3 minutes, then
+      // "next investigator to read build dialog pricing", with no code read at all. A bug or data ticket whose finish names the read it
+      // has not done must do that read now. Refused twice per activation; after that the finish goes through (never a loop).
+      if (job.kind === "ticket" && job.ticket && !job.codingParent && ["bug", "data_repair", "outage"].includes(job.lane) && ["waiting", "blocked", "done"].includes(state)
+          && require("./escalationbrief").namesUnfinishedWork(input.summary)
+          && !(job.codeLookups || job.lastCodeReadAt && job.lastCodeReadAt >= (job.activationAt || job.lastRunStartedAt || 0))) {
+        const rec = job.namedWorkRefusals = job.namedWorkRefusals?.at === job.lastRunStartedAt ? job.namedWorkRefusals : { at: job.lastRunStartedAt || 0, n: 0 };
+        if (rec.n < 2) {
+          rec.n += 1; ledger.save(); ledger.audit("named_work_finish_refused", { job: job.id, ticket: job.ticket, attempt: rec.n });
+          throw new Error(`Not finished: your summary names work you have not done ("${clipText(input.summary, 160)}"). Do it now in this task, it is yours and not the next activation's or the owner's: read_tool ops-knowledge code_search (claimType mechanic, source dev) or code_exact for the symbol, then code_read the file that decides it, then post what the code shows. Escalate only with what you read and the specific thing that stopped you.`);
+        }
+      }
       // Waiting on the player needs a post they can answer. Models finished
       // "asked the player" after the question was refused, or never posted
       // one (replay 2026-10-19), leaving the player with nothing to answer.
-      if (["done", "waiting"].includes(state) && job.replyRefusedPending && job.kind === "ticket" && job.ticket && !job.codingParent) throw new Error("Not finished: your last answer to the player was refused and nothing has been posted since, so they have no answer. Fix what the refusal named (at most five short sentences, only figures you read or calculated) and post it, then finish.");
+      // Keir 10 (ticket 1812): a real answer posted since the player last wrote (by this or another task) settles it, so the
+      // flag clears instead of holding the finish behind a refused extra post.
+      if (job.replyRefusedPending && job.kind === "ticket" && job.ticket && playerAnswered(job.ticket, job)) { delete job.replyRefusedPending; ledger.save(); }
+      if (["done", "waiting"].includes(state) && job.replyRefusedPending && job.kind === "ticket" && job.ticket && !job.codingParent) throw new Error(`Not finished: your last answer to the player was refused and nothing has been posted since, so they have no answer. Fix what the refusal named (at most five short sentences, only figures you read or calculated) and post it, then finish. ${budgetLine(postBudget(job))}`);
       // Keir 9 (replay 2026-11-12, audit finding 3): models found the answer and then finished waiting with nothing
       // posted. The obligation is per ticket and persists across tasks: while the reporter has had no real answer since
       // they last wrote (a holding line is not one), finishing done or waiting is refused twice. The third attempt
@@ -3904,6 +5339,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       // Only once something on the ticket has been read: an ordinary wait before any investigation is the wait
       // rules' business (the full suite on CI, 2026-11-13: five wait and handoff tests broke without this).
       if (["done", "waiting"].includes(state) && job.kind === "ticket" && job.ticket && !job.codingParent && !developerTask(job) && !developerTicket(job) && !ownerDirected(job)
+          && !require("./ticketstate").endedReason(d, ticketOf(job), job)
           && Object.values(d.jobs).some((j) => ticketOf(j) === ticketOf(job) && (j.lastGameReadAt || j.lastCodeReadAt || j.replyAttemptRefusedAt))
           && process.env.KEIR_UNANSWERED_GUARD !== "0") {
         const tn = ticketOf(job), last = (d.ticketPosts?.[tn] || []).filter((p) => !isCardPost(p)).at(-1), human = humanAt(tn);
@@ -3913,13 +5349,16 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         // a refused first answer, then a wait for the player behind the introduction alone).
         // Keir 9.0.4 (ticket 1829): one test for "is this post a holding line", used for the owed check and for the limitation
         // line. A real answer anywhere since the player last wrote means they are not owed one, whatever was posted after it.
-        const holdingText = (text) => isStall(text) || /^hi,? i(?:'|’)?m keir\b/i.test(String(text || "").trim()) || /^i haven(?:'|’)?t got a confirmed answer for you yet/i.test(String(text || "").trim()) || sentences(String(text || "")).length <= 1 && /^(?:i(?:'|’)?m|i am|we(?:'|’)?re|still) (?:looking|checking|digging|investigating|reading)\b|\b(?:will|i(?:'|’)?ll) (?:tell|update|let) you\b/i.test(String(text || "").trim());
+        const holdingText = holdingPost;
         const holdingOnly = last && holdingText(last.text);
         // Keir 9.0.3 (live ticket, 2026-11-13): a real answer that ends "I will update you here once it is live" is not a
         // holding line; only a one-sentence post counts by that wording. The limitation line followed a real answer by a minute.
         // A wait for the player's own reply has its own, stricter "nothing posted" refusal below; only a holding line is added here.
-        const realAnswered = human > 0 && (d.ticketPosts?.[tn] || []).some((p) => !isCardPost(p) && p.at >= human && !holdingText(p.text));
-        const owed = !realAnswered && human > 0 && (input.waitFor === "player_reply" ? Boolean(last && last.at >= human && holdingOnly) : (!last || human > last.at || holdingOnly));
+        const realAnswered = human > 0 && ((d.ticketPosts?.[tn] || []).some((p) => !isCardPost(p) && p.at >= human && !holdingText(p.text)) || Boolean(d.lastSubstantive?.[tn] && d.lastSubstantive[tn].at >= human && !d.lastSubstantive[tn].holding));
+        // Keir 10 (replay 2026-11-15): "Ok." after a real answer asked nothing; forcing a reply produced "Got it, glad that helped".
+        const ackAfterAnswer = !realAnswered && human > 0 && ackOnly(lastHumanText(tn)) && (d.ticketPosts?.[tn] || []).some((p) => !isCardPost(p) && !holdingText(p.text));
+        if (ackAfterAnswer) ledger.audit("ack_not_owed", { job: job.id, ticket: tn });
+        const owed = !ackAfterAnswer && !realAnswered && human > 0 && (input.waitFor === "player_reply" ? Boolean(last && last.at >= human && holdingOnly) : (!last || human > last.at || holdingOnly));
         if (owed) {
           const all = (d.unansweredFinishes ||= {});
           let rec = all[tn];
@@ -3942,14 +5381,32 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
             // Third attempt: the code answers for the task so the player is never left with silence.
             let escalated = false;
             try {
-              const r = await tool(job, "raise_to_developers", { kind: "question", title: `Ticket ${tn}: no confirmed answer for the player`, detail: `Ticket ${tn} reached the end of its task without an answer the player can use. Last summary: ${String(input.summary || "none").slice(0, 400)}. Please look at what the player asked and reply.`, needsHuman: true, force: true }, signal);
+              const r = await tool(job, "raise_to_developers", { kind: "question", title: `Ticket ${tn}: no confirmed answer for the player`, detail: escalationBrief(job, tn, input.summary), needsHuman: true, force: true }, signal);
               escalated = r?.raised === true;
             } catch { escalated = false; }
-            const message = escalated
-              ? "I haven't got a confirmed answer for you yet. I've passed it to the developers and will reply here when I do."
-              : "I haven't got a confirmed answer for you yet. I'm still working on it and will reply here when I do.";
+            // Keir 10.2: the player already has a reply since they last wrote (ticket 1837 got three in 20 seconds), so the code adds no fourth.
+            const alreadyReplied = (d.ticketPosts?.[tn] || []).some((p) => !isCardPost(p) && !/^hi,? i(?:'|’)?m keir\b/i.test(String(p.text || "").trim()) && p.at >= human);
+            rec.escalated = escalated;
+            if (alreadyReplied) { rec.limitationPostedAt = now(); ledger.audit("unanswered_limitation_skipped", { job: job.id, ticket: tn, escalated }); ledger.save(); }
+          }
+          if (!rec.limitationPostedAt) {
+            // Keir 10.1.14 (ticket 1836, 2026-11-17): "I've passed it to the developers" went out when nothing was filed for the open
+            // question. It needs a developer-visible raise_to_developers receipt made for the player's current message.
+            const receipt = standdown.currentQuestionReceipt(Object.values(d.jobs).filter((j) => ticketOf(j) === tn), human, { since: job.startedAt || 0 });
+            let escalated = rec.escalated === true && Boolean(receipt);
+            const message = standdown.limitationLine(escalated ? receipt : null);
+            // No new player message and no state change since the last substantive post: nothing is posted, the finish is allowed.
+            if (standdown.noNewRefusal({ last: d.lastSubstantive?.[tn], humanAt: human, fp: standdown.stateFingerprint(d, tn), message, now: now() })) {
+              rec.limitationPostedAt = now(); ledger.audit("unanswered_limitation_skipped", { job: job.id, ticket: tn, escalated, why: "nothing_new" }); ledger.save();
+            }
+          }
+          if (!rec.limitationPostedAt) {
+            let escalated = rec.escalated === true;
+            const receipt = standdown.currentQuestionReceipt(Object.values(d.jobs).filter((j) => ticketOf(j) === tn), human, { since: job.startedAt || 0 });
+            escalated = escalated && Boolean(receipt);
+            const message = standdown.limitationLine(escalated ? receipt : null);
             const args = { kind: "ticket", number: tn, message, deliver: true, update_kind: "progress", delivery_mode: "reply" };
-            const sent = await effect(job, `ticket-update:${hash(args)}`, () => mcp.call("support", "support_public_update", args, true, signal), { kind: "reply", ticket: tn, text: message });
+            const sent = await effect(job, `ticket-update:${hash(args)}`, () => callSupport("support_public_update", args, true, signal), { kind: "reply", ticket: tn, text: message });
             const dl = sent?.delivery;
             const posted = dl?.posted === true || dl?.alreadyPosted === true || ["posted", "sent", "delivered", "already_posted"].includes(dl?.status) || dl?.delivery?.status === "posted";
             if (!posted) throw new Error("Not finished: the limitation message to the player was not confirmed as delivered. Retry the finish.");
@@ -3975,7 +5432,9 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         if (last && !/\?/.test(last.text) && /\b(?:I am|I'm|I will|I'll)\s+(?:still\s+)?(?:checking|looking into|investigating|tracing|finding out|working out|come back|report back|check)\b|\bbefore I (?:say|give)\b/i.test(last.text))
           throw new Error("Not finished: you just told the player you are still checking something, so a wait for their reply would leave that promise hanging. Do the check now, or finish waiting with wakeAfterMinutes of 30 or less.");
       }
-      if (state === "waiting" && input.waitFor === "player_reply" && job.kind === "ticket" && job.ticket && !job.codingParent && !outputBlocked(job) && ((job.lastAskAt || 0) < (job.lastPlayerAt || 0) || (!job.lastAskAt && !job.lastPublishedAt && (job.observedPlayerAt || 0) > 0))) throw new Error("Not finished: you are waiting for the player's reply, but nothing has been posted to them since they last wrote. If a post was refused, fix it and post it (support_action support_public_update, at most five short sentences), then finish again.");
+      // Keir 10 (replay 2026-11-15): three "Thanks." got three filler posts; a bare acknowledgement after a real answer owes nothing.
+      const ackOwesNothing = job.kind === "ticket" && job.ticket && ackOnly(lastHumanText(ticketOf(job))) && (d.ticketPosts?.[ticketOf(job)] || []).some((p) => !isCardPost(p) && !holdingPost(p.text));
+      if (state === "waiting" && input.waitFor === "player_reply" && job.kind === "ticket" && job.ticket && !job.codingParent && !outputBlocked(job) && !ackOwesNothing && ((job.lastAskAt || 0) < (job.lastPlayerAt || 0) || (!job.lastAskAt && !job.lastPublishedAt && (job.observedPlayerAt || 0) > 0))) throw new Error("Not finished: you are waiting for the player's reply, but nothing has been posted to them since they last wrote. If a post was refused, fix it and post it (support_action support_public_update, at most five short sentences), then finish again.");
       // Keir 5.6.2: one open question must not stall a ticket's other fixes.
       // Ticket 1577 (2026-10-16) waited six hours on "which page is the logo
       // on?" while three buildable display fixes sat paused on its card. The
@@ -3984,7 +5443,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       // asks, re-armed it (replay 2026-10-19: 49 runs, median 3 refusals).
       if (state === "waiting" && job.kind === "ticket" && !job.codingParent && job.ticket) {
         const items = d.statusCards?.[job.ticket]?.items || [];
-        const working = Object.values(d.jobs).some((c) => c.codingParent === job.id && !["done", "dismissed", "cancelled"].includes(c.state)) || Object.keys(job.ciWatch || {}).length > 0;
+        const working = Object.values(d.jobs).some((c) => c.codingParent === job.id && !JOB_TERMINAL.includes(c.state)) || Object.keys(job.ciWatch || {}).length > 0;
         const idle = items.filter((i) => !["main", "confirmed", "answered"].includes(i.stage) && (i.blocked || (!working && ["found", "written"].includes(i.stage))));
         const key = hash(idle.map((i) => i.name).sort());
         // KBX3: the review can ride on the finish itself (idleReason), saving the refused round.
@@ -4029,8 +5488,19 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         job.resultReceipt = { sha256: hash(input.result), at: now() };
         ledger.audit("structured_result", { job: job.id, ...job.resultReceipt });
       }
+      conversationTurn.check(job);
       if (["done", "dismissed"].includes(state) && job.kind === "ticket" && !job.resolved && !job.channelClosed) {
         // The model can finish a turn, but unresolved tickets stay owned.
+        // Keir 10.0.4 (ticket 1833, 2026-11-16): a finished ticket where Keir spoke last is answered,
+        // even when the model never checkpointed finalAnswerDelivered. Without this the task woke every
+        // 15 minutes for 12 hours (39 activations, two repeat posts) and never entered the closing grace.
+        const ms = (v) => (typeof v === "number" ? v : Date.parse(v || "") || 0);
+        const posted = ms(job.lastPublishedAt);
+        const heard = Math.max(ms(job.observedPlayerAt), ms(job.lastPlayerAt));
+        if (!job.resolutionReadyAt && posted && posted >= heard && !(job.inbox || []).length && !pendingHandoffs(job).length) {
+          job.resolutionReadyAt = posted;
+          ledger.audit("ticket_answer_inferred", { job: job.id, ticket: job.ticket, at: posted });
+        }
         job.state = "waiting"; job.wakeAt = now() + (job.resolutionReadyAt ? 3600000 : 15 * 60000);
       } else if (state === "done" && pendingHandoffs(job).length && !job.resolved && !job.channelClosed) {
         // Filing a blocking question is not an accepted or completed handoff.
@@ -4114,7 +5584,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
       // While a developer's own task holds this ticket, the ticket task only
       // comes back in half an hour (or sooner if the player writes); it was
       // waking every minute to be refused (ticket 1518).
-      if (job.kind === "ticket" && ["waiting", "done", "dismissed"].includes(state) && Object.values(d.jobs).some((j) => j.id !== job.id && j.kind === "command" && j.ticket === job.ticket && [config.ownerId, ...config.staffIds].includes(j.actorId) && !["done", "dismissed", "cancelled"].includes(j.state) && humanAt(job.ticket) <= (Date.parse(j.source?.at || "") || now()))) job.wakeAt = Math.max(job.wakeAt || 0, now() + 30 * 60000);
+      if (job.kind === "ticket" && ["waiting", "done", "dismissed"].includes(state) && Object.values(d.jobs).some((j) => j.id !== job.id && j.kind === "command" && j.ticket === job.ticket && [config.ownerId, ...config.staffIds].includes(j.actorId) && !JOB_TERMINAL.includes(j.state) && humanAt(job.ticket) <= (Date.parse(j.source?.at || "") || now()))) job.wakeAt = Math.max(job.wakeAt || 0, now() + 30 * 60000);
       // Claimed automatic tickets stay dormant; only the claiming developer's
       // own command may continue their work. Never turn a model "done" into
       // another scheduled investigation of the same staff-owned ticket.
@@ -4163,12 +5633,12 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         if (safe) { job.channelReplyQueued = true; ledger.notify(`finish:${job.id}:${job.rounds}`, `channel:${job.id}`, safe); }
       } else if (!job.internalProbe && job.role !== "player" && ((state === "done" && !job.channelReplyQueued) || state === "blocked")) {
         const safe = job.role === "owner" && !job.channelReplyQueued ? await finishPublicText(job) : null;
-        if (safe) { ledger.notify(`finish:${job.id}:${job.rounds}`, `channel:${job.id}`, safe); ledger.audit("checkpoint", { job: job.id, state: job.state }); ledger.save(); return { state: job.state }; }
+        if (safe) { ledger.notify(`finish:${job.id}:${job.rounds}`, `channel:${job.id}`, safe); settleClosing(); ledger.audit("checkpoint", { job: job.id, state: job.state }); ledger.save(); return { state: job.state }; }
         // Tasks born from replies to Keir's old approval DMs report in the digest, not by DM.
         const to = job.noOwnerDm ? null : job.role === "owner" && job.replyChannel ? null : job.kind === "command" && job.role !== "owner" ? job.actorId : job.replyChannel && state !== "blocked" ? null : "owner";
         // Automatic and ticket work never DMs the owner; it raises a quiet alert.
         // A genuine owner decision is a DM with Approve / Reject / Explain buttons.
-        if (to === "owner" && state === "blocked" && pendingDecision) { ledger.save(); return {state: job.state}; }
+        if (to === "owner" && state === "blocked" && pendingDecision) { settleClosing(); ledger.save(); return {state: job.state}; }
         if (to === "owner" && state === "blocked") {
           // Keir 5.1.1: when the question is about one of this task's own PRs,
           // the yes binds to that PR's current head (chain consent can use it).
@@ -4185,6 +5655,7 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
         }
         else if (to && !(to === "owner" && job.kind !== "command")) ledger.notify(`finish:${job.id}:${job.rounds}`, to, job.summary);
       }
+      settleClosing();
       ledger.audit("checkpoint", { job: job.id, state: job.state }); ledger.save(); return { state: job.state };
     }
     throw new Error("unknown broker tool");
@@ -4280,12 +5751,32 @@ function isCardPost(p) { return p.kind ? p.kind === "status_card" : String(p.tex
     return { checked };
   }
   let watch = null;
-  return { pageCheckAfterTurn: (job) => { const n = ticketOf(job); return n ? pageCheck(n).catch(() => null) : Promise.resolve(null); }, warmReadyReads: () => config.readyReads === false ? Promise.resolve(0) : readyReads.warm(mcp.servers()), readyReads: (job) => config.readyReads === false ? Promise.resolve([]) : readyReads.pick(job, { servers: readServers(job) }).catch(() => []), readable, caseRead: (tool, args, signal) => { if (!/^support_(?:search|list)$/.test(tool)) throw new Error("case lookup reads support search and list only"); return mcp.call("support", tool, args, false, signal); }, recentImages: (job) => conversation?.recentImages?.(job) || [], voiceReads: (job, signal) => require("./voiceturn").voiceRoot(d, job) ? require("./voiceturn").readSchemas(mcp, signal) : Promise.resolve([]), supportDirective: supportDirectives.send, supportDirectiveTick: supportDirectives.tick, supportDirectiveHeld: supportDirectives.held, setWatch: (w) => { watch = w; }, issueSweep, closeDuplicateIssues, reporterOf, notebook, tool, active, incidentPrecheck, relatedPrecheck: (job, signal) => surge.checkTicket(job, signal), sharedAnswerPrecheck, sharedAnswerContext: (ticket) => { const k = d.sharedAnswers?.[ticket]; return k ? sharedAnswer.contextFor({ ticket: k.from, answer: k.answer, why: k.why }) : undefined; }, surgeTick: () => surge.tick(), proposeIncident: (p) => surge.propose(p), chatterTick: () => surge.chatterTick(), adminStatusCard, codingComplete: delegation.complete, delegationTick: delegation.tick, waitingUpdate, supportAuthority, effect, ticketWork, servers: readServers, appContext: (job) => job.role === "owner" ? { ...appMuse()?.context(job), sharedWork: sharedWork() } : undefined, context: (job) => {
+  return { incidentContext: incidentFacts, escalationCheck, escalateTicket, ownedElsewhere,
+    // Hand-back live watch (handback.js): is this AHDGame fix PR in the running web (and turn worker) build?
+    liveFix: (number, signal) => verifyLiveFix({ api: async (args) => JSON.parse(await exec("/usr/bin/gh", ["api", ...args], { timeout: 60000, ...(signal ? { signal } : {}) }) || "null"), number, signal }), fileOwnerCard, ticketCommandAllowed: (job) => !ticketCommands.refusal(job), askHealthRefresh: () => w3.refreshAskHealth(), turnStatus: () => w3.turnStatus(), resolveReporter: (job, signal) => w3.resolveIdentity(job, signal), postBudget, draftCheck, pageCheckAfterTurn: (job) => { const n = ticketOf(job); return n ? pageCheck(n).catch(() => null) : Promise.resolve(null); }, warmReadyReads: () => config.readyReads === false ? Promise.resolve(0) : readyReads.warm(mcp.servers()), readyReads: (job) => config.readyReads === false ? Promise.resolve([]) : readyReads.pick(job, { servers: readServers(job) }).catch(() => []), readable, caseRead: (tool, args, signal) => { if (!/^support_(?:search|list)$/.test(tool)) throw new Error("case lookup reads support search and list only"); return mcp.call("support", tool, args, false, signal); }, recentImages: (job) => conversation?.recentImages?.(job) || [], voiceReads: (job, signal) => require("./voiceturn").voiceRoot(d, job) ? require("./voiceturn").readSchemas(mcp, signal) : Promise.resolve([]), supportDirective: supportDirectives.send, supportDirectiveTick: supportDirectives.tick, supportDirectiveHeld: supportDirectives.held, setWatch: (w) => { watch = w; }, issueSweep, closeDuplicateIssues, reporterOf, notebook, tool, active, incidentPrecheck, relatedPrecheck: (job, signal) => surge.checkTicket(job, signal), sharedAnswerPrecheck, sharedAnswerContext: (ticket) => { const k = d.sharedAnswers?.[ticket]; return k ? sharedAnswer.contextFor({ ticket: k.from, answer: k.answer, why: k.why }) : undefined; }, surgeTick: () => surge.tick(), proposeIncident: (p) => surge.propose(p), chatterTick: () => surge.chatterTick(), adminStatusCard, instantCard, advanceCardStage, liveNotice, stageTick, promiseFallback, codingComplete: delegation.complete, delegationTick: delegation.tick, waitingUpdate, supportAuthority, effect, ticketWork, servers: readServers, appContext: (job) => job.role === "owner" ? { ...appMuse()?.context(job), sharedWork: sharedWork() } : undefined, context: (job) => {
       const root = require("./appcontrols").rootOf(d, job);
       return isAppJob(root) && appChannel ? { channelId: "app", thread: root.appThread || "main", evidenceOnly: true,
         attachments: (root.appAttachments || []).map((a, index) => ({ index, name: a.name, type: a.type, sourceMessageId: a.messageId })),
         messages: appChannel.history(30, root.appThread || "main") } : conversation?.snapshot(job);
     }, progress: (job) => conversation?.progress(job) || [] };
 }
-function problemReport(text) { return /\b(bug|broken|error|crash|missing|disappeared|stuck|failed|not loading|not working|lost my|won't load|doesn't work|cannot|can't)\b/i.test(text || ""); }
-module.exports = { coerceArgs, oidFilter, hexIdFilter, outcomeClaims, similarity, localMcpUrl, validateArguments, validationRejected, createBroker, createMcp, QUICK_TOOLS, hash, parseRpc, run, rawReadArgs, redactRaw, META_SUMMARY };
+function problemReport(text) { return /\b(bug|bugged|broke|broken|glitch|glitched|error|crash|missing|disappeared|stuck|failed|not loading|not working|lost my|won't load|doesn't work|cannot|can't)\b/i.test(text || ""); }
+const INTAKE_REPORT_WINDOW = 30 * 60 * 1000;
+function snowflakeTime(id) { try { return Number((BigInt(id) >> 22n) + 1420070400000n); } catch { return NaN; } }
+// Owner, 2026-11-23: five intake activations on one player's report each DM'd "Needs a person". A needs-a-person
+// handoff repeats an earlier one (last 24 hours, any job) when it cites the same Discord message, comes from the same
+// reporter's intake, or has a near-identical title. The repeat keeps its card but sends no second DM.
+const HANDOFF_DM_WINDOW = 24 * 3600 * 1000;
+function handoffRefs(text, exclude) { return [...new Set((String(text || "").match(/\b\d{17,20}\b/g) || []).filter((x) => !exclude.has(x)))]; }
+function repeatedHandoff(jobs, job, title, refs, at) {
+  for (const other of Object.values(jobs || {})) {
+    for (const r of other.raisedToDevelopers || []) {
+      if (!r.needsHuman || !r.notifiedAt || at - r.notifiedAt > HANDOFF_DM_WINDOW) continue;
+      const sameRef = refs.some((x) => (r.refs || []).includes(x));
+      const sameReporter = other !== job && other.kind === "candidate" && job.kind === "candidate" && other.source?.authorId && other.source.authorId === job.source?.authorId;
+      if (sameRef || sameReporter || similarity(r.title, title) > 0.6) return r;
+    }
+  }
+  return null;
+}
+module.exports = { problemReport, snowflakeTime, handoffRefs, repeatedHandoff, outsideScopeMessage, mapSnapshotScopeCheck, nearCollections, TYPED_READS, SUPPORT_READS, FINDING_READS, PLAYER_PRIVATE, coerceArgs, oidFilter, hexIdFilter, outcomeClaims, similarity, localMcpUrl, validateArguments, validationRejected, createBroker, createMcp, QUICK_TOOLS, hash, parseRpc, run, rawReadArgs, redactRaw, META_SUMMARY };

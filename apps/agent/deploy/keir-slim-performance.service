@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh Keir performance, feedback and model usage
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/keir-slim-performance.env
+ExecStart=/usr/bin/python3 /opt/keir-slim/current/apps/agent/bin/keir-performance.py --html ${KEIR_PERFORMANCE_HTML}
+UMask=0077
+Nice=10

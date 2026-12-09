@@ -28,6 +28,8 @@ final class ChatAttachments: ObservableObject {
     }
     let keir: Bool
     init(keir: Bool = false) { self.keir = keir }
+    /// Whether a Keir chat is answered by the private supervisor; its files go there.
+    var supervisorServes: @MainActor (String) -> Bool = { _ in false }
     @Published private var drafts: [String: [Item]] = [:]
     @Published var scope = "main"
     var items: [Item] {
@@ -51,7 +53,7 @@ final class ChatAttachments: ObservableObject {
         }
         uploading = true; error = nil; defer { uploading = false }
         do {
-            let result = try await session.upload(data, name: name, mime: mime, keirThread: keir ? selected : nil)
+            let result = try await session.upload(data, name: name, mime: mime, keirThread: keir ? selected : nil, supervisor: keir && supervisorServes(selected))
             drafts[selected, default: []].append(Item(name: result["name"].string.nonempty ?? name, size: data.count,
                               image: mime.hasPrefix("image/") ? UIImage(data: data) : nil, value: result))
         } catch { self.error = error.localizedDescription }
@@ -85,10 +87,8 @@ final class ChatAttachments: ObservableObject {
 }
 
 struct AttachmentPicker: View {
-    @EnvironmentObject private var session: AppSession
     @ObservedObject var attachments: ChatAttachments
     var compact = false
-    @State private var photo: PhotosPickerItem?
     @State private var files = false
     @State private var choices = false
     @State private var photos = false
@@ -104,6 +104,26 @@ struct AttachmentPicker: View {
                 Button("Choose file") { files = true }
                 Button("Cancel", role: .cancel) {}
             }
+            .attachmentSources(attachments, photos: $photos, files: $files)
+    }
+}
+
+extension View {
+    /// The photo library and file importer behind any attach control. Keir's
+    /// composer opens them from its own menu; other screens use AttachmentPicker.
+    func attachmentSources(_ attachments: ChatAttachments, photos: Binding<Bool>, files: Binding<Bool>) -> some View {
+        modifier(AttachmentSources(attachments: attachments, photos: photos, files: files))
+    }
+}
+
+private struct AttachmentSources: ViewModifier {
+    @EnvironmentObject private var session: AppSession
+    @ObservedObject var attachments: ChatAttachments
+    @Binding var photos: Bool
+    @Binding var files: Bool
+    @State private var photo: PhotosPickerItem?
+    func body(content: Content) -> some View {
+        content
             .photosPicker(isPresented: $photos, selection: $photo, matching: .images)
             .fileImporter(isPresented: $files, allowedContentTypes: [.image, .pdf, .text, .json, .data], allowsMultipleSelection: true) { result in
                 let selected = attachments.scope
@@ -159,24 +179,11 @@ struct AttachmentTray: View {
     }
 }
 
+/// A status line that is in progress. One look everywhere: the shared
+/// shimmer from `OpsShimmerText`, matched to the Ask website.
 struct LoadingShimmer: View {
     var text: String
-    @State private var visible = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var phase
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || phase != .active || !visible)) { context in
-            let position = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 1.8
-            Text(text).foregroundStyle(.secondary)
-                .overlay {
-                    if !reduceMotion && visible && phase == .active {
-                        GeometryReader { geometry in
-                            LinearGradient(colors: [.clear, .primary.opacity(0.85), .clear], startPoint: .leading, endPoint: .trailing)
-                                .frame(width: geometry.size.width * 0.55)
-                                .offset(x: geometry.size.width * (position * 1.6 - 0.55))
-                        }.mask(Text(text))
-                    }
-                }
-        }.accessibilityLabel(text).onAppear { visible = true }.onDisappear { visible = false }
+        OpsShimmerText(text: text).accessibilityLabel(text)
     }
 }

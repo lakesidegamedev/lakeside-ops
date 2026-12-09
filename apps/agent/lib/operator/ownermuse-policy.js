@@ -67,18 +67,25 @@ function inherit(ledger, parent, child) {
   const payload = { jobId: child.id, parentId: parent.id, parentDigest: parentReceipt.digest, via: "derived-owner-app" };
   if (!ledger.data.ownerMuseOrigins?.[child.id]) (ledger.data.ownerMuseOrigins ||= {})[child.id] = { ...payload, digest: digest(payload) };
 }
-const READS = new Set(["discord_search", "ticket_performance", "release_efficiency", "evidence_batch", "read_servers", "read_tools", "read_tool", "recent_changes", "past_ticket", "similar_reports", "recall", "calculate", "ticket_history", "source_history", "view_attachment", "task_progress", "reporter_state", "support_tools"]);
+const READS = new Set(["discord_search", "ticket_performance", "release_efficiency", "evidence_batch", "read_servers", "read_tools", "read_tool", "recent_changes", "past_ticket", "similar_reports", "recall", "calculate", "ticket_history", "source_history", "view_attachment", "task_progress", "reporter_state", "support_tools",
+  // 2026-11-23: team_activity only reads (staff messages, cards, workers, PRs). Missing here, it failed every morning brief since 11-18.
+  "team_activity",
+  // turn_status only reads the turn lock and recent turns. Missing here, the scheduled owner brief refused it as a write.
+  "turn_status"]);
 const PRIVATE = new Set(["owner_updates", "present_choices", "task_plan", "goal_update", "feed_post", "artifact_save", "idea_suggest", "checkpoint", "finish", "watch_turn", "handoff", "delegate_fix", "delegate_investigation", "review_fix", "repository_snapshot", "local_file"]);
 // A read token alone does not prove an arbitrary MCP method has no side effects.
 const MCP_READS = {
-  gamestate: ["entity_search", "legislation_catalog", "elections", "game_overview", "countries", "analytics_catalog", "analytics_query", "fx_quote", "player_wealth_statistics", "trace_corp", "trace_sector", "corporation_rankings", "extraction_market", "trace_character", "trace_account", "character_balance_sheet", "character_wealth_history", "trace_approval", "invariant_check"],
+  gamestate: ["entity_search", "legislation_catalog", "elections", "game_overview", "countries", "analytics_catalog", "analytics_query", "fx_quote", "player_wealth_statistics", "trace_corp", "trace_sector", "corporation_rankings", "extraction_market", "trace_character", "trace_account", "character_balance_sheet", "character_wealth_history", "trace_approval", "invariant_check", "market_history"],
   support: ["support_get", "support_list", "support_search"],
-  "ops-knowledge": ["knowledge_get", "knowledge_query", "code_search", "code_read", "code_exact", "kanban_brief", "kanban_list", "kanban_get"],
+  "ops-knowledge": ["knowledge_get", "knowledge_query", "code_search", "code_read", "code_exact", "kanban_brief", "kanban_list", "kanban_get", "support_evidence_lookup"],
   engine: ["engine_health", "economy_pulse", "recent_turns"],
   turndiag: ["turn_phase_timings", "phase_history", "phase_regressions", "turn_anomalies", "lock_status"],
   sentry: ["sentry_issues", "sentry_issue", "sentry_event_lookup", "sentry_player_errors", "sentry_new_since"],
   "heal-ops": ["heal_list", "heal_detect", "heal_history", "heal_verify", "heal_query", "heal_count", "heal_status"],
   community: ["community_search"],
+  // Other Lakeside games: deploy and health reads only. Leaderboard (player names) and simulation tools are deliberately absent.
+  metroforge: ["mf_status", "mf_cities"],
+  "grand-century": ["gc_status"],
 };
 function fail(ledger, job, capability, reason) {
   job.ownerMuseBlocker = { code: "OWNER_MUSE_UNSUPPORTED", capability, message: reason, at: Date.now() };
@@ -94,12 +101,12 @@ function guard(ledger, config, job, name, input) {
   if (!p.scoped) return p;
   const deny = reason => fail(ledger, job, name, reason);
   const serialized = JSON.stringify(input);
-  if (hasCredentials(serialized)) deny("Credential-shaped content cannot be sent to tools or saved in owner Muse artifacts. Use a secure credential surface.");
+  if (hasCredentials(serialized)) deny("Credential-shaped content cannot be sent to tools or saved in owner artifacts. Use a secure credential surface.");
   if (job.ownerMuseBlocker && name === "finish" && ["done", "dismissed"].includes(input.state)) throw new Error("This task has an unsupported capability blocker. Report it honestly and finish blocked; do not claim completion.");
   if (["support_directive", "ticket_record"].includes(job.ownerMuseBlocker?.capability) && name === "channel_reply" && input.message !== job.ownerMuseBlocker.message) throw new Error(`The support handoff was refused. Report this exact status: ${job.ownerMuseBlocker.message}`);
   if (name === "local_file" && ["read", "list"].includes(input.operation)) return p;
   if (READS.has(name)) {
-    if (name === "read_tool" && !MCP_READS[input.server]?.includes(input.tool)) deny(`Unsupported owner Muse read capability: ${input.server}/${input.tool}. No reviewed read adapter.`);
+    if (name === "read_tool" && !MCP_READS[input.server]?.includes(input.tool)) deny(`Unsupported on the support desk path: ${input.server}/${input.tool} has no reviewed read adapter here. The owner's Keir app chats run on the full agent.`);
     return p;
   }
   if (name === "ticket_record" && input.op === "read") return p;
@@ -115,17 +122,18 @@ function guard(ledger, config, job, name, input) {
   }
   if (!p.valid || p.actorId !== config.ownerId) deny(p.reason || "Authenticated origin no longer matches the configured owner. Start a new app task.");
   if (name === "github" && ["merge", "promote"].includes(input.action)) return p;
-  if (PRIVATE.has(name) || ["support_directive", "ticket_record", "open_ticket", "open_suggestion"].includes(name)) return p;
+  // Keir 11.4: the owner's ticket commands (ticketcommands.js re-checks the origin) and labelled previews.
+  if (PRIVATE.has(name) || ["support_directive", "ticket_record", "open_ticket", "open_suggestion", "ticket_command", "add_to_ticket", "render_preview"].includes(name)) return p;
   if (name === "chart" && job.replyChannel === "app" && job.source?.channelId === "app") return p;
   if (name === "request_heal" || name === "execute_action") return p;
-  if (name === "shell" || name === "request_action") deny("Owner Muse cannot run arbitrary commands, host actions, remote workflows or iOS builds/uploads. Use local_file for isolated drafts; unreviewed MCP writes are unsupported.");
+  if (name === "shell" || name === "request_action") deny("This support desk path cannot run arbitrary host commands, host actions, remote workflows or iOS builds. The owner's chats in the Keir app run on Keir's full agent, which can; send it there.");
   if (name === "computer") {
     if (input.action === "open" && (input.url || input.html)) return p;
     if (job.appComputer && !input.url && !input.html && ["look", "scroll", "close"].includes(input.action)) return p;
     if (job.appComputer && !input.url && !input.html && ["click", "type", "key"].includes(input.action)) return p;
     deny("Unsupported computer request: open a computer workspace first. Browser input requires an exact current-screen proposal.");
   }
-  deny(`Unsupported owner Muse mutation: ${name}${input.action ? `/${input.action}` : ""}. No reviewed exact-approval adapter; nothing executed and no approval was requested.`);
+  deny(`Unsupported on the support desk path: ${name}${input.action ? `/${input.action}` : ""} has no reviewed adapter here, so nothing ran and no approval was requested. The owner's Keir app chats run on the full agent.`);
 }
 // Initial consequential allowlist: native heal plans only, not generic MCP writes.
 function finiteJson(value) {

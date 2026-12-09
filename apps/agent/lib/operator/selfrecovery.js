@@ -1,4 +1,5 @@
 "use strict";
+const { JOB_TERMINAL } = require("./machines");
 // Keir 5.6 self-recovery (owner, 2026-10-16: "a durable way to fix stuck
 // shit like this and let Keir self recover"). The watchkeeper only reported
 // stalls. This acts on them, without an owner command:
@@ -33,7 +34,7 @@ const VICTIM_DELAY_MS = 5 * 60000;
 const PARK_MS = 60 * 60000;
 const DEAD_APP_MS = 60 * 60000;
 const DEAD_STUCK_MS = 6 * 3600000;
-const CLOSED = new Set(["done", "dismissed", "cancelled"]);
+const CLOSED = new Set(JOB_TERMINAL);
 const UNEXPLAINED_WAIT_MS = 45 * 60000;
 const PLAYER_WAIT_MS = 24 * 3600000;
 const PLAYER_NUDGE_MS = 6 * 3600000;
@@ -41,7 +42,7 @@ const CLOSING_GRACE_MS = 2 * 3600000;
 const UNCERTAIN_EFFECT_MS = 30 * 60000;
 const HELD_MS = 2 * 3600000;
 const FINDING_PARK_MS = 12 * 3600000;
-const TERMINAL = ["done", "dismissed", "cancelled"];
+const TERMINAL = JOB_TERMINAL;
 const TICKET_LANES = /^investigation\d*$/;
 
 function fingerprint(j) {
@@ -192,6 +193,9 @@ function createRecovery({ ledger, config = {}, now = () => Date.now(), log = () 
       // Blocked on a developer handoff that is still open is a developer wait,
       // not dead work. Dismissing it also self-closed the handoff (ticket 1760,
       // card 255014), so the work it asked for was dropped.
+      // Keir 10.0.1: a task its deadline blocked is the owner's to move; turning it back into a developer wait made the deadline
+      // re-block it on the next tick, forever (249 recoveries in two minutes, 2026-11-15).
+      if (j.deadlineBlockedAt) continue;
       if (!restart && (j.raisedToDevelopers || []).some((r) => r.blocking && r.id && !r.releasedAt && !r.selfOwned)) {
         j.state = "waiting";
         j.wakeAt = now() + DEAD_STUCK_MS;
@@ -218,6 +222,11 @@ function createRecovery({ ledger, config = {}, now = () => Date.now(), log = () 
   function waitReason(j) {
     if (j.ownerDecisionPending || Object.values(d.decisions || {}).some((x) => x.jobId === j.id && x.state === "pending")) return "decision";
     if (j.turnWatch || Object.keys(j.ciWatch || {}).length || (j.promotionHoldUntil || 0) > now()) return "subscription";
+    // Keir 11.2: a closing condition whose wait code checks (a turn, a PR, a deploy, a worker) is a known dependency, and a
+    // parked job has told the owner what it waits on (closing.js). Neither is an unknown wait.
+    // Fourth pass (review N7): only while the quiet-wake check is on; off or in preview, these jobs keep this safety net.
+    const quietOn = (config.controls || require("./controls").DEFAULT_CONTROLS).gate("quietWakes").act;
+    if (quietOn && (j.closing?.parked || ["turn", "pr", "deploy", "worker"].includes(j.closing?.on?.kind))) return "subscription";
     const posted = typeof j.lastPublishedAt === "number" ? j.lastPublishedAt : Date.parse(j.lastPublishedAt || "") || 0;
     const player = typeof j.lastPlayerAt === "number" ? j.lastPlayerAt : Date.parse(j.lastPlayerAt || "") || 0;
     // Closing grace: the ticket is answered and waiting out its closure window.

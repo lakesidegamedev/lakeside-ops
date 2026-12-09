@@ -1,0 +1,23 @@
+[Unit]
+Description=Internal agent coordination
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=agent-coordination
+WorkingDirectory=/opt/agent-coordination/current
+Environment=COORD_DB=/var/lib/agent-coordination/coordination.sqlite
+Environment=COORD_PORT=9815
+Environment=COORD_CREDENTIALS=%d/actors.json
+LoadCredential=actors.json:/etc/agent-coordination/actors.json
+ExecStart=/usr/bin/node apps/coordination/server.js
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

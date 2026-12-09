@@ -85,6 +85,7 @@ test("event sink: audits and deliveries land with task, attempt and ticket ident
   assert.equal(sink.enabled, true);
   const ledger = attachSink(createLedger(path.join(dir, "ledger.json")), sink);
   const job = ledger.createJob("ticket:1522", { kind: "ticket", role: "support", ticket: 1522, source: {} });
+  job.reporterCharacter = { id: "4242", name: "Fixture Player", username: "fixtureplayer" }; job.ownRecordRead = true; // the player's own record was read (guardrails claim gate)
   ledger.audit("status_card_refresh", { job: job.id, ticket: 1522 });
   sink.append("delivery", { taskId: taskIdOf(job, ledger.data.jobs), attemptId: job.id, ticket: 1522, key: "x", chars: 10 });
   assert.equal(sink.count(), 3, "created, audit, delivery");
@@ -109,6 +110,7 @@ function fixture() {
   const ch = "777777777777777777";
   const job = ledger.createJob("ticket:1522", { kind: "ticket", role: "support", ticket: 1522, channelId: ch, replyChannel: ch, deadline: 9999999999999,
     source: { channelId: ch, channelName: "ticket-bug-simonella-1522", content: "New ticket intake", at: new Date(1000).toISOString() } });
+  job.reporterCharacter = { id: "4242", name: "Fixture Player", username: "fixtureplayer" }; job.ownRecordRead = true; // the player's own record was read (guardrails claim gate)
   job.state = "running";
   ledger.data.channels[ch] = { ticket: 1522 };
   ledger.data.disclosed = { 1522: { at: 0 } };
@@ -181,7 +183,8 @@ test("monologue cap: three Keir posts with no human reply, then the card only", 
   }
   assert.equal(f.ledger.data.monologue[1522].count, 3);
   await assert.rejects(say(f, "Still looking at the save path for the earlier revenue figure."), /posted 3 times/);
-  assert.equal((await say(f, "Does the error appear on the budget page or when you save?")).published, true, "questions pass");
+  // Keir guardrails (2026-11-22): the hourly cap is 3, so even a question waits for the player now.
+  await assert.rejects(say(f, "Does the error appear on the budget page or when you save?"), /posted 3 times/);
   f.tick(60000);
   f.job.observedPlayerAt = Date.now() + 10 ** 12;
   assert.equal((await say(f, "Thanks. The save path is the culprit and a correction is being investigated.")).published, true, "a human reply resets the run");
@@ -237,8 +240,12 @@ test("telling a player the developers have it needs something that reached them;
   const add = calls.find((c) => c[1] === "kanban_add");
   assert.equal(add[0], "ops-knowledge"); assert.match(add[2].title, /\(ticket 1522\)$/);
   f.tick(11 * 60000);
-  assert.equal((await say(f, "The developers already have this gap to review.")).published, true);
+  // Keir 10.1 (ticket 1834): a self-assigned question card reaches no person, so it is not a receipt.
+  await assert.rejects(say(f, "The developers already have this gap to review."), /raise_to_developers/);
   assert.equal((await f.broker.tool(f.job, "raise_to_developers", { title: "Governor blend pays low-utilization stakes near nameplate", detail: "Same evidence as before, repeated by mistake in this activation of the task." })).duplicate, true);
+  f.mcp.call = async (server, tool, args) => { calls.push([server, tool, args]); return tool === "kanban_add" ? { id: 778 } : { ok: true, delivery: { posted: true } }; };
+  await f.broker.tool(f.job, "raise_to_developers", { title: "Plant revenue split needs a developer to read the blend code", detail: "The nameplate baseline blend pays stakes unevenly; a developer has to read the revenue code and say whether the blend is intended.", needsHuman: true, force: true });
+  assert.equal((await say(f, "The developers already have this gap to review.")).published, true);
 });
 
 test("raise_to_developers offers a matching open item first, appends to it on request, and never doubles the ticket label", async () => {
@@ -313,7 +320,7 @@ test("Keir does not ask the player which bank when the ticket already names thei
   assert.equal((await say(f, "Which bank's page shows the zero deposit ceiling? Please send its game link.")).published, true, "asking again after checking goes out");
 });
 
-test("Keir introduces itself once per player, then answers returning players without an opener, and never introduces itself to staff", async () => {
+test("Keir gives a new player the full introduction once, and every other new report one line saying it is an AI", async () => {
   const run = async ({ uid, prior, introduced = false, priorDisclosed = false, fail = false, answered = false, keirOpened = false }) => {
     const f = fixture(), posted = [];
     f.job.lastCodeReadAt = 1; // an earlier code read, so the Keir 9 rule-lookup check does not apply to this test
@@ -336,17 +343,28 @@ test("Keir introduces itself once per player, then answers returning players wit
     await say(f, "The fund buys only Austrian bonds because candidates are sorted by country code.");
     return posted[0];
   };
-  const DISCLOSURE = "Hi, I'm Keir, the support assistant for A House Divided. I can look into this, help work out whether it's a bug and prepare a fix, but I can't promise it gets resolved until a developer or moderator steps in.";
   const REPLY = "The fund buys only Austrian bonds because candidates are sorted by country code.";
   // Review 2026-11-01 (owner): no ticket count, no thanks; the answer leads.
-  assert.equal(await run({ uid: "888888888888888888", prior: 0 }), DISCLOSURE);
-  assert.equal(await run({ uid: "888888888888888888", prior: 4, introduced: true }), REPLY, "a returning player gets the answer first");
-  assert.equal(await run({ uid: "888888888888888888", prior: 2, priorDisclosed: true }), REPLY);
-  assert.equal(await run({ uid: "888888888888888888", prior: 10 }), DISCLOSURE, "never introduced before: the introduction once, with no count");
-  assert.equal(await run({ uid: "888888888888888888", prior: 22, introduced: true, keirOpened: true }), "I opened this ticket from your message so it can be tracked here.", "a ticket Keir opened from chat says so (ticket 1708)");
-  assert.doesNotMatch(await run({ uid: "888888888888888888", prior: 22, keirOpened: true }), /ticket, thank you|th ticket/);
+  const welcome = await run({ uid: "888888888888888888", prior: 0 });
+  assert.match(welcome, /^Hi, I'm Keir, the AI support assistant/);
+  assert.match(welcome, /\*\*How I help\*\*.*gather evidence/);
+  assert.match(welcome, /\*\*When staff step in\*\*.*approval/);
+  assert.match(welcome, /\*\*Details that help\*\*.*screenshot or game link/);
+  assert.match(welcome, /\*\*Rate a reply\*\*.*⭐.*👍.*👎.*Report a problem/);
+  assert.deepEqual(require("../lib/operator/replysplit").splitReply(welcome), [welcome], "the welcome stays together in Discord");
+  const AI_LINE = "I'm Keir, an AI assistant. Staff review anything that needs a decision.";
+  // Owner, 2026-11-21 (ticket 1855): every new report says replies come from an AI, in one line.
+  assert.equal(await run({ uid: "888888888888888888", prior: 4, introduced: true }), AI_LINE, "a returning player gets the one-line AI note, not the full introduction");
+  assert.equal(await run({ uid: "888888888888888888", prior: 2, priorDisclosed: true }), AI_LINE);
+  assert.deepEqual(require("../lib/operator/replysplit").splitReply(AI_LINE), [AI_LINE], "the AI note is one message");
+  assert.doesNotMatch(AI_LINE, /[\u2013\u2014]|ticket, thank you|th ticket/, "no dashes, no ticket count, no thanks");
+  assert.equal(await run({ uid: "888888888888888888", prior: 10 }), welcome, "never introduced before: the introduction once, with no count");
+  assert.equal(await run({ uid: "888888888888888888", prior: 22, introduced: true, keirOpened: true }), `${AI_LINE} I opened this ticket from your message so it can be tracked here.`, "a ticket Keir opened from chat says so (ticket 1708), after the AI note");
+  const opened = await run({ uid: "888888888888888888", prior: 22, keirOpened: true });
+  assert.match(opened, /\nI opened this ticket from your message[^\n]+\n- \*\*How I help/);
+  assert.doesNotMatch(opened, /ticket, thank you|th ticket/);
   const f = fixture();
-  assert.equal(await run({ uid: f.config.ownerId, prior: 3 }), "The fund buys only Austrian bonds because candidates are sorted by country code.", "staff: no introduction, the reply is the first post");
+  assert.equal(await run({ uid: f.config.ownerId, prior: 3 }), AI_LINE, "staff and the owner get the one-line AI note too, never the full introduction");
   assert.match(await run({ uid: "888888888888888888", prior: 0, fail: true }), /^Hi, I'm Keir/, "lookup failure falls back to the introduction");
   assert.equal(await run({ uid: "888888888888888888", prior: 10, introduced: true, answered: true }), "The fund buys only Austrian bonds because candidates are sorted by country code.", "a ticket someone already answered gets no opening: the reply is the next post");
 });
@@ -426,7 +444,7 @@ for (const open of [false, true]) test(`approval polling backs off only without 
   f.ledger.data.decisions = { dec1: { id: "dec1", jobId: f.job.id, state: "pending", at: 4000 } };
   if (open) f.ledger.data.ticketRecords = { 1522: { facts: [], ruledOut: [], questions: [], promises: [{ id: "p", text: "Trace the independent revenue loss" }] } };
   const start = 5000;
-  await f.broker.tool(f.job, "finish", { state: "waiting", summary: open ? "Trace the independent loss on the next scheduled check" : "Approval only; no independent work remains", wakeAfterMinutes: 15 });
+  await f.broker.tool(f.job, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", summary: open ? "Trace the independent loss on the next scheduled check" : "Approval only; no independent work remains", wakeAfterMinutes: 15 });
   assert.equal(f.job.wakeAt, start + (open ? 15 * 60000 : 6 * 3600000));
   assert.equal(f.ledger.data.decisions.dec1.state, "pending");
 });

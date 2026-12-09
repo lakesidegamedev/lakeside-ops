@@ -1,4 +1,5 @@
 "use strict";
+const { JOB_TERMINAL } = require("./lib/operator/machines");
 const fs = require("node:fs");
 const path = require("node:path");
 const http = require("node:http");
@@ -21,13 +22,14 @@ const { createReopenedTickets } = require("./lib/operator/reopened");
 const { createEffectShadow } = require("./lib/operator/effectshadow");
 const { createEngineering } = require("./lib/operator/engineering");
 const { createRoles, scopedToken } = require("./lib/operator/roles");
-const { shadowReport } = require("./lib/operator/shadow3");
 const { createAgent } = require("./lib/operator/agent");
 const { createClassifier, screenReport } = require("./lib/operator/classify");
 const { readAgentToken } = require("./lib/operator/token");
 const { redactSecrets, chunkMessage, parseCommandFooter } = require("./lib/text");
 const { splitReply, GAP_MS: replyGapMs } = require("./lib/operator/replysplit");
 const { ownerText } = require("./lib/operator/privacy");
+// Owner rule 2026-11-23: owner DMs in plain words, without raw links (they render as embeds).
+const ownerDmText = (value) => require("./lib/operator/ownerpolicy").plain(ownerText(value));
 const { integrityReport, v3Stale, rootJob } = require("./lib/operator/workrecord");
 const { hold: admissionHold } = require("./lib/operator/admission");
 const { openSink, attachSink, taskIdOf } = require("./lib/operator/events");
@@ -42,8 +44,12 @@ const config = {
   releaseHistoryFile: env.KEIR_RELEASE_HISTORY_FILE || path.resolve(__dirname, "../../releases.jsonl"),
   releaseDirectory: env.KEIR_RELEASE_DIRECTORY || path.resolve(__dirname, ".."),
   stateDir: env.KEIR_OPERATOR_STATE_DIR || "/var/lib/keir-operator",
+  // Keir 11.1: evidence report and tracker pages, shared with the support web app (apps/web/mcp/evidence-pages.js).
+  // No default origin: page links stay off until EVIDENCE_PUBLIC_BASE names the origin whose /support/evidence route is live.
+  evidencePagesDir: env.EVIDENCE_PAGES_DIR || "/var/lib/lakeside-evidence", evidencePublicBase: env.EVIDENCE_PUBLIC_BASE || "",
   ownerId: env.KEIR_OWNER_ID || "333052320252297216", botId: env.KEIR_BOT_ID || "1479984768194969663",
   // @keir-bot on an AHDGame PR asks for a review; posted as keir-bot when its token is set.
+  ticketPostsPerHour: Number(env.KEIR_TICKET_POSTS_PER_HOUR || 3),
   prMentionEnabled: env.KEIR_PR_MENTION !== "0", githubReviewerToken: env.KEIR_GITHUB_TOKEN || "", keirGitEmail: env.KEIR_GIT_EMAIL || "keir@localhost",
   ownerMuseDelegateId: env.KEIR_MUSE_DELEGATE_ID || null,
   ownerDecisionChannel: ["app", "both"].includes(env.KEIR_OWNER_DECISION_CHANNEL) ? env.KEIR_OWNER_DECISION_CHANNEL : "discord",
@@ -63,7 +69,7 @@ const config = {
   // Model split (2026-10-12 trial): quick lane = conversation, worker lanes = coding and deep answers.
   computerUrl: env.KEIR_COMPUTER_URL || (env.WORKER_TOKEN ? "http://127.0.0.1:9770" : undefined), computerToken: env.KEIR_COMPUTER_TOKEN || env.WORKER_TOKEN,
   voiceProvider: env.KEIR_VOICE_PROVIDER || "agy:gemini-3.8-flash@low",
-  fallbackProvider: env.KEIR_FALLBACK_PROVIDER || "", ticketProvider: env.KEIR_TICKET_PROVIDER || "", quickProvider: env.KEIR_QUICK_PROVIDER || "claude", workerProvider: env.KEIR_WORKER_PROVIDER || "claude",
+  fallbackProvider: env.KEIR_FALLBACK_PROVIDER || "", ticketProvider: env.KEIR_TICKET_PROVIDER || "codex:gpt-6.1-terra@high", quickProvider: env.KEIR_QUICK_PROVIDER || "claude", workerProvider: env.KEIR_WORKER_PROVIDER || "claude",
   // Keir 7 fast lane: ticket questions answered by Ask Keir before any model run.
   // A deep Ask answer with live reads measured 80 s (2026-11-01), so the wait is 150 s.
   fastLane: env.KEIR_FAST_LANE !== "0", askUrl: (env.KEIR_ASK_URL || "https://ask.lakesidegames.net").replace(/\/+$/, ""), askSecret: env.KEIR_ASK_SECRET || null, askTimeoutMs: positive("KEIR_ASK_TIMEOUT_SECONDS", 150) * 1000,
@@ -93,8 +99,9 @@ const config = {
   skills: env.KEIR_SKILLS !== "0",
   knowledgeCorrections: env.KEIR_KNOWLEDGE_CORRECT === "1",
   orientation: env.KEIR_ORIENTATION !== "0",
+  evidencePack: env.KEIR_EVIDENCE_PACK !== "0",
   knowledgePreparation: env.KEIR_KNOWLEDGE_PREPARE === "1" ? { server: env.KEIR_KNOWLEDGE_SERVER || "ops-knowledge", project: env.KEIR_KNOWLEDGE_PROJECT, timeoutMs: positive("KEIR_KNOWLEDGE_TIMEOUT_MS", 5000) } : undefined,
-  briefFile: path.join(__dirname, "KEIR.md"), coreBriefFile: path.join(__dirname, "KEIR-CORE.md"), coreBrief: env.KEIR_CORE_BRIEF === "1", effectGuard: env.KEIR_EFFECT_GUARD !== "0", leanContext: env.KEIR_LEAN_CONTEXT !== "0", repositories: { AHDGame: "/root/projects/AHDGame", "lakeside-operator": env.KEIR_SOURCE_REPO || "/root/projects/lakeside-ops", AHDClient: "/root/projects/AHDClient" },
+  briefFile: path.join(__dirname, "KEIR.md"), coreBriefFile: path.join(__dirname, "KEIR-CORE.md"), coreBrief: env.KEIR_CORE_BRIEF === "1", effectGuard: env.KEIR_EFFECT_GUARD !== "0", playerOnlyFacts: env.KEIR_PLAYER_FACTS === "1", leanContext: env.KEIR_LEAN_CONTEXT === "0" ? false : env.KEIR_LEAN_CONTEXT === "digest" ? "digest" : true, repositories: { AHDGame: "/root/projects/AHDGame", "lakeside-operator": env.KEIR_SOURCE_REPO || "/root/projects/lakeside-ops", AHDClient: "/root/projects/AHDClient", "adhd-bot": env.KEIR_DISCORD_BOT_REPO || "/root/projects/adhd-bot" },
   // Every public guild text channel or thread is watched for reports, except
   // ticket channels (their own tasks handle them) and explicit exclusions.
   scanExclude: (env.KEIR_SCAN_EXCLUDE || "").split(",").filter(Boolean),
@@ -115,6 +122,20 @@ const ledger = createLedger(path.join(config.stateDir, "ledger.json"));
 // Keir 8.4: kill switch (a file read at runtime), hard caps and guarded periodic jobs.
 const killSwitch = require("./lib/operator/killswitch").createKillSwitch({ file: env.KEIR_KILL_SWITCH_FILE || path.join(config.stateDir, "kill-switch"), env });
 const limits = require("./lib/operator/limits").createLimits({ file: env.KEIR_LIMITS_FILE || path.join(config.stateDir, "limits.json"), env });
+// Keir 11.2 third pass (review M7): one switch per new unattended behaviour, a preview mode and a bounded first start,
+// read at each pass from <state dir>/switches.json and the environment (lib/operator/controls.js). Every new pass also
+// stops under the kill switch or a pause; pull request closes and branch deletions also wait out the production hold.
+const prodHoldUntil = () => { try { const until = Date.parse(require("node:fs").readFileSync(env.KEIR_PROD_HOLD_FILE || path.join(config.stateDir, "prod-hold"), "utf8").trim()); return until > Date.now() ? new Date(until).toISOString() : null; } catch { return null; } };
+const controls = require("./lib/operator/controls").createControls({ file: env.KEIR_SWITCHES_FILE || path.join(config.stateDir, "switches.json"), env, killSwitch, data: ledger.data, prodHold: prodHoldUntil,
+  log: (s) => console.log(new Date().toISOString(), s), audit: (kind, detail) => ledger.audit(kind, detail) });
+config.controls = controls; // the broker, the agent loop and the lifecycle read the switches from here
+// Keir 11.2: closing conditions, quiet wakes and finding expiry (lib/operator/closing.js). Plain settings, shared
+// by the broker, the agent loop and the lifecycle.
+const closingSettings = require("./lib/operator/closing").settings(env);
+// Review N8: a quiet job hands its own PR to the open-PR pass only while that pass can act on it (switch on, not in
+// preview, not held, Keir's own token present); otherwise the job keeps the PR.
+closingSettings.handoffReady = () => controls.gate("openPrPass").act && Boolean(config.githubReviewerToken);
+config.closing = closingSettings;
 const tickers = require("./lib/operator/ticker").createTickers({ log: (m) => console.log(`[keir] ${m}`) });
 const diary = require("./lib/operator/diary").createDiary({ stateDir: config.stateDir, ledger, ownerId: config.ownerId, botId: config.botId, staffIds: config.staffIds });
 // Keir 5.1 routing lock: lanes never run a model that measurably failed them.
@@ -127,6 +148,12 @@ for (const c of require("./lib/operator/routing").enforce(config, { allowBlocked
 // and the operator release that produced it.
 const releaseId = (() => { try { return fs.readFileSync(path.join(__dirname, "RELEASE"), "utf8").trim().split(/\s+/)[0]; } catch { return null; } })();
 const events = openSink(path.join(config.stateDir, "events.db"), { release: releaseId });
+// Keir 10: failure tracking. Recorder is best effort; events.failures is read by attachSink, config.failures by the agent.
+const failures = events.enabled ? require("./lib/operator/failures").createRecorder({ db: events.db, release: releaseId, stateDir: config.stateDir, log: (m) => console.error(`[keir] ${m}`),
+  lookupJob: (id) => { const j = ledger.data.jobs[id]; return j ? { lane: j.provider?.lane || null, provider: j.provider?.runner || null, model: j.provider?.model || null, ticket: j.ticket || null } : null; } }) : null;
+events.failures = failures; config.failures = failures;
+const failureSentry = require("./lib/operator/sentryout").createSentry({ dsn: env.KEIR_SENTRY_DSN, release: releaseId, log: (m) => console.error(`[keir] ${m}`) });
+for (const ev of ["uncaughtException", "unhandledRejection"]) process.on(ev, (err) => { try { failures?.exception(err, ev); failureSentry?.captureException(err, { kind: ev }); } catch {} });
 attachSink(ledger, events);
 recoverRejectedWrites(ledger);
 recoverAuthBlocked(ledger);
@@ -136,7 +163,8 @@ recoverAuthBlocked(ledger);
 const supportOwner = createSupportOwner({ ledger });
 const deskActions = require("./lib/operator/deskactions").createDeskActions({ ledger, config, supportOwner, killSwitch });
 const legacyDeferred = config.supportDeferred.bind(config);
-config.supportDeferred = (job) => ["watchkeeper", "engineering"].includes(job?.operatorRole) || job?.kind === "finding" || ledger.data.jobs[job?.codingParent]?.kind === "finding" ? false : legacyDeferred() || supportOwner.deferred(job);
+const coordinatorHolds = require("./lib/operator/coordinatorhold").createCoordinatorHolds({ stateDir: config.stateDir });
+config.supportDeferred = (job) => ["watchkeeper", "engineering"].includes(job?.operatorRole) || job?.kind === "finding" || ledger.data.jobs[job?.codingParent]?.kind === "finding" ? false : legacyDeferred() || supportOwner.deferred(job) || coordinatorHolds.heldJob(job);
 const effectShadow = createEffectShadow({ ledger, config });
 const bootTime = Date.now();
 const log = (s) => console.log(new Date().toISOString(), redactSecrets(s));
@@ -160,6 +188,8 @@ const mcp = createMcp(env.KEIR_MCP_CONFIG || "/root/.claude.json", readAgentToke
 const reopenedTickets = createReopenedTickets({ ledger, config, supportOwner, readTicket: (number) => mcp.call("support", "support_get", { kind: "ticket", number }, false), readChannel: async (id) => { try { return await discord("GET", `/channels/${id}`); } catch (e) { if (e.status === 404) return null; throw e; } } });
 const sandbox = createSandbox(path.join(config.stateDir, "workspaces"));
 const mods = require("./lib/operator/modroster").createModRoster({ config, discord, log });
+// Keir 10.2: Great / Helpful / Not helpful / Report on the newest answer (KEIR_ANSWER_FEEDBACK=0 turns the row off).
+const answerFeedback = require("./lib/operator/feedback").createFeedback({ ledger, config, discord, isModerator: (id) => mods.ensure(id), release: releaseId, enabled: env.KEIR_ANSWER_FEEDBACK !== "0", wake: () => drain(), log: (m) => console.log(`[keir] ${m}`) });
 const conversation = createConversation({ ledger, config, mods });
 const appComputer = require("./lib/operator/appcomputer").createAppComputer({ ledger, config, sandbox });
 // The owner's private Keir app: one more owner channel, delivered to its own thread.
@@ -184,7 +214,7 @@ const prMention = require("./lib/operator/prmention").createPrMention({ ledger, 
     env: { PATH: "/usr/local/bin:/usr/bin:/bin", HOME: "/root", ...(asReviewer && config.githubReviewerToken ? { GH_TOKEN: config.githubReviewerToken } : {}) } }, (e, out) => e ? reject(e) : resolve(JSON.parse(out || "null")))) });
 const dailyReview = selfImprove.createDailyReview({ ledger, config, log, drain: () => drain(), hour: Number(env.KEIR_SELF_REVIEW_HOUR || 5) });
 setInterval(() => { try { dailyReview.tick(); } catch (e) { log(`self-review: ${e.message}`); } }, 5 * 60000).unref();
-const gateway = createGateway({ ledger, config, conversation, drain: () => drain(), onWake: (ms) => setTimeout(() => tick(), ms + 50).unref(), observe: process.env.KEIR_FEEDBACK_LOG === "0" ? null : (x) => feedbackLog.observe(x) });
+const gateway = createGateway({ ledger, config, conversation, controls, drain: () => drain(), onWake: (ms) => setTimeout(() => tick(), ms + 50).unref(), observe: process.env.KEIR_FEEDBACK_LOG === "0" ? null : (x) => feedbackLog.observe(x) });
 const { createDecisions } = require("./lib/operator/decisions");
 const decisions = createDecisions({ ledger, config, discord, log, onAnswered: (x, verdict, actor, text) => {
   // Keir 2.0: owner decisions are remembered.
@@ -193,8 +223,13 @@ const decisions = createDecisions({ ledger, config, discord, log, onAnswered: (x
 function d0(x) { return ledger.data.jobs[x.jobId]?.ticket || null; }
 const { render: renderDecision } = require("./lib/operator/decisions");
 let checkingDecisions = false;
+// Keir 11.2: GitHub is read before the decision loop sends any reminder or escalation (lib/operator/prtruth.js).
+// Keir 11.2 fourth pass: a large buffer (lib/operator/ghlist.js); the default 1 MiB overflowed on the open PR list.
+const ghRead = require("./lib/operator/ghlist").ghApi({ home: "/root" });
+const prTruth = require("./lib/operator/prtruth").createPrTruth({ ledger, api: ghRead, log, controls });
 async function checkDecisions() {
   if (checkingDecisions) return; checkingDecisions = true;
+  try { await prTruth.tick(); } catch (e) { log(`prtruth: ${e.message}`); }
   try { await decisions.tick(); } catch (e) { log(`decisions: ${e.message}`); } finally { checkingDecisions = false; }
   if (Object.values(ledger.data.jobs).some((j) => j.state === "queued")) drain();
 }
@@ -340,8 +375,16 @@ const sentryIssues = async (query, period) => {
   if (!r.ok) throw new Error(`Sentry ${r.status}`);
   return (await r.json()).map((i) => ({ id: i.id, shortId: i.shortId, title: i.title, culprit: i.culprit, count: i.count, users: i.userCount, firstSeen: i.firstSeen, release: i.lastRelease?.shortVersion }));
 };
+// Keir 11.3 (owner, 2026-11-21): a failed turn opens its incident in code, at once, with no model and no staff approval.
+// Three places ask it to look: a one-minute probe (two small reads; the full read only when something looks wrong), the
+// five-minute watch tick, and every Watchkeeper turn observation. It runs its own lock files beside the ledger.
+const turnIncidents = require("./lib/operator/turnincidents").createTurnIncidents({ ledger, mcp, controls, log,
+  config: { supportDeferred: () => config.supportDeferred(), taskLifetimeMs: config.taskLifetimeMs },
+  lockDir: path.join(config.stateDir, "turn-incidents"), onOpened: () => drain() });
+config.turnIncidents = turnIncidents;
+tickers.every("turnincidents", 60000, async () => { await turnIncidents.probe(); }, { immediateMs: 15000 });
 const watch = createWatch({ ledger, mcp, log, config: { enabled: env.KEIR_WATCH !== "0", mode: env.KEIR_WATCH === "report" ? "report" : "active" }, sentry: sentryIssues,
-  viewPage: (url) => require("./lib/operator/capabilities").viewPage(url), propose: (p) => broker.proposeIncident(p) });
+  viewPage: (url) => require("./lib/operator/capabilities").viewPage(url), propose: (p) => broker.proposeIncident(p), turnIncident: (turn) => turnIncidents.incidentForTurn(turn) });
 broker.setWatch(watch);
 const engineering = createEngineering({ ledger, config });
 const accountAudit = require("./lib/operator/account-audit").createAccountAudit({ ledger, mcp, config });
@@ -360,13 +403,19 @@ async function watchTick() {
     // game_overview is unavailable. Each sensor isolates its own failures.
     const overview = await mcp.call("gamestate", "game_overview", {}, false).catch((e) => { log(`watch overview: ${e.message}`); return null; });
     const turn = overview?.turn == null ? undefined : Number(overview.turn);
+    // Keir 11.2: the turn clock other parts read without a call of their own (closing checks, turn promises).
+    if (Number.isFinite(turn)) (ledger.data.watch ||= {}).turnClock = { turn, nextTurn: Date.parse(overview.nextTurn || "") || null, iteration: overview.iteration?.number ?? null, paused: Boolean(overview.paused), at: Date.now() };
+    // Keir 11.3 (release review M1): the turn incident check runs first, so a failed turn already has Keir's incident
+    // when the watch decides whether to propose one to staff.
+    await turnIncidents.check({ source: "watch" });
     const r = await watch.tick({ turn });
     if (r.raised?.length) { log(`watch raised ${r.raised.join(", ")}`); if (config.rolesEnabled) engineering.tick(); drain(); }
   } catch (e) { log(`watch: ${e.message}`); }
 }
 tickers.every("watch", 5 * 60000, watchTick, { immediateMs: 1000 });
 const { createCiWatch } = require("./lib/operator/ciwatch");
-const ciApi = (args) => new Promise((resolve, reject) => require("node:child_process").execFile("/usr/bin/gh", ["api", ...args], { timeout: 60000, env: { PATH: "/usr/local/bin:/usr/bin:/bin", HOME: "/root" } }, (e, out) => e ? reject(e) : resolve(JSON.parse(out || "null"))));
+// Keir 11.2 fourth pass: a large buffer (lib/operator/ghlist.js); the default 1 MiB overflowed on the open PR list.
+const ciApi = require("./lib/operator/ghlist").ghApi({ home: "/root" });
 const ciWatch = createCiWatch({ ledger, api: ciApi, log, onWaiting: (job, info) => broker.waitingUpdate(job, info) });
 // Developer changes related to open tickets (owner, 2026-10-14).
 const { createDevMerges } = require("./lib/operator/devmerges");
@@ -378,36 +427,143 @@ codingWorkersInst = createCodingWorkers({ ledger, api: ciApi, write: ciApi, mcp,
   model: config.providerOverride.startsWith("claude:") ? config.providerOverride.split("@")[0].split(":")[1] : undefined,
   effort: config.effortOverride || "high",
   probe: (service) => new Promise((resolve) => require("node:child_process").execFile(env.KEIR_DEPLOYED_SHA_CMD || "/opt/lakeside-platform/host/ahd-deployed-sha.sh", [service], { timeout: 45000 }, (e, out) => resolve(e ? null : String(out || "").trim()))) });
+// Owner rule 2026-11-23 (always a worker): lift the pauses Keir's own older staff hand-off left on tickets.
+try { const lifted = require("./lib/operator/ticketpause").liftKeirEscalationPauses(ledger.data, Date.now()); if (lifted.length) { ledger.audit("escalation_pauses_lifted", { tickets: lifted }); ledger.save(); log(`lifted Keir's own staff hand-off pauses: ${lifted.join(", ")}`); } }
+catch (e) { log(`escalation pause lift: ${e.message}`); }
+// Owner rule 2026-11-23 (handback.js): tickets handed back to Keir with "HANDOFF TO KEIR" on their kanban card. The
+// note reaches the ticket task once per change; each named fix is checked against the live build every 5 minutes and
+// the task is woken to post "fix is live" only when the running web (and turn worker) contain its merge commit.
+tickers.every("handbacks", 5 * 60000, async () => {
+  const hb = require("./lib/operator/handback");
+  const cards = new Map();
+  for (const lane of ["now", "next", "blocked"]) {
+    try { const r = await mcp.call("ops-knowledge", "kanban_list", { lane, limit: 200 }, false); for (const c of (Array.isArray(r) ? r : r?.items || [])) if (hb.isHandback(c)) cards.set(c.id, c); }
+    catch (e) { log(`handbacks: kanban_list ${lane}: ${e.message}`); }
+  }
+  const book = (ledger.data.handbacks ||= {});
+  for (const c of cards.values()) {
+    const h = hb.parse(c);
+    for (const n of h.tickets) {
+      const root = ledger.data.jobs[ledger.data.seen[`ticket:${n}`]];
+      if (!root || root.channelClosed || root.resolved) continue;
+      const prev = book[n];
+      if (!prev || prev.at !== h.at || prev.card !== h.card) {
+        book[n] = { ...h, ticket: n, seenAt: Date.now(), liveAt: prev?.card === h.card ? prev.liveAt || null : null };
+        root.handback = { card: h.card, prs: h.prs, at: h.at, liveAt: book[n].liveAt };
+        (root.inbox ||= []).push({ role: "system", authorId: "handback", at: new Date().toISOString(), content: hb.inboxNote(h) });
+        if (!["running", "queued"].includes(root.state) && !require("./lib/operator/machines").JOB_TERMINAL.includes(root.state)) { root.state = "queued"; root.wakeAt = 0; }
+        ledger.audit("handback_received", { ticket: n, card: h.card, prs: h.prs }); ledger.save(); drain();
+      }
+      const rec = book[n];
+      if (rec.liveAt || !rec.prs?.length) continue;
+      const results = [];
+      for (const pr of rec.prs) { try { results.push([pr, await broker.liveFix(pr)]); } catch (e) { results.push([pr, { live: false, reason: e.message }]); } }
+      rec.checkedAt = Date.now(); rec.lastReason = results.filter(([, v]) => !v.live).map(([pr, v]) => `#${pr}: ${v.reason}`).join("; ").slice(0, 300) || null;
+      if (results.every(([, v]) => v.live)) {
+        rec.liveAt = Date.now(); root.handback = { ...(root.handback || {}), liveAt: rec.liveAt };
+        const [pr, v] = results[0];
+        (root.inbox ||= []).push({ role: "system", authorId: "handback-live", at: new Date().toISOString(), content: hb.liveNote(rec, pr, v) });
+        if (!["running", "queued"].includes(root.state) && !require("./lib/operator/machines").JOB_TERMINAL.includes(root.state)) { root.state = "queued"; root.wakeAt = 0; }
+        ledger.audit("handback_fix_live", { ticket: n, card: rec.card, prs: rec.prs }); drain();
+      }
+      ledger.save();
+    }
+  }
+});
+// Owner rule 2026-11-23: who already has each open ticket (a developer agent, staff, a worker, a PR), refreshed every
+// 10 minutes so the stuck-ticket sweep stays quiet on tickets someone else is working.
+tickers.every("ticket-owners", 10 * 60000, async () => {
+  const roots = Object.values(ledger.data.jobs).filter((j) => j.kind === "ticket" && j.ticket && !j.codingParent && !j.channelClosed && !j.resolved && !require("./lib/operator/machines").JOB_TERMINAL.includes(j.state) && j.state !== "running");
+  for (const j of roots.slice(0, 12)) { try { await broker.ownedElsewhere(j, j.ticket); } catch (e) { log(`ticket-owners ${j.ticket}: ${e.message}`); } }
+});
 tickers.every("codingworkers", 60000, async () => {
   try { await codingWorkersInst.tick(); } catch (e) { log(`codingworkers: ${e.message}`); }
   if (Object.values(ledger.data.jobs).some((j) => j.state === "queued")) drain();
 }, { immediateMs: 30000 });
+// Keir 10.3 shift log: a model-free world summary refreshed every 10 minutes, injected into every ticket activation (lib/operator/shiftlog.js).
+const shiftLog = require("./lib/operator/shiftlog").createShiftLog({ ledger, mcp, api: ciApi, log });
+require("./lib/operator/continuity").setShiftLog(shiftLog);
+tickers.every("shiftlog", 10 * 60000, () => shiftLog.refresh(), { immediateMs: 20000, maxMs: 60000 });
+// Keir review sweep (2026-11-18): what Ask and Keir flag for a human becomes internal Keir tasks, 3 per sweep and 12 per day (lib/operator/reviewsweep.js). KEIR_REVIEW_SWEEP=0 turns it off.
+const reviewSweep = require("./lib/operator/reviewsweep").createReviewSweep({ ledger, config, events, log, wake: () => drain(), held: () => Boolean(killSwitch.state()?.engaged), enabled: env.KEIR_REVIEW_SWEEP !== "0" });
+tickers.every("reviewsweep", require("./lib/operator/reviewsweep").SWEEP_MS, () => reviewSweep.sweep(), { immediateMs: 90000, maxMs: 60000 });
 tickers.every("devmerges", 5 * 60000, async () => {
   try { await devMerges.tick(); } catch (e) { log(`devmerges: ${e.message}`); }
   if (Object.values(ledger.data.jobs).some((j) => j.state === "queued")) drain();
 });
 // Owner approval pings: a developer PR green except the owner's own approval (owner, 2026-11-03).
 const { createOwnerWait } = require("./lib/operator/ownerwait");
-const ownerWait = createOwnerWait({ ledger, api: ciApi, log, drain: () => drain() });
+const ownerWait = createOwnerWait({ ledger, api: ciApi, log, drain: () => drain(), controls });
 tickers.every("ownerwait", 5 * 60000, async () => {
   try { await ownerWait.tick(); } catch (e) { log(`ownerwait: ${e.message}`); }
 });
+// Keir 11.2: a decision's kanban card closes with the decision; at start and every six hours, open questions on closed
+// tickets are withdrawn so their cards and DMs close too (lib/operator/decisioncards.js).
+const decisionCards = require("./lib/operator/decisioncards").createDecisionCards({ ledger, mcp, config, log, controls,
+  readTicket: (number) => mcp.call("support", "support_get", { kind: "ticket", number }, false, AbortSignal.timeout(15000)) });
+tickers.every("decisioncards", 60000, () => decisionCards.tick(), { immediateMs: 3 * 60000, maxMs: 2 * 60000 });
+tickers.every("decisioncardsweep", 6 * 3600000, () => decisionCards.sweepClosedTickets(), { immediateMs: 2 * 60000, maxMs: 5 * 60000 });
+// Keir 11.2: every open Keir PR gets one ask, a repair, a plain blocked line, or a close with a note (lib/operator/keirprs.js).
+// Writes go out as keir-bot when its token is set. KEIR_STALE_PR_DAYS (default 5) sets when an orphaned PR is closed as stale.
+const ghKeir = require("./lib/operator/ghlist").ghApi({ home: "/root", token: config.githubReviewerToken || "" });
+// Closes (KEIR_OPEN_PR_CLOSES) and branch deletions (KEIR_OPEN_PR_BRANCH_DELETES) are off until the owner turns them on;
+// GitHub writes need KEIR_GITHUB_TOKEN; KEIR_PR_CLOSE_GRACE_HOURS (48) is the first-sight and warning grace.
+const keirPrs = require("./lib/operator/keirprs").createKeirPrs({ ledger, api: ciApi, write: ghKeir, config, log, drain: () => drain(), controls,
+  staleDays: Number(env.KEIR_STALE_PR_DAYS || 5), graceHours: Number(env.KEIR_PR_CLOSE_GRACE_HOURS || 48) });
+tickers.every("keirprs", 60 * 60000, async () => { await keirPrs.tick(); }, { immediateMs: 10 * 60000, maxMs: 5 * 60000 });
 tickers.every("ciwatch", 60000, async () => {
   try { await ciWatch.tick(); } catch (e) { log(`ciwatch: ${e.message}`); }
+  // Keir 10: cards move on receipts, without a model run (broker.stageTick).
+  try { await broker.stageTick?.(); } catch (e) { log(`stage engine: ${e.message}`); }
   if (Object.values(ledger.data.jobs).some((j) => j.state === "queued")) drain();
 });
 // Keir 8.4: stuck-ticket sweeper and the daily trust report.
-const sweeper = require("./lib/operator/sweeper").createSweeper({ ledger, config: { sweeperEnabled: env.KEIR_SWEEPER !== "0" }, log, killSwitch, wake: () => drain(),
-  investigate: (root, o) => (codingWorkersInst ? codingWorkersInst.queueInvestigation({ job: root, reason: o.reason }) : { skipped: true, permanent: true, reason: "coding workers are not running" }),
-  held: (job) => {
+const ticketHeld = (job) => {
     if (config.supportDeferred(job)) return "the ticket supervisor owns it";
     const hold = admissionHold(rootJob(job, ledger.data.jobs), { now: Date.now(), claimedBy: (id) => ledger.data.channels[id]?.claimedBy });
     if (["staff-owned", "staff-active", "closure-grace"].includes(hold)) return hold;
     if (require("./lib/operator/supporttakeover").held(ledger.data, job)) return "taken over by staff";
     if (require("./lib/operator/ticketpause").pauseFor(ledger.data, job)) return "paused by the owner";
     return null;
-  } });
+};
+const sweeper = require("./lib/operator/sweeper").createSweeper({ ledger, config: { sweeperEnabled: env.KEIR_SWEEPER !== "0" }, log, killSwitch, wake: () => drain(),
+  investigate: (root, o) => (codingWorkersInst ? codingWorkersInst.queueInvestigation({ job: root, reason: o.reason, stall: Boolean(o.stall) }) : { skipped: true, permanent: true, reason: "coding workers are not running" }),
+  held: ticketHeld });
+
+// Keir 10: failure scan every 15 minutes (new kinds, spikes, release regressions) files one card per fingerprint; retention daily.
+const failureCard = async ({ title, detail, existingCardId, fingerprint }) => {
+  if (existingCardId) { await mcp.call("ops-knowledge", "work_report", { id: existingCardId, event: "progress", actor: "keir", summary: title.slice(0, 200), idempotency_key: `failure:${fingerprint}:${Math.floor(Date.now() / 21600000)}` }, true); return existingCardId; }
+  const card = await mcp.call("ops-knowledge", "kanban_add", { product: "lakeside-mcp", area: "keir", kind: "bug", lane: "inbox", actor: "keir", title, detail: detail.slice(0, 19000) }, true);
+  return Number(card?.id) || null;
+};
+if (failures) tickers.every("failures", 15 * 60000, async () => {
+  const r = await failures.scan(Date.now(), { file: env.KEIR_FAILURE_CARDS === "0" ? null : failureCard, sentry: failureSentry });
+  if (r.filed.length) log(`failures: ${r.filed.length} alert(s) filed`);
+  const day = new Date().toISOString().slice(0, 10), st = (ledger.data.failureState ||= {});
+  if (st.retentionDay !== day) { st.retentionDay = day; const ret = require("./lib/operator/retention"); ret.run({ stateDir: config.stateDir, protect: ret.protectedIds({ db: events.db, jobs: ledger.data.jobs }), apply: env.KEIR_RETENTION === "apply", log }); ledger.save(); }
+  if (env.KEIR_FAILURE_DM === "1" && st.dmDay !== day) { st.dmDay = day; ledger.notify(`failures-digest:${day}`, "owner", failures.digest()); ledger.save(); }
+}, { immediateMs: 120000 });
+tickers.every("answerfeedback", 10 * 60000, async () => { await answerFeedback.sweep(); }, { immediateMs: 3 * 60000 });
 tickers.every("sweeper", 10 * 60000, async () => { sweeper.tick(); drain(); }, { immediateMs: 2 * 60000 });
+// Keir 11.2: a follow-up promised to a player wakes its ticket when due, even a blocked one; two failed wakes post one plain
+// "can't confirm yet" line and tell staff once (lib/operator/promises.js).
+const promiseKeeper = require("./lib/operator/promises").createPromises({ ledger, log, controls, held: (job) => ticketHeld(job), post: (n, text) => broker.promiseFallback(n, text),
+  dispatch: (job, reason) => { if (!codingWorkersInst) return null; const out = codingWorkersInst.queueInvestigation({ job, reason, stall: true }); return out && (!out.skipped || out.active) ? out : null; } });
+// Keir 11.2: finding jobs blocked with no question, parked with nothing changing, or from an old world are closed with a record.
+tickers.every("findingexpiry", 30 * 60000, async () => { require("./lib/operator/closing").expireFindings(ledger, { now: Date.now(), config: closingSettings, controls }); }, { immediateMs: 5 * 60000 });
+tickers.every("promises", 5 * 60000, async () => { const r = await promiseKeeper.tick(); if (r.woke) drain(); }, { immediateMs: 3 * 60000 });
+// Keir 11.1: keeps live evidence trackers current, once per settled turn, silently (KEIR_EVIDENCE_MONITOR=0 turns it off).
+// Page-only: no Discord post, no model call, no job created or revived. Ends at 24 h, stop, pause, takeover, kill switch, closed ticket or a wrong world.
+const evidenceMonitor = require("./lib/operator/evidencemonitor").createMonitor({ ledger, config, log,
+  read: (tool, args, signal) => mcp.call("gamestate", tool, args, false, signal),
+  currentTurn: async (signal) => (await mcp.call("gamestate", "game_overview", {}, false, signal)).turn,
+  readTicket: (number, signal) => mcp.call("support", "support_get", { kind: "ticket", number }, false, signal),
+  held: () => Boolean(killSwitch.state()?.engaged) });
+if (env.KEIR_EVIDENCE_MONITOR !== "0") tickers.every("evidencemonitor", 60000, ({ signal }) => evidenceMonitor.tick({ signal }), { immediateMs: 45000, maxMs: 90000 });
+// Keir 10.1.9: the closing rule. Resolves answered tickets on confirmation or six quiet hours (KEIR_AUTOCLOSE=0 turns it off).
+const autoCloser = require("./lib/operator/autoclose").createAutoCloser({ ledger, broker, config: { ...config, autoCloseEnabled: env.KEIR_AUTOCLOSE !== "0" }, log, killSwitch, held: ticketHeld,
+  cardDone: async (id) => { const c = await mcp.call("ops-knowledge", "kanban_get", { id }, false); return Number(c?.id) === Number(id) && c.lane === "done"; } });
+tickers.every("autoclose", 10 * 60000, async () => { const r = await autoCloser.tick(); if (r.closed?.length) log(`autoclose: closed ${r.closed.map((c) => `${c.ticket}(${c.rule})`).join(", ")}`); }, { immediateMs: 5 * 60000 });
 const guardianStatus = () => { try { return JSON.parse(require("node:fs").readFileSync(env.KEIR_GUARDIAN_STATUS_FILE || "/var/lib/keir-guardian/status.json", "utf8")); } catch { return null; } };
 const trustReporter = require("./lib/operator/trustreport").createTrustReporter({ ledger, config, log, killSwitch, mcp, readGuardian: guardianStatus });
 tickers.every("trustreport", 5 * 60000, async () => { await trustReporter.tick(); });
@@ -418,6 +574,11 @@ const developerWatch = createDeveloperWatch({ ledger, mcp, log, held: (job) => c
 tickers.every("developerwatch", 60000, async () => {
   try { await developerWatch.tick(); } catch (e) { log(`developerwatch: ${e.message}`); }
   if (Object.values(ledger.data.jobs).some((j) => j.state === "queued")) drain();
+});
+// Keir 10.1: model-free watchdog over open tickets (moderation, unowned, spinning, waiting, silent).
+const ticketWatch = require("./lib/operator/ticketwatch").createTicketWatch({ ledger, mcp, config, log });
+if (env.KEIR_TICKET_WATCH !== "0") tickers.every("ticketwatch", 5 * 60000, async () => {
+  try { await ticketWatch.tick(); } catch (e) { log(`ticketwatch: ${e.message}`); }
 });
 // Keir 3.0: six lanes, one per admission slot (two conversation, one owner,
 // two investigation, one coding), so replies and owner corrections never
@@ -461,6 +622,7 @@ function digest() {
     `Tickets opened: ${d.intake.filter((x) => x.at > since).length}. PRs opened: ${prs.length}${prs.length ? "\n" + prs.map((u) => "- " + u).join("\n") : ""}`,
     done.length ? `Finished:\n${done.slice(-8).map(line).join("\n")}` : "",
     open.length ? `Still open (${open.length}):\n${open.slice(0, 8).map((j) => line(j) + ` [${j.state}]`).join("\n")}` : "Nothing open.",
+    answerFeedback.digestLine(since),
     alerts.length ? `Logged, not sent (${alerts.length}): ${[...new Set(alerts.map((a) => a.key.split(":")[0]))].join(", ")}` : ""].filter(Boolean);
   d.digestDate = today;
   ledger.notify(`digest:${today}`, "owner", parts.join("\n\n"));
@@ -483,7 +645,7 @@ async function flushOutbox() {
     // Resume safety: an acknowledgment, or a message for a task that already
     // finished, that is older than the resume horizon would arrive as noise.
     const staleJob = typeof entry.destination === "string" && entry.destination.startsWith("channel:") ? ledger.data.jobs[entry.destination.slice(8)] : null;
-    if (Date.now() - (entry.at || 0) > RESUME_HORIZON_MS && (key.startsWith("ack:") || (staleJob && ["done", "cancelled", "dismissed"].includes(staleJob.state)))) {
+    if (Date.now() - (entry.at || 0) > RESUME_HORIZON_MS && (key.startsWith("ack:") || (staleJob && JOB_TERMINAL.includes(staleJob.state)))) {
       entry.deliveredAt = Date.now(); entry.skipped = "stale on resume"; ledger.audit("outbox_skipped_stale", { key }); ledger.save(); continue;
     }
     try {
@@ -511,8 +673,14 @@ async function flushOutbox() {
       let dmId, clean;
       if (channelJob) {
         if (!channelJob.replyChannel || channelJob.replyChannel !== channelJob.source?.channelId) throw new Error("untrusted channel destination");
+        // Keir 11.1: a chart staged by present_evidence goes on this answer's first message, with its report link.
+        require("./lib/operator/evidencedelivery").attachOutbox(ledger, key, entry, channelJob, { at: Date.now() });
         // Only Keir's own rendered charts may carry an attachment into a channel.
-        if (entry.files?.length && !(entry.chart && entry.files.every((f) => f.chart && /\/artifacts\/chart-[a-f0-9]{12}-[a-f0-9]{12}\.png$/.test(f.path)))) throw new Error("private attachments cannot be delivered to channels");
+        // Keir 11.4: and its labelled interface previews (render_preview), while image delivery is on.
+        const ownImage = (entry.chart && entry.files.every((f) => f.chart && /\/artifacts\/chart-[a-f0-9]{12}-[a-f0-9]{12}\.png$/.test(f.path)))
+          || (entry.preview && entry.files.every((f) => f.preview && /\/artifacts\/preview-[a-f0-9]{12}-[a-f0-9]{12}\.png$/.test(f.path)));
+        if (entry.files?.length && !ownImage) throw new Error("private attachments cannot be delivered to channels");
+        if (entry.preview && !(config.controls || require("./lib/operator/controls").DEFAULT_CONTROLS).gate("imageDelivery").act) { entry.deliveredAt = Date.now(); entry.skipped = "image delivery is off"; ledger.save(); continue; }
         const channel = await discord("GET", `/channels/${channelJob.replyChannel}`);
         if (channel.guild_id !== config.guildId) throw new Error("reply channel outside configured guild");
         clean = redactSecrets(entry.content);
@@ -524,24 +692,36 @@ async function flushOutbox() {
         const recipient = entry.destination === "owner" ? config.ownerId : entry.destination;
         if (![config.ownerId, ...config.staffIds].includes(recipient)) throw new Error("untrusted notification recipient");
         dmId = await ensureDm(recipient);
-        clean = recipient === config.ownerId ? ownerText(entry.content) : redactSecrets(entry.content);
+        // Keir 11.4: owner and staff DMs never show UTC; clock times become ET.
+        clean = require("./lib/operator/ownercopy").etTimes(recipient === config.ownerId ? ownerDmText(entry.content) : redactSecrets(entry.content));
       }
       // Keir 8.4.1: a channel reply goes out as a few short messages a moment apart (one outbox entry, one update).
       const text = clean.replace(/[\u2013\u2014]/g, ",");
-      const chunks = channelJob && !entry.files?.length && !entry.components ? splitReply(text).flatMap((c) => chunkMessage(c)) : chunkMessage(text);
+      // Keir 11.1: an answer carrying evidence (chart or report link) is one message, so the link never drifts onto a later part.
+      const chunks = channelJob && !entry.files?.length && !entry.components && !require("./lib/operator/evidencedelivery").carries(entry) ? splitReply(text).flatMap((c) => chunkMessage(c, 2000)) : chunkMessage(text);
+      const lastRow = entry.components || answerFeedback.components(key, entry, channelJob);
       for (let i = entry.deliveredChunks || 0; i < chunks.length; i++) {
         if (channelJob && i > 0) await new Promise((r) => setTimeout(r, replyGapMs));
         if (ledger.data.control?.stopped && !entry.controlResponse) continue outboxEntries;
         if (require("./lib/operator/supporttakeover").suppressOutbox(ledger, key, entry, Date.now())) continue outboxEntries;
+        if (entry.answerTo && require("./lib/operator/conversationturn").superseded(channelJob, entry)) {
+          entry.skipped = "superseded by a newer Discord turn"; entry.deliveredAt = Date.now();
+          ledger.audit("outbox_superseded", { key, job: channelJob.id, deliveredChunks: entry.deliveredChunks || 0 });
+          ledger.save(); continue outboxEntries;
+        }
         const files = i === 0 ? entry.files || [] : [];
         // Answers thread under the request that asked for them.
-        const reference = channelJob && i === 0 && !key.startsWith("ack:") && snowflake(channelJob.source?.messageId) ? { message_reference: { message_id: channelJob.source.messageId, fail_if_not_exists: false } } : {};
-        const sent = await discord("POST", `/channels/${dmId}/messages`, { content: chunks[i], allowed_mentions: { parse: [] }, nonce: `${entry.id}-${i}`, enforce_nonce: true, ...reference,
-          ...(entry.components && i === chunks.length - 1 ? { components: entry.components } : {}),
+        const reference = channelJob && i === 0 && !key.startsWith("ack:") && snowflake(entry.answerTo || channelJob.source?.messageId) ? { message_reference: { message_id: entry.answerTo || channelJob.source.messageId, fail_if_not_exists: false } } : {};
+        // Owner rule 2026-11-23: no link previews in the owner's DMs (flag 4 = SUPPRESS_EMBEDS).
+        const ownerDm = (!channelJob && entry.destination === "owner") || (channelJob && channelJob.role === "owner" && !channelJob.source?.guildId);
+        const sent = await discord("POST", `/channels/${dmId}/messages`, { content: chunks[i], allowed_mentions: { parse: [] }, nonce: `${entry.id}-${i}`, enforce_nonce: true, ...reference, ...(ownerDm ? { flags: 4 } : {}),
+          ...(lastRow && i === chunks.length - 1 ? { components: lastRow } : {}),
           ...(files.length ? { attachments: files.map((f, id) => ({ id, filename: f.name })) } : {}) }, files);
         if (entry.decision && i === chunks.length - 1) { entry.sentContent = chunks[i]; decisions.delivered(entry, dmId, sent.id); }
         if (channelJob) conversation.record({ id: dmId }, { ...sent, content: chunks[i], author: { id: config.botId, bot: true, username: "Keir" }, timestamp: sent.timestamp || new Date().toISOString() });
+        if (i === 0 && entry.evidence) require("./lib/operator/evidencedelivery").outboxSent(ledger, key, entry, sent, Date.now(), chunks[0]);
         entry.messageIds ||= []; entry.messageIds.push(sent.id); entry.deliveredChunks = i + 1; ledger.save();
+        if (!entry.components && lastRow && i === chunks.length - 1) await answerFeedback.delivered(dmId, sent.id, channelJob);
       }
       entry.deliveredAt = Date.now(); ledger.save();
       events.append("delivery", { taskId: channelJob ? taskIdOf(channelJob, ledger.data.jobs) : null, attemptId: channelJob?.id || null, ticket: channelJob?.ticket || null,
@@ -553,7 +733,10 @@ async function flushOutbox() {
         discord("DELETE", `/channels/${dmId}/messages/${id}`).catch(() => {});
       }
     } catch (e) {
-      entry.attempts++; entry.retryAt = Date.now() + Math.min(3600000, 30000 * 2 ** Math.min(7, entry.attempts)); entry.error = redactSecrets(e.message); ledger.save(); log(`owner delivery retry: ${e.message}`);
+      entry.attempts++; entry.retryAt = Date.now() + Math.min(3600000, 30000 * 2 ** Math.min(7, entry.attempts)); entry.error = redactSecrets(e.message);
+      // Keir 11.1: an upload the answer cannot carry is dropped, and the answer goes as text on the next pass.
+      require("./lib/operator/evidencedelivery").outboxFallback(ledger, key, entry, e, Date.now());
+      ledger.save(); log(`owner delivery retry: ${e.message}`);
     }
   }
   } finally { delivering = false; }
@@ -564,7 +747,7 @@ async function flushOutbox() {
 function stopModerationTicket(channelId, number, category = "moderation") {
   const job = ledger.data.jobs[ledger.data.seen[`ticket:${number}`]];
   for (const j of Object.values(ledger.data.jobs)) {
-    if ((j === job || (j.channelId === channelId && j.kind === "ticket")) && !["done", "cancelled", "dismissed"].includes(j.state)) {
+    if ((j === job || (j.channelId === channelId && j.kind === "ticket")) && !JOB_TERMINAL.includes(j.state)) {
       j.state = "cancelled"; j.summary = category === "incident" ? "Incident ticket: staff own it; repeat reports merge into it." : "Moderation ticket: left to the moderators.";
       ledger.audit(`${category}_ticket_skipped`, { job: j.id, ticket: number });
     }
@@ -588,7 +771,7 @@ async function scan() {
         const first = await discord("GET", `/channels/${ch.id}/messages?after=0&limit=10`);
         const category = ticketCategory(first, config.botId) || "unknown";
         ledger.data.channels[ch.id] = { ...ledger.data.channels[ch.id], category };
-        if (category === "moderation" || category === "incident") stopModerationTicket(ch.id, ticketNumber(ch.name), category);
+        if (category === "moderation" || (category === "incident" && !ledger.data.keirIncidents?.[ticketNumber(ch.name)])) stopModerationTicket(ch.id, ticketNumber(ch.name), category);
         ledger.save();
       } catch (e) { log(`categorize ${ch.name}: ${e.message}`); }
     }
@@ -648,6 +831,17 @@ async function scan() {
     lifecycle.applyEffects(ledger, effects);
     if (closed) for (const slot of Object.values(active)) if (slot?.job.id === job.id) slot.controller.abort();
   }
+  // Keir 10.1.13: an ended ticket (channel deleted outside Keir, support record closed or resolved, resolution
+  // submitted) stops every job on it, so nothing posts or alerts afterwards. A job mid-turn finishes that turn;
+  // the post guard keeps it silent and its next wake ends it.
+  try {
+    const ts = require("./lib/operator/ticketstate"), d = ledger.data;
+    for (const n of new Set(Object.values(d.jobs).filter((j) => j.kind === "ticket" && j.ticket).map((j) => Number(j.ticket)))) {
+      const why = ts.endedReason(d, n);
+      if (!why) continue;
+      if (ts.closeTicketJobs(ledger, n, why, { channelGone: true, skipRunning: true })) ledger.save();
+    }
+  } catch (e) { log(`ended tickets: ${e.message}`); }
   // Performance sensors must not delay intake or the next support scan.
   if (!performanceReconciliation) {
     performanceReconciliation = require("./lib/operator/ticketoutcomes").reconcileTickets({ ledger,
@@ -740,13 +934,16 @@ function drain() {
   const now = Date.now();
   require("./lib/operator/workqueue").reviewWaits(ledger, config, now);
   selfRecovery.tick(active, { supportDeferred: (j) => config.supportDeferred(j), setTicketOwner: (t, o) => supportOwner.setTicketOwner(t, o, "self-recovery", {}), canRun: (j) => !(j.ticketPaused || config.supportDeferred(j) || d.channels[j.channelId]?.claimedBy || broker.supportDirectiveHeld(j) || staffHeld(j)) });
-  const wakeCtx = { now, config, claimedBy: (id) => d.channels[id]?.claimedBy, directiveHeld: (j) => broker.supportDirectiveHeld(j) };
+  const wakeCtx = { now, config, data: d, closing: closingSettings, claimedBy: (id) => d.channels[id]?.claimedBy, directiveHeld: (j) => broker.supportDirectiveHeld(j) };
   for (const j of Object.values(d.jobs)) {
     if (j.codingParent && !j.operatorRole) {
       const role = rootJob(j, d.jobs).operatorRole;
       if (["watchkeeper", "engineering"].includes(role)) j.operatorRole = role;
     }
+    const wasCapped = Boolean(j.wakeCappedAt);
     lifecycle.applyEffects(ledger, lifecycle.wakeStep(j, wakeCtx));
+    // Keir guardrails (2026-11-22): a wake cap hit on a ticket is a handoff to staff, not silence.
+    if (!wasCapped && j.wakeCappedAt && j.kind === "ticket" && j.ticket && !j.codingParent) broker.escalationCheck(j, { wakeCapped: true }).catch((e) => ledger.audit("escalation_check_failed", { job: j.id, error: String(e.message).slice(0, 160) }));
   }
   ledger.save();
   // Keir 3.0 admission: reserved conversation and owner capacity, aging so
@@ -755,20 +952,22 @@ function drain() {
   unreadWatchdog(d, now, staffHeld);
   const picks = pickForLanes(Object.values(d.jobs).filter((j) => !broker.supportDirectiveHeld(j)), active, { now,
     supportDeferred: (j) => config.supportDeferred(j) || config.engineeringEnabled && j.kind === "finding" && !j.operatorRole && Object.values(d.watch?.findings || {}).some((f) => f.jobId === j.id && !f.correlatedWith), claimedBy: (channelId) => d.channels[channelId]?.claimedBy });
-  for (const { lane, job } of picks) {
+  for (const { lane, job, replyOnly } of picks) {
     if (active[lane]) continue;
     supportOwner.incorporateFor(job);
     const stopTyping = presence.begin(job.replyChannel);
-    const controller = new AbortController(), startedAt = Date.now(); active[lane] = { job, controller, startedAt };
-    const deadline = setTimeout(() => controller.abort(), laneTimeoutMs(lane, config.maxTurnMs));
-    agent.run(job, controller.signal).catch((e) => {
-      const out = lifecycle.onRunError(job, e, { now: Date.now(), aborted: controller.signal.aborted, stopping, paused: d.paused, startedAt,
-        supportDeferred: (j) => config.supportDeferred(j), staffHeld, claimedBy: (id) => d.channels[id]?.claimedBy,
-        pauseFor: (j) => require("./lib/operator/ticketpause").pauseFor(d, j), staffActiveUntil: (j) => rootJob(j, d.jobs).staffActiveUntil || 0, redact: redactSecrets });
-      if (!out) return;
-      lifecycle.applyEffects(ledger, out.effects);
-      ledger.save();
-    }).finally(() => { broker.codingComplete?.(job); clearTimeout(deadline); stopTyping(); active[lane] = null; });
+    require("./lib/operator/activationslot").startActivation({ lane, job, active, timeoutMs: laneTimeoutMs(lane, config.maxTurnMs),
+      run: (signal) => agent.run(job, signal, { replyOnly }),
+      settle: (e, { aborted, timedOut, startedAt }) => {
+        if ((!aborted || timedOut) && !stopping) failures?.exception(e, "activation");
+        const out = lifecycle.onRunError(job, e, { now: Date.now(), aborted, timedOut, stopping, paused: d.paused, startedAt,
+          supportDeferred: (j) => config.supportDeferred(j), staffHeld, claimedBy: (id) => d.channels[id]?.claimedBy,
+          pauseFor: (j) => require("./lib/operator/ticketpause").pauseFor(d, j), staffActiveUntil: (j) => rootJob(j, d.jobs).staffActiveUntil || 0, redact: redactSecrets });
+        if (!out) return;
+        lifecycle.applyEffects(ledger, out.effects);
+        ledger.save();
+      },
+      after: () => { broker.codingComplete?.(job); stopTyping(); } });
   }
 }
 
@@ -791,10 +990,28 @@ const server = http.createServer(async (req, res) => {
   if (["/v5/watchkeeper/observations", "/v5/watchkeeper/heartbeat"].includes(req.url) && req.method === "POST") {
     if (!authorized(req) && !scopedToken(req, env.KEIR_WATCHKEEPER_TOKEN)) return reply(401, { error: "unauthorized" });
     let raw = ""; for await (const chunk of req) { raw += chunk; if (raw.length > 12000) return reply(413, { error: "too large" }); }
-    try { const input = JSON.parse(raw || "{}"); const result = req.url.endsWith("heartbeat") ? roles.heartbeat(input) : roles.observe(input); drain(); return reply(200, result); }
+    try { const input = JSON.parse(raw || "{}"); const result = req.url.endsWith("heartbeat") ? roles.heartbeat(input) : roles.observe(input);
+      // A turn failure seen by Watchkeeper (every minute) is checked for its incident at once, not at the next watch tick.
+      if (!req.url.endsWith("heartbeat") && ["game_turn_failed", "game_turn_stalled"].includes(input.kind)) turnIncidents.check({ source: "watchkeeper" }).catch(() => {});
+      drain(); return reply(200, result); }
     catch (e) { return reply(400, { error: String(e.message).slice(0, 200) }); }
   }
   if (!authorized(req)) return reply(401, { error: "unauthorized" });
+  if (req.url === "/v5/feedback" && req.method === "POST") {
+    let raw = ""; for await (const chunk of req) { raw += chunk; if (raw.length > 2000) return reply(413, { error: "too large" }); }
+    try { return reply(200, await answerFeedback.record(JSON.parse(raw || "{}"))); }
+    catch (e) { return reply(e.status || 502, { ok: false, error: String(e.message).slice(0, 200) }); }
+  }
+  if (req.url?.split("?")[0] === "/v5/feedback/summary" && req.method === "GET") {
+    const days = Number(new URL(req.url, "http://localhost").searchParams.get("days") || 30);
+    if (!Number.isFinite(days) || days <= 0 || days > 365) return reply(400, { error: "days must be between 0 and 365" });
+    return reply(200, answerFeedback.summary({ days }));
+  }
+  if (req.url.startsWith("/failures") && req.method === "GET" && failures) {
+    const q = new URL(req.url, "http://x").searchParams, m = /^(\d+)([hdm])$/.exec(q.get("since") || "24h");
+    const since = m ? Number(m[1]) * { h: 3600000, d: 86400000, m: 60000 }[m[2]] : 86400000;
+    return reply(200, { since: q.get("since") || "24h", stats: failures.stats, groups: failures.groups({ since, cls: q.get("class") || null, limit: Math.min(100, Number(q.get("limit")) || 30) }), release: failures.releaseRates(failures.releases()[0]) });
+  }
   if (req.url === "/v5/github/mention" && req.method === "POST") {
     let raw = ""; for await (const chunk of req) { raw += chunk; if (raw.length > 2000) return reply(413, { error: "too large" }); }
     try { return reply(202, await prMention.handle(JSON.parse(raw || "{}"))); }
@@ -870,7 +1087,7 @@ const server = http.createServer(async (req, res) => {
     try { const job = engineering.enqueue(JSON.parse(raw)); if (!job) return reply(409, { error: "engineering disabled or backlog full" }); drain(); return reply(202, { task: job.id, state: job.state }); }
     catch (e) { return reply(400, { error: String(e.message).slice(0, 200) }); }
   }
-  if (req.url === "/v5/trust/status" && req.method === "GET") return reply(200, { killSwitch: killSwitch.state(), limits: limits.get(), codingWorkers: codingWorkersInst?.status() || [], tickers: tickers.snapshot(), sweeper: sweeper.status(), trustReport: { lastDate: ledger.data.trust?.reports?.lastDate || null, lastFile: ledger.data.trust?.reports?.lastFile || null }, guardian: guardianStatus() });
+  if (req.url === "/v5/trust/status" && req.method === "GET") return reply(200, { killSwitch: killSwitch.state(), limits: limits.get(), codingWorkers: codingWorkersInst?.status() || [], tickers: tickers.snapshot(), sweeper: sweeper.status(), evidenceMonitor: evidenceMonitor.status(), switches: controls.settings(), turnIncidents: turnIncidents.status(), preview: { items: Object.keys(ledger.data.preview?.items || {}).length, updatedAt: ledger.data.preview?.updatedAt || null }, refusedPosts: Object.values(ledger.data.refusedPosts || {}).reduce((n, r) => n + r.length, 0), postDoubts: Object.values(ledger.data.postDoubts || {}).reduce((n, r) => n + r.length, 0), parkedJobs: Object.values(ledger.data.jobs).filter((j) => j.closing?.parked).length, trustReport: { lastDate: ledger.data.trust?.reports?.lastDate || null, lastFile: ledger.data.trust?.reports?.lastFile || null }, guardian: guardianStatus() });
   if (req.url === "/v5/trust/report" && req.method === "POST") { try { const r = await trustReporter.tick({ force: true }); drain(); return reply(200, { ok: true, text: r?.text, file: r?.file }); } catch (e) { return reply(500, { error: String(e.message).slice(0, 200) }); } }
   if (req.url === "/v5/trust/killswitch" && req.method === "POST") {
     let raw = ""; for await (const chunk of req) { raw += chunk; if (raw.length > 4000) return reply(413, { error: "too large" }); }
@@ -886,7 +1103,7 @@ const server = http.createServer(async (req, res) => {
   // Keir 3.0 operator visibility and the support handoff.
   if (req.url === "/v3/status" && req.method === "GET") {
     return reply(200, { supportOwner: supportOwner.status(), lanes: Object.fromEntries(Object.entries(active).map(([k, s]) => [k, s?.job.id || null])),
-      recoveries: (ledger.data.recoveries || []).slice(-10), feedback: (ledger.data.feedbackLog || []).slice(-10), selfReview: (ledger.data.selfReview?.runs || []).slice(-3), effectGate: effectShadow.summary(Date.now() - 7 * 86400000), shadow: shadowReport(ledger.data, { now: Date.now(), ownerId: config.ownerId, staffIds: config.staffIds }) });
+      recoveries: (ledger.data.recoveries || []).slice(-10), feedback: (ledger.data.feedbackLog || []).slice(-10), selfReview: (ledger.data.selfReview?.runs || []).slice(-3), effectGate: effectShadow.summary(Date.now() - 7 * 86400000) });
   }
   if ((req.url === "/v3/handoff" || req.url === "/v3/support-owner" || req.url === "/v3/ticket-owner" || req.url === "/v3/ticket-model" || req.url === "/v3/status-card") && req.method === "POST") {
     let body = ""; for await (const chunk of req) { body += chunk; if (body.length > 64000) return reply(413, { error: "too large" }); }
@@ -903,14 +1120,14 @@ const server = http.createServer(async (req, res) => {
     } catch (e) { return reply(400, { error: e.message }); }
   }
   if (req.url === "/channels" && req.method === "GET") {
-    const channels = new Set(Object.values(ledger.data.jobs).filter((j) => !["done", "cancelled", "dismissed"].includes(j.state) && snowflake(j.channelId)).map((j) => j.channelId));
+    const channels = new Set(Object.values(ledger.data.jobs).filter((j) => !JOB_TERMINAL.includes(j.state) && snowflake(j.channelId)).map((j) => j.channelId));
     for (const [id, c] of Object.entries(ledger.data.conversations || {})) if (c.until > Date.now()) channels.add(id);
     for (const id of Object.keys(ledger.data.summonedChannels || {})) channels.add(id);
     return reply(200, { channels: [...channels] });
   }
   const channelMatch = /^\/channel-status\/(\d{15,22})$/.exec(req.url);
   if (channelMatch && req.method === "GET") {
-    const jobs = Object.values(ledger.data.jobs).filter((j) => j.channelId === channelMatch[1] && !["done", "cancelled", "dismissed"].includes(j.state));
+    const jobs = Object.values(ledger.data.jobs).filter((j) => j.channelId === channelMatch[1] && !JOB_TERMINAL.includes(j.state));
     const conversation = ledger.data.conversations?.[channelMatch[1]];
     const standing = ledger.data.summonedChannels?.[channelMatch[1]];
     const live = standing || conversation?.until > Date.now();
@@ -1011,10 +1228,17 @@ async function tick() {
   finally { ticking = false; }
 }
 ledger.recover();
+// Throwaway Claude homes from runs that ended without cleanup (5275 by 2026-11-17): remove the ones older than a day that
+// no live process uses. Deferred so a large backlog does not delay startup, and never allowed to stop it.
+setTimeout(() => { try { const r = require("./lib/operator/cli-runtime")("claude-home").sweepStaleHomes({ stateDir: config.stateDir, log }); if (r.skipped) log(`claude homes sweep skipped: ${r.skipped}`); } catch (e) { log(`claude homes sweep failed: ${e.message}`); } }, 20000).unref();
 server.listen(positive("KEIR_OPERATOR_PORT", 9765), "127.0.0.1", () => { log("Keir operator started"); tick(); });
 // Every app request re-checks the caller's own ops session; nothing here trusts a header.
 // Keir as the owner's personal agent: threads, activity, ideas, watches, memory.
 const appAgent = createAppAgent({ ledger, config, app: appChannel, notebook, muse: appMuse, mcp, drain: () => drain() });
+// Owner ticket supervision: take a ticket from Support Keir for a personal
+// worker, direct it from the app, hand it back (ticketsupervision.js).
+const ticketSupervision = require("./lib/operator/ticketsupervision").createTicketSupervision({ ledger, config, mcp, discord, supportOwner, drain: () => drain() });
+tickers.every("supervision", 10000, async () => { try { ticketSupervision.tick(); } catch (e) { log(`supervision: ${e.message}`); } });
 const publicationRecovery = require("./lib/operator/publication-recovery").createPublicationRecovery({ ledger, config, log });
 publicationRecovery.tick().catch(e => log(`publication recovery: ${e.message}`));
 setInterval(() => publicationRecovery.tick().catch(e => log(`publication recovery: ${e.message}`)), 60000).unref();
@@ -1040,10 +1264,11 @@ updateTick();
 setInterval(updateTick, 20000).unref();
 const desktop = require("./lib/operator/desktop").createDesktopGateway({ mcp, readTools: JSON.parse(env.KEIR_DESKTOP_READ_TOOLS || "{}"), projects: () => { const file = env.KEIR_PROJECTS_MANIFEST; if (!file) return config.repositories; const entries = JSON.parse(fs.readFileSync(file, "utf8")).entries; // Only real repositories: git, a remote, not the infra/data/dormant "misc" category.
   return Object.fromEntries(Object.entries(entries).filter(([, project]) => project.git && project.remote && project.category !== "misc").map(([name, project]) => [name, project.path])); }, audit: tool => ledger.audit("desktop_tool", { tool }) });
-const appServer = createAppServer({ app: appChannel, sessionExchangeUrl: env.KEIR_APP_SESSION_EXCHANGE_URL || "http://127.0.0.1:9788/api/auth/native-session", agentRoutes: async (...args) => (await desktop.route(...args)) ?? (await appPush.route(...args)) ?? (await appQuestions.route(...args)) ?? (await appComputer.route(...args)) ?? appAgent.route(...args), artifactsDir: path.join(config.stateDir, "artifacts"), log,
+const appServer = createAppServer({ app: appChannel, sessionExchangeUrl: env.KEIR_APP_SESSION_EXCHANGE_URL || "http://127.0.0.1:9788/api/auth/native-session", agentRoutes: async (...args) => (await desktop.route(...args)) ?? (await appPush.route(...args)) ?? (await appQuestions.route(...args)) ?? (await appComputer.route(...args)) ?? (await ticketSupervision.route(...args)) ?? appAgent.route(...args), artifactsDir: path.join(config.stateDir, "artifacts"), log,
   authenticate: createAuthenticator({ config, checkUrl: env.KEIR_APP_AUTH_URL || "http://127.0.0.1:9788/api/auth/admin-check" }) });
 appServer.listen(positive("KEIR_APP_PORT", 9768), "127.0.0.1", () => log("Keir app channel started"));
-const appPush = createAppPush({ ledger, log, apns: createApns({ teamId: env.KEIR_APNS_TEAM_ID, keyId: env.KEIR_APNS_KEY_ID, keyFile: env.KEIR_APNS_KEY_FILE, topic: env.KEIR_APNS_TOPIC }) });
+// Optional, explicit path of the private supervisor's approval alert projection. Unset means no private approval pushes.
+const appPush = createAppPush({ ledger, log, attention: require("./lib/operator/supervisorattention").createAttentionReader({ dir: env.KEIR_APPROVAL_ATTENTION_DIR }), apns: createApns({ teamId: env.KEIR_APNS_TEAM_ID, keyId: env.KEIR_APNS_KEY_ID, keyFile: env.KEIR_APNS_KEY_FILE, topic: env.KEIR_APNS_TOPIC }) });
 setInterval(() => { appPush.tick().catch((e) => log(`app push: ${e.message}`)); }, 5000).unref();
 setInterval(() => { appComputer.cleanup().catch((e) => log(`app computer cleanup: ${e.message}`)); }, 5000).unref();
 // Keir 8.4.1: new player messages are found by this scan, so its period is the first wait a player feels (20 s before).
@@ -1055,13 +1280,17 @@ diaryTick();
 setInterval(diaryTick, 60000).unref();
 setInterval(drain, 1000);
 setInterval(() => flushOutbox().catch((e) => log(`outbox: ${e.message}`)), 1000);
+// Keir 11.1: evidence trackers end at 24 h, on stop, close, pause or takeover, across restarts.
+setInterval(() => { try { require("./lib/operator/evidencepages").sweep(ledger, Date.now()); } catch (e) { log(`evidence sweep: ${e.message}`); } }, 60000).unref();
+// Keir 11.1: a staged chart that missed its answer is recorded as released, never posted alone.
+setInterval(() => { try { require("./lib/operator/evidencedelivery").sweep(ledger, Date.now()); } catch (e) { log(`evidence delivery sweep: ${e.message}`); } }, 60000).unref();
 
 // Housekeeping keeps state small: finished tasks lose their workspaces after
 // an hour, unused shared checkouts after a day, artifacts after 30 days, and
 // finished tickets leave the ledger for an archive file after 7 days, other
 // finished tasks after six hours.
 function housekeeping() {
-  const d = ledger.data, now = Date.now(), terminal = ["done", "dismissed", "cancelled"];
+  const d = ledger.data, now = Date.now(), terminal = JOB_TERMINAL;
   const finished = (id) => { const j = d.jobs[id]; return !j || (terminal.includes(j.state) && now - (j.updatedAt || j.at || 0) > 3600000); };
   const ws = path.join(config.stateDir, "workspaces"), bases = path.join(config.stateDir, "base"), art = path.join(config.stateDir, "artifacts");
   let freed = 0;
@@ -1088,6 +1317,9 @@ function housekeeping() {
     if (terminal.includes(j.state) && now - (j.updatedAt || j.at || 0) > keep) { archived.push(JSON.stringify(j)); delete d.jobs[id]; }
   }
   if (archived.length) fs.appendFileSync(path.join(config.stateDir, "jobs-archive.jsonl"), archived.join("\n") + "\n", { mode: 0o600 });
+  // Keir 10.1: their actions and decisions follow them a week later.
+  const orphans = require("./lib/operator/orphans").sweepOrphans(d, now);
+  if (orphans.length) { fs.appendFileSync(path.join(config.stateDir, "records-archive.jsonl"), orphans.map((r) => JSON.stringify(r)).join("\n") + "\n", { mode: 0o600 }); ledger.audit("orphans_archived", { count: orphans.length }); }
   // Keir 6.1.1: finished tasks kept their per-activation scratch (evidence text
   // and numbers, read keys) for up to a week, about a fifth of a 10 MB ledger
   // that every save rewrites. A new activation resets all of it, so drop it an
@@ -1108,7 +1340,7 @@ function housekeeping() {
     const last = Math.max(0, ...(Array.isArray(rows) ? rows : []).map((r) => r.observedAt || Date.parse(r.at) || 0));
     if (now - last > 7 * 86400000) { delete d.channelContext[channel]; compacted++; }
   }
-  if (freed || archived.length || compacted) { ledger.audit("housekeeping", { freed, archived: archived.length, compacted }); ledger.save(); log(`housekeeping: removed ${freed} paths, archived ${archived.length} tasks, compacted ${compacted}`); }
+  if (freed || archived.length || compacted || orphans.length) { ledger.audit("housekeeping", { freed, archived: archived.length, compacted, orphans: orphans.length }); ledger.save(); log(`housekeeping: removed ${freed} paths, archived ${archived.length} tasks, compacted ${compacted}`); }
 }
 setTimeout(() => { try { housekeeping(); } catch (e) { log(`housekeeping: ${e.message}`); } }, 60000);
 setInterval(() => { try { housekeeping(); } catch (e) { log(`housekeeping: ${e.message}`); } }, 3600000);

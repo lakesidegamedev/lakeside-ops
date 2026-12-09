@@ -1,4 +1,5 @@
 "use strict";
+const { JOB_TERMINAL } = require("./machines");
 const { createHash } = require("node:crypto");
 // Keir 5.0 watch (owner, 2026-10-14): "no player is ever the first to notice".
 // Cheap deterministic sensors run after each processed turn and on their own
@@ -40,7 +41,7 @@ function warningPhase(a) {
   return match ? { phase: match[1], text: match[2] } : null;
 }
 const warningFingerprint = (text) => `turn:warning:${text.toLowerCase().replace(/\d+/g, "#").slice(0, 80)}`;
-const TERMINAL = ["done", "dismissed", "cancelled"];
+const TERMINAL = JOB_TERMINAL;
 // Keir 5.1 root cause (2026-10-15 audit: one line of credit fault became five
 // findings, three public issues and two competing PRs). The same error text
 // from any sensor is one cause: a Sentry "Error: X" and a turn phase failing
@@ -76,7 +77,7 @@ function finiteIssues(value, prefix = "", out = [], depth = 0) {
 }
 
 const LOCAL_BROWSER = /browserType\.launch|Executable doesn't exist|Cannot find module|Failed to launch|Host system is missing dependencies/i;
-function createWatch({ ledger, mcp, config = {}, now = () => Date.now(), sentry = null, viewPage = null, propose = null, log = () => {} }) {
+function createWatch({ ledger, mcp, config = {}, now = () => Date.now(), sentry = null, viewPage = null, propose = null, turnIncident = null, log = () => {} }) {
   const d = ledger.data;
   function state() {
     const w = (d.watch ||= {});
@@ -177,7 +178,7 @@ function createWatch({ ledger, mcp, config = {}, now = () => Date.now(), sentry 
       : `turn:${kind}:${phase}${a.phase ? "" : `:${a.turn}`}`;
     const samePhase = (f) => f.phaseFailure?.kind === kind && f.phaseFailure.phases.includes(phase) ||
       (f.sensor === "turns" && /^turn:\d+:phase-/.test(f.fp) && f.fp.endsWith(`:${kind}:${phase}`));
-    const rank = (f) => f.jobId && d.jobs[f.jobId] ? (["done", "dismissed", "cancelled"].includes(d.jobs[f.jobId].state) ? 1 : 2) : 0;
+    const rank = (f) => f.jobId && d.jobs[f.jobId] ? (JOB_TERMINAL.includes(d.jobs[f.jobId].state) ? 1 : 2) : 0;
     const candidates = Object.values(w.findings).filter((f) => !f.correlatedWith && f.state !== "resolved" &&
       (f.fp === key || f.phaseFailure?.key === key || (samePhase(f) && (cause ? !f.phaseFailure?.cause || f.phaseFailure.cause === cause : !f.phaseFailure?.cause))))
       .sort((x, y) => rank(y) - rank(x) || x.firstSeen - y.firstSeen);
@@ -213,12 +214,34 @@ function createWatch({ ledger, mcp, config = {}, now = () => Date.now(), sentry 
   }
 
   // Severe findings go to staff as an incident proposal, once each.
+  // Keir 10.0.3 (ticket 1831): turn findings during planned work (turns paused, maintenance on) are expected, not incidents.
+  async function plannedWork() {
+    const [lock, cfg] = await Promise.allSettled([mcp.call("turndiag", "lock_status", {}, false),
+      mcp.call("heal-ops", "heal_query", { env: "prod", collection: "gameConfig", filter: { _id: "default" }, projection: { maintenanceMode: 1 }, limit: 1 }, false)]);
+    const l = lock.status === "fulfilled" ? lock.value : null, m = cfg.status === "fulfilled" ? cfg.value?.docs?.[0]?.maintenanceMode : null;
+    if (l?.paused) return `turns are paused${l.pauseReason ? ` (${l.pauseReason})` : ""}`;
+    if (m && m !== "off") return `maintenance is ${m}`;
+    return null;
+  }
+  // Plain words for staff: a finding's evidence is often a JSON stamp.
+  function plainEvidence(f) {
+    try { const e = JSON.parse(f.evidence); if (e && e.kind === "turn-failed") return `Turn ${e.turn} failed to finish.`; } catch {}
+    return String(f.evidence || "").slice(0, 400);
+  }
   async function escalate() {
     if (!propose || config.mode === "report") return;
+    let planned;
     for (const f of Object.values(state().findings)) {
       if (!f.severe || f.proposed || f.state !== "raised") continue;
+      // Keir 11.3: a failed turn's incident is opened in code (turnincidents.js); no staff proposal waits beside it.
+      const covered = /^turn:/.test(f.fp) && turnIncident ? turnIncident(Number.isFinite(f.lastTurnSeen) ? f.lastTurnSeen : Number(/^turn:(\d+):/.exec(f.fp)?.[1])) : null;
+      if (covered) { f.proposed = now(); f.incident = covered; ledger.audit("watch_proposal_covered", { fp: f.fp, incident: covered }); continue; }
+      if (/^turn:/.test(f.fp)) {
+        if (planned === undefined) { try { planned = await plannedWork(); } catch { planned = null; } }
+        if (planned) { if (!f.heldFor) { f.heldFor = planned; ledger.audit("watch_proposal_held", { fp: f.fp, reason: planned }); } continue; }
+      }
       try {
-        const proposal = await propose({ title: f.title.slice(0, 180), summary: `Keir found this itself, before any player report. ${f.evidence.slice(0, 400)}`, severe: true, source: "watch", fingerprint: f.fp });
+        const proposal = await propose({ title: f.title.slice(0, 180), summary: `Keir's monitor found this before any player report. ${plainEvidence(f)}`, severe: true, source: "watch", fingerprint: f.fp });
         if (proposal?.messageId && !proposal.postError) f.proposed = now();
       }
       catch (e) { log(`watch propose: ${e.message}`); }

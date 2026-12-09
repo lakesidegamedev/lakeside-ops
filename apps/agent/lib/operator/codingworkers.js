@@ -1,4 +1,6 @@
 "use strict";
+const { hasDisclosure, withDisclosure } = require("./prdisclosure");
+const { JOB_TERMINAL } = require("./machines");
 // Keir 8.5: Keir ships its own bug and display fixes while the owner is away.
 //
 // Owner, 2026-11-06: "Yes, bug/display fixes only". For a code bug classed bugfix or display,
@@ -107,7 +109,7 @@ const RULES = `You are a headless Sonnet worker on the production ops box, start
 - Run EVERY command in the FOREGROUND. Never background a command, never "wait to be re-invoked": -p mode has no re-invocation. Poll CI in the foreground with a hard cap of 40 minutes, then write your report.
 - Work ONLY in your own git worktree (path below, created from origin/development). Never git checkout in /root/projects/AHDGame itself. Stage explicit files, never git add . or -A.
 - AHDGame is PUBLIC: no secrets, player names, Discord ids, ticket numbers, internal hosts or paths, or ops references in code, commits, branch names or PR text. Conventional commits (commitlint enforced).
-- The PR targets development. Add a versionless changelog note under the repo's unreleased changelog directory, following the existing files; its areas must each be one of engine, frontend, fullstack, backend. The PR body must carry a line "Change-class: <bugfix|display>" on its own line. Do not predict PR numbers.
+- The PR targets development. Add a versionless changelog note under the repo's unreleased changelog directory, following the existing files; its areas must each be one of engine, frontend, fullstack, backend. The PR body must carry a line "Change-class: <bugfix|display>" on its own line and end with the "## Conflict of interest" section (tick that the change does not affect a holding of yours). Do not predict PR numbers.
 - Do NOT merge, promote, deploy, restart services or touch systemd. Do NOT post to Discord or tickets. Prod data is READ-ONLY (gamestate and heal-ops read tools, no writes).
 - Code lookup: /root/bin/mcpcall.sh ops-knowledge code_search or code_exact, then read the real files in your worktree; rg for completeness.
 - Memory budget: shared production host. Run targeted tests (npx vitest run <files>) and a scoped tsc (npx tsc -p <tsconfig> --noEmit) once at the end. No full verify, no full test suite, no big heap.
@@ -178,7 +180,10 @@ function createCodingWorkers({
     const text = state === "needs_owner"
       ? `Coding worker ${run.id} (ticket ${run.ticket}) produced PR #${run.pr}, which needs the owner before it can ship: ${why}. Nothing was merged.`
       : `Coding worker ${run.id} (ticket ${run.ticket}) needs a person: ${why}. Nothing further will be merged for it.`;
-    tellTicket(run, `${text} Do not tell the player a fix is coming or live.`, { alert: true });
+    // Keir 10.2 (owner, 2026-11-17): a PR that needs the owner is never a text alert telling him to go approve it elsewhere.
+    // The ticket task is woken to call github merge, which puts the Approve / Decline button in his DMs.
+    const needsButton = state === "needs_owner" && run.pr;
+    tellTicket(run, needsButton ? `${text} Call the github tool with action merge and number ${run.pr} now (add an explanation once it asks): the owner gets an Approve or Decline button. Do not tell the player a fix is coming or live.` : `${text} Do not tell the player a fix is coming or live.`, { alert: !needsButton });
     return card(run, text, "progress");
   }
 
@@ -214,25 +219,30 @@ function createCodingWorkers({
 
   // Keir 8.5.1: hand an unverified cause to a read-only investigation worker. Skips are reported with
   // `permanent` when retrying cannot help (switched off, skip list, budget spent), so the sweeper escalates.
-  function queueInvestigation({ job, reason = "" }) {
+  // 2026-11-23 (tickets 1886, 1889, 1891): stall=true is a ticket that stopped moving (its task hit the wake cap, or it has
+  // waited hours on a card Keir filed for itself). The worker picks the ticket up whether or not the cause is marked
+  // unverified: it finds the cause or builds the bug or display fix, and a rule or balance finding becomes owner options.
+  function queueInvestigation({ job, reason = "", stall = false }) {
     if (!enabled) return { skipped: true, permanent: true, reason: "coding workers are switched off" };
     const ticket = job?.ticket || null;
     if (!ticket) return { skipped: true, permanent: true, reason: "only a ticket's own task dispatches a worker" };
     if (skipped(ticket)) return { skipped: true, permanent: true, reason: "ticket is on the skip list" };
     if (job.resolved || job.channelClosed || ["done", "dismissed", "cancelled", "deferred"].includes(job.state)) return { skipped: true, reason: "ticket is not open for work" };
     const jobs = Object.values(d.jobs).filter((j) => j.ticket === ticket);
-    const cause = inv.causeUnverified(jobs);
+    const cause = inv.causeUnverified(jobs) || (stall ? inv.stallCause(jobs) : null);
     if (!cause) return { skipped: true, reason: "the cause is not marked unverified" };
     const active = inv.activeRun(d, ticket);
     if (active) return { skipped: true, active: true, reason: `ticket already has run ${active.id}`, run: active };
-    if (inv.investigationsFor(d, ticket) >= inv.MAX_INVESTIGATIONS_PER_TICKET) return { skipped: true, permanent: true, reason: `${inv.MAX_INVESTIGATIONS_PER_TICKET} investigation workers already ran for this ticket` };
+    const budget = inv.MAX_INVESTIGATIONS_PER_TICKET + (stall ? inv.EXTRA_STALL_RUNS : 0);
+    if (inv.investigationsFor(d, ticket) >= budget) return { skipped: true, permanent: true, reason: `${budget} investigation workers already ran for this ticket` };
     const card = cause.card || null;
-    const detail = card ? `${card.title}\n(Keir's own card ${card.id}; read it with ops-knowledge kanban_get for what he already checked.)` : cause.summary;
+    const detail = cause.source === "stall" ? cause.summary
+      : card ? `${card.title}\n(Keir's own card ${card.id}; read it with ops-knowledge kanban_get for what he already checked.)` : cause.summary;
     const report = String(job.source?.content || "").slice(0, 1200);
     const full = [detail, report && `The player's report:\n${report}`, job.summary && `Keir's own last summary:\n${String(job.summary).slice(0, 1500)}`, reason && `Why this was started: ${reason}`].filter(Boolean).join("\n\n");
     const s = store(); s.seq += 1;
     const id = `cw-${ticket}-${s.seq}`, sid = short(`${now().toString(36)}${s.seq}`);
-    const run = s.runs[id] = { id, kind: "investigate", ticket, jobId: job.id, card: card?.id || null, changeClass: null, title: String(card?.title || "Cause of the reported problem is unverified").slice(0, 200), detail: full.slice(0, 5000), issue: null,
+    const run = s.runs[id] = { id, kind: "investigate", ...(stall ? { trigger: "stall" } : {}), ticket, jobId: job.id, card: card?.id || null, changeClass: null, title: String(card?.title || (stall ? "Ticket stopped moving: pick it up" : "Cause of the reported problem is unverified")).slice(0, 200), detail: full.slice(0, 5000), issue: null,
       state: "queued", attempt: 1, mode: "build", short: sid, branch: `fix/keir-${sid}`, worktree: `${WORKTREE_ROOT}/keir-${sid}`,
       report: path.join(dir, `${id}.report.md`), log: path.join(dir, `${id}.log`), createdAt: now(), history: [], errors: 0 };
     note(run, `queued investigation (${cause.source})`); audit("coding_worker_queued", { run: id, ticket, card: run.card, kind: "investigate" });
@@ -276,7 +286,7 @@ function createCodingWorkers({
   async function adopt() {
     if (!enabled) return;
     for (const job of Object.values(d.jobs)) {
-      if (["done", "dismissed", "cancelled"].includes(job.state) || job.resolved || job.channelClosed || !job.ticket) continue;
+      if (JOB_TERMINAL.includes(job.state) || job.resolved || job.channelClosed || !job.ticket) continue;
       for (const r of job.raisedToDevelopers || []) {
         if (r.releasedAt || r.kind !== "bug" || r.workerSeen) continue;
         const dec = decideDispatch({ kind: r.kind, changeClass: r.changeClass || job.changeClass, requiresOwner: r.requiresOwner });
@@ -305,18 +315,32 @@ function createCodingWorkers({
     }
     if (run.mode === "fix") { run.mode = "build"; run.checksSince = now(); run.state = "checks"; note(run, "fix worker exited"); return; }
     if (pr) { try { markProgress(d, run.ticket, now(), "worker PR opened"); } catch {} }
+    if (pr) await ensureDisclosure(run, pr);
     if (pr && report) { Object.assign(run, { pr, state: "checks", checksSince: now() }); note(run, `worker exited, PR #${pr}`); card(run, `Coding worker ${run.id} opened PR #${pr}. Waiting for the required checks.`); return; }
     if (pr) { Object.assign(run, { pr, state: "checks", checksSince: now() }); note(run, `worker exited without a report, PR #${pr}`); return; }
     let logTail = ""; try { logTail = tail(readFile(run.log), 2500); } catch {}
-    if (report && !pr && run.kind === "investigate") return finishInvestigation(run, report);
-    if (report && !pr) return escalate(run, `the worker finished without a PR; its report is at ${run.report} (likely an owner decision or a rule question)`);
+    if (report && !pr) return returnReport(run, report);
     if (run.attempt < 2) { run.attempt += 1; run.state = "queued"; run.retryNote = logTail || "(no log)"; note(run, "no PR and no report; one retry queued"); return; }
     return escalate(run, "the worker exited twice without a PR or a report");
   }
 
-  // An investigation that ends with findings and no PR: hand the report back to the ticket task and count it as
-  // real progress for the sweeper (a finding with a cause, or an exact statement of what is still unknown).
-  function finishInvestigation(run, report) {
+  // Keir 11.2: a worker writes its own PR text, and five PRs failed custom-rules for a missing Conflict of interest
+  // section. Code adds it once per PR; a failed read or edit is retried on the worker's next step, never guessed.
+  async function ensureDisclosure(run, number) {
+    if (run.disclosureChecked === number) return;
+    try {
+      const full = await api([`repos/${REPO}/pulls/${number}`]);
+      if (!full || full.state !== "open") return;
+      if (!hasDisclosure(full.body)) {
+        await write(["-X", "PATCH", `repos/${REPO}/pulls/${number}`, "-f", `body=${withDisclosure(full.body)}`]);
+        audit("coding_worker_disclosure_added", { run: run.id, pr: number });
+      }
+      run.disclosureChecked = number;
+    } catch (e) { note(run, `disclosure check failed: ${String(e.message).slice(0, 120)}`); }
+  }
+
+  // Send the findings to the task that owns the ticket. A report alone is not a request for human action.
+  function returnReport(run, report) {
     run.state = "reported"; run.endedAt = now();
     const verdict = /^\s*VERDICT:\s*(.+)$/im.exec(report)?.[1] || "", klass = /^\s*CLASS:\s*([\w-]+)/im.exec(report)?.[1] || "unknown";
     run.verdict = verdict.slice(0, 300); run.findingClass = klass.toLowerCase();
@@ -324,6 +348,10 @@ function createCodingWorkers({
     try { markProgress(d, run.ticket, now(), "investigation report"); } catch {}
     note(run, `reported: ${klass}`); audit("coding_worker_reported", { run: run.id, class: klass });
     const owner = ["economy-behaviour", "rule", "balance"].includes(run.findingClass);
+    if (run.kind !== "investigate") {
+      tellTicket(run, `Coding worker ${run.id} returned findings without a PR. Full report: ${run.report}\n${run.reportSummary}\n\nVerify the report and keep the next step on this task. If you can prepare the fix, do so. Ask using an exact approval or a named policy choice only when the verified next step requires it. No fix has shipped.`);
+      return card(run, `Coding worker ${run.id} returned findings for Keir to act on.`);
+    }
     tellTicket(run, `Investigation worker ${run.id} finished. Verdict: ${verdict || "(none stated)"} Class: ${klass}. Full report: ${run.report}\n${run.reportSummary}\n\nNow: tell the player the finding in plain words (the cause or exactly what was ruled out, never "still checking"), update or release your own card, ${owner ? "and put the options in the report to the owner as a decision (this is a rule or economy-behaviour matter, nothing ships on its own), " : ""}and do not claim a fix is live.`);
     return card(run, `Investigation worker ${run.id} reported (${klass}): ${verdict || "see report"}`);
   }
@@ -346,6 +374,9 @@ function createCodingWorkers({
     const c = cc.classifyChange({ declared: run.changeClass, body: pr.body, title: pr.title, blastClass: b.cls });
     if (c.gated) return `its class is ${c.cls} (${c.source})`;
     if (b.cls === "economy") return `it touches economy or turn-worker paths (${b.reasons.slice(0, 3).join(", ")})`;
+    // A database migration is huge under the shipping rule even when its class says bugfix (authority.hugeCode).
+    const migrations = (files || []).filter((f) => require("./authority").MIGRATION_PATHS.test(f));
+    if (migrations.length) return `it carries a database migration (${migrations.slice(0, 3).join(", ")})`;
     if (c.needsDeclaration) return "its change class is not declared";
     run.files = (files || []).slice(0, 60); run.worker = files.some((f) => blast.WORKER_PATHS.test(f));
     return null;
@@ -416,7 +447,7 @@ function createCodingWorkers({
         const key = `promote-main:${ahead.merge_base_commit?.sha || from}`, cap = trustLimits.checkCounter(d, "deploy", key, now(), lim());
         if (!cap.ok) { run.waiting = cap.reason; return "wait"; }
       }
-      pr = await write(["-X", "POST", `repos/${REPO}/pulls`, "-f", `title=chore: promote ${from} to ${to}`, "-f", `head=${from}`, "-f", `base=${to}`, "-f", `body=Promotion of ${ahead.ahead_by} commits, including an automated bug fix.`]);
+      pr = await write(["-X", "POST", `repos/${REPO}/pulls`, "-f", `title=chore: promote ${from} to ${to}`, "-f", `head=${from}`, "-f", `base=${to}`, "-f", `body=${withDisclosure(`Promotion of ${ahead.ahead_by} commits, including an automated bug fix.`)}`]);
       note(run, `opened promote PR #${pr.number} ${from} to ${to}`);
     }
     run.hopPr = pr.number;
@@ -472,7 +503,7 @@ function createCodingWorkers({
     }
     const job = jobOf(run);
     if (job) {
-      (job.releaseEvidence ||= {})[run.mergeSha ? run.mergeSha.slice(0, 10) : run.mainSha.slice(0, 10)] = { at: now(), development: true, staging: true, main: true, repository: "AHDGame", turnWorker: run.worker === true, source: "coding-workers" };
+      (job.releaseEvidence ||= {})[run.mergeSha ? run.mergeSha.slice(0, 10) : run.mainSha.slice(0, 10)] = { at: now(), development: true, staging: true, main: true, repository: "AHDGame", turnWorker: run.worker === true, source: "coding-workers", ...(Number(run.pr) ? { pr: Number(run.pr) } : {}) };
       (job.pullRequests ||= []).push(`https://github.com/${REPO}/pull/${run.pr}`);
     }
     run.state = "done"; run.endedAt = now(); note(run, "live");

@@ -93,12 +93,13 @@ const ticketDiscord = async (_method, url) => (String(url).includes("/guilds/") 
 function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "keir9-rule-"));
   const ledger = createLedger(path.join(dir, "ledger.json"));
-  const config = { screenOutgoing: async () => ({ labels: [], refuse: null }), ownerId: "111111111111111111", staffIds: ["222222222222222222"], botId: "333333333333333333", guildId: "444444444444444444", scanChannels: [], taskLifetimeMs: 86400000, closeGraceMs: 3600000, maxIntakePerHour: 4, supportDeferred: () => false };
+  const config = { ownerId: "111111111111111111", staffIds: ["222222222222222222"], botId: "333333333333333333", guildId: "444444444444444444", scanChannels: [], taskLifetimeMs: 86400000, closeGraceMs: 3600000, maxIntakePerHour: 4, supportDeferred: () => false };
   const calls = [], state = { codeFail: false, codeEmpty: false };
   const mcp = { servers: () => ["support", "ops-knowledge"], list: async () => ["support_public_update", "support_resolve", "code_search"].map((name) => ({ name, inputSchema: { type: "object", additionalProperties: true } })), call: async (...a) => { calls.push(a); if (a[1] === "code_search" || a[1] === "code_exact") { if (state.codeFail) throw new Error("code index unavailable"); return { hits: state.codeEmpty ? [] : [{ path: "src/rules.ts", source: "code", text: "x" }] }; } return { ok: true, id: "card-9", hits: [], delivery: { posted: true, delivery: { status: "posted" } } }; } };
   let clock = 10 * 3600000;
   const broker = createBroker({ ledger, config, mcp, discord: ticketDiscord, sandbox: { run: async () => ({ code: 0, output: "" }) }, now: () => clock });
   const job = ledger.createJob("t", { role: "support", kind: "ticket", ticket: 123, channelId: CH, replyChannel: CH, source: { channelId: CH, channelName: "ticket-bug-fixture-123", content: "Why did my revenue fall after turn 670?" }, deadline: 9e15 });
+  job.reporterCharacter = { id: "4242", name: "Fixture Player", username: "fixtureplayer" }; job.ownRecordRead = true; // the player's own record was read (guardrails claim gate)
   job.state = "running"; ledger.data.seen["ticket:123"] = job.id; ledger.data.disclosed = { 123: { at: 1, posted: true } };
   const posts = () => calls.filter((c) => c[1] === "support_public_update" && c[2].deliver === true).map((c) => c[2].message);
   const audits = (kind) => (ledger.data.audit || []).filter((a) => a.kind === kind);
@@ -202,7 +203,7 @@ test("the refusal never blocks finishing", async () => {
   const f = setup();
   await assert.rejects(f.broker.tool(f.job, "channel_reply", { message: RULE }), /code_search/);
   assert.ok(!f.job.replyRefusedPending);
-  await assert.doesNotReject(async () => { try { await f.broker.tool(f.job, "finish", { state: "waiting", summary: "Reading the game code for the rule." }); } catch (e) { assert.doesNotMatch(e.message, /was refused and nothing has been posted/); } });
+  await assert.doesNotReject(async () => { try { await f.broker.tool(f.job, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", summary: "Reading the game code for the rule." }); } catch (e) { assert.doesNotMatch(e.message, /was refused and nothing has been posted/); } });
 });
 
 test("KEIR_RULE_LOOKUP=0 switches the check off", async () => {

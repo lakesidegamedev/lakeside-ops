@@ -36,7 +36,7 @@ async function ensureIndexes(db) {
 // `writeTools` narrows `write` to the named tools (exact name, or a prefix
 // ending in "*"); every other tool sees the token as read-only. `expiresAt`
 // makes the token stop validating on its own.
-async function issue(db, { name, collections, write = false, writeTools, expiresAt, actor = "admin" }) {
+async function issue(db, { name, collections, write = false, writeTools, healLookup = false, expiresAt, actor = "admin" }) {
   const scopeCols = (collections && collections.length ? collections : KINDS).filter((c) =>
     KINDS.includes(c)
   );
@@ -48,6 +48,7 @@ async function issue(db, { name, collections, write = false, writeTools, expires
     scopes: {
       collections: scopeCols,
       write: !!write,
+      ...(healLookup && { healLookup: true }),
       ...(Array.isArray(writeTools) ? { writeTools: writeTools.map(String) } : {}),
     },
     ...(expiresAt ? { expiresAt: new Date(expiresAt) } : {}),

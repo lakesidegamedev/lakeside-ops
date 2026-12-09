@@ -84,7 +84,7 @@ final class FixtureProtocol: URLProtocol, @unchecked Sendable {
         let lock = NSLock()
         var messages: [[String: Any]] = [
             ["seq": 1, "id": "app-1", "role": "owner", "text": "How did the last turn go?", "at": 1792020000000],
-            ["seq": 2, "id": "app-2", "role": "keir", "text": "Turn 202 ran clean in 41s. One warning: index fund settlement for one corporation, already tracked in an issue.", "at": 1792020060000]]
+            ["seq": 2, "id": "app-2", "role": "keir", "jobId": "abcdef012345", "text": "Turn 202 ran clean in 41s. One warning: index fund settlement for one corporation, already tracked in an issue.", "at": 1792020060000]]
         var choiceState = "pending"
         var modelSelection = "auto"
         var stopped = false
@@ -97,7 +97,7 @@ final class FixtureProtocol: URLProtocol, @unchecked Sendable {
                 var item = route
                 if !["conversation", "voice"].contains(lane), item["provider"] as? String == "Ollama" { item["available"] = false; item["reason"] = "Unavailable for this role; use DeepSeek for conversation." }
                 return item
-            }) }), "defaults": ["conversation": "claude:fixture", "coding": "codex:fixture", "investigation": "codex:fixture", "coordination": "claude:fixture"]]
+            }) }), "defaults": ["conversation": "claude:fixture", "voice": "codex:fixture", "coding": "codex:fixture", "investigation": "codex:fixture", "coordination": "claude:fixture"]]
         }
         func controls(_ body: [String: Any]?) -> [String: Any] {
             lock.lock(); defer { lock.unlock() }
@@ -110,14 +110,28 @@ final class FixtureProtocol: URLProtocol, @unchecked Sendable {
             }
             return controlValue
         }
-        var decisions: [[String: Any]] = [["id": "abcdefabcdef", "question": "Merge PR #201 into development? Checks are green.", "tldr": "Merge #201 to development", "at": 1792020000000, "ticket": NSNull(), "signoff": false]]
+        var decisions: [[String: Any]] = [["id": "abcdefabcdef", "jobId": "abcdef012345", "question": "Ship fix #201 to the test server? It makes voice turns answer faster. Checks are green.", "tldr": "Ship fix #201 to the test server", "at": 1792020000000, "ticket": NSNull(), "signoff": false]]
         func thread(after: Int) -> [String: Any] {
             lock.lock(); defer { lock.unlock() }
             var view: [String: Any] = ["cursor": messages.count, "version": "v\(messages.count)-\(choiceState)", "messages": messages.filter { ($0["seq"] as? Int ?? 0) > after }, "tasks": [] as [Any], "working": false]
+            if ProcessInfo.processInfo.arguments.contains("--uitest-empty-keir") { view["messages"] = [] as [Any]; view["cursor"] = 0 }
             if ProcessInfo.processInfo.arguments.contains("--uitest-rich-controls") {
                 view["tasks"] = [["id": "abcdef012345", "title": "Investigate payroll", "state": "running"], ["id": "abcdef012346", "title": "Check technology upgrades", "state": "running"]]
                 view["working"] = true
                 view["questions"] = [["id": "123456abcdef", "title": "Payroll decision", "state": choiceState, "questions": [["id": "1", "prompt": "How should payroll work?", "options": [["id": "1", "label": "Use active capacity", "recommended": true], ["id": "2", "label": "Use filled jobs"]]]]]]
+            }
+            if ProcessInfo.processInfo.arguments.contains("--uitest-eight-screens"), after < 4 {
+                let now = Date().timeIntervalSince1970 * 1000
+                let ask: [String: Any] = ["seq": 3, "id": "review-ask", "role": "owner", "text": "What needs my attention?", "at": now]
+                let answer: [String: Any] = ["seq": 4, "id": "review-answer", "role": "keir", "at": now,
+                    "text": "I reviewed the open tickets. I need your payroll decision before I can finish the funding investigation.\n\n- **#1001** I confirmed the payroll calculation and saved the evidence with the ticket. The choice is whether to **pay funded positions** or **pay filled jobs only**. I recommend paying filled jobs only, because that matches what the treasury actually pays.\n- **#1868** The revenue investigation stopped before it finished. I saved the last result so the investigation can resume without repeating the same checks.\n\nThe latest reply is in Discord. I’ll check the next settled turn for changes to the player’s result.",
+                    "queueCard": ["checkedAt": now, "items": [
+                        ["number": 1001, "title": "Budget screen shows zero funding", "ownerDecisionPending": true],
+                        ["number": 1868, "title": "Massive drop in revenue turn 77-78", "work": "stalled"],
+                    ]]]
+                let appended = [ask, answer].filter { ($0["seq"] as? Int ?? 0) > after }
+                view["messages"] = (view["messages"] as? [[String: Any]] ?? []) + appended
+                view["cursor"] = 4
             }
             if ProcessInfo.processInfo.arguments.contains("--uitest-table") {
                 view["messages"] = [["seq": 100, "id": "table-fixture", "role": "keir", "text": "| Ticket | Current position |\n| --- | --- |\n| Tech tree | Implementation is waiting on the assigned developer and needs a verified handoff before proceeding. |\n| Hardware profits | Verification is waiting for the next completed turn. |", "at": 1792020120000]]
@@ -169,6 +183,17 @@ final class FixtureProtocol: URLProtocol, @unchecked Sendable {
         func answer(_ id: String) -> [String: Any] { lock.lock(); defer { lock.unlock() }; decisions.removeAll { $0["id"] as? String == id }; return ["id": id, "state": "approve"] }
         func open() -> [[String: Any]] {
             lock.lock(); defer { lock.unlock() }
+            if ProcessInfo.processInfo.arguments.contains("--uitest-eight-screens") {
+                return decisions.map { decision in
+                    var item = decision
+                    item["type"] = "approval"
+                    item["canApprove"] = false
+                    item["canRefresh"] = true
+                    item["checksStatus"] = "Checks need a fresh run"
+                    item["checksAt"] = Date().addingTimeInterval(-36 * 86400).timeIntervalSince1970 * 1000
+                    return item
+                }
+            }
             guard ProcessInfo.processInfo.arguments.contains("--uitest-action-scope") else { return decisions }
             return decisions.map { decision in
                 var item = decision
@@ -215,8 +240,131 @@ final class FixtureProtocol: URLProtocol, @unchecked Sendable {
         }
     }
     private static let computer = ComputerState()
+    /// Ticket supervision, shaped and ordered like the agent's
+    /// `/api/keir/app/tickets/:n/supervision` (ticketsupervision.js): per-ticket
+    /// state, a revision that moves when ownership moves, stable worker ids per
+    /// session, request-id replay and reuse checks, directions bound to the
+    /// worker they were written for, and a real hand back that retires the
+    /// worker and returns the ticket to Support Keir.
+    private final class SupervisionState: @unchecked Sendable {
+        struct Session { var workerId: String; var takeoverId: String; var generation: Int; var takenAt: Double; var endedAt: Double?; var takeRequest: String; var handbackRequest: String? }
+        struct Ticket { var generation = 0; var active: Session?; var sessions: [Session] = []; var directions: [[String: Any]] = [] }
+        let lock = NSLock()
+        var tickets: [Int: Ticket] = [:]
+        var requests: [String: (fingerprint: String, receipt: [String: Any])] = [:]
+        private var clock: Double { Date().timeIntervalSince1970 * 1000 }
 
-    private func bodyObject() -> [String: Any]? {
+        private func revision(_ n: Int, _ t: Ticket) -> String {
+            "fx-\(n)-g\(t.generation)-\(t.active?.workerId ?? "keir")-s\(t.sessions.count)"
+        }
+        /// JSON null for a missing value, as the API sends it.
+        private func orNull(_ value: Any?) -> Any { value ?? NSNull() }
+        private func workerValue(_ s: Session, _ t: Ticket) -> [String: Any] {
+            let retired = s.endedAt != nil
+            let directed = t.directions.contains { $0["workerId"] as? String == s.workerId }
+            let state: String = retired ? "cancelled" : directed ? "running" : "queued"
+            let status: String = retired ? "Handed back to Support Keir" : directed ? "Following your direction" : "Reading the ticket and transferred evidence"
+            let empty: [Any] = []
+            var value: [String: Any] = ["id": s.workerId, "identity": "keir-worker:\(s.workerId)", "generation": s.generation, "takeoverId": s.takeoverId]
+            value["state"] = state; value["status"] = status; value["summary"] = NSNull(); value["nextAction"] = "Confirm the payroll allocation"
+            value["startedAt"] = s.takenAt; value["updatedAt"] = s.endedAt ?? clock; value["retiredAt"] = orNull(s.endedAt)
+            for key in ["plan", "receipts", "posts", "outbox", "history"] { value[key] = empty }
+            value["pendingInbox"] = 0
+            return value
+        }
+        private func view(_ n: Int) -> [String: Any] {
+            let t = tickets[n] ?? Ticket()
+            let supervised = t.active != nil
+            let empty: [Any] = []
+            let sessions: [[String: Any]] = t.sessions.suffix(10).reversed().map { s in
+                let requestIds: [String: Any] = ["take": s.takeRequest, "handback": orNull(s.handbackRequest)]
+                return ["takeoverId": s.takeoverId, "workerId": s.workerId, "generation": s.generation, "takenAt": s.takenAt, "handedBackAt": orNull(s.endedAt),
+                        "endedBy": "owner", "handoffId": "\(s.takeoverId)-end", "requestIds": requestIds]
+            }
+            let blockers: [Any] = supervised ? [["code": "already-supervised", "text": "Your personal Keir already has this ticket"]] : []
+            let coordinator: [String: Any] = ["taskId": "ticket-task", "state": supervised ? "deferred" : "queued", "summary": "Payroll code read; no duplicate charge found", "status": NSNull(), "nextAction": NSNull(), "updatedAt": clock]
+            let holds: [String: Any] = ["staffClaim": NSNull(), "staffActiveUntil": 0, "paused": false, "closed": false, "uncertainEffects": empty, "pendingApprovals": empty]
+            let shown: Session? = t.active ?? t.sessions.last
+            var value: [String: Any] = ["ticket": n, "revision": revision(n, t), "state": supervised ? "supervised" : "support"]
+            value["owner"] = t.active.map { "keir-worker:\($0.workerId)" } ?? "keir"
+            value["label"] = supervised ? "Your personal Keir is working this ticket" : "Support Keir is working this ticket"
+            value["canTake"] = !supervised; value["takeBlockers"] = blockers; value["canMessage"] = supervised; value["canHandback"] = supervised
+            value["coordinator"] = coordinator
+            value["worker"] = orNull(shown.map { workerValue($0, t) })
+            value["directions"] = Array(t.directions.suffix(20).reversed())
+            value["holds"] = holds; value["sessions"] = sessions; value["missing"] = empty
+            return value
+        }
+        private func refuse(_ status: Int, _ message: String, _ code: String? = nil) -> (Any, Int) {
+            var body: [String: Any] = ["error": message]
+            if let code { body["code"] = code }
+            return (body, status)
+        }
+
+        func route(_ path: String, method: String, body: [String: Any]) -> (Any, Int) {
+            lock.lock(); defer { lock.unlock() }
+            let pieces = path.split(separator: "/").map(String.init)
+            guard pieces.count == 6, let n = Int(pieces[4]) else { return refuse(404, "This action is unavailable in the simulator") }
+            var t = tickets[n] ?? Ticket()
+            if method == "GET" {
+                // The worker reads its inbox between polls, as the real tick records.
+                if let worker = t.active?.workerId {
+                    for i in t.directions.indices where t.directions[i]["workerId"] as? String == worker && t.directions[i]["readAt"] is NSNull { t.directions[i]["readAt"] = clock }
+                    tickets[n] = t
+                }
+                return (view(n), 200)
+            }
+            let op = body["op"] as? String ?? ""
+            guard ["take", "message", "handback"].contains(op) else { return refuse(400, "op must be take, message or handback") }
+            let requestId = body["requestId"] as? String ?? ""
+            guard requestId.range(of: "^[A-Za-z0-9_-]{8,80}$", options: .regularExpression) != nil else { return refuse(400, "requestId must be 8 to 80 letters, digits, dashes or underscores") }
+            let text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let workerId = body["workerId"] as? String ?? ""
+            if op == "message" && text.isEmpty { return refuse(400, "text is required") }
+            if op == "message" && workerId.isEmpty { return refuse(400, "workerId is required: name the worker this direction was written for") }
+            let fingerprint = "\(op)|\(n)|\(text)|\(op == "message" ? workerId : "")"
+            if let prior = requests[requestId] {
+                guard prior.fingerprint == fingerprint else { return refuse(409, "This requestId already belongs to a different request", "request-id-reused") }
+                let replay: [String: Any] = ["ok": true, "op": op, "requestId": requestId, "duplicate": true, "receipt": prior.receipt, "supervision": view(n)]
+                return (replay, 200)
+            }
+            let current = revision(n, t)
+            let receipt: [String: Any]
+            switch op {
+            case "take":
+                guard body["revision"] as? String == current else { return refuse(409, "The ticket changed since you looked. Refresh and try again.", "stale-revision") }
+                guard t.active == nil else { return refuse(409, "Your personal Keir already has this ticket", "already-supervised") }
+                t.generation += 1
+                let session = Session(workerId: "fxworker\(n)g\(t.generation)", takeoverId: "sup-\(n)-\(t.generation)-fixture", generation: t.generation, takenAt: clock, takeRequest: requestId)
+                t.active = session
+                if !text.isEmpty { t.directions.append(["requestId": requestId, "text": text, "at": clock, "workerId": session.workerId, "deliveredAt": clock, "readAt": NSNull()]) }
+                receipt = ["takeoverId": session.takeoverId, "ticket": n, "workerId": session.workerId, "generation": session.generation, "coordinatorTaskId": "ticket-task", "suppressedOutbox": 0, "at": clock]
+            case "message":
+                guard let active = t.active else { return refuse(409, "Your personal Keir is not working this ticket", "not-supervised") }
+                guard workerId == active.workerId else { return refuse(409, "That worker was handed back; this direction was not delivered", "worker-mismatch") }
+                t.directions.append(["requestId": requestId, "text": text, "at": clock, "workerId": active.workerId, "deliveredAt": clock, "readAt": NSNull()])
+                if t.directions.count > 100 { t.directions.removeFirst(t.directions.count - 100) }
+                receipt = ["requestId": requestId, "ticket": n, "workerId": active.workerId, "at": clock, "workerState": "queued"]
+            default:
+                guard var active = t.active else { return refuse(409, "Your personal Keir is not working this ticket", "not-supervised") }
+                guard body["revision"] as? String == current else { return refuse(409, "The ticket changed since you looked. Refresh and try again.", "stale-revision") }
+                active.endedAt = clock; active.handbackRequest = requestId
+                t.sessions.append(active); t.active = nil
+                receipt = ["takeoverId": active.takeoverId, "ticket": n, "workerId": active.workerId, "handoffId": "\(active.takeoverId)-end", "coordinatorTaskId": "ticket-task", "coordinatorState": "queued", "suppressedOutbox": 0, "at": clock]
+            }
+            tickets[n] = t
+            requests[requestId] = (fingerprint: fingerprint, receipt: receipt)
+            let reply: [String: Any] = ["ok": true, "op": op, "requestId": requestId, "duplicate": false, "receipt": receipt, "supervision": view(n)]
+            return (reply, 200)
+        }
+    }
+    private static let supervision = SupervisionState()
+
+    /// The body stream can be read once; the timing wrapper and the route
+    /// both need it.
+    private lazy var parsedBody: [String: Any]? = parseBody()
+    private func bodyObject() -> [String: Any]? { parsedBody }
+    private func parseBody() -> [String: Any]? {
         var data = request.httpBody ?? Data()
         if data.isEmpty, let stream = request.httpBodyStream {
             stream.open(); defer { stream.close() }
@@ -231,10 +379,53 @@ final class FixtureProtocol: URLProtocol, @unchecked Sendable {
     }
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    /// Approve, decline, choose and send answer at once in the fixture, so
+    /// the in-between state ("Approving", "Sending") was never exercised.
+    /// Tests can slow these writes and make them fail; `--uitest-slow-actions`
+    /// does the same for UI tests and screenshots.
+    final class ActionTiming: @unchecked Sendable {
+        let lock = NSLock()
+        private var delay: TimeInterval = ProcessInfo.processInfo.arguments.contains("--uitest-slow-actions") ? 6 : 0
+        private var failures = 0
+        private var recorded: [(path: String, body: [String: Any])] = []
+        /// Each write from now on waits `delay` seconds; the next `failures` of them time out.
+        func set(delay: TimeInterval, failures: Int = 0) { lock.lock(); defer { lock.unlock() }; self.delay = delay; self.failures = failures; recorded = [] }
+        func reset() { set(delay: 0) }
+        /// Every write that reached the transport, in order.
+        var posts: [(path: String, body: [String: Any])] { lock.lock(); defer { lock.unlock() }; return recorded }
+        fileprivate func take(_ path: String, _ body: [String: Any]) -> (delay: TimeInterval, fail: Bool) {
+            lock.lock(); defer { lock.unlock() }
+            recorded.append((path, body))
+            let fail = failures > 0
+            if fail { failures -= 1 }
+            return (delay, fail)
+        }
+    }
+    static let actions = ActionTiming()
+    private static func isAction(_ request: URLRequest) -> Bool {
+        guard request.httpMethod == "POST", let path = request.url?.path else { return false }
+        return path.hasPrefix("/api/keir/app/decisions/") || path == "/api/keir/app/messages"
+    }
+
     override func startLoading() {
+        guard Self.isAction(request), let url = request.url else { respond(); return }
+        let timing = Self.actions.take(url.path, bodyObject() ?? [:])
+        guard timing.delay > 0 || timing.fail else { respond(); return }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timing.delay) { [self] in
+            if timing.fail { client?.urlProtocol(self, didFailWithError: URLError(.timedOut)) } else { respond() }
+        }
+    }
+
+    private func respond() {
         guard let url = request.url else { return }
         if ProcessInfo.processInfo.arguments.contains("--uitest-keir-offline"), ["/api/keir/app/thread", "/api/keir/app/messages"].contains(url.path) {
             deliver(Data(#"{"error":"Keir backend is unavailable"}"#.utf8), url: url, status: 502, type: "application/json"); return
+        }
+        // The private supervisor. Without --uitest-supervisor it answers 404, like a
+        // server that has none, so every other UI test keeps Support Keir as home.
+        if url.path.hasPrefix(KeirSupervisor.base + "/") {
+            let reply = KeirSupervisorFixture.shared.handleTyped(request, enabled: ProcessInfo.processInfo.arguments.contains("--uitest-supervisor"))
+            deliver(reply.data, url: url, status: reply.status, type: reply.type); return
         }
         if ProcessInfo.processInfo.arguments.contains("--uitest-metrics-partial"), url.path == "/api/keir/hub" {
             deliver(Data(#"{"at":1792020000000,"kpis":{"activations24h":0}}"#.utf8), url: url, status: 200, type: "application/json"); return
@@ -276,8 +467,12 @@ final class FixtureProtocol: URLProtocol, @unchecked Sendable {
             deliver((try? JSONSerialization.data(withJSONObject: value)) ?? Data(), url: url, status: 200, type: "application/json")
             return
         }
+        if let value = KeirGamesFixtures.value(url.path, method: request.httpMethod ?? "GET") {
+            deliver((try? JSONSerialization.data(withJSONObject: value)) ?? Data(), url: url, status: 200, type: "application/json")
+            return
+        }
         let isAsk = url.host?.hasPrefix("ask.") == true
-        var value: Any = ["error": "No test fixture for this endpoint"]
+        var value: Any = ["error": "This action is unavailable in the simulator"]
         var status = 200
         switch url.path {
         case "/api/me":
@@ -301,7 +496,44 @@ final class FixtureProtocol: URLProtocol, @unchecked Sendable {
             }
         case "/api/auth/native-session": value = ["token": String(repeating: "a", count: 64), "expiresAt": Date().addingTimeInterval(30 * 86400).timeIntervalSince1970 * 1000]
         case "/api/keir/app/questions/123456abcdef": value = Self.keir.answerChoices()
-        case "/api/keir/app/tickets/1564", "/api/keir/app/tickets/1001", "/api/keir/app/tickets/1575", "/api/keir/app/tickets/1651": value = ["current": ["id": "ticket-task", "state": "blocked", "summary": "Payroll code read; no duplicate charge found", "status": "Ticket 1001: Ticket 1001 remains open. Waiting for the owner decision. Was: Ticket 1001 remains open."], "blockers": [["kind": "decision", "title": "Choose payroll behavior", "detail": "Capacity or filled jobs?"]], "history": [["id": "history-1", "kind": "checkpoint", "text": "Read the payroll allocation code"]], "receipts": [["key": "issue:1", "label": "Filed issue #99", "state": "done"]]]
+        case "/api/keir/app/tickets/1868":
+            let hourAgo = Date().addingTimeInterval(-3600).timeIntervalSince1970 * 1000
+            value = [
+                "retryTaskId": "ticket-revenue",
+                "current": ["id": "ticket-revenue", "state": "running", "updatedAt": hourAgo,
+                            "summary": "activation aborted: no result before the 15-minute turn limit"],
+                "timing": ["state": "stuck", "overdue": true, "since": hourAgo,
+                           "reason": "activation aborted: no result before the 15-minute turn limit",
+                           "expectedDoneAt": hourAgo + 900000, "deadline": Date().addingTimeInterval(7 * 86400).timeIntervalSince1970 * 1000],
+                "history": [["id": "reply-revenue", "kind": "Player reply", "at": hourAgo - 1800000,
+                             "text": "When you activated the bank charter, half of financial sales were reserved for your branch network. I’m checking how that share is set and what happens on the next turn."]],
+                "receipts": [["key": "reply:revenue", "label": "Explained the deposit network share", "state": "done", "at": hourAgo - 1800000]],
+            ]
+            // A ticket Keir is working on right now, for the working-indicator captures.
+            if ProcessInfo.processInfo.arguments.contains("--uitest-ticket-running"), var detail = value as? [String: Any] {
+                let now = Date().timeIntervalSince1970 * 1000
+                detail["retryTaskId"] = NSNull()
+                detail["current"] = ["id": "ticket-revenue", "state": "running", "updatedAt": now, "summary": "Reading how the deposit network share is set"]
+                detail["timing"] = ["state": "working", "since": hourAgo, "heartbeatAt": now, "expectedDoneAt": now + 900000]
+                value = detail
+            }
+        case "/api/keir/app/tickets/1001" where ProcessInfo.processInfo.arguments.contains("--uitest-eight-screens"):
+            let twoHoursAgo = Date().addingTimeInterval(-7200).timeIntervalSince1970 * 1000
+            value = [
+                "current": ["id": "ticket-task", "state": "blocked", "summary": "Checked the payroll rules.", "status": "I checked the payroll allocation rules and found where the funding total is calculated."],
+                "decisions": [["id": "abcdef123456", "kind": "choice", "type": "choice", "state": "pending",
+                               "tldr": "Choose how payroll counts jobs", "question": "Should payroll pay for funded positions, or only for filled jobs?",
+                               "options": [["id": "1", "label": "Pay funded positions", "detail": "Budgets show full payroll for every position, even vacant ones."],
+                                           ["id": "2", "label": "Pay filled jobs only", "detail": "Budgets drop for vacant positions, matching what the treasury actually pays.", "recommended": true]]]],
+                "history": [
+                    ["id": "history-1", "kind": "checkpoint", "text": "Read the payroll allocation code", "at": twoHoursAgo],
+                    ["id": "reply-payroll", "kind": "Player reply", "text": "I checked how the budget screen totals spending. I’ll follow up once the payroll calculation is settled.",
+                     "at": twoHoursAgo + 120000, "url": "https://discord.com/channels/100/200/301"],
+                ],
+            ]
+        case "/api/keir/app/tickets/1564", "/api/keir/app/tickets/1001", "/api/keir/app/tickets/1575", "/api/keir/app/tickets/1651": value = ["current": ["id": "ticket-task", "state": "blocked", "summary": "Payroll code read; no duplicate charge found", "status": "Ticket 1001: Ticket 1001 remains open. Waiting for the owner decision. Was: Ticket 1001 remains open."], "blockers": [["kind": "decision", "title": "Choose how payroll counts jobs", "detail": "Should payroll pay for funded positions, or only for filled jobs?"]], "history": [["id": "history-1", "kind": "checkpoint", "text": "Read the payroll allocation code"]], "receipts": [["key": "issue:1", "label": "Filed issue #99", "state": "done"]]]
+        case "/api/keir/app/tickets/1868/supervision", "/api/keir/app/tickets/1564/supervision", "/api/keir/app/tickets/1001/supervision", "/api/keir/app/tickets/1575/supervision", "/api/keir/app/tickets/1651/supervision":
+            (value, status) = Self.supervision.route(url.path, method: request.httpMethod ?? "GET", body: bodyObject() ?? [:])
         case "/api/keir/app/controls": value = Self.keir.controls(bodyObject())
         case "/api/keir/app/models": value = Self.keir.models(bodyObject()?["selection"] as? String)
         case "/api/keir/app/computer": value = ["computers": [] as [Any]]
@@ -309,12 +541,14 @@ final class FixtureProtocol: URLProtocol, @unchecked Sendable {
         case "/api/keir/app/messages": value = Self.keir.post(bodyObject()?["text"] as? String ?? "", attachments: bodyObject()?["attachments"] as? [[String: Any]] ?? []); status = 201
         case "/api/keir/app/decisions": value = ["decisions": Self.keir.open()]
         case "/api/keir/app/approvals": value = ["approvals": Self.keir.open()]
+        case "/api/keir/app/decisions/abcdef123456": value = ["id": "abcdef123456", "state": "answered"]
+        case "/api/keir/app/tickets/1868/retry": value = ["taskId": "ticket-revenue", "state": "queued"]
         case "/api/keir/app/decisions/abcdefabcdef": value = Self.keir.answer("abcdefabcdef")
         case "/api/keir/app/alerts": value = ["alerts": [["key": "error:watch-recurring:turn", "kind": "incident", "text": "Turn warning repeated after the fix: index fund settlement for one corporation.", "at": 1792019000000]]]
         case "/api/keir/app/starmer", "/api/keir/app/starmer/refresh": value = OpsFixtures.starmer()
         case "/api/keir/app/recap": value = OpsFixtures.recap()
         case "/api/keir/app/recap/ack": value = ["acknowledgedAt": 1792020000000.0]
-        case "/api/keir/app/devices": value = ["registered": true]
+        case "/api/keir/app/devices": value = ["registered": true, "quiet": bodyObject()?["quiet"] ?? ["enabled": false] as [String: Any]]
         case "/api/keir/app/ideas/301": value = KeirAgentFixtures.dismiss("301")
         case "/api/keir/app/work", "/api/keir/app/threads", "/api/keir/app/tasks", "/api/keir/app/tasks/abcdef012345", "/api/keir/app/ideas", "/api/keir/app/watches", "/api/keir/app/memory":
             value = KeirAgentFixtures.value(url.path, method: request.httpMethod ?? "GET", body: bodyObject() ?? [:])
@@ -499,7 +733,7 @@ enum MuseFixtures {
         case "/goals/g00000000001": return goal("g00000000001", "Median turn time under 60 seconds", progress: 0.5, working: true)
         case "/goals/g00000000002": return goal("g00000000002", "Every bug ticket answered within 2 hours", progress: 0, working: true)
         case "/approvals":
-            let a: [String: Any] = ["id": "abcdefabcdef", "question": "Merge PR #201 into development? Checks are green.", "tldr": "Merge #201 to development", "at": 1792020000000.0, "signoff": false,
+            let a: [String: Any] = ["id": "abcdefabcdef", "question": "Ship fix #201 to the test server? It makes voice turns answer faster. Checks are green.", "tldr": "Ship fix #201 to the test server", "at": 1792020000000.0, "signoff": false,
                 "taskTitle": "Promote development to production", "action": ["kind": "github", "summary": "merge #201"]]
             return ["approvals": [a]]
         case "/upcoming":
@@ -551,14 +785,42 @@ enum KeirAgentFixtures {
             let main: [String: Any] = ["id": "main", "title": "Keir", "system": false, "at": 1792020110000.0, "preview": "Two PRs are waiting on you: #201 and #202.", "working": false]
             let watches: [String: Any] = ["id": "watches", "title": "Watches", "system": true, "at": 0, "working": false]
             let side: [String: Any] = ["id": "c0ffee00", "title": "Bond market", "system": false, "at": 1792010000000.0, "preview": "Spread is back inside the band.", "working": false]
+            // Simulates a conversation that was archived elsewhere between launches.
+            if ProcessInfo.processInfo.arguments.contains("--uitest-resume-archived") { return ["threads": [main, watches]] }
             return ["threads": [main, side, watches]]
         case "/api/keir/app/work":
             let now = Date().timeIntervalSince1970 * 1000
             let timing: [String: Any] = ["state": "waiting", "reason": "Waiting for the staging checks.", "next": "Read the check result and promote the tested head.", "milestone": "Staging checks pass", "nextCheckAt": now + 120000, "reviewAt": now + 600000, "since": now - 300000, "overdue": false, "etaLabel": "Completion time not established"]
-            let stuck: [String: Any] = ["state": "stuck", "reason": "A completed action needs its receipt verified.", "next": "Inspect the saved result before retrying.", "since": now - 7200000, "reviewAt": now - 3600000, "overdue": true, "etaLabel": "Completion time not established"]
-            return ["at": now, "source": ["enabled": true, "at": now, "complete": true], "tickets": [["number": 1501, "title": "Bond coupon ledger", "status": "open", "category": "bug", "timing": timing], ["number": 1502, "title": "Verify an interrupted action", "status": "open", "category": "bug", "timing": stuck]]]
+            let stuck: [String: Any] = ["state": "stuck", "reason": "A release step finished but Keir has no proof it worked.", "next": "Check the saved result on the ticket, then ask Keir to retry.", "since": now - 7200000, "reviewAt": now - 3600000, "overdue": true, "etaLabel": "Completion time not established"]
+            if ProcessInfo.processInfo.arguments.contains("--uitest-eight-screens") {
+                let abort: [String: Any] = ["state": "stuck", "reason": "activation aborted: no result before the 15-minute turn limit",
+                                            "since": now - 3600000, "overdue": true]
+                let revenue: [String: Any] = [
+                    "number": 1868, "title": "Massive drop in revenue turn 77-78", "status": "open",
+                    "category": "bug", "createdAt": now - 14400000, "timing": abort,
+                    "replyState": ["state": "delivered", "url": "https://discord.com/channels/100/200/300"],
+                    "active": ["state": "running", "updatedAt": now - 3600000,
+                               "summary": "activation aborted: no result before the 15-minute turn limit"],
+                ]
+                let sample = (OpsFixtures.hub()["tickets"] as? [[String: Any]] ?? []).map { ticket -> [String: Any] in
+                    guard ticket["number"] as? Int == 1001 else { return ticket }
+                    var held = ticket
+                    held["decisionPending"] = true
+                    held["timing"] = ["state": "needs-you", "reason": "Choose how payroll counts jobs"]
+                    return held
+                }
+                let blocked: [String: Any] = ["number": 1502, "title": "Verify an interrupted action", "status": "open", "timing": stuck,
+                                              "createdAt": now - 36 * 86400000, "replyState": ["state": "no_receipt"]]
+                let held: [String: Any] = ["number": 1503, "title": "Confirm the release reached players", "status": "open", "timing": stuck]
+                // A long title waiting its turn, to stress the dense rows.
+                let long: [String: Any] = ["number": 1504, "status": "open", "category": "bug", "createdAt": now - 3 * 86400000,
+                                           "title": "Election results page shows the wrong winner for three provinces after the recount in turn 81",
+                                           "timing": ["state": "queued", "reason": "Waiting for Keir to finish the tickets ahead of it.", "since": now - 3 * 86400000]]
+                return ["at": now, "source": ["enabled": true, "at": now, "complete": true], "tickets": sample + [revenue, blocked, held, long]]
+            }
+            return ["at": now, "source": ["enabled": true, "at": now, "complete": true], "tickets": (OpsFixtures.hub()["tickets"] as? [[String: Any]] ?? []) + [["number": 1501, "title": "Bond coupon ledger", "status": "open", "category": "bug", "timing": timing], ["number": 1502, "title": "Verify an interrupted action", "status": "open", "category": "bug", "timing": stuck]]]
         case "/api/keir/app/tasks":
-            let running: [String: Any] = ["id": "abcdef012345", "kind": "command", "state": "running", "title": "Promote development to production", "surface": "app", "receipts": 2, "decisionPending": false, "updatedAt": 1792020000000.0, "at": 1792019000000.0]
+            let running: [String: Any] = ["id": "abcdef012345", "kind": "command", "state": "running", "title": "Ship tested changes to the live game", "surface": "app", "receipts": 2, "decisionPending": false, "updatedAt": Date().timeIntervalSince1970 * 1000, "at": 1792019000000.0]
             let done: [String: Any] = ["id": "fedcba543210", "kind": "conversation", "state": "done", "title": "How did the last turn go?", "surface": "app", "receipts": 0, "decisionPending": false, "updatedAt": 1792018000000.0, "at": 1792018000000.0]
             return ["tasks": [running, done]]
         case "/api/keir/app/tasks/abcdef012345":
@@ -638,7 +900,7 @@ enum OpsFixtures {
         let item: [String: Any] = ["name": "Funding display fix", "stage": "main", "blocked": false, "note": "Live on the main server."]
         let card: [String: Any] = ["status": "Department funding at 0 is intended when its laws cost nothing.", "items": [item]]
         let ticket: [String: Any] = ["number": 1001, "title": "Budget screen shows zero funding", "status": "open", "category": "bug", "createdAt": 1792010000000.0,
-            "prs": [101], "decisionPending": false, "active": ["state": "running"], "card": card]
+            "replyState": ["state": "no_receipt"], "prs": [101], "decisionPending": false, "active": ["state": "running"], "card": card]
         let empty: [Any] = []
         let counts: [String: Any] = ["ticketRoots": 4, "actionableTicketRoots": 3, "monitoringTicketRoots": 1, "rootJobs": 4, "childJobs": 2, "executing": 2, "queued": 1, "dependency": 1, "ci": 1, "owner": 1, "turn": 0, "schedule": 0, "other": 0]
         let cost: [String: Any] = ["modelMs": 5400000, "activations": 23, "exhausted": 2, "repeatedRoots": 1, "timedOut": 1]

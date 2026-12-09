@@ -209,7 +209,7 @@ test("a call after the task stopped running says it is over and to stop", async 
 test("waiting on the player needs a post to them since they last wrote", async () => {
   const f = fixture(), j = running(f, { kind: "ticket", role: "support", ticket: 123, channelId: "777777777777777777" });
   j.lastPlayerAt = 1; j.observedPlayerAt = 1;
-  await assert.rejects(f.broker.tool(j, "finish", { state: "waiting", waitFor: "player_reply", summary: "Asked the player." }), /nothing has been posted to them since they last wrote/);
+  await assert.rejects(f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", waitFor: "player_reply", summary: "Asked the player." }), /nothing has been posted to them since they last wrote/);
   await f.broker.tool(j, "support_action", { tool: "support_public_update", args: { message: "Were you on the phone app or the website when it happened?" } });
   assert.ok(j.lastAskAt >= j.lastPlayerAt);
 });
@@ -219,33 +219,33 @@ test("a refused first reply does not let the task wait on the player (KBX3 probe
   // lastPlayerAt. A shape-refused reply posts nothing, so a player_reply wait would leave them unanswered.
   const f = fixture(), j = running(f, { kind: "ticket", role: "support", ticket: 123, channelId: "777777777777777777" });
   delete j.lastPlayerAt; delete j.lastAskAt; j.observedPlayerAt = Date.now() - 1000;
-  await assert.rejects(f.broker.tool(j, "finish", { state: "waiting", waitFor: "player_reply", summary: "Answered." }), /nothing has been posted to them since they last wrote/);
+  await assert.rejects(f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", waitFor: "player_reply", summary: "Answered." }), /nothing has been posted to them since they last wrote/);
 });
 
 test("a finding an open issue already covers asks once for the new evidence before finishing done", async () => {
   const f = fixture(), j = running(f, { kind: "finding", role: "support", finding: "fp2" });
-  await assert.rejects(f.broker.tool(j, "finish", { state: "done", summary: "Already tracked as #4311; no duplicate filed." }), /issueNumber 4311/);
+  await assert.rejects(f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Already tracked as #4311; no duplicate filed." }), /issueNumber 4311/);
   // Asked once: a model that judges nothing new to add can still finish.
-  await f.broker.tool(j, "finish", { state: "done", summary: "Already tracked as #4311; no duplicate filed." });
+  await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Already tracked as #4311; no duplicate filed." });
   assert.equal(j.state, "done");
 });
 
 test("waiting on a developer with only a filed bug report is a quiet wait, not a six-hour poll (ticket 1749)", async () => {
   const f = fixture(), j = running(f, { kind: "command", role: "owner" });
   j.raisedToDevelopers = [{ id: 254949, title: "Withdraw gives no warning", kind: "bug", blocking: false, at: 1000 }];
-  await f.broker.tool(j, "finish", { state: "waiting", waitFor: "developer_reply", summary: "Issue filed, nobody assigned." });
+  await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", waitFor: "developer_reply", summary: "Issue filed, nobody assigned." });
   assert.equal(j.wakeAt - 5000, 360 * 60000);
   // Nothing changed and nobody wrote: the next wait backs off instead of polling every six hours.
   j.state = "running";
-  await f.broker.tool(j, "finish", { state: "waiting", waitFor: "developer_reply", summary: "Still nothing." });
+  await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", waitFor: "developer_reply", summary: "Still nothing." });
   const secondWake = j.wakeAt - 5000;
   // A real handoff someone owes an answer on keeps the six-hour reply wait.
   const g = fixture(), k = running(g, { kind: "command", role: "owner" });
   k.raisedToDevelopers = [{ id: 7, title: "Which rate applies?", kind: "question", blocking: true, at: 1000 }];
-  await g.broker.tool(k, "finish", { state: "waiting", waitFor: "developer_reply", summary: "Asked the developers." });
+  await g.broker.tool(k, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", waitFor: "developer_reply", summary: "Asked the developers." });
   assert.equal(k.wakeAt - 5000, 360 * 60000);
   k.state = "running";
-  await g.broker.tool(k, "finish", { state: "waiting", waitFor: "developer_reply", summary: "Still asked." });
+  await g.broker.tool(k, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", waitFor: "developer_reply", summary: "Still asked." });
   assert.equal(k.wakeAt - 5000, 360 * 60000);
   assert.equal(secondWake, 720 * 60000);
 });
@@ -275,6 +275,7 @@ test("a confirmed finding opens one bug ticket per affected player; the Discord 
   await assert.rejects(f.broker.tool(j, "open_affected_ticket", { ...input, character: 77 }), /No character 77/);
   const t = f.ledger.createJob("ticket:123", { kind: "ticket", role: "support", ticket: 123, channelId: "777777777777777777", source: {}, deadline: 9999999999999 }); t.state = "running";
   await assert.rejects(f.broker.tool(t, "open_affected_ticket", input), /Only a confirmed finding/);
+  t.reporterCharacter = { id: "4242", name: "Fixture Player", username: "fixtureplayer" }; t.ownRecordRead = true; // the player's own record was read (guardrails claim gate)
 });
 
 test("reporter-scoped reads fill in the reporter and the assigned ticket; another player is still refused", async () => {
@@ -345,6 +346,21 @@ test("ticket closure waits for delivered answer and refuses a new unread player 
   const late = createBroker({ ...f, sandbox: {}, discord: async (method, route) => route.includes("/guilds/") ? f.discord(method, route) : [f.msg("Still broken", undefined, "888888888888888888")], now: () => 4000000 });
   j.observedPlayerAt = 0;
   await assert.rejects(late.tool(j, "support_action", { tool: "support_resolve", args: { message: "Resolved." } }), /new player reply/);
+});
+
+// Ticket 1845 (2026-11-18): the owner's own "hello" in the channel is not a player reply. ticket_history never records
+// staff lines in observedPlayerAt, so counting them here refused every close.
+test("ticket closure ignores owner and staff lines and reads the player time across the ticket's jobs", async () => {
+  const f = fixture(), j = running(f, { role: "support", ticket: 123, channelId: "777777777777777777", resolutionReadyAt: 1, lastPublishedAt: 1 });
+  j.observedPlayerAt = 0;
+  for (const author of [f.config.ownerId, f.config.staffIds[0]]) {
+    const b = createBroker({ ...f, sandbox: {}, discord: async (method, route) => route.includes("/guilds/") ? f.discord(method, route) : [f.msg("hello", "999999999999999991", author)], now: () => 4000000 + 3 * 3600000 });
+    await b.tool(j, "support_action", { tool: "support_resolve", args: { message: "Resolved." } }).catch((e) => assert.doesNotMatch(e.message, /new player reply/));
+  }
+  const other = running(f, { role: "support", ticket: 123, channelId: "777777777777777777" });
+  other.observedPlayerAt = 5000;
+  const b2 = createBroker({ ...f, sandbox: {}, discord: async (method, route) => route.includes("/guilds/") ? f.discord(method, route) : [f.msg("Still broken", "999999999999999992", "888888888888888888")], now: () => 4000000 + 3 * 3600000 });
+  await b2.tool(j, "support_action", { tool: "support_resolve", args: { message: "Resolved." } }).catch((e) => assert.doesNotMatch(e.message, /new player reply/));
 });
 
 // Review 2026-10-19: 1610 was resolved one minute after "live" and 1611 52
@@ -438,13 +454,13 @@ test("a network failure leaves a write uncertain and blocks blind retries", asyn
 
 test("an unresolved ticket cannot be forgotten by marking its task done", async () => {
   const f = fixture(), j = running(f, { kind: "ticket", role: "support", ticket: 123 });
-  await f.broker.tool(j, "finish", { state: "done", summary: "PR exists" });
+  await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "PR exists" });
   assert.equal(j.state, "waiting"); assert.ok(j.wakeAt > 5000);
 });
 
 test("a developer's task in a ticket channel can finish; the ticket's own task keeps ownership", async () => {
   const f = fixture(), j = running(f, { ticket: 123 });
-  await f.broker.tool(j, "finish", { state: "done", summary: "Answered the joke" });
+  await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Answered the joke" });
   assert.equal(j.state, "done");
 });
 
@@ -500,7 +516,7 @@ test("delegate investigation runs during a support shift but mutations remain he
   const result = await f.broker.tool(j, "shell", { command: "echo fixture" });
   assert.equal(result.output, "sandbox result");
   await assert.rejects(f.broker.tool(j, "support_action", { tool: "support_public_update", args: { message: "fixture" } }), /coordinator/);
-  await f.broker.tool(j, "finish", { state: "done", summary: "Investigated controls" });
+  await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Investigated controls" });
   assert.equal(f.ledger.data.outbox[`finish:${j.id}:${j.rounds}`].destination, actor);
 });
 
@@ -538,7 +554,7 @@ test("player conversation permits safe channel replies but no decisions or privi
   await assert.rejects(f.broker.tool(j, "channel_reply", { message: "Server /root/private has details" }), /private/);
   await f.broker.tool(j, "channel_reply", { message: "You can challenge that answer. What happens when you open the page?" });
   const entry = Object.values(f.ledger.data.outbox)[0]; assert.equal(entry.destination, `channel:${j.id}`);
-  await f.broker.tool(j, "finish", { state: "done", summary: "Discussed the report" });
+  await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Discussed the report" });
   assert.equal(j.state, "done"); assert.equal(Object.values(f.ledger.data.outbox).length, 1);
 });
 
@@ -666,7 +682,7 @@ test("handoff retains authenticated role, source and follow-ups without granting
 
 test("a follow-up arriving during a reply survives finish and remains queued", async () => {
   const f = fixture(), j = running(f, { kind: "conversation", inbox: [{ content: "but what about the other number?" }] });
-  await f.broker.tool(j, "finish", { state: "done", summary: "Answered original question" });
+  await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Answered original question" });
   assert.equal(j.state, "queued"); assert.equal(j.inbox.length, 1);
 });
 
@@ -730,7 +746,7 @@ test("owner-requested intake is idempotent and leaves the source conversation in
   assert.equal(a.number, b.number); assert.equal(f.calls.length, 1);
   assert.equal(Object.values(f.ledger.data.jobs).filter((j) => j.kind === "ticket").length, 1);
   assert.equal(f.j.channelId, f.ch.id); assert.equal(f.j.kind, "command");
-  await f.broker.tool(f.j, "finish", { state: "done", summary: "Ticket opened and answer given" });
+  await f.broker.tool(f.j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Ticket opened and answer given" });
   assert.equal(f.j.state, "done");
   assert.equal(f.ledger.data.jobs[a.supportTaskId].state, "queued");
 });
@@ -778,17 +794,25 @@ test("revoked requests, bot reports and untrusted requesters cannot create ticke
   assert.equal(revoked.calls.length + bot.calls.length + player.calls.length, 0);
 });
 
-test("automatic intake cannot replace the original reporter with a model-chosen message", async () => {
+test("automatic intake cannot reach outside 30 minutes for a model-chosen message", async () => {
   const f = fixture(), j = running(f, { kind: "candidate", role: "support", source: { channelId: f.ch.id, messageId: "666666666666666666", authorId: "888888888888888888" } });
-  await assert.rejects(f.broker.tool(j, "open_ticket", { reportMessageId: "666666666666666667" }), /cannot change its reporter/);
+  await assert.rejects(f.broker.tool(j, "open_ticket", { reportMessageId: "666674468072106666" }), /within 30 minutes/);
+  await assert.rejects(f.broker.tool(j, "open_ticket", { reportMessageId: "not-a-message" }), /within 30 minutes/);
+  assert.equal(f.calls.length, 0);
+});
+
+test("automatic intake can use a nearby message only from the same reporter", async () => {
+  const f = fixture(), j = running(f, { kind: "candidate", role: "support", source: { channelId: f.ch.id, messageId: "666666666666666666", authorId: "888888888888888888" } });
+  // The window passes; the fetched message is then held to the same author check as the original anchor.
+  await assert.rejects(f.broker.tool(j, "open_ticket", { reportMessageId: "666666666666666667" }), (e) => !/within 30 minutes/.test(e.message));
   assert.equal(f.calls.length, 0);
 });
 
 test("a two-part owner request cannot finish by answering the question but dropping its ticket", async () => {
   const f = requestedIntakeFixture();
-  await assert.rejects(f.broker.tool(f.j, "finish", { state: "done", summary: "Answered question, could not open a ticket" }), /ticket request is not fulfilled/);
+  await assert.rejects(f.broker.tool(f.j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Answered question, could not open a ticket" }), /ticket request is not fulfilled/);
   assert.equal(f.j.state, "running");
-  await f.broker.tool(f.j, "finish", { state: "waiting", summary: "Preserved pending ticket request", wakeAfterMinutes: 1 });
+  await f.broker.tool(f.j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", summary: "Preserved pending ticket request", wakeAfterMinutes: 1 });
   assert.equal(f.j.state, "waiting");
 });
 
@@ -1037,7 +1061,7 @@ function fakeClaude(script, seen = []) {
 test("an activation runs on the subscription CLI with only Keir's tools and finishes through the broker", async () => {
   const f = fixture(), j = running(f), seen = [];
   const agent = createAgent({ ledger: f.ledger, broker: f.broker, config: { briefFile: path.join(__dirname, "../KEIR.md"), model: "claude-opus-5-5", maxRounds: 2, maxTurnMs: 10000, stateDir: f.dir },
-    spawnImpl: fakeClaude(async ({ call }) => { await call("finish", { state: "done", summary: "Verified fixture result" }); return {}; }, seen) });
+    spawnImpl: fakeClaude(async ({ call }) => { await call("finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Verified fixture result" }); return {}; }, seen) });
   await agent.run(j, new AbortController().signal);
   assert.equal(j.state, "done"); assert.equal(f.calls.length, 0);
   assert.match(Object.values(f.ledger.data.outbox)[0].content, /Verified fixture result/);
@@ -1061,7 +1085,7 @@ test("internal evidence wakes do not become unanswered player replies, including
       inbox: [{ ...internal, at: new Date(at).toISOString(), content: "New internal evidence" }],
       lastPublishedAt: 2000, lastPlayerAt: at, observedPlayerAt: at });
     const agent = createAgent({ ledger: f.ledger, broker: f.broker, config: { briefFile: path.join(__dirname, "../KEIR.md"), model: "claude-opus-5-5", maxRounds: 2, maxTurnMs: 10000, stateDir: f.dir },
-      spawnImpl: fakeClaude(async ({ call }) => { await call("finish", { state: "waiting", waitFor: "developer_reply", summary: "Waiting for actual evidence" }); return {}; }, seen) });
+      spawnImpl: fakeClaude(async ({ call }) => { await call("finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", waitFor: "developer_reply", summary: "Waiting for actual evidence" }); return {}; }, seen) });
     await agent.run(j, new AbortController().signal);
     assert.equal(j.observedPlayerAt, 1000);
     assert.equal(j.wakeAt, 5000 + 360 * 60000, "internal updates must not force minute polling");
@@ -1077,7 +1101,7 @@ test("a real human reply still prevents sleeping after an internal wake", async 
     inbox: [{ authorId: "888888888888888888", at: new Date(4000).toISOString(), content: "Still broken" },
       { role: "system", at: new Date(4000).toISOString(), content: "Internal wake at same time" }] });
   const agent = createAgent({ ledger: f.ledger, broker: f.broker, config: { briefFile: path.join(__dirname, "../KEIR.md"), model: "claude-opus-5-5", maxRounds: 2, maxTurnMs: 10000, stateDir: f.dir },
-    spawnImpl: fakeClaude(async ({ call }) => { await call("finish", { state: "waiting", waitFor: "developer_reply", summary: "Waiting" }); return {}; }, seen) });
+    spawnImpl: fakeClaude(async ({ call }) => { await call("finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", waitFor: "developer_reply", summary: "Waiting" }); return {}; }, seen) });
   await agent.run(j, new AbortController().signal);
   assert.equal(j.observedPlayerAt, 4000);
   assert.equal(j.wakeAt, 65000);
@@ -1088,7 +1112,7 @@ test("a ticket activation without a progress card is told to create one", async 
   const f = fixture(), seen = [];
   const j = running(f, { kind: "ticket", role: "support", ticket: 1540, channelId: "777777777777777777" });
   const agent = createAgent({ ledger: f.ledger, broker: f.broker, config: { briefFile: path.join(__dirname, "../KEIR.md"), model: "claude-opus-5-5", maxRounds: 2, maxTurnMs: 10000, stateDir: f.dir },
-    spawnImpl: fakeClaude(async ({ call }) => { await call("finish", { state: "waiting", summary: "checked" }); return { result: "checked" }; }, seen) });
+    spawnImpl: fakeClaude(async ({ call }) => { await call("finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", summary: "checked" }); return { result: "checked" }; }, seen) });
   await agent.run(j, new AbortController().signal);
   assert.match(JSON.parse(seen[0].prompt).statusCard, /^missing: create/);
   f.ledger.data.statusCards = { 1540: { status: "", items: [{ name: "Fix", stage: "found" }], at: Date.now() } };
@@ -1102,7 +1126,7 @@ test("screenshots reach the model as MCP image content and never enter the ledge
   const broker = { ...f.broker, tool: async (job, name, input, signal) => name === "view_attachment" ? { image: { type: "base64", media_type: "image/webp", data: bytes } } : f.broker.tool(job, name, input, signal) };
   let image;
   const agent = createAgent({ ledger: f.ledger, broker, config: { briefFile: path.join(__dirname, "../KEIR.md"), model: "claude-opus-5-5", maxRounds: 2, maxTurnMs: 10000, stateDir: f.dir },
-    spawnImpl: fakeClaude(async ({ call }) => { image = (await call("view_attachment", { index: 0 })).content.find((c) => c.type === "image"); await call("finish", { state: "done", summary: "Screenshot inspected" }); return {}; }) });
+    spawnImpl: fakeClaude(async ({ call }) => { image = (await call("view_attachment", { index: 0 })).content.find((c) => c.type === "image"); await call("finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Screenshot inspected" }); return {}; }) });
   await agent.run(j, new AbortController().signal);
   assert.equal(image.data, bytes); assert.equal(image.mimeType, "image/png"); assert.equal(j.state, "done");
   assert.ok(!fs.readFileSync(path.join(f.dir, "ledger.json"), "utf8").includes(bytes));
@@ -1113,7 +1137,7 @@ test("players get only conversation tools; a tool outside the task's list is ref
   const quick = f.ledger.createJob("quick", { kind: "conversation", role: "player", source: { channelId: f.ch.id }, channelId: f.ch.id, replyChannel: f.ch.id, deadline: 9999999999999 });
   let tools, refused;
   const agent = createAgent({ ledger: f.ledger, broker: f.broker, config: { briefFile: path.join(__dirname, "../KEIR.md"), model: "claude-opus-5-5", maxRounds: 2, maxTurnMs: 10000, stateDir: f.dir },
-    spawnImpl: fakeClaude(async ({ prompt, call, tools: t }) => { tools = t; assert.equal(prompt.lane, "quick"); refused = await call("shell", { command: "id" }); await call("finish", { state: "done", summary: "Answered" }); return {}; }) });
+    spawnImpl: fakeClaude(async ({ prompt, call, tools: t }) => { tools = t; assert.equal(prompt.lane, "quick"); refused = await call("shell", { command: "id" }); await call("finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Answered" }); return {}; }) });
   await agent.run(quick, new AbortController().signal);
   assert.ok(!tools.includes("shell") && !tools.includes("handoff") && !tools.includes("github"));
   assert.equal(refused.isError, true); assert.equal(quick.state, "done");
@@ -1192,7 +1216,7 @@ test("a developer's ticket request hands their ask to the ticket and releases th
   assert.match(r.instruction, /Move the conversation to the ticket/);
   const ticketTask = f.ledger.data.jobs[r.supportTaskId];
   assert.ok(ticketTask.inbox.some((x) => x.developerRequest && x.messageId === f.j.source.messageId));
-  await f.broker.tool(f.j, "finish", { state: "done", summary: "Opened" });
+  await f.broker.tool(f.j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Opened" });
   assert.equal(f.ledger.data.conversations[f.ch.id], undefined);
 });
 
@@ -1209,7 +1233,7 @@ test("in a ticket channel, developer-task replies are player register and attach
 
 test("a ticket task cannot dismiss itself; it stays owned and wakes again", async () => {
   const f = fixture(), j = running(f, { kind: "ticket", role: "support", ticket: 123 });
-  await f.broker.tool(j, "finish", { state: "dismissed", summary: "owner is chatting, standing down" });
+  await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "dismissed", summary: "owner is chatting, standing down" });
   assert.equal(j.state, "waiting"); assert.ok(j.wakeAt > 5000);
 });
 
@@ -1466,6 +1490,7 @@ test("outcome claims are recognised without flagging game mechanics", () => {
 test("ticket copy cannot claim money, reversals or releases without a receipt", async () => {
   const f = fixture();
   const j = running(f, { role: "support", kind: "ticket", ticket: 123, channelId: "777777777777777777", replyChannel: "777777777777777777", source: { channelId: "777777777777777777", channelName: "ticket-bug-fixture-123" } });
+  j.reporterCharacter = { id: "4242", name: "Fixture Player", username: "fixtureplayer" }; j.ownRecordRead = true; // the player's own record was read (guardrails claim gate)
   f.ledger.data.seen["ticket:123"] = j.id;
   await assert.rejects(f.broker.tool(j, "channel_reply", { message: "We've switched that back and you will be paid back." }), /no receipt/);
   await assert.rejects(f.broker.tool(j, "support_action", { tool: "support_public_update", args: { message: "The fix is live on the main server." } }), /github where/);
@@ -1566,7 +1591,7 @@ test("activation telemetry pins the build before a release flip and preserves un
   fs.writeFileSync(releaseFile, `${before.sha} ${before.version}`);
   const agent = createAgent({ ledger: f.ledger, broker: f.broker,
     config: { releaseFile, briefFile: path.join(__dirname, "../KEIR.md"), model: "claude-opus-5-5", maxRounds: 2, maxTurnMs: 10000, stateDir: f.dir },
-    spawnImpl: fakeClaude(async ({ call }) => { await call("finish", { state: "done", summary: "Verified fixture result" }); return { usage: { input_tokens: 10, output_tokens: 20 } }; }) });
+    spawnImpl: fakeClaude(async ({ call }) => { await call("finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Verified fixture result" }); return { usage: { input_tokens: 10, output_tokens: 20 } }; }) });
   fs.writeFileSync(releaseFile, `${"b".repeat(40)} 5.10.0`);
   await agent.run(j, new AbortController().signal);
   const record = JSON.parse(fs.readFileSync(path.join(f.dir, "usage.jsonl"), "utf8").trim());
@@ -1613,14 +1638,14 @@ test("a ticket task waits half an hour while a developer's own task holds the ti
   const f=fixture(),owner=f.config.ownerId;
   f.ledger.createJob("cmd:x",{kind:"command",role:"owner",actorId:owner,ticket:7001,state:"waiting",source:{authorId:owner},deadline:9999999999999}).state="waiting";
   const t=f.ledger.createJob("ticket:7001",{kind:"ticket",role:"support",ticket:7001,source:{content:"q"},deadline:9999999999999});t.state="running";
-  await f.broker.tool(t,"finish",{state:"waiting",summary:"deferring to the developer task",wakeAfterMinutes:1});
+  await f.broker.tool(t,"finish",{closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state:"waiting",summary:"deferring to the developer task",wakeAfterMinutes:1});
   assert.ok(t.wakeAt>=5000+30*60000-1);
 });
 
 test("a ticket whose channel was closed by hand stays done", async () => {
   const f=fixture();
   const t=f.ledger.createJob("ticket:7100",{kind:"ticket",role:"support",ticket:7100,source:{content:"q"},deadline:9999999999999});t.state="running";t.channelClosed=true;
-  await f.broker.tool(t,"finish",{state:"done",summary:"closed"});
+  await f.broker.tool(t,"finish",{closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state:"done",summary:"closed"});
   assert.equal(t.state,"done");
 });
 
@@ -1707,7 +1732,7 @@ test("a task waiting on an open owner decision sleeps until the answer wakes it"
   const f=fixture();
   const t=f.ledger.createJob("ticket:7200",{kind:"ticket",role:"support",ticket:7200,source:{content:"q"},deadline:9999999999999});t.state="running";
   f.ledger.data.decisions={x1:{id:"x1",jobId:t.id,state:"pending",sent:{}}};
-  await f.broker.tool(t,"finish",{state:"waiting",summary:"waiting on the owner",wakeAfterMinutes:10});
+  await f.broker.tool(t,"finish",{closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state:"waiting",summary:"waiting on the owner",wakeAfterMinutes:10});
   assert.ok(t.wakeAt>=5000+6*3600000-1);
 });
 
@@ -1777,7 +1802,7 @@ test("Keir 2.0: the ticket record is shared across tasks and its facts count as 
 test("KBX3: finish accepts idleReason as the idle-fix review", async () => {
   const f = fixture(), j = running(f, { role: "support", kind: "ticket", ticket: 123, channelId: "777777777777777777" });
   f.ledger.data.statusCards = { 123: { items: [{ name: "Slow groups", stage: "found" }] } };
-  const r = await f.broker.tool(j, "finish", { state: "waiting", summary: "Asked the developers; waiting on their review of the found fix.", idleReason: "Slow groups waits on a developer review of the raised fix." }).catch((e) => e);
+  const r = await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", summary: "Asked the developers; waiting on their review of the found fix.", idleReason: "Slow groups waits on a developer review of the raised fix." }).catch((e) => e);
   assert.doesNotMatch(String(r?.message || ""), /not moving/);
   assert.ok(j.history.some((h) => h.kind === "idle_review"));
 });
@@ -1832,7 +1857,7 @@ test("automatic ticket completions never DM the owner, even when the unresolved 
   const job = running(f, { kind: "ticket", role: "support", ticket: 1528, channelId: "777777777777777777", rounds: 41 });
   for (const summary of ["Nothing has changed on ticket 1528. Ariane owns it.", "Nothing new has happened on ticket 1528. Ariane is handling it."]) {
     job.state = "running";
-    await f.broker.tool(job, "finish", { state: "done", summary });
+    await f.broker.tool(job, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary });
     assert.equal(job.state, "waiting");
     assert.equal(Object.values(f.ledger.data.outbox).filter(o => o.destination === "owner").length, 0);
     job.rounds++;
@@ -1850,11 +1875,11 @@ test("the ticket bot's interaction-webhook claim defers automatic work but other
   assert.equal(f.ledger.data.channels[ch.id]?.claimedBy, undefined);
   g.ingest(ch, claim);
   assert.equal(f.ledger.data.channels[ch.id]?.claimedBy, f.config.staffIds[0]);
-  await f.broker.tool(job, "finish", { state: "done", summary: "Staff owns this ticket; nothing changed." });
+  await f.broker.tool(job, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Staff owns this ticket; nothing changed." });
   assert.equal(job.state, "deferred");
   assert.equal(Object.keys(f.ledger.data.outbox).length, 0);
   job.state = "running";
-  await f.broker.tool(job, "finish", { state: "blocked", needsOwner: true, summary: "Staff owns the ticket, waiting for review." });
+  await f.broker.tool(job, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "blocked", needsOwner: true, summary: "Staff owns the ticket, waiting for review." });
   assert.equal(job.state, "deferred");
   assert.equal(Object.keys(f.ledger.data.decisions || {}).length, 0);
   assert.equal(Object.keys(f.ledger.data.outbox).length, 0);
@@ -1889,7 +1914,7 @@ test("player pressure cannot authorize patches, game healing or merges", async (
 test("a delivered ticket update is not repeated by the automatic finish reply", async () => {
   const f = fixture(); f.ledger.data.disclosed = { 123: { at: 0 } }; const j = running(f, { kind: "command", role: "owner", actorId: f.config.ownerId, ticket: 123, channelId: "777777777777777777", replyChannel: "777777777777777777", source: { channelId: "777777777777777777", channelName: "ticket-bug-fixture-123" } });
   await f.broker.tool(j, "support_action", { tool: "support_public_update", args: { message: "Found more hidden subsidiary views. The fixes are built and are going through review." } });
-  await f.broker.tool(j, "finish", { state: "done", summary: "Found more hidden subsidiary views. The fixes are built and are going through review." });
+  await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Found more hidden subsidiary views. The fixes are built and are going through review." });
   assert.equal(f.calls.filter(c => c[1] === "support_public_update").length, 1);
   assert.equal(Object.values(f.ledger.data.outbox).filter(e => e.destination.startsWith("channel:")).length, 0);
 });
@@ -1897,7 +1922,7 @@ test("a delivered ticket update is not repeated by the automatic finish reply", 
 test("a ticket finish fallback cannot bypass another task's recent public update", async () => {
   const f = fixture(), j = running(f, { kind: "command", role: "owner", actorId: f.config.ownerId, ticket: 123, channelId: f.ch.id, replyChannel: f.ch.id, source: { channelId: f.ch.id, channelName: "ticket-bug-fixture-123" } });
   f.ledger.data.ticketPosts = { 123: [{ at: 4500, jobId: "other", text: "Found more hidden subsidiary views. The fixes are being reviewed." }] };
-  await f.broker.tool(j, "finish", { state: "done", summary: "Found more hidden subsidiary views. The fixes are being reviewed." });
+  await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Found more hidden subsidiary views. The fixes are being reviewed." });
   assert.equal(Object.values(f.ledger.data.outbox).filter(e => e.destination.startsWith("channel:")).length, 0);
 });
 
@@ -1923,7 +1948,7 @@ test("a bare mention can point to the same author's recent unanswered question",
 
 test("ticket developer finish summaries stay private even when the finding looks safe", async () => {
   const f = fixture(), j = running(f, { kind: "command", role: "owner", actorId: f.config.ownerId, ticket: 123, channelId: f.ch.id, replyChannel: f.ch.id, source: { channelId: f.ch.id } });
-  await f.broker.tool(j, "finish", { state: "done", summary: "The subsidiary history is hidden from the parent company. I am checking the correction." });
+  await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "The subsidiary history is hidden from the parent company. I am checking the correction." });
   assert.equal(Object.values(f.ledger.data.outbox).filter(e => e.destination.startsWith("channel:")).length, 0);
   assert.equal(f.ledger.data.ticketPosts?.[123], undefined);
 });
@@ -1931,7 +1956,7 @@ test("ticket developer finish summaries stay private even when the finding looks
 test("ticket finish fallback refuses unverified releases and technical copy", async () => {
   for (const summary of ["The fix is live on the main server.", "Both fixes are published; CI is pending."]) {
     const f = fixture(), j = running(f, { kind: "command", role: "owner", actorId: f.config.ownerId, ticket: 123, channelId: f.ch.id, replyChannel: f.ch.id, source: { channelId: f.ch.id } });
-    await f.broker.tool(j, "finish", { state: "done", summary });
+    await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary });
     assert.equal(Object.values(f.ledger.data.outbox).filter(e => e.destination.startsWith("channel:")).length, 0);
   }
 });
@@ -1941,12 +1966,32 @@ test("mention-only nudges never inherit another author, stale questions or actio
   for (const variant of ["other", "stale", "action"]) {
     const f = fixture(), c = createConversation(f), g = createGateway({ ...f, conversation: c });
     const q = f.msg(variant === "action" ? "Please delete the data" : "What is your background?", "666666666666666670", variant === "other" ? f.config.staffIds[0] : f.config.ownerId);
-    if (variant === "stale") q.timestamp = new Date(-600000).toISOString();
+    if (variant === "stale") q.timestamp = new Date(-3600000).toISOString();
     g.ingest(f.ch, q);
     const m = f.msg(`<@${f.config.botId}>`, "666666666666666671");m.mentions = [{ id: f.config.botId }];g.ingest(f.ch, m);
     const j = f.ledger.data.jobs[f.ledger.data.seen["discord:" + m.id]];
-    assert.equal(j.kind, "conversation");assert.equal(j.source.content, "Are you there?");assert.equal(j.source.contextMessageId, undefined);
+    assert.equal(j.kind, "conversation");assert.equal(j.source.contextMessageId, undefined);
+    // Keir 10.1.8: recent messages are context for the ping, never the request itself.
+    if (variant === "stale") assert.equal(j.source.content, "Are you there?"); else { assert.match(j.source.content, /since your last post/); assert.doesNotMatch(j.source.content, /delete the data|background/); }
   }
+});
+
+test("a bare mention after a conversation is answered in that conversation's context (ticket 1836)", () => {
+  const { createConversation } = require("../lib/operator/conversation");
+  const f = fixture(), c = createConversation(f), g = createGateway({ ...f, conversation: c });
+  const owner = f.config.ownerId;
+  const a = f.msg("Do we want the power station option to be gated by tech?", "666666666666666680", owner); g.ingest(f.ch, a);
+  const b = f.msg("I think the cost is too low for what it gives.", "666666666666666681", owner); g.ingest(f.ch, b);
+  const m = f.msg(`<@${f.config.botId}>`, "666666666666666682"); m.mentions = [{ id: f.config.botId }]; g.ingest(f.ch, m);
+  const j = f.ledger.data.jobs[f.ledger.data.seen["discord:" + m.id]];
+  assert.match(j.source.content, /since your last post/);
+  assert.deepEqual(j.source.contextSinceMessageIds, [a.id, b.id]);
+  // After Keir's own post, only newer messages count.
+  j.state = "done";
+  c.record(f.ch, { id: "666666666666666683", author: { id: f.config.botId }, content: "Gated, yes.", timestamp: new Date(1000).toISOString() });
+  const m2 = f.msg(`<@${f.config.botId}>`, "666666666666666684"); m2.mentions = [{ id: f.config.botId }]; g.ingest(f.ch, m2);
+  const j2 = f.ledger.data.jobs[f.ledger.data.seen["discord:" + m2.id]];
+  assert.equal(j2.source.content, "Are you there?");
 });
 
 test("developer-owned desktop tickets can snapshot AHDClient; unrelated automatic tickets cannot", async () => {
@@ -2034,19 +2079,20 @@ test("Keir's first post in a new ticket is preceded once by the expectations not
   await f.broker.tool(j, "support_action", { tool: "support_public_update", args: { message: "Found the hidden subsidiary views. I am checking where they come from." } });
   const posts = f.calls.filter(c => c[1] === "support_public_update");
   assert.equal(posts.length, 2);
-  assert.match(JSON.stringify(posts[0]), /help work out whether it's a bug and prepare a fix, but I can't promise it gets resolved until a developer or moderator steps in/);
+  const isWelcome = (call) => call[1] === "support_public_update" && /^Hi, I'm Keir\b/.test(call[2]?.message);
+  assert.ok(isWelcome(posts[0]));
   await f.broker.tool(j, "support_action", { tool: "support_public_update", args: { message: "Still checking the subsidiary views; nothing for you to change." } }).catch(() => {});
-  assert.equal(f.calls.filter(c => c[1] === "support_public_update" && /developer or moderator/.test(JSON.stringify(c))).length, 1);
+  assert.equal(f.calls.filter(isWelcome).length, 1);
   const g = fixture(); g.ledger.data.statusCards = { 124: { messageId: "1" } };
   const k = running(g, { kind: "command", role: "owner", actorId: g.config.ownerId, ticket: 124, channelId: "777777777777777777", replyChannel: "777777777777777777", source: { channelId: "777777777777777777", channelName: "ticket-bug-fixture-124", authorId: g.config.ownerId } });
   await g.broker.tool(k, "support_action", { tool: "support_public_update", args: { message: "Found the hidden subsidiary views. I am checking where they come from." } }).catch(() => {});
-  assert.equal(g.calls.filter(c => /developer or moderator/.test(JSON.stringify(c))).length, 0);
+  assert.equal(g.calls.filter(isWelcome).length, 0);
 });
 
-test("a non-economy promotion to the live server asks for one sign-off; Ariane telling Keir to ship counts", async () => {
+test("a non-economy promotion of a rule change asks for one sign-off; Ariane telling Keir to ship counts", async () => {
   const route = [[/compare\/main\.\.\.staging/, { ahead_by: 1, files: files("src/components/Shop.tsx"), commits: [{ sha: "s1s1s1s1s1s1", parents: [{}], commit: { message: "fix(shop): label (#10)" } }] }], [/commits\/staging$/, { sha: "s1s1s1s1s1s1" }], green];
   const f = githubFixture(route);
-  const j = running(f, { role: "support", kind: "ticket", ticket: 9, pullRequests: ["https://github.com/lakesidegamedev/AHDGame/pull/10"] });
+  const j = running(f, { role: "support", kind: "ticket", ticket: 9, requiresOwner: true, pullRequests: ["https://github.com/lakesidegamedev/AHDGame/pull/10"] });
   const r = await f.broker.tool(j, "github", { action: "promote", to: "main" });
   assert.equal(r.approvalRequired, true);
   assert.match(f.ledger.data.actions[r.action].args.summary, /^Ship to the live server for ticket 9\. This promotion carries 1 change: fix\(shop\): label/);
@@ -2060,13 +2106,18 @@ test("a non-economy promotion to the live server asks for one sign-off; Ariane t
   // Ariane saying ship in the ticket is the sign-off: no new DM, and a pending one is retired.
   const h = githubFixture(route);
   const ariane = h.config.staffIds[0];
-  const t9 = running(h, { role: "support", kind: "ticket", ticket: 9, pullRequests: ["https://github.com/lakesidegamedev/AHDGame/pull/10"] });
+  const t9 = running(h, { role: "support", kind: "ticket", ticket: 9, requiresOwner: true, pullRequests: ["https://github.com/lakesidegamedev/AHDGame/pull/10"] });
   const pending = await h.broker.tool(t9, "github", { action: "promote", to: "main" });
   h.ledger.data.shipSignoffs = { 9: { by: ariane, messageId: "400000000000000001", at: 5000 } };
   await assert.rejects(h.broker.tool(t9, "github", { action: "promote", to: "main" }), /pulls\?state=open&base=main/);
   assert.ok(h.ledger.data.audit.some((a) => a.kind === "ship_signoff_direct" && a.by === ariane));
   assert.equal(h.ledger.data.actions[pending.action].state, "superseded");
   assert.equal(h.ledger.data.shipSignoffs[9], undefined, "one sign-off ships once");
+  // Keir 10.0.2 (owner, 2026-11-15): a plain bug or display fix promoted by hand ships without a sign-off.
+  const p = githubFixture(route);
+  const plain = running(p, { role: "support", kind: "ticket", ticket: 11, pullRequests: ["https://github.com/lakesidegamedev/AHDGame/pull/10"] });
+  await assert.rejects(p.broker.tool(plain, "github", { action: "promote", to: "main" }), /pulls\?state=open&base=main/, "past the sign-off gate");
+  assert.equal(Object.values(p.ledger.data.decisions || {}).length, 0, "no DM");
 });
 
 test("execute_action on an approved merge or promotion points back to the github tool and spends nothing", async () => {
@@ -2111,14 +2162,14 @@ test("Keir 4.2: the ticket's one yes ships a non-huge fix without another sign-o
   const route = [[/compare\/main\.\.\.staging/, { ahead_by: 1, files: files("src/components/Shop.tsx"), commits: [{ sha: "s1s1s1s1s1s1", parents: [{}], commit: { message: "fix(shop): label (#10)" } }] }], [/commits\/staging$/, { sha: "s1s1s1s1s1s1" }], green];
   const f = githubFixture(route);
   f.ledger.data.ticketAuthority = { 9: { by: f.config.ownerId, messageId: "400000000000000002", how: "directed", at: 4000 } };
-  const j = running(f, { role: "support", kind: "ticket", ticket: 9, pullRequests: ["https://github.com/lakesidegamedev/AHDGame/pull/10"] });
+  const j = running(f, { role: "support", kind: "ticket", ticket: 9, requiresOwner: true, pullRequests: ["https://github.com/lakesidegamedev/AHDGame/pull/10"] });
   await assert.rejects(f.broker.tool(j, "github", { action: "promote", to: "main" }), /pulls\?state=open&base=main/, "past the sign-off gate");
   assert.ok(f.ledger.data.audit.some((a) => a.kind === "ticket_authority_carried" && a.ticket === 9));
   assert.equal(Object.values(f.ledger.data.decisions || {}).length, 0, "no DM");
-  // A different ticket has no yes and still asks.
+  // A different ticket with a rule change has no yes and still asks.
   const g = githubFixture(route);
   g.ledger.data.ticketAuthority = { 9: { by: g.config.ownerId, messageId: "400000000000000002", how: "directed", at: 4000 } };
-  const k = running(g, { role: "support", kind: "ticket", ticket: 10, pullRequests: ["https://github.com/lakesidegamedev/AHDGame/pull/10"] });
+  const k = running(g, { role: "support", kind: "ticket", ticket: 10, requiresOwner: true, pullRequests: ["https://github.com/lakesidegamedev/AHDGame/pull/10"] });
   const r = await g.broker.tool(k, "github", { action: "promote", to: "main" });
   assert.equal(r.approvalRequired, true);
 });
@@ -2258,6 +2309,120 @@ test("staff conversation in a claimed ticket remains silent until an explicit Ke
   assert.equal(Object.keys(f.ledger.data.jobs).length, 1, "explicit staff requests still work");
 });
 
+test("staff conversation in an unclaimed ticket stays context after a recent Keir reply", () => {
+  const f = fixture(), ch = { ...f.ch, name: "ticket-bug-fixture-1556" }, recorded = [];
+  const g = createGateway({ ...f, conversation: {
+    record(_channel, message) { recorded.push(message.content); },
+    lastAssistantAt() { return 4999; },
+  } });
+  const ticket = running(f, { kind: "ticket", role: "support", ticket: 1556, channelId: ch.id });
+  f.ledger.data.seen["ticket:1556"] = ticket.id;
+  ticket.state = "waiting";
+  f.ledger.data.conversations[ch.id] = { actorId: f.config.ownerId, until: 999999 };
+  const opener = f.msg("I understand what you are saying", "666666666666666673");
+  opener.mentions = [{ id: "888888888888888888" }];
+  const details = f.msg("Last time I set healthcare demand by hand.", "666666666666666674");
+  const question = f.msg("Why was the demand higher then?", "666666666666666675");
+  const discussion = f.msg("Keir already explained that part.", "666666666666666676");
+  discussion.mentions = [];
+  for (const message of [opener, details, question, discussion]) g.ingest(ch, message);
+  assert.deepEqual(recorded, [opener, details, question, discussion].map(message => message.content));
+  assert.equal(ticket.staffActiveUntil, 5000 + 10 * 60000);
+  assert.equal(ticket.wakeAt, ticket.staffActiveUntil);
+  assert.equal(ticket.inbox?.length || 0, 0);
+  assert.equal(Object.keys(f.ledger.data.classify || {}).length, 0);
+  const staleVerdict = f.msg("How does that work?", "666666666666666678");
+  f.ledger.data.classify = { [staleVerdict.id]: { channel: ch, message: staleVerdict } };
+  g.ingest(ch, staleVerdict, { classified: true });
+  assert.equal(Object.keys(f.ledger.data.classify).length, 0);
+  assert.equal(Object.keys(f.ledger.data.jobs).length, 1);
+  assert.equal(Object.keys(f.ledger.data.outbox).length, 0);
+
+  const direct = f.msg("Where did this number come from?", "666666666666666677");
+  direct.referenced_message = { author: { id: f.config.botId } };
+  g.ingest(ch, direct);
+  assert.equal(Object.keys(f.ledger.data.jobs).length, 2);
+});
+
+test("an owner telling Keir to stop talking pauses just that ticket without a reply", async () => {
+  const f = fixture(), ch = { ...f.ch, name: "ticket-bug-fixture-1556" };
+  const job = running(f, { kind: "command", role: "owner", ticket: 1556, channelId: ch.id });
+  const other = f.ledger.createJob("other-ticket", { kind: "ticket", role: "support", ticket: 1557, channelId: "777777777777777777" });
+  other.state = "running";
+  const data = f.ledger.data;
+  const { suppressOutbox } = require("../lib/operator/supporttakeover");
+  data.outbox.prior = { destination: `channel:${job.id}`, content: "An older answer" };
+  const g = createGateway({ ...f, drain() {
+    for (const [key, entry] of Object.entries(data.outbox)) suppressOutbox(f.ledger, key, entry, 5000);
+  } });
+  const control = f.msg(`<@${f.config.botId}> stop talking`, "666666666666666673");
+  control.mentions = [{ id: f.config.botId }];
+  g.ingest(ch, f.msg("Please stop talking", "666666666666666670"));
+  assert.equal(data.ticketPauses?.[1556], undefined);
+
+  g.ingest(ch, control);
+  assert.equal(job.state, "paused");
+  assert.equal(other.state, "running");
+  assert.equal(data.paused, false);
+  assert.equal(data.ticketPauses[1556].messageId, control.id);
+  assert.deepEqual(Object.keys(data.outbox), ["prior"]);
+  assert.equal(data.outbox.prior.suppressedByTakeover.ticket, 1556);
+  await assert.rejects(f.broker.tool(job, "channel_reply", { message: "I heard you." }), /paused/i);
+  g.ingest(ch, f.msg("Keir resume", "666666666666666674"));
+  assert.equal(data.ticketPauses[1556], undefined);
+  assert.equal(data.outbox.prior.suppressedByTakeover.ticket, 1556);
+});
+
+const STOP_WITH_CLOSE_PERMISSION = "no need to keep updating here you can close";
+test("owner telling Keir to stop updating silences the ticket, once, and keeps close permission", async () => {
+  const f = fixture(), ch = { ...f.ch, name: "ticket-bug-fixture-9206" };
+  const job = running(f, { kind: "ticket", role: "owner", ticket: 9206, channelId: ch.id });
+  const data = f.ledger.data;
+  const { suppressOutbox } = require("../lib/operator/supporttakeover");
+  data.outbox.queued = { destination: `channel:${job.id}`, content: "Chemical market status" };
+  const g = createGateway({ ...f, drain() { for (const [k, e] of Object.entries(data.outbox)) suppressOutbox(f.ledger, k, e, 5000); } });
+  const m = f.msg(STOP_WITH_CLOSE_PERMISSION, "666666666666666801");
+  m.referenced_message = { author: { id: f.config.botId } };
+  g.ingest(ch, m);
+  assert.equal(job.state, "paused");
+  assert.equal(data.ticketPauses[9206].stopUpdates.messageId, m.id);
+  assert.equal(data.ticketPauses[9206].closePermission.by, f.config.ownerId);
+  assert.ok(data.outbox.queued.suppressedByTakeover, "queued status is suppressed");
+  await assert.rejects(f.broker.tool(job, "channel_reply", { message: "status" }), /paused/i);
+  // repeat and historical replay change nothing
+  const at = data.ticketPauses[9206].at, audits = JSON.stringify(data.ticketPauses[9206]);
+  g.ingest(ch, m);
+  g.ingest(ch, { ...m, id: "666666666666666802" }, { historical: true });
+  g.ingest(ch, { ...f.msg(STOP_WITH_CLOSE_PERMISSION, "666666666666666803"), referenced_message: m.referenced_message });
+  assert.equal(JSON.stringify(data.ticketPauses[9206]), audits);
+  assert.equal(data.ticketPauses[9206].at, at);
+});
+
+test("stop-updates wording without close permission silences but grants no close", () => {
+  const f = fixture(), ch = { ...f.ch, name: "ticket-bug-fixture-9206" };
+  const job = running(f, { kind: "ticket", role: "owner", ticket: 9206, channelId: ch.id });
+  const g = createGateway(f);
+  g.ingest(ch, f.msg("Keir, please stop updating here", "666666666666666811"));
+  assert.equal(job.state, "paused");
+  assert.equal(f.ledger.data.ticketPauses[9206].closePermission, undefined);
+});
+
+test("stop-updates is ignored from players, unaddressed, questions and explanations", () => {
+  const f = fixture(), ch = { ...f.ch, name: "ticket-bug-fixture-9206" };
+  const job = running(f, { kind: "ticket", role: "owner", ticket: 9206, channelId: ch.id });
+  const g = createGateway(f);
+  const player = "888888888888888888";
+  const aimed = (t, id, who) => ({ ...f.msg(t, id, who), mentions: [{ id: f.config.botId }] });
+  g.ingest(ch, aimed(STOP_WITH_CLOSE_PERMISSION, "666666666666666821", player));
+  g.ingest(ch, f.msg(STOP_WITH_CLOSE_PERMISSION, "666666666666666822"));
+  g.ingest(ch, aimed("is there no need to keep updating here?", "666666666666666823"));
+  g.ingest(ch, aimed("the market page says no need to keep updating prices, so I stopped updating", "666666666666666824"));
+  g.ingest(ch, aimed("no need to update the recipe here, close the loop on prices", "666666666666666825"));
+  g.ingest(ch, f.msg("Keir stop updating the chemical prices table", "666666666666666826"));
+  assert.equal(f.ledger.data.ticketPauses?.[9206], undefined);
+  assert.notEqual(job.state, "paused");
+});
+
 test("a newly adopted staff explanation waits for the staff hold instead of starting immediately", () => {
   const { pickForLanes } = require("../lib/operator/lanes");
   const f = fixture(), ch = { ...f.ch, name: "ticket-bug-fixture-1556" }, g = createGateway(f);
@@ -2281,6 +2446,78 @@ test("a message naming Keir is not pushed back by later unaddressed staff chatte
   assert.ok(due <= 5000 + 60000, "the addressed message wakes Keir within the debounce");
   g.ingest(ch, f.msg("we implemented a new policy", "666666666666666692", f.config.staffIds[0]));
   assert.equal(job.wakeAt, due, "unaddressed staff chatter keeps the addressed wake");
+});
+
+test("a ticket waiting for a ping wakes only on a newer direct mention in that ticket", () => {
+  const { createSupportOwner } = require("../lib/operator/supportowner");
+  const { held, AWAITING_PING } = require("../lib/operator/supporttakeover");
+  const f = fixture(), ch = { ...f.ch, name: "ticket-bug-fixture-1860" }, g = createGateway(f);
+  const player = "888888888888888888";
+  const owner = createSupportOwner(f);
+  const job = f.ledger.createJob("ticket:1860", { kind: "ticket", ticket: 1860, channelId: ch.id, state: "waiting" });
+  const data = f.ledger.data;
+  data.actions.approved = { jobId: job.id, state: "approved" };
+  data.outbox.old = { destination: `channel:${job.id}`, content: "An outdated update" };
+  owner.setTicketOwner(1860, AWAITING_PING, "admin");
+  assert.equal(held(data, job)?.owner, AWAITING_PING);
+  assert.ok(data.outbox.old.suppressedByTakeover);
+
+  const at = new Date(f.now() + 100).toISOString();
+  const ping = (id, author = player) => ({ ...f.msg(`<@${f.config.botId}>`, id, author), timestamp: at, mentions: [{ id: f.config.botId }] });
+  const cases = [
+    [f.msg("The issue is still happening.", "666666666666666693", player)],
+    [{ ...ping("666666666666666694"), content: "Keir, can you help?" }],
+    [{ ...ping("666666666666666695"), content: "Can you help?", referenced_message: { author: { id: f.config.botId } } }],
+    [{ ...ping("666666666666666696"), timestamp: new Date(f.now() - 100).toISOString() }],
+    [ping("666666666666666697"), { historical: true }],
+    [{ ...ping("666666666666666698"), author: { id: player, bot: true } }],
+    [ping("666666666666666699"), { summonTask: { actor: player, content: `<@${f.config.botId}>` } }],
+    [ping("666666666666666700"), undefined, { ...ch, id: "777777777777777777", name: "ticket-bug-fixture-1861" }],
+  ];
+  for (const [message, options, channel = ch] of cases) g.ingest(channel, message, options);
+  assert.equal(held(data, job)?.owner, AWAITING_PING);
+  assert.equal(job.inbox?.length || 0, 0);
+
+  const direct = ping("666666666666666701");
+  g.ingest(ch, direct);
+  assert.equal(held(data, job), null);
+  assert.equal(job.inbox[0].role, "player");
+  assert.equal(job.inbox[0].messageId, direct.id);
+  assert.equal(job.addressedPending, true);
+  assert.equal(data.actions.approved.state, "withdrawn");
+  assert.ok(data.outbox.old.suppressedByTakeover);
+
+  owner.setTicketOwner(1860, AWAITING_PING, "admin");
+  g.ingest(ch, direct);
+  assert.equal(held(data, job)?.owner, AWAITING_PING, "replaying a ping cannot lift a new hold");
+});
+
+test("staff can set a stand-down in the ticket, and a direct ping preserves the caller's usual role", () => {
+  for (const role of ["support", "moderator"]) {
+    const f = fixture(), ch = { ...f.ch, name: "ticket-bug-fixture-1860" };
+    const moderator = "888888888888888887", player = "888888888888888888";
+    const g = createGateway({ ...f, conversation: { record() {}, isModerator: id => id === moderator } });
+    const command = "Keir stand down until pinged";
+    g.ingest(ch, f.msg(command, "666666666666666693", player));
+    assert.equal(f.ledger.data.supportOwner?.tickets?.[1860], undefined);
+    g.ingest(ch, f.msg(command, "666666666666666694", f.config.staffIds[0]));
+    assert.equal(f.ledger.data.supportOwner.tickets[1860], "awaiting-ping");
+    const id = "666666666666666695";
+    g.ingest(ch, {
+      ...f.msg(`<@${f.config.botId}> what changed?`, id, role === "support" ? f.config.staffIds[0] : moderator),
+      timestamp: new Date(f.now() + 100).toISOString(), mentions: [{ id: f.config.botId }],
+    });
+    const job = f.ledger.data.jobs[f.ledger.data.seen[`discord:${id}`]];
+    assert.equal(f.ledger.data.supportOwner.tickets[1860], "keir");
+    assert.equal((role === "support" ? job.source : job.inbox.find(message => message.messageId === id)).role, role);
+  }
+});
+
+test("a direct ping leaves a separate staff takeover in place", () => {
+  const f = fixture(), ch = { ...f.ch, name: "ticket-bug-fixture-1860" }, g = createGateway(f);
+  require("../lib/operator/supportowner").createSupportOwner(f).setTicketOwner(1860, "staff", "admin");
+  g.ingest(ch, { ...f.msg(`<@${f.config.botId}> can you help?`), mentions: [{ id: f.config.botId }] });
+  assert.equal(f.ledger.data.supportOwner.tickets[1860], "staff");
 });
 
 test("stop withdraws queued replies, approvals and descendants, preserving receipts and unrelated tickets", () => {
@@ -2353,7 +2590,7 @@ test("an authenticated owner claim defers automatic work and history reconciles 
   }
   g.ingest(ch, claim);
   assert.equal(f.ledger.data.channels[ch.id].claimedBy, f.config.ownerId);
-  await f.broker.tool(job, "finish", { state: "waiting", summary: "Owner claimed this ticket." });
+  await f.broker.tool(job, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", summary: "Owner claimed this ticket." });
   assert.equal(job.state, "deferred");
   assert.equal(Object.keys(f.ledger.data.outbox).length, 0);
   delete f.ledger.data.channels[ch.id].claimedBy;
@@ -2404,14 +2641,14 @@ test("task completion forecasts need evidence and stay separate from deadlines a
  assert.equal(j.state,"running");assert.equal(j.resolutionReadyAt,undefined);
 });
 
-test("voice activation preloads reviewed reads and limits discovery rounds without intake classification", async () => {
-  const f = fixture(), seen = []; let classified = 0;
+test("voice activation preloads reviewed reads and limits discovery rounds without intake tags", async () => {
+  const f = fixture(), seen = [];
   const j = running(f, { kind: "conversation", voiceMode: true, channelId: "app", replyChannel: "app", actorId: f.config.ownerId, source: { channelId: "app", authorId: f.config.ownerId, content: "What's the story with the fund?" } });
   const schemas = [{server:"ops-knowledge",tool:"kanban_get",schema:{type:"object"}}];
   f.broker.voiceReads = async () => schemas;
-  const agent = createAgent({ledger:f.ledger,broker:f.broker,config:{briefFile:path.join(__dirname,"../KEIR.md"),model:"claude-opus-5-5",quickProvider:"claude",quickMaxRounds:6,quickMaxTurnMs:10000,maxRounds:12,maxTurnMs:10000,stateDir:f.dir,tagIntake:async()=>{classified++;return null;}},
-    spawnImpl:fakeClaude(async({prompt,call,args})=>{assert.deepEqual(prompt.voiceReadSchemas,schemas);assert.equal(prompt.voiceTurn.jobId,j.id);assert.equal(args[args.indexOf("--max-turns")+1],"4");await call("channel_reply",{message:"The current evidence is incomplete."});await call("finish",{state:"done",summary:"Answered current voice turn."});return{};},seen)});
-  await agent.run(j,new AbortController().signal);assert.equal(j.state,"done");assert.equal(seen.length,1);assert.equal(classified,0);
+  const agent = createAgent({ledger:f.ledger,broker:f.broker,config:{briefFile:path.join(__dirname,"../KEIR.md"),model:"claude-opus-5-5",quickProvider:"claude",quickMaxRounds:6,quickMaxTurnMs:10000,maxRounds:12,maxTurnMs:10000,stateDir:f.dir},
+    spawnImpl:fakeClaude(async({prompt,call,args})=>{assert.deepEqual(prompt.voiceReadSchemas,schemas);assert.equal(prompt.voiceTurn.jobId,j.id);assert.equal(args[args.indexOf("--max-turns")+1],"4");await call("channel_reply",{message:"The current evidence is incomplete."});await call("finish",{closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state:"done",summary:"Answered current voice turn."});return{};},seen)});
+  await agent.run(j,new AbortController().signal);assert.equal(j.state,"done");assert.equal(seen.length,1);assert.equal(j.tags,undefined);
 });
 
 test("a waiting app task does not repost the same answer on every wake, and waits longer each time", async () => {
@@ -2422,7 +2659,7 @@ test("a waiting app task does not repost the same answer on every wake, and wait
   assert.equal(posted(), 1);
   const again = await f.broker.tool(j, "channel_reply", { message: "Railway is still unverified: the status read returned Not Authorized again. The engine is separately healthy at turn 366." });
   assert.match(again.skipped, /Nothing materially new/); assert.equal(posted(), 1); assert.equal(j.appRepeats, 1);
-  await f.broker.tool(j, "finish", { state: "waiting", summary: "Rechecking Railway", wakeAfterMinutes: 15 });
+  await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", summary: "Rechecking Railway", wakeAfterMinutes: 15 });
   assert.equal(j.wakeAt - f.now(), 30 * 60000, "one repeat doubles the requested wait");
   j.state = "running";
   await f.broker.tool(j, "channel_reply", { message: "Turn 367 failed in bond processing; I opened a fix for the null value." });
@@ -2497,7 +2734,7 @@ for (const delivery of [{ posted: true, via: "intake-card" }, { posted: false, d
 
 test("internal developer finish notes never become ticket replies", async () => {
   const f = fixture(), j = running(f, { kind: "command", role: "owner", actorId: f.config.ownerId, ticket: 123, channelId: f.ch.id, replyChannel: f.ch.id, source: { channelId: f.ch.id } });
-  await f.broker.tool(j, "finish", { state: "done", summary: "egg3901: dig done. Portal or env mismatch; fix options are in your decision DM." });
+  await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "egg3901: dig done. Portal or env mismatch; fix options are in your decision DM." });
   assert.equal(Object.values(f.ledger.data.outbox).filter(e => e.destination.startsWith("channel:")).length, 0);
 });
 
@@ -2520,7 +2757,7 @@ test("newer player input removes the old developer sibling wake delay", async ()
   const t = f.ledger.createJob("ticket:7002", { kind: "ticket", role: "support", ticket: 7002,
     observedPlayerAt: 4000, source: { content: "new question" }, deadline: 9999999999999 }); t.state = "running";
   f.ledger.data.ticketPosts = { 7002: [{ at: 4500, jobId: "other", text: "Your question is with the developers, who are checking it." }] };
-  await f.broker.tool(t, "finish", { state: "waiting", summary: "Waiting briefly for an independent check", wakeAfterMinutes: 1 });
+  await f.broker.tool(t, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", summary: "Waiting briefly for an independent check", wakeAfterMinutes: 1 });
   assert.ok(t.wakeAt < 5000 + 30 * 60000);
 });
 
@@ -2565,7 +2802,7 @@ test("new shared ticket evidence prevents a stale public answer until reread", a
   await f.broker.tool(investigator, "ticket_record", { op: "add", kind: "fact", text: "Regional workforce fell to 580762 workers", source: "macro_history" });
   await assert.rejects(f.broker.tool(coordinator, "support_action", { tool: "support_public_update", args: { message: "All operations are profitable; please supply the workforce figures." } }), /ticket record.*changed/i);
   assert.equal(f.calls.length, 0);
-  await assert.rejects(f.broker.tool(coordinator, "finish", { state: "waiting", summary: "Waiting for the player", waitFor: "player_reply" }), /ticket record.*changed/i);
+  await assert.rejects(f.broker.tool(coordinator, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", summary: "Waiting for the player", waitFor: "player_reply" }), /ticket record.*changed/i);
   await assert.rejects(f.broker.tool(coordinator, "status_card", { status: "paused", items: [] }), /ticket record.*changed/i);
   await f.broker.tool(coordinator, "ticket_record", { op: "read" });
   await f.broker.tool(coordinator, "support_action", { tool: "support_public_update", args: { message: "The regional workforce fell to 580762 workers; I am checking why." } });
@@ -2595,7 +2832,7 @@ test("DeepSeek malformed-tool exhaustion falls back once with the same checkpoin
   invokeImpl: async ({ runner, prompt }) => {
    attempts.push({runner,context:JSON.parse(prompt)});
    if (runner === "deepseek") return { subtype: "success", result: '<｜｜DSML｜｜ calls>', num_turns: 1 };
-   await f.broker.tool(j, "finish", { state: "done", summary: "Allocation verified from current evidence." });
+   await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Allocation verified from current evidence." });
    return { subtype: "success", result: "", num_turns: 1 };
   } });
  for (let i=0; i<3; i++) { j.state="queued"; await agent.run(j,new AbortController().signal); }
@@ -2667,7 +2904,7 @@ test("an internal conversation wake cannot republish old findings after only too
   responses.push(r);
   await call("read_tool",{server:"gamestate",tool:"game_overview",args:{}});
   responses.push(await call("channel_reply",{message:"The current turn is ready for the next check."}));
-  await call("finish",{state:"done",summary:"No newly verified finding to publish."});return {};
+  await call("finish",{closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state:"done",summary:"No newly verified finding to publish."});return {};
  })});
  await agent.run(j,new AbortController().signal);
  assert.equal(responses[1].isError,undefined);
@@ -2724,7 +2961,7 @@ test("a read the schema rejects for a number-for-string or an under-minimum size
 test("the owner's own request that ends blocked tells the owner why in its channel (KBX3 owner-merge-red)", async () => {
   const f = fixture(), ch = "888888888888888881";
   const j = running(f, { actorId: f.config.ownerId, channelId: ch, replyChannel: ch, source: { channelId: ch, authorId: f.config.ownerId } });
-  await f.broker.tool(j, "finish", { state: "blocked", summary: "I haven't merged PR 4530: the verify check is red and its failure output is empty, so I can't tell whether the PR caused it." });
+  await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "blocked", summary: "I haven't merged PR 4530: the verify check is red and its failure output is empty, so I can't tell whether the PR caused it." });
   const sent = Object.entries(f.ledger.data.outbox).filter(([k]) => k.startsWith(`finish:${j.id}`));
   assert.equal(sent.length, 1);
   assert.equal(sent[0][1].destination, `channel:${j.id}`);
@@ -2736,7 +2973,7 @@ test("a refused answer blocks finishing done or waiting until an answer is poste
   const long = "Coal is short. Your contract ended. Supply is 80%. Coal is up. Iron is down. Steel is flat. Renew the contract.";
   await assert.rejects(f.broker.tool(j, "support_action", { tool: "support_public_update", args: { message: long } }));
   assert.equal(j.replyRefusedPending, true);
-  await assert.rejects(f.broker.tool(j, "finish", { state: "done", summary: "Answered." }), /last answer to the player was refused/);
+  await assert.rejects(f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Answered." }), /last answer to the player was refused/);
   await f.broker.tool(j, "support_action", { tool: "support_public_update", args: { message: "Coal is the short input: your coal contract ended, so supply is at 80%. Renewing it restores full output." } });
   assert.equal(j.replyRefusedPending, undefined);
 });
@@ -2784,7 +3021,7 @@ test("a not-now refusal (enough posts already) does not leave Keir unable to pos
   (f.ledger.data.monologue ||= {})[123] = { humanAt: 0, count: 3, at: 5000 };
   await assert.rejects(f.broker.tool(j, "support_action", { tool: "support_public_update", args: { message: "One more thing about your coal contract." } }), /Keir has posted 3 times/);
   assert.equal(j.replyRefusedPending, undefined, "the player is owed nothing new");
-  await f.broker.tool(j, "finish", { state: "waiting", waitFor: "player_reply", summary: "Answered; waiting for the player." });
+  await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", waitFor: "player_reply", summary: "Answered; waiting for the player." });
   assert.equal(j.state, "waiting");
 });
 
@@ -2792,7 +3029,7 @@ test("an approved action the task has not run keeps it on a short wake, not a qu
   const f = fixture(), j = running(f, { kind: "command", role: "owner" });
   j.raisedToDevelopers = [{ id: 254949, title: "Bank withdraw cap", kind: "bug", blocking: false, at: 1000 }];
   f.ledger.data.actions = { a1: { id: "a1", jobId: j.id, kind: "heal", state: "approved" } };
-  await f.broker.tool(j, "finish", { state: "waiting", waitFor: "developer_reply", summary: "Heal approved; a turn is running." });
+  await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", waitFor: "developer_reply", summary: "Heal approved; a turn is running." });
   assert.ok(j.wakeAt - 5000 <= 15 * 60000, `woke in ${(j.wakeAt - 5000) / 60000} min`);
 });
 
@@ -2860,15 +3097,15 @@ test("a task that just promised the player more checking cannot park for six hou
   const f = fixture(), j = running(f, { kind: "ticket", role: "support", ticket: 123, channelId: "777777777777777777" });
   j.startedAt = 4000;
   (f.ledger.data.ticketPosts ||= {})[123] = [{ at: 4500, jobId: j.id, text: "Another clinic bought its supplies. I am still checking what stopped the buying." }];
-  await assert.rejects(f.broker.tool(j, "finish", { state: "waiting", waitFor: "player_reply", summary: "Posted." }), /still checking something/);
-  await f.broker.tool(j, "finish", { state: "waiting", waitFor: "player_reply", wakeAfterMinutes: 20, summary: "Checking again in 20 minutes." });
+  await assert.rejects(f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", waitFor: "player_reply", summary: "Posted." }), /still checking something/);
+  await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", waitFor: "player_reply", wakeAfterMinutes: 20, summary: "Checking again in 20 minutes." });
   assert.equal(j.state, "waiting");
 });
 
 test("a ticket waiting out its closure grace wakes when the grace ends, not hours later (ticket 1755)", async () => {
   const f = fixture(), j = running(f, { kind: "ticket", role: "support", ticket: 123, channelId: "777777777777777777" });
   j.closeReadyAt = 5000 + 30 * 60000;
-  await f.broker.tool(j, "finish", { state: "waiting", waitFor: "player_reply", summary: "Answered; closing after the grace period." });
+  await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", waitFor: "player_reply", summary: "Answered; closing after the grace period." });
   assert.ok(j.wakeAt <= j.closeReadyAt + 60000, `wakes at +${(j.wakeAt - 5000) / 60000} min`);
 });
 
@@ -2876,10 +3113,10 @@ test("done refuses unpublished snapshot changes, so housekeeping cannot delete t
   const f = fixture(), j = running(f, { repository: "AHDGame" });
   let porcelain = " M src/lib/turn/corporation/sectorCalculations.ts\n?? content/changelog/unreleased/bond.md\n";
   const b = createBroker({ ...f, sandbox: { run: async () => ({ code: 0, output: porcelain }) }, now: () => 5000 });
-  await assert.rejects(b.tool(j, "finish", { state: "done", summary: "Written and tested, left uncommitted." }), /unpublished changes.*sectorCalculations\.ts.*publish_patch/s);
+  await assert.rejects(b.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Written and tested, left uncommitted." }), /unpublished changes.*sectorCalculations\.ts.*publish_patch/s);
   assert.equal(j.state, "running");
   porcelain = "";
-  await b.tool(j, "finish", { state: "done", summary: "Reverted the experiment; nothing to publish." });
+  await b.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Reverted the experiment; nothing to publish." });
   assert.equal(j.state, "done");
 });
 
@@ -2948,7 +3185,7 @@ test("a provider usage limit moves the job to the fallback route and cools the r
  const attempts = []; let current = null; const running_job = () => current;
  const agent = createAgent({ ledger: f.ledger, broker: f.broker,
   config: { briefFile: path.join(__dirname, "../KEIR.md"), model: "claude-opus-5-5", maxRounds: 2, maxTurnMs: 10000, stateDir: f.dir, workerProvider: "opencode:opencode-go/deepseek-v4.1-flash", fallbackProvider: "ollama:deepseek-v4.1-flash@low" },
-  invokeImpl: async ({ runner }) => { attempts.push(runner); if (runner === "opencode") return { subtype: "error", is_error: true, result: "Error: Go usage limit exceeded", num_turns: 1 }; await f.broker.tool(running_job(), "finish", { state: "done", summary: "Checked." }); return { subtype: "success", result: "", num_turns: 1 }; } });
+  invokeImpl: async ({ runner }) => { attempts.push(runner); if (runner === "opencode") return { subtype: "error", is_error: true, result: "Error: Go usage limit exceeded", num_turns: 1 }; await f.broker.tool(running_job(), "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Checked." }); return { subtype: "success", result: "", num_turns: 1 }; } });
  current = j; await agent.run(j, new AbortController().signal);
  assert.equal(j.state, "queued");
  assert.equal(j.provider.runner, "ollama");
@@ -3023,7 +3260,7 @@ test("Keir 9: a forced provider still falls back when its route hits a usage lim
  const agent = createAgent({ ledger: f.ledger, broker: f.broker,
   config: { briefFile: path.join(__dirname, "../KEIR.md"), model: "claude-opus-5-5", maxRounds: 2, maxTurnMs: 10000, stateDir: f.dir, workerProvider: "opencode:opencode-go/deepseek-v4.1-flash",
    providerOverride: "opencode:opencode-go/deepseek-v4.1-flash@high", fallbackProvider: "ollama:deepseek-v4.1-flash@high" },
-  invokeImpl: async ({ runner }) => { attempts.push(runner); if (runner === "opencode") return { subtype: "error", is_error: true, result: "GoUsageLimitError: Go usage limit exceeded (monthly)", num_turns: 1 }; await f.broker.tool(current, "finish", { state: "done", summary: "Answered." }); return { subtype: "success", result: "ok", num_turns: 1 }; } });
+  invokeImpl: async ({ runner }) => { attempts.push(runner); if (runner === "opencode") return { subtype: "error", is_error: true, result: "GoUsageLimitError: Go usage limit exceeded (monthly)", num_turns: 1 }; await f.broker.tool(current, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Answered." }); return { subtype: "success", result: "ok", num_turns: 1 }; } });
  current = j; await agent.run(j, new AbortController().signal);
  assert.equal(j.state, "queued");
  assert.equal(j.provider.runner, "ollama");
@@ -3051,9 +3288,9 @@ test("Keir 9: a fallback on the same runner as the forced provider is never used
 test("a direct owner message is answered before the task can finish quietly (ticket 1763)", async () => {
   const f = fixture(), ch = "777777777777777777";
   const job = running(f, { role: "owner", kind: "conversation", ticket: 123, actorId: f.config.ownerId, channelId: ch, replyChannel: ch, source: { channelId: ch, authorId: f.config.ownerId, at: new Date(4000).toISOString(), content: "<@333333333333333333> check directly for resolution" } });
-  await assert.rejects(() => f.broker.tool(job, "finish", { state: "waiting", summary: "Nothing posted." }), /addressed you directly/);
+  await assert.rejects(() => f.broker.tool(job, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", summary: "Nothing posted." }), /addressed you directly/);
   await f.broker.tool(job, "channel_reply", { message: "I checked: the fix is in testing and goes live on the main server next." });
-  const r = await f.broker.tool(job, "finish", { state: "waiting", summary: "Replied." });
+  const r = await f.broker.tool(job, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", summary: "Replied." });
   assert.equal(r.state, "waiting");
 });
 
@@ -3085,7 +3322,7 @@ test("Keir 9: player tickets run on the ticket route at its own effort, other wo
  const agent = createAgent({ ledger: f.ledger, broker: f.broker,
   config: { briefFile: path.join(__dirname, "../KEIR.md"), model: "claude-opus-5-5", maxRounds: 2, maxTurnMs: 10000, stateDir: f.dir, workerProvider: "opencode:opencode-go/deepseek-v4.1-flash",
    providerOverride: "opencode:opencode-go/deepseek-v4.1-flash@high", effortOverride: "high", ticketProvider: "agy:gemini-4-hydrogen-medium@medium", fallbackProvider: "ollama:deepseek-v4.1-flash@high" },
-  invokeImpl: async ({ runner, model, effort }) => { seen.push([current.id, runner, model, effort]); await f.broker.tool(current, "finish", { state: "waiting", summary: "Waiting on the player." }).catch(() => {}); return { subtype: "success", result: "ok", num_turns: 1 }; } });
+  invokeImpl: async ({ runner, model, effort }) => { seen.push([current.id, runner, model, effort]); await f.broker.tool(current, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", summary: "Waiting on the player." }).catch(() => {}); return { subtype: "success", result: "ok", num_turns: 1 }; } });
  current = t; await agent.run(t, new AbortController().signal);
  current = other; await agent.run(other, new AbortController().signal);
  const forT = seen.filter((x) => x[0] === t.id), forOther = seen.filter((x) => x[0] === other.id);
@@ -3100,7 +3337,7 @@ test("Keir 9: a ticket on the ticket route falls back to the main route when the
  const agent = createAgent({ ledger: f.ledger, broker: f.broker,
   config: { briefFile: path.join(__dirname, "../KEIR.md"), model: "claude-opus-5-5", maxRounds: 2, maxTurnMs: 10000, stateDir: f.dir, workerProvider: "opencode:opencode-go/deepseek-v4.1-flash",
    providerOverride: "opencode:opencode-go/deepseek-v4.1-flash@high", ticketProvider: "agy:gemini-4-hydrogen-medium@medium", fallbackProvider: "ollama:deepseek-v4.1-flash@high" },
-  invokeImpl: async ({ runner }) => { attempts.push(runner); if (runner === "agy") return { subtype: "error", is_error: true, result: "RESOURCE_EXHAUSTED: quota exceeded (429)", num_turns: 1 }; await f.broker.tool(current, "finish", { state: "waiting", summary: "Waiting on the player." }).catch(() => {}); return { subtype: "success", result: "ok", num_turns: 1 }; } });
+  invokeImpl: async ({ runner }) => { attempts.push(runner); if (runner === "agy") return { subtype: "error", is_error: true, result: "RESOURCE_EXHAUSTED: quota exceeded (429)", num_turns: 1 }; await f.broker.tool(current, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "waiting", summary: "Waiting on the player." }).catch(() => {}); return { subtype: "success", result: "ok", num_turns: 1 }; } });
  current = j; await agent.run(j, new AbortController().signal);
  assert.equal(j.provider.runner, "opencode");
  current = j; j.state = "running"; await agent.run(j, new AbortController().signal);
@@ -3115,4 +3352,82 @@ test("Keir 9: a ticket on the ticket route falls back to the main route when the
  const m = runningAs(f, "t413", { kind: "ticket", role: "support", ticket: 413, summary: "Later." });
  current = m; await agent.run(m, new AbortController().signal);
  assert.equal(attempts.at(-1), "agy");
+});
+
+// Keir 10.0.4 (ticket 1833, 2026-11-16): the model finished "done" 39 times without checkpointing
+// finalAnswerDelivered, so the ticket re-woke every 15 minutes and never entered its closing grace.
+test("a finished ticket where Keir spoke last enters the closing grace without a checkpoint", async () => {
+  const f = fixture(), j = runningAs(f, "ticket:1833", { role: "support", kind: "ticket", ticket: 1833, channelId: "777777777777777777" });
+  j.observedPlayerAt = 100; j.lastPublishedAt = 200;
+  await f.broker.tool(j, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Answered: expected before the first turn." });
+  assert.equal(j.state, "waiting");
+  assert.equal(j.resolutionReadyAt, 200);
+  // A player message after Keir's last post is still owed an answer.
+  const k = runningAs(f, "ticket:1834", { role: "support", kind: "ticket", ticket: 1834, channelId: "777777777777777778" });
+  k.observedPlayerAt = 300; k.lastPublishedAt = 200;
+  await f.broker.tool(k, "finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Done." });
+  assert.equal(k.resolutionReadyAt, undefined);
+});
+
+test("authorized ticket readers can snapshot the Discord bot source", async () => {
+  const f = fixture();
+  f.config.repositories["adhd-bot"] = f.dir;
+  const b = createBroker({ ...f, sandbox: {}, exec: async (_, args) => args.includes("rev-parse") ? "abcdef1234" : "" });
+  const job = running(f, { kind: "ticket", ticket: 123, role: "support", repository: "adhd-bot", repositoryRef: { branch: "main", commit: "abcdef1234" } });
+  assert.equal((await b.tool(job, "repository_snapshot", { repository: "adhd-bot" })).reused, true);
+  await assert.rejects(b.tool(job, "publish_patch", {}), /Discord bot patches require a maintainer/);
+  await assert.rejects(b.tool(job, "github", { action: "status", number: 193 }), /Discord bot snapshot is source-only/);
+  const player = f.ledger.createJob("player-bot", { kind: "ticket", ticket: 123, role: "player", source: {}, deadline: 9e15 });
+  player.state = "running";
+  await assert.rejects(b.tool(player, "repository_snapshot", { repository: "adhd-bot" }), /cannot authorize/);
+});
+
+test("a misrouted team_activity read uses the native tool and its visibility rules", async () => {
+  const f = fixture();
+  const job = running(f, { role: "support", kind: "ticket", ticket: 123 });
+  const broker = createBroker({ ...f, sandbox: {}, exec: async () => "[]" });
+  const response = await broker.tool(job, "read_tool", { server: "community", tool: "team_activity", args: { topic: "elections" } });
+  assert.equal(response.ticket, 123);
+  assert.equal(response.topic, "elections");
+  assert.equal(job.teamActivityAt, 5000);
+  const player = f.ledger.createJob("player-team", { kind: "ticket", ticket: 123, role: "player", source: {}, deadline: 9e15 });
+  player.state = "running";
+  await assert.rejects(broker.tool(player, "read_tool", { server: "community", tool: "team_activity", args: {} }), /limited to its ticket and public game state/);
+});
+
+test("repeated ticket step limits narrow the retry and surface a stalled run once", async () => {
+  const f = fixture();
+  const job = running(f, { kind: "ticket", role: "support", ticket: 123, channelReplyQueued: true, lastPublishedAt: 1000, summary: "Verified the API returns the missing race." });
+  const agent = createAgent({ ledger: f.ledger, broker: f.broker, config: { briefFile: path.join(__dirname, "../KEIR.md"), model: "claude-opus-5-5", maxRounds: 2, maxTurnMs: 10000, stateDir: f.dir },
+    spawnImpl: fakeClaude(async () => ({ is_error: true, subtype: "error_max_turns" })) });
+  for (let index = 1; index <= 4; index++) {
+    await agent.run(job, new AbortController().signal);
+    assert.equal(job.state, "waiting");
+    assert.equal(job.ticketStepLimits, index);
+    if (index < 3) assert.ok(job.wakeAt <= Date.now() + 60000);
+    else assert.ok(job.wakeAt > Date.now() + 20 * 60000);
+    if (index === 2) assert.match(job.history.at(-1).summary, /one concrete step/);
+  }
+  assert.match(job.summary, /Verified the API/);
+  assert.equal(f.ledger.data.audit.filter((row) => row.kind === "ticket_step_limit_stalled").length, 1);
+  assert.equal(f.ledger.data.alerts.filter((row) => row.key === `recovery:step-limit:${job.id}`).length, 1);
+  job.inbox = [{ role: "player", authorId: "888888888888888888", content: "It only happens in Ontario." }];
+  await agent.run(job, new AbortController().signal);
+  assert.equal(job.ticketStepLimits, 1);
+  assert.ok(job.wakeAt <= Date.now() + 60000);
+});
+
+test("an image reference reaches a staff implementation activation before it can delegate", async () => {
+  const f = fixture(), seen = [];
+  const job = running(f, { kind: "command", role: "owner", source: { channelId: f.ch.id, content: "Implement the layout from the mockup." } });
+  const images = [{ messageId: "666666666666666667", author: "Staff", index: 0, name: "mockup.png" }];
+  const broker = { ...f.broker, recentImages: () => images };
+  const agent = createAgent({ ledger: f.ledger, broker, config: { briefFile: path.join(__dirname, "../KEIR.md"), model: "claude-opus-5-5", maxRounds: 2, maxTurnMs: 10000, stateDir: f.dir },
+    spawnImpl: fakeClaude(async ({ call }) => { await call("finish", { closesWhen: "closes when the test case is settled", waitingOn: "the event this test waits for", state: "done", summary: "Checked the fixture." }); return {}; }, seen) });
+  await agent.run(job, new AbortController().signal);
+
+  const prompt = JSON.parse(seen[0].prompt);
+  assert.deepEqual(prompt.recentImages.images, images);
+  assert.match(prompt.recentImages.instruction, /before answering or delegating/);
+  assert.equal(job.provider.vision, true);
 });

@@ -1,4 +1,5 @@
 "use strict";
+const { JOB_TERMINAL } = require("./machines");
 // Keir 4.0 related tickets and incidents (owner, 2026-10-14).
 //
 // A new ticket is compared, in one bundled Jev call, with the other open
@@ -27,7 +28,7 @@ const WINDOW_MS = 24 * 3600000;
 const AUTO_OPEN_MS = 10 * 60000;
 const CHATTER_WINDOW_MS = 30 * 60000;
 const CHATTER_MIN = 4;
-const TERMINAL = ["done", "dismissed", "cancelled"];
+const TERMINAL = JOB_TERMINAL;
 const YES = "✅", NO = "❌";
 
 const clean = (t) => String(t || "").replace(/[–—]/g, ",").replace(/\s+/g, " ").trim().slice(0, 90);
@@ -156,13 +157,29 @@ function createSurge({ ledger, mcp, discord, config, now = () => Date.now(), ask
     return null;
   }
 
+  // Keir 11.3 (release review M1): a failed turn's incident is opened by Keir in code (turnincidents.js). A staff
+  // proposal from the watch for the same turn is withdrawn instead of opening a second incident, approved or not.
+  async function withdrawIfCovered(p) {
+    const m = p.source === "watch" && /^turn:(\d+):/.exec(p.fingerprint || "");
+    const n = m ? config.turnIncidents?.incidentForTurn?.(Number(m[1])) || null : null;
+    if (!n) return false;
+    p.state = "covered"; p.incident = n; p.decidedAt = now();
+    ledger.audit("incident_proposal_covered", { proposal: p.id, incident: n });
+    await edit(p, `Keir already opened incident #${n} for **${p.title}**, so this proposal is withdrawn and no second incident is opened.`);
+    ledger.save();
+    return true;
+  }
+
   async function open(p, by) {
+    if (await withdrawIfCovered(p)) return;
     const tickets = p.tickets.map(ticketJob).filter(Boolean);
     const description = [p.summary, tickets.length ? `Reported in tickets ${p.tickets.map((n) => `#${n}`).join(", ")}.` : null, ...tickets.slice(0, 3).map((j) => `> ${reportOf(j).slice(0, 300)}`)].filter(Boolean).join("\n\n").slice(0, 4800) || p.title;
     const r = await mcp.call("support", "support_create_ticket", { category: "incident", title: p.title.slice(0, 200), description }, true);
     const n = Number(r?.ticketNumber);
     if (!n) throw new Error(`incident not created: ${JSON.stringify(r).slice(0, 200)}`);
     p.state = "opened"; p.incident = n; p.openedBy = by; p.openedAt = now();
+    // Keir 10.0.3 (ticket 1831): an incident from Keir's own monitor has no player tickets to merge, so nobody owned it.
+    if (p.source === "watch") { (ledger.data.keirIncidents ||= {})[n] = { title: p.title, summary: p.summary || "", fingerprint: p.fingerprint || null, at: now() }; }
     for (const j of tickets) {
       if (TERMINAL.includes(j.state) || j.mergedInto) continue;
       try { await mergeJob(j, n, { requireIncident: true, reason: `part of incident #${n}: ${p.title}` }); }
@@ -178,6 +195,7 @@ function createSurge({ ledger, mcp, discord, config, now = () => Date.now(), ask
     for (const p of Object.values(proposals())) {
       if (p.state !== "proposed") continue;
       try {
+        if (await withdrawIfCovered(p)) continue;
         const no = p.messageId && await approver(p.messageId, NO);
         if (no) {
           p.state = "declined"; p.declinedBy = no; p.decidedAt = now();

@@ -12,8 +12,9 @@ const { createServer } = require("../packages/mcp-server");
 const store = require("../knowledge-store");
 const tokens = require("../agent-tokens");
 const merge = require("./support-tracker");
+const { ticketReplyState } = require("../ticket-reply-status");
 const { syncTerminalTicketTracker } = require("./support-terminal");
-const { maybePostOpsFindings, maybePostOpsHealRequest, maybePostTicketResolution, maybePostTicketChannelUpdate, ticketPublicUrl } = require("../ticket-ship-notify");
+const { maybePostOpsFindings, maybePostOpsHealRequest, maybePostTicketResolution, maybePostTicketChannelUpdate, decodeHtmlEntities, ticketPublicUrl } = require("../ticket-ship-notify");
 const {
   getResolution,
   isTerminalStatus,
@@ -25,7 +26,7 @@ const { registerReopen } = require("./support-reopen");
 const { registerInvestigations } = require("./support-investigations");
 
 const { registerCreateSuggestion } = require("./support-create-suggestion");
-const { registerCreateTicket, createSupportTicket, findGuildMemberByUsername } = require("./support-create-ticket");
+const { registerCreateTicket, createSupportTicket, findGuildMemberByUsername, GUILD_ID } = require("./support-create-ticket");
 const { registerWebIntake, createSessionVerifier, createStandingCheck } = require("./support-web-intake");
 const { registerMerge } = require("./support-merge");
 const { isSuggestionDone, requestSuggestionAnnouncement } = require("./support-suggestion-announce");
@@ -69,14 +70,21 @@ async function refreshDiscordUrls(urls) {
   } catch { return {}; }
 }
 
+// ticket_status is what people and agents read: Open, Closed, or "Closed,
+// merged into N". status stays the stored value because Keir's ticket logic
+// still compares it; nothing should show it to a person.
+const { ticketStatusLabel, isTicketClosed } = require("../ticket-status");
 const ticketShape = (t) => ({
+  ticket_status: ticketStatusLabel(t),
   resolutionAttribution: t.resolutionAttribution || null,
   kind: "ticket", number: t.ticketNumber, title: t.title, category: t.category, status: t.status,
   conversation: { channelId: t.discordChannelId || null, previousChannelId: t.reopenRequest?.oldChannelId || null, reopenRequestId: t.reopenRequest?.state === "complete" ? t.reopenRequest.id : null, reopenedAt: t.reopenRequest?.state === "complete" ? t.reopenRequest.completedAt : null },
   supportRecentVisits: t.supportRecentVisits || [], description: t.description, reporter: t.reporter || t.discordDisplayName || t.discordUsername || null,
   images: t.imageUrls || [], tags: t.tags || [], messages: (t.messages || []).map((m) => (typeof m === "string" ? m : m.content || m.text)).filter(Boolean),
   statusHistory: t.statusHistory || [], createdAt: t.createdAt, updatedAt: t.updatedAt, fixSessionId: t.fixSessionId || null,
-  trackerItemId: t.trackerItemId || null, copyRefusals: t.copyRefusals || [], resolution: t.resolution || null, publicUpdates: t.publicUpdates || [], receiptUrl: t.category === "investigation" ? null : ticketPublicUrl(t.ticketNumber), notificationPolicy: { progressDeliveryDefault: false, receiptLinkKinds: ["opening", "resolution"] }, contextRequest: t.contextRequest || null,
+  trackerItemId: t.trackerItemId || null, copyRefusals: t.copyRefusals || [], resolution: t.resolution || null, publicUpdates: t.publicUpdates || [],
+  // Keir 11.1: what Discord stored for each evidence chart on a reply (ids and status only, no links).
+  evidenceDeliveries: (t.evidenceDeliveries || []).map((e) => ({ presentation: e.presentation, updateKey: e.updateKey, status: e.status, reason: e.receipt?.reason || null, messageId: e.receipt?.messageId || null, attachmentId: e.receipt?.attachmentId || null, at: e.receipt?.at || e.at || null })), receiptUrl: t.category === "investigation" ? null : ticketPublicUrl(t.ticketNumber), notificationPolicy: { progressDeliveryDefault: false, receiptLinkKinds: ["opening", "resolution"] }, contextRequest: t.contextRequest || null,
   intake: t.intake ? {
     cardMessageId: t.intake.cardMessageId || null,
     receiptUrl: t.intake.receiptUrl || null,
@@ -127,6 +135,11 @@ async function main() {
   await tokens.ensureIndexes(db);
   const Tickets = db.collection("tickets"), Suggestions = db.collection("suggestions"), Assessments = db.collection("assessments");
   const TrackerItems = db.collection(merge.TRACKER_COLLECTION);
+  // Durable ticket history: every message, post, finding and resolution,
+  // kept after Discord deletes the channel (Keir slim-down stage 1).
+  const history = require("./support-history");
+  const historyCfg = history.configFromEnv();
+  history.startRecorder(db, historyCfg);
 
   async function getAssessment(kind, number) {
     return Assessments.findOne({ targetType: kind, displayNumber: number }, { sort: { createdAt: -1 } });
@@ -137,13 +150,14 @@ async function main() {
 
     server.tool("support_list", "List support tickets and/or player suggestions, filterable by status/tag/category. Returns summaries (number, title, status, tags, whether it has a screenshot).",
       { kind: z.enum(["ticket", "suggestion", "all"]).optional().default("all"), status: z.string().optional(), tag: z.string().optional(),
+        includeReplyState: z.boolean().optional().describe("Include the first recorded Discord reply in the current ticket channel."),
         category: z.string().optional(), openOnly: z.boolean().optional().default(false), limit: z.number().int().min(1).max(60).optional().default(25) },
-      async ({ kind, status, tag, category, openOnly, limit }) => {
+      async ({ kind, status, tag, category, openOnly, includeReplyState, limit }) => {
         const out = [];
         const q = {}; if (status) q.status = status; if (tag) q.tags = tag; if (category) q.category = category;
         if (kind !== "suggestion") {
           const tq = { ...q, category: category && category !== "investigation" ? category : { $ne: "investigation" } }; if (category === "investigation") tq._id = { $exists: false }; if (openOnly) Object.assign(tq, OPEN_TICKET);
-          (await Tickets.find(tq).sort({ createdAt: -1 }).limit(limit).toArray()).forEach((t) => { const s = ticketShape(t); out.push({ kind: s.kind, number: s.number, title: s.title, status: s.status, category: s.category, tags: s.tags, hasImage: s.images.length > 0, createdAt: s.createdAt }); });
+          (await Tickets.find(tq).sort({ createdAt: -1 }).limit(limit).toArray()).forEach((t) => { const s = ticketShape(t); out.push({ kind: s.kind, number: s.number, title: s.title, ticket_status: s.ticket_status, status: s.status, category: s.category, tags: s.tags, hasImage: s.images.length > 0, createdAt: s.createdAt, ...(includeReplyState ? { replyState: ticketReplyState(t, GUILD_ID) } : {}) }); });
         }
         if (kind !== "ticket") {
           const sq = { ...q }; if (openOnly) sq.status = { $nin: ["closed", "resolved", "rejected", "done", "completed"] };
@@ -177,7 +191,7 @@ async function main() {
         const rx = { $regex: query.split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), $options: "i" };
         const filt = { $or: [{ title: rx }, { description: rx }, { tags: rx }] };
         const out = [];
-        if (kind !== "suggestion") (await Tickets.find({ ...filt, category: { $ne: "investigation" } }).limit(limit).toArray()).forEach((t) => { const s = ticketShape(t); out.push({ kind: "ticket", number: s.number, title: s.title, status: s.status, tags: s.tags, hasImage: s.images.length > 0 }); });
+        if (kind !== "suggestion") (await Tickets.find({ ...filt, category: { $ne: "investigation" } }).limit(limit).toArray()).forEach((t) => { const s = ticketShape(t); out.push({ kind: "ticket", number: s.number, title: s.title, ticket_status: s.ticket_status, status: s.status, tags: s.tags, hasImage: s.images.length > 0 }); });
         if (kind !== "ticket") (await Suggestions.find(filt).limit(limit).toArray()).forEach((g) => { const s = suggestionShape(g); out.push({ kind: "suggestion", number: s.number, title: s.title, status: s.status, tags: s.tags, hasImage: s.images.length > 0 }); });
         return jsonResult({ query, count: out.length, results: out.slice(0, limit) });
       });
@@ -186,16 +200,23 @@ async function main() {
       { kind: z.enum(["ticket", "suggestion", "all"]).optional().default("all"), limit: z.number().int().min(1).max(40).optional().default(20) },
       async ({ kind, limit }) => {
         const out = [];
-        if (kind !== "suggestion") (await Tickets.find({ category: { $ne: "investigation" }, imageUrls: { $exists: true, $ne: [] } }).sort({ createdAt: -1 }).limit(limit).toArray()).forEach((t) => out.push({ kind: "ticket", number: t.ticketNumber, title: t.title, status: t.status, images: (t.imageUrls || []).length }));
+        if (kind !== "suggestion") (await Tickets.find({ category: { $ne: "investigation" }, imageUrls: { $exists: true, $ne: [] } }).sort({ createdAt: -1 }).limit(limit).toArray()).forEach((t) => out.push({ kind: "ticket", number: t.ticketNumber, title: t.title, ticket_status: ticketStatusLabel(t), status: t.status, images: (t.imageUrls || []).length }));
         if (kind !== "ticket") (await Suggestions.find({ screenshotUrl: { $nin: [null, ""] } }).sort({ createdAt: -1 }).limit(limit).toArray()).forEach((g) => out.push({ kind: "suggestion", number: g.issueNumber, title: g.title, status: g.status, images: 1 }));
         return jsonResult({ count: out.length, items: out });
       });
 
     server.tool("support_stats", "Support overview: ticket/suggestion counts by status & category, top tags, how many have screenshots, open backlog.", {}, async () => {
       const byStatus = async (col, field) => (await col.aggregate([{ $group: { _id: `$${field}`, n: { $sum: 1 } } }, { $sort: { n: -1 } }]).toArray()).map((x) => `${x._id || "?"}:${x.n}`);
+      // Open or Closed counts, the words people use; byStatus keeps the stored split for diagnostics.
+      const byTicketStatus = async () => {
+        const counts = { Open: 0, Closed: 0 };
+        for (const x of await Tickets.aggregate([{ $group: { _id: { status: "$status", merged: { $ne: [{ $ifNull: ["$mergedInto", null] }, null] } }, n: { $sum: 1 } } }]).toArray())
+          counts[isTicketClosed({ status: x._id.status, mergedInto: x._id.merged ? 1 : null }) ? "Closed" : "Open"] += x.n;
+        return [`Open:${counts.Open}`, `Closed:${counts.Closed}`];
+      };
       const topTags = async (col) => (await col.aggregate([{ $unwind: "$tags" }, { $group: { _id: "$tags", n: { $sum: 1 } } }, { $sort: { n: -1 } }, { $limit: 10 }]).toArray()).map((x) => `${x._id}(${x.n})`);
       return jsonResult({
-        tickets: { total: await Tickets.countDocuments(), open: await Tickets.countDocuments(OPEN_TICKET), byStatus: await byStatus(Tickets, "status"), byCategory: await byStatus(Tickets, "category"), withImages: await Tickets.countDocuments({ imageUrls: { $exists: true, $ne: [] } }) },
+        tickets: { total: await Tickets.countDocuments(), open: await Tickets.countDocuments(OPEN_TICKET), byTicketStatus: await byTicketStatus(), byStatus: await byStatus(Tickets, "status"), byCategory: await byStatus(Tickets, "category"), withImages: await Tickets.countDocuments({ imageUrls: { $exists: true, $ne: [] } }) },
         suggestions: { total: await Suggestions.countDocuments(), byStatus: await byStatus(Suggestions, "status"), byCategory: await byStatus(Suggestions, "category"), withImages: await Suggestions.countDocuments({ screenshotUrl: { $nin: [null, ""] } }) },
         topTags: await topTags(Suggestions),
       });
@@ -262,6 +283,7 @@ async function main() {
       {
         number: z.number().int(),
         status: z.enum(["resolved", "closed"]).optional().default("resolved"),
+        ticket_only: z.boolean().optional().describe("Keep the detailed resolution in the private ticket conversation."),
         message: z.string().min(1).max(5000).describe("plain-language summary the player can understand"),
         actions: z.array(z.string().min(1).max(500)).max(12).optional().default([]).describe("specific player-facing actions completed"),
         followUp: z.string().max(2000).optional().describe("what the player should do next, if anything"),
@@ -272,7 +294,7 @@ async function main() {
           evidence: z.string().min(1).max(1000).describe("Evidence for resolution credit, such as a job, fix or verified answer"),
         }).optional().describe("Credit the resolver when closing on its behalf. Existing credit is preserved when omitted."),
       },
-      async ({ number, status, message, actions, followUp, source, attribution }) => {
+      async ({ number, status, message, actions, followUp, source, attribution, ticket_only }) => {
         if (!auth || auth.scopes?.write !== true) return errorResult("write scope required — this token is read-only");
         const key = { ticketNumber: number };
         const existing = await Tickets.findOne(key);
@@ -295,16 +317,22 @@ async function main() {
             $set: { status, updatedAt: now, closedAt: now, closedBy: auth.name || "agent" },
             $push: { statusHistory: { status, at: now, by: auth.name || "agent", source: "mcp", note: "closed; earlier resolution receipt kept" } },
           });
-          return jsonResult({ ok: true, kind: "ticket", number, status, receipt: prior, receiptKept: true, notification: { status: "not_requested", reason: "the player already has the resolution receipt" } });
+          return jsonResult({ ok: true, kind: "ticket", number, ticket_status: "Closed", status, receipt: prior, receiptKept: true, notification: { status: "not_requested", reason: "the player already has the resolution receipt" } });
         }
         const proposed = normalizeResolution({ message, actions, followUp, source }, { by: auth.name || "agent", now });
-        const receipt = nextResolutionVersion(existing.resolution, proposed);
+        const privateReply = require("../ticket-private-reply");
+        const narrow = privateReply.isNarrowed({ ticket: existing, ticketOnly: ticket_only });
+        const deliveryReceipt = nextResolutionVersion(existing.resolution, proposed);
+        const receipt = narrow
+          ? { ...deliveryReceipt, message: privateReply.genericMessage("resolution"), actions: [], followUp: null }
+          : deliveryReceipt;
         const sameResolution = prior && prior.receiptId === receipt.receiptId && existing.status === status;
         const update = {
           $set: {
             status,
             updatedAt: now,
             resolution: receipt,
+            ...(narrow ? { "privateEvidence.at": existing.privateEvidence?.at || now } : {}),
             ...(status === "closed" ? { closedAt: now, closedBy: auth.name || "agent" } : { resolvedAt: now, resolvedBy: auth.name || "agent" }),
           },
         };
@@ -355,12 +383,13 @@ async function main() {
           update,
           correctionOptions
         );
-        const notification = await maybePostTicketResolution(db, { ticketNumber: number, resolution: receipt, by: auth.name || "agent" });
+        const notification = await maybePostTicketResolution(db, { ticketNumber: number, resolution: deliveryReceipt, by: auth.name || "agent" });
         const refreshed = await Tickets.findOne(key);
         return jsonResult({
           ok: true,
           kind: "ticket",
           number,
+          ticket_status: ticketStatusLabel(refreshed || { status }),
           status,
           receipt: getResolution(refreshed || { resolution: receipt }),
           receiptUrl: existing.category === "investigation" ? null : ticketPublicUrl(number),
@@ -438,11 +467,17 @@ async function main() {
         number: z.number().int(),
         update_kind: z.enum(["development", "heal", "production", "progress", "context"]).default("progress"),
         delivery_mode: z.enum(["card", "reply"]).optional().default("reply"),
+        ticket_only: z.boolean().optional().describe("Narrowing only. The exact text goes to the reporter's channel; the public receipt gets generic status text. Set by Keir's broker after a private reporter read. A server without this field drops it silently, so callers must check the schema first. Once used, every later update on the ticket is ticket-only."),
         message: z.string().min(1).max(1400),
         deliver: z.boolean().optional().default(false),
+        evidence: z.string().regex(/^[a-f0-9]{32}$/).optional().describe("Set by Keir's broker only: a chart or report link staged for this ticket's reply. Verified against the ticket and the evidence store; attached to the reply's first message."),
+        update_key: z.string().regex(/^keir-[a-f0-9]{24}$/).optional().describe("Set by Keir's broker only: a stable key for an answer bound to staged evidence, so a retried call reuses the same update instead of posting twice."),
+        reply_to: z.string().regex(/^\d{16,20}$/).optional().describe("Set by Keir's broker only: the request this reply answers. Used only after it is verified as a human message in this ticket's channel."),
       },
-      async ({ kind, number, update_kind, message, deliver, delivery_mode }) => {
+      async ({ kind, number, update_kind, message: rawMessage, deliver, delivery_mode, evidence, ticket_only, update_key, reply_to }) => {
         if (!auth || auth.scopes?.write !== true) return errorResult("write scope required — this token is read-only");
+        // Discord and the receipt show text literally, so an escaped "&#39;" must never be stored.
+        const message = decodeHtmlEntities(rawMessage);
         const col = Tickets;
         const key = { ticketNumber: number };
         const existing = await col.findOne(key);
@@ -463,19 +498,29 @@ async function main() {
           }
         }
         const now = new Date();
-        const updateKey = `${update_kind}:${Date.now()}`;
+        // Keir 11.1: stable for a broker-staged evidence answer, fresh otherwise.
+        const updateKey = require("../ticket-evidence-attach").supportUpdateKey(update_kind, update_key);
+        // A staged private chart implies ticket-only even without the option.
+        const narrow = require("../ticket-private-reply").isNarrowed({ ticket: existing, ticketOnly: ticket_only === true || Boolean(evidence) });
         const receiptUrl = existing.category === "investigation" ? null : ticketPublicUrl(number);
         // Delivered updates are inserted by maybePostTicketChannelUpdate, which
         // claims the key itself. Pre-inserting a "pending" entry here made it
         // read our own claim as a concurrent send and skip the post.
         // "not_requested" stays out of the retry loop, which re-sends "skipped".
         if (!deliver) {
+          const exact = String(message).trim().slice(0, 1400);
+          if (narrow) {
+            const pr = require("../ticket-private-reply");
+            await pr.savePrivateReply(db, existing, { key: updateKey, kind: update_kind, text: exact, deliveryMode: delivery_mode, now });
+            await pr.markTicket(col, existing, now);
+          }
           await col.updateOne(key, {
             $push: {
               publicUpdates: {
                 key: updateKey,
                 kind: update_kind,
-                message: String(message).trim().slice(0, 1400),
+                message: narrow ? require("../ticket-private-reply").genericMessage(update_kind) : exact,
+                ...(narrow ? { ticketOnly: true } : {}),
                 at: now,
                 receiptUrl: receiptUrl || null,
                 delivery: { status: "not_requested" },
@@ -490,11 +535,17 @@ async function main() {
             ticketNumber: number,
             key: updateKey,
             kind: update_kind,
+            ...(narrow ? { ticketOnly: true } : {}),
             deliveryMode: delivery_mode,
             message,
             receiptUrl,
+            ...(evidence ? { evidence } : {}),
+            ...(reply_to && delivery_mode === "reply" ? { replyTo: reply_to } : {}),
           });
         }
+        // The ticket record keeps neither who posted nor a ticket-only reply's
+        // exact text; the history does. Never blocks the post itself.
+        await history.notePost(db, { ticketNumber: number, key: updateKey, by: auth.name || "agent", text: String(message).trim().slice(0, 1400), updateKind: update_kind, deliveryMode: delivery_mode, ticketOnly: narrow, at: now }).catch((e) => console.error(`[ticket-history] post ${number}: ${e.message}`));
         return jsonResult({
           ok: true,
           kind: "ticket",
@@ -502,6 +553,7 @@ async function main() {
           updateKey,
           update_kind,
           delivered: deliver,
+          ...(narrow ? { ticketOnly: true } : {}),
           delivery: deliveryResult,
         });
       });
@@ -561,6 +613,7 @@ async function main() {
     registerReopen(server, { auth, Tickets, TrackerItems, z, jsonResult, errorResult, ticketPublicUrl });
 
     registerMerge(server, { auth, Tickets, z, jsonResult, errorResult });
+    history.registerHistoryTools(server, { db, z, jsonResult, errorResult, cfg: historyCfg });
     return server;
   }
 
@@ -574,6 +627,12 @@ async function main() {
     findMember: findGuildMemberByUsername,
     verifySession: createSessionVerifier(),
     checkStanding: createStandingCheck(db),
+  });
+  // Keir 11.1 evidence report and tracker pages (lakesidegames.net/support/evidence/<id>, proxied by Caddy).
+  require("./evidence-pages").registerEvidencePages(app, {
+    verifySession: createSessionVerifier(),
+    ...require("./evidence-pages").createDbLookups(db),
+    staffDiscordIds: (process.env.EVIDENCE_STAFF_DISCORD_IDS || [process.env.KEIR_OWNER_ID, process.env.KEIR_SUPPORT_DELEGATES].filter(Boolean).join(",")).split(",").map((s) => s.trim()).filter((s) => /^\d{5,30}$/.test(s)),
   });
 }
 function jsonResult(o) { return { content: [{ type: "text", text: JSON.stringify(o, null, 2) }] }; }

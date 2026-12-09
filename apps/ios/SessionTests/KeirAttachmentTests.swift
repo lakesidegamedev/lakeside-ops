@@ -10,6 +10,10 @@ import LakesideCore
     }
     func testThreadDraftsAndAttachmentOnlySend() async throws {
         let session = session(), files = ChatAttachments(keir: true), store = KeirStore()
+        // An ordinary legacy support thread: the account is known to have no private supervisor.
+        session.profile = .object(["email": .string("agent@example.test"), "ownerSupervisor": .bool(false)])
+        await store.ensureHome(session)
+        XCTAssertTrue(store.homeResolved)
         await files.add(Data("evidence".utf8), name: "notes.txt", mime: "text/plain", session: session)
         XCTAssertEqual(files.items.count, 1)
         let payload = files.payload
