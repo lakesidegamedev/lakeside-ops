@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const { McpServer } = require("@modelcontextprotocol/sdk/server/mcp.js");
 const { StdioServerTransport } = require("@modelcontextprotocol/sdk/server/stdio.js");
-const { createGitHubReview, registerGitHubReview } = require("./github-pr-review");
+const { createGitHubReview, createProductionStatus, registerGitHubReview } = require("./github-pr-review");
 const { createDiscordMergeAuthorization, createGitHubMerge, registerGitHubMerge, samePull } = require("./github-pr-merge");
 const { githubCredential, staffDiscordOptions, staffDiscordAccess } = require("./staff-github");
 
@@ -39,6 +39,7 @@ async function start() {
   const access = staff && staffDiscordAccess(staff);
   const review = createGitHubReview({
     organization: process.env.STAFF_GITHUB_ORG, token,
+    productionStatus: staff && createProductionStatus(process.env.STAFF_AHD_PR_STATUS_SOCKET || "/run/lakeside-ahd-pr-status.sock"),
     authorizeRead: access && (async messageId => {
       await access.verify(messageId);
       return githubCredential();
@@ -46,7 +47,17 @@ async function start() {
   });
   const server = new McpServer({ name: "github-pr", version: "1.1.0" });
   registerGitHubReview(server, review);
-  if (merge) registerGitHubMerge(server, createGitHubMerge(merge));
+  if (merge) {
+    const applyMerge = createGitHubMerge(merge);
+    registerGitHubMerge(server, async input => {
+      const result = await applyMerge(input);
+      if ((result.status === "merged" || result.status === "already_merged") &&
+          result.url.toLowerCase().startsWith("https://github.com/lakesidegamedev/ahdgame/pull/")) {
+        return { ...result, release: await review.release(result.url) };
+      }
+      return result;
+    });
+  }
   await server.connect(new StdioServerTransport());
 }
 
