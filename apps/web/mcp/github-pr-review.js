@@ -154,7 +154,7 @@ function createGitHubReview({ organization, token, authorizeRead, productionStat
       if (!Array.isArray(places)) throw new Error("Missing release status");
       const web = places.find(place => place.kind === "live" && place.name === "web");
       const worker = places.find(place => place.kind === "live" && place.name === "worker");
-      const status = !result.pr.merged ? "unmerged"
+      const status = !result.pr.merged ? (result.pr.state === "closed" ? "closed_unmerged" : "unmerged")
         : web?.contains === true && worker?.contains === true ? "live"
         : web?.contains === false || worker?.contains === false ? "not_live_on_both" : "unavailable";
       return { status, checked_at: result.at, places, console_url };

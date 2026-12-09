@@ -5,6 +5,7 @@ const { McpServer } = require("@modelcontextprotocol/sdk/server/mcp.js");
 const { StdioServerTransport } = require("@modelcontextprotocol/sdk/server/stdio.js");
 const { createGitHubReview, createProductionStatus, registerGitHubReview } = require("./github-pr-review");
 const { createDiscordMergeAuthorization, createGitHubMerge, registerGitHubMerge, samePull } = require("./github-pr-merge");
+const { registerReleaseWatch } = require("./andy-release-watch");
 const { githubCredential, staffDiscordOptions, staffDiscordAccess } = require("./staff-github");
 
 function mergeConfig(staff) {
@@ -47,6 +48,7 @@ async function start() {
   });
   const server = new McpServer({ name: "github-pr", version: "1.1.0" });
   registerGitHubReview(server, review);
+  if (access) registerReleaseWatch(server, access.verify);
   if (merge) {
     const applyMerge = createGitHubMerge(merge);
     registerGitHubMerge(server, async input => {

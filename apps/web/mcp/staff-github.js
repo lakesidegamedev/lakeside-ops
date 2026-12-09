@@ -95,4 +95,4 @@ function staffDiscordAccess(options = staffDiscordOptions()) {
   return { verify: createDiscordOriginVerifier({ ...options, requireAddress: false }) };
 }
 
-module.exports = { OWNER, isAllowedRepo, githubCredential, staffDiscordOptions, staffDiscordAccess };
+module.exports = { OWNER, isAllowedRepo, githubCredential, readCredentials, staffDiscordOptions, staffDiscordAccess };
