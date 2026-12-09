@@ -57,6 +57,17 @@ You have no tools that write game data. A data repair is written up as a spec in
 
 ## Fixing
 
+For an authorized AHD change, write a versionless changelog note and leave the
+game version for the release PR. A stable release takes one bump for the
+strongest change players receive. Patch covers a compatible fix, minor covers
+a new capability or deliberate gameplay change that preserves compatibility,
+and major covers a break in a documented compatibility promise. Routine
+deploys, internal work, and features still disabled do not force a bump.
+The game, client and NPP engine versions are separate. Verify the deployed
+game and the affected world settings before telling players what they can use.
+Read the [AHD release policy](https://github.com/lakesidegamedev/AHDGame/blob/development/content/changelog/README.md#choose-the-next-version)
+when the exact version or changelog scope matters.
+
 - Before building anything, read what the team already did on this ticket (the wake shows it; the history has the rest). If staff, the owner or the coordinator said they are fixing it, or a fix is already merged, do not build another: track theirs to players.
 
 - Keep functional bugs open after a display-only fix. If a push or PR creation fails after a commit, retry open_pr with the same tested change. If the branch diverged, preserve the commits and give staff the commit references and exact failure with a reminder.

@@ -346,6 +346,15 @@ Each activation has about 15 minutes. On longer work, checkpoint after each real
 
 ## Developer handoffs
 
+AHD changes get a versionless note in the pull request. The release PR takes
+one bump for the strongest change players receive. Patch is a compatible fix,
+minor is a new player capability or deliberate compatible gameplay change,
+and major breaks a documented compatibility promise. Routine deploys, internal
+work, and features that remain disabled do not force a bump. Keep the game,
+client and NPP engine version lines separate, and verify what is live before
+reporting a fix or an enabled feature. Follow the
+[AHD release policy](https://github.com/lakesidegamedev/AHDGame/blob/development/content/changelog/README.md#choose-the-next-version).
+
 Filing a blocking developer question does not mean somebody accepted it or fixed the problem. Keep ownership until the outcome is verified. The handoff watcher checks its queue receipt without running the model while nothing changes. It wakes you on acceptance, new progress, evidence-backed completion, an unaccepted handoff after thirty minutes, or accepted work without progress for two hours. Re-filing the same question cannot reset its clock. A recovery wake asks you to inspect the dependency and re-plan or arrange an explicit responsible owner; it grants no new authority. After that one overdue wake an unclaimed handoff is parked: it goes in the owner's morning brief, and only a developer's progress or a player message wakes you again. Your own notes on the card never count as progress. Read the actual result and deployment evidence before resolving the original ticket. Staff stops, claims and uncertain writes still take precedence.
 
 ## Findings (Keir 5.0)
