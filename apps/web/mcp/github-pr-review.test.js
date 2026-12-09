@@ -90,3 +90,50 @@ test("private PR snapshots require verified Developer access on every read", asy
   await assert.rejects(review.changes(privateUrl, head), /404/);
   await assert.rejects(review.changes(privateUrl, head, undefined, 0, "444444444444444444"), /Developer access required/);
 });
+
+test("uses the Platform receipt to distinguish branch merges from production deployment", async () => {
+  const places = [
+    { kind: "branch", name: "main", contains: true },
+    { kind: "live", name: "web", contains: true },
+    { kind: "live", name: "worker", contains: false }
+  ];
+  const review = createGitHubReview({
+    organization: "lakesidegamedev",
+    productionStatus: async number => ({ repo: "lakesidegamedev/AHDGame", pr: { number, merged: true }, places })
+  });
+  assert.equal((await review.release(url)).status, "not_live_on_both");
+  places[2].contains = true;
+  assert.equal((await review.release(url)).status, "live");
+  places[2].contains = null;
+  assert.equal((await review.release(url)).status, "unavailable");
+  assert.equal((await review.release(url.replace("AHDGame", "lakeside-platform"))).status, "unsupported_repository");
+});
+
+test("reads the bounded tail of an exact-head Actions job without sending credentials to its download host", async () => {
+  const targetJob = 21;
+  const review = createGitHubReview({
+    organization: "lakesidegamedev", token: "fixture",
+    async fetchImpl(target, options) {
+      const address = new URL(target);
+      if (address.hostname === "actions.example.com") {
+        assert.equal(options.headers, undefined);
+        return new Response("first line\n" + "x".repeat(33000) + "\nactual failed assertion\n");
+      }
+      assert.equal(options.headers.Authorization, "Bearer fixture");
+      if (address.pathname.endsWith("/logs")) {
+        assert.equal(options.redirect, "manual");
+        return Response.redirect("https://actions.example.com/logs");
+      }
+      if (address.pathname.includes("/actions/jobs/")) return Response.json({
+        id: targetJob, head_sha: address.pathname.endsWith("/21") ? head : base, name: "test (4)", status: "completed",
+        conclusion: "failure", steps: [{ name: "Run tests", conclusion: "failure" }]
+      });
+      return Response.json({ base: { sha: base }, head: { sha: head } });
+    }
+  });
+  const result = await review.ciLog(url, head, targetJob);
+  assert.equal(result.truncated, true);
+  assert.equal(result.text, "actual failed assertion\n");
+  assert.deepEqual(result.failed_steps, ["Run tests"]);
+  await assert.rejects(review.ciLog(url, head, 22), /different PR revision/);
+});

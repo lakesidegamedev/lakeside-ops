@@ -1,0 +1,20 @@
+[Unit]
+Description=Deliver Andy's requested AHD release updates
+After=network-online.target lakeside-platform-hostd.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+User=hermes-staff
+StateDirectory=hermes-staff
+WorkingDirectory=/var/lib/hermes-staff
+UMask=0077
+LoadCredential=discord.env:/etc/andy-burnham-discord.env
+ExecStart=/usr/bin/node /opt/hermes-staff-tools/current/github-workspace/apps/web/mcp/andy-release-watch.js
+TimeoutStartSec=90s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictSUIDSGID=yes
