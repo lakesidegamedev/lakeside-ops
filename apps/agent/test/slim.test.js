@@ -163,13 +163,14 @@ test("tools: track and recheck a missing record even if the private request was 
   const evidence = { record: "Before and after vote breakdown", tried: "The vote history shows totals only." };
   const state = store.load(7);
   const at = new Date(ctx.now()).toISOString();
-  state.evidenceRequests = [{ key: evidence.record.toLowerCase(), record: evidence.record, messageId: "evidence-1", at }];
+  state.evidenceRequests = [{ key: evidence.record.toLowerCase(), record: evidence.record, messageId: "evidence-1", cardId: 80, at }];
   store.save(state);
   const [untracked] = S.evidenceReviewEvents(state, ctx.now() + 30 * 60000);
   assert.ok(untracked.text.includes("no confirmed work item"));
 
   assert.equal((await tools.request_staff_evidence.handler(evidence)).cardId, 81);
   assert.deepEqual(calls.map((call) => call.messageId), ["evidence-1"]);
+  assert.equal(calls[0].cardId, undefined);
   const updated = store.load(7);
   assert.equal(updated.evidenceRequests.length, 1);
   assert.equal(updated.evidenceRequests[0].at, at);
@@ -194,7 +195,9 @@ test("live adapter tracks the evidence gap after Discord fails and can finish de
     mcp: { call: async (service, tool, args, write) => {
       if (tool === "support_get") return { number: 7, category: "other", status: "open" };
       writes.push({ service, tool, args, write });
-      return { id: 81 };
+      return args.force
+        ? { id: 81, alert: { key: args.alert_key } }
+        : { id: 80, duplicate: true, alert: { key: "another-record" } };
     } },
     notifyEvidence: async () => {
       if (++attempts === 1) throw new Error("Discord unavailable");
@@ -212,6 +215,35 @@ test("live adapter tracks the evidence gap after Discord fails and can finish de
   assert.equal(writes[0].args.ticket_role, "own");
   assert.equal((await adapter.requestEvidence({ ...input, cardId: 81 })).messageId, "evidence-1");
   assert.equal(writes.length, 1);
+});
+
+test("live adapter can track a support record when an attachment is unavailable", async () => {
+  const { createSlimMcp } = require("../lib/slim/mcp");
+  const { createLiveAdapters } = require("../lib/slim/adapters");
+  const configFile = path.join(tmp(), "mcp.json");
+  fs.writeFileSync(configFile, JSON.stringify({
+    mcpServers: {
+      support: { url: "http://127.0.0.1:9/mcp" },
+      "ops-knowledge": { url: "http://127.0.0.1:10/mcp" },
+    },
+  }));
+  const mcp = createSlimMcp({
+    configFile,
+    fetchImpl: async (url, opts) => {
+      const { name, arguments: args } = JSON.parse(opts.body).params;
+      const content = name === "support_get"
+        ? [
+          { type: "text", text: JSON.stringify({ number: 7, category: "bug", status: "open" }) },
+          { type: "text", text: "[image unavailable: video.mp4]" },
+        ]
+        : [{ type: "text", text: JSON.stringify({ id: 81, alert: { key: args.alert_key } }) }];
+      return Response.json({ result: { content } });
+    },
+  });
+  const adapter = createLiveAdapters({ mcp });
+  assert.equal((await adapter.requestEvidence({
+    ticket: 7, key: "build record", record: "Build record", tried: "Action receipt lookup", messageId: "evidence-1",
+  })).cardId, 81);
 });
 
 test("live adapter reads co-located Ask history from SQLite in read-only mode", async () => {

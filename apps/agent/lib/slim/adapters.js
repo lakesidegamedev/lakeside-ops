@@ -70,14 +70,15 @@ function createLiveAdapters({
       let trackingError;
       if (!cardId) {
         const key = createHash("sha256").update(input.key).digest("hex").slice(0, 20);
+        const alertKey = `keir-evidence:${input.ticket}:${key}`;
         const card = await mcp.call("ops-knowledge", "kanban_add", {
           product: "a-house-divided", area: "support", kind: "support", lane: "blocked",
           ticket: Number(input.ticket), ticket_role: "own", actor: "keir", assigned_to: "keir",
-          alert_key: `keir-evidence:${input.ticket}:${key}`,
+          alert_key: alertKey, force: true,
           title: `Ticket #${input.ticket} evidence: ${input.record.slice(0, 260)}`,
           detail: `${input.record}\n\nAlready checked: ${input.tried}\n\nPlease reply in the support ticket so Keir can continue as soon as the evidence arrives.`,
         }, true).catch(() => null);
-        if (Number.isSafeInteger(card?.id) && card.id > 0) cardId = card.id;
+        if (card?.alert?.key === alertKey && Number.isSafeInteger(card.id) && card.id > 0) cardId = card.id;
         if (!cardId) trackingError = "The work board did not confirm the evidence item.";
       }
       if (messageId) return { sent: true, messageId, cardId, trackingError };

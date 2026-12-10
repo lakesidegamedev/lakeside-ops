@@ -63,7 +63,7 @@ function wakePrompt({ ticket, state, events, now, first, intro, teamUpdates = []
   parts.push("New since you last finished:", formatEvents(events) || "- (nothing new; you were woken by a reminder)");
   parts.push("Ticket state:", S.render(state));
   if (events.some(e => e.id?.startsWith("evidence-review:"))) {
-    parts.push("Read the linked work item with kanban_read if there is one, and read the ticket for a staff reply. Try the best remaining independent read if the record is still missing. Complete any missing tracking or delivery for the same record with request_staff_evidence. Record the result or exact access blocker. Send a player update only for a new finding or an actionable question.");
+    parts.push("Read the linked work item with kanban_read if there is one, and read the ticket for a staff reply. Try the best remaining independent read if the record is still missing and the report still needs it. For outstanding work, complete missing tracking or delivery with request_staff_evidence. Record the result or exact access blocker. Send a player update only for a new finding or an actionable question.");
   }
   if (events.some((e) => e.id?.startsWith("discord-staff:"))) {
     parts.push("Staff requested a ticket progress check. Read the latest ticket history and verify the current blocker or next checkpoint. Continue any authorized work you can do now. If work is already underway, follow it through and avoid starting a duplicate. Post meaningful progress in this ticket. Keep replies focused on the ticket, its status and anything the player needs to know. Leave agents, work boards, branches and other developer details out of Discord.");

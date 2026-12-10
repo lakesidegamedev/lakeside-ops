@@ -196,10 +196,10 @@ function closureReviewEvent(state, now = Date.now()) {
 function evidenceReviewEvents(state, now = Date.now()) {
   const seen = new Set(state.staffRequests || []);
   return (state.evidenceRequests || []).flatMap(request => {
-    const id = `evidence-review:${crypto.createHash("sha256").update(request.key).digest("hex").slice(0, 20)}`;
+    const id = `evidence-review:tracking:${crypto.createHash("sha256").update(request.key).digest("hex").slice(0, 20)}`;
     const due = Date.parse(request.at) + EVIDENCE_REVIEW_MS;
     if (!Number.isFinite(due) || due > now || seen.has(id)) return [];
-    const tracking = request.cardId ? `Work item ${request.cardId}.` : "There is no confirmed work item yet.";
+    const tracking = request.trackingVerified && request.cardId ? `Work item ${request.cardId}.` : "There is no confirmed work item yet.";
     return [{
       id, role: "system", at: new Date(due).toISOString(),
       text: `Evidence follow-up. ${tracking} Missing record: ${request.record}`,
@@ -216,7 +216,7 @@ function render(state) {
   section("Ruled out", state.ruledOut.map((r) => `${r.idea}${r.why ? `: ${r.why}` : ""}`));
   section("Promises", state.promises.filter((p) => p.status === "open").map((p) => `${p.text}${p.due ? ` (due ${p.due})` : ""} [${p.id}]`));
   section("Missing evidence", (state.evidenceRequests || []).map((r) =>
-    `${r.record} (${r.messageId ? "staff notified" : "private delivery unconfirmed"}, ${r.cardId ? `work item ${r.cardId}` : "no confirmed work item"}, ${r.at})`));
+    `${r.record} (${r.messageId ? "staff notified" : "private delivery unconfirmed"}, ${r.trackingVerified && r.cardId ? `work item ${r.cardId}` : "no confirmed work item"}, ${r.at})`));
   if (state.next) lines.push(`Next: ${state.next.step}${state.next.waitsOn ? ` (waits on ${state.next.waitsOn})` : ""}`);
   section("Pull requests", state.prs.map((p) => `${p.url} ${p.state}`));
   section("Approvals", state.approvals.map((a) => `${a.kind} ${a.id} ${a.status}: ${a.summary}${a.answer ? ` -> ${a.answer}` : ""}`));

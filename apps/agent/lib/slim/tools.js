@@ -154,12 +154,13 @@ function buildTools(ctx) {
       const key = record.toLowerCase();
       const s = st();
       const existing = (s.evidenceRequests || []).find((request) => request.key === key);
-      if (existing?.messageId && existing.cardId) {
-        return { sent: true, alreadySent: true, messageId: existing.messageId, cardId: existing.cardId };
+      const cardId = existing?.trackingVerified ? existing.cardId : undefined;
+      if (existing?.messageId && cardId) {
+        return { sent: true, alreadySent: true, messageId: existing.messageId, cardId };
       }
-      const result = await ctx.adapters.requestEvidence({ ticket: ctx.ticket, key, record, tried, messageId: existing?.messageId, cardId: existing?.cardId });
+      const result = await ctx.adapters.requestEvidence({ ticket: ctx.ticket, key, record, tried, messageId: existing?.messageId, cardId });
       if (!result?.cardId && !result?.messageId) return result || { sent: false, reason: "Staff delivery was not confirmed." };
-      const entry = { key, record, messageId: result.messageId, cardId: result.cardId, at: existing?.at || new Date(ctx.now()).toISOString() };
+      const entry = { key, record, messageId: result.messageId, cardId: result.cardId, trackingVerified: Boolean(result.cardId), at: existing?.at || new Date(ctx.now()).toISOString() };
       const fresh = st();
       fresh.evidenceRequests = [...(fresh.evidenceRequests || []).filter(request => request.key !== key), entry].slice(-20);
       save(fresh);
