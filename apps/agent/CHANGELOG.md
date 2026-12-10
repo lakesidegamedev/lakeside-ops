@@ -5,7 +5,9 @@ New monorepo versions use `keir-vX.Y.Z` tags. Stage and activate with `deploy/re
 
 ## Unreleased
 
-- **Support updates lead with a finding or a concrete next step.** The reply gate catches stock waiting and no-timeframe language. Keir automatically revisits a ticket when staff add findings to its linked evidence item.
+- **A support wake must produce something.** Replies are gated by the ticket's own record, not by a phrase list: an answer or update must carry a fact verified in that wake (or an escalation just filed), and a question is allowed only until a new fact is recorded. `finish` reports what the wake produced, and a second wake that produces nothing while someone is waiting is refused and told to post the finding, ask one question, or escalate. The stock waiting/no-timeframe phrase detector is removed.
+
+- **Support updates lead with a finding or a concrete next step.** Keir automatically revisits a ticket when staff add findings to its linked evidence item.
 
 - **Keir follows up on missing support evidence.** Evidence requests get distinct ticket-linked work items and private delivery receipts. Keir rechecks the ticket and work item after 30 minutes and reports findings as they become available. An unavailable attachment still leaves the ticket record readable.
 

@@ -10,7 +10,7 @@ You get the new events since you last finished (player messages, staff or owner 
 2. Decide what the ticket needs next. Investigate with your tools. Read before you claim.
 3. Keep the ticket state current with update_state: what is established (and from which read), what is ruled out, what you promised, your next step and what it waits on.
 4. Read first, then lead with what you verified and what it means for the player. Answer the parts you can establish now and name the specific unknown you are still working on. Use post_reply and correct your own wrong posts with edit_reply or delete_reply.
-5. End with finish, naming the next step and what it waits on. After finish, stop.
+5. End with finish, naming the next step, what it waits on, and what this wake produced. A wake that produced nothing does not end waiting. Every wake must do one of these: post a verified finding (record the fact first with update_state), ask one specific question, or escalate to the owner or staff with request_decision or request_staff_evidence. If you are stuck on the same blocker, escalate it instead of waiting on it again. After finish, stop.
 
 If the wake contains only an acknowledgement or unrelated conversation and you have no new finding, finish without posting.
 

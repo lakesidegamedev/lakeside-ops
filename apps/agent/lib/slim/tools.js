@@ -52,6 +52,32 @@ function buildTools(ctx) {
     try { ctx.onEffect?.(entry); } catch { /* observers never break a tool */ }
   };
   const ruleCtx = (kind) => ({ kind, now: ctx.now(), category: st().category || null, state: st(), names: ctx.playerNames(), ownerNames: ctx.cfg.ownerNames, ownerPrivateNames: ctx.cfg.ownerPrivateNames, killed: ctx.killSwitch.state().engaged });
+  // A wake advances the ticket only by recording something verified, filing an
+  // escalation, or posting. Wording is not evidence; these counts are.
+  const progress = () => {
+    const s = st();
+    const b = ctx.baseline || { established: 0, receipts: 0, approvals: 0, evidenceRequests: 0, posts: 0 };
+    const receipts = (s.receipts?.fixLive?.length || 0) + (s.receipts?.paid?.length || 0);
+    return {
+      posts: (s.posts || []).slice(b.posts || 0),
+      fact: (s.established || []).length > (b.established || 0) || receipts > (b.receipts || 0),
+      approval: (s.approvals || []).length > (b.approvals || 0),
+      evidence: (s.evidenceRequests || []).length > (b.evidenceRequests || 0),
+    };
+  };
+  // One open question at a time: a question is only new work while no verified
+  // fact has been recorded since the last one.
+  const openQuestion = (s) => {
+    const at = (x) => Date.parse(x) || 0;
+    const facts = [
+      ...(s.established || []).map((e) => at(e.at)),
+      ...(s.receipts?.fixLive || []).map((r) => at(r.at)),
+      ...(s.receipts?.paid || []).map((r) => at(r.at)),
+    ];
+    const factAt = facts.length ? Math.max(...facts) : 0;
+    const questions = (s.posts || []).filter((p) => p.kind === "question" && p.delivered !== false).map((p) => at(p.at));
+    return questions.length > 0 && Math.max(...questions) > factAt;
+  };
   const refuse = (problems) => ({ posted: false, problems, note: "Nothing was posted. Fix every problem listed and post again, or finish without posting." });
   const retryResolution = (why) => {
     ctx.closureRetry = true;
@@ -189,6 +215,16 @@ function buildTools(ctx) {
       async ({ text, kind, basis, visual_example }) => {
         if (visual_example && !visual) throw new Error("Call site_view or render_preview and inspect its image first.");
         if (String(basis || "").trim().length < 4) throw new Error("basis is your self-review: list the reads behind each fact in the post, or say 'no facts'.");
+        // What a post must carry is a verified fact recorded this wake or an
+        // escalation filed this wake. There is no phrase to reword around.
+        const p = progress();
+        const ruleRefuse = (problems) => { ctx.ruleHits.push(...problems.map((x) => ({ ...x, tool: "post_reply", at: new Date(ctx.now()).toISOString() }))); return refuse(problems); };
+        if ((kind === "answer" || kind === "update") && !p.fact && !p.approval && !p.evidence) {
+          return ruleRefuse([{ rule: "no_new_fact", match: kind, fix: "This post must deliver a fact verified in this wake. Record it with update_state (the fact and the read that shows it) or a receipt, or report an escalation you just filed, then post. If nothing new is verified, do not post: ask one specific question, or escalate with request_decision or request_staff_evidence." }]);
+        }
+        if (kind === "question" && openQuestion(st())) {
+          return ruleRefuse([{ rule: "one_question", match: "question", fix: "You already asked the player a question and have not recorded a new verified fact since. Use the reads you have; if the ticket view cannot establish the missing fact, escalate with request_staff_evidence. Do not ask again." }]);
+        }
         const shaped = rules.shape(text);
         const check = rules.checkPost(shaped, ruleCtx(kind));
         if (!check.ok) {
@@ -431,16 +467,40 @@ function buildTools(ctx) {
         capture("owner_answer", { id: ap.id, status: ap.status, answer: ap.answer });
         return { ok: true, approval: { id: ap.id, status: ap.status, answer: ap.answer } };
       }),
-    tool("finish", "End this wake. Name the next step and what it waits on. Call it exactly once, last.",
-      obj({ next_step: str("your next step"), waits_on: str("what it waits on: the player, the owner, a turn, a check") }, ["next_step", "waits_on"]),
+    tool("finish", "End this wake. Say what this wake produced: answered (a verified answer or a resolution), asked (one question, the owner, or staff), escalated (request_decision or request_staff_evidence), or waiting (something new is genuinely pending). A wake that produced nothing cannot finish waiting: post the verified finding, ask one question, or escalate. Call it exactly once, last.",
+      obj({
+        next_step: str("your next step"),
+        waits_on: str("what it waits on: the player, the owner, a turn, a deployment, staff evidence"),
+        outcome: str("what this wake produced: answered, asked, escalated or waiting", { enum: ["answered", "asked", "escalated", "waiting"] }),
+      }, ["next_step", "waits_on"]),
       async (a) => {
+        const p = progress();
+        const s0 = st();
+        const answered = p.posts.some((x) => x.kind === "answer" || x.kind === "resolution") && (p.fact || s0.closed);
+        const asked = p.posts.some((x) => x.kind === "question") || p.approval || p.evidence;
+        const escalated = p.approval || p.evidence;
+        const outcome = a.outcome || (answered ? "answered" : asked ? "asked" : escalated ? "escalated" : "waiting");
+        if (outcome === "answered" && !answered)
+          return { state: "open", note: "Not finished: answered needs a delivered answer (or resolution) this wake, backed by a fact recorded in ticket state. Record the fact with update_state and the read that shows it, post it with post_reply, then finish." };
+        if (outcome === "asked" && !asked)
+          return { state: "open", note: "Not finished: asked needs a question posted, an owner decision, or a staff evidence request this wake." };
+        if (outcome === "escalated" && !escalated)
+          return { state: "open", note: "Not finished: escalated needs request_decision or request_staff_evidence this wake, naming the decision or the exact missing record." };
+        if (outcome === "waiting" && !p.posts.length && !p.fact && !p.approval && !p.evidence) {
+          // A quiet wake is fine until a person is waiting on an answer. A second
+          // no-op wake with someone waiting must escalate, not repeat the wait.
+          const lastPost = Math.max(0, ...(s0.posts || []).filter((x) => x.delivered !== false).map((x) => Date.parse(x.at)));
+          const humanWaiting = s0.lastHumanAt && Date.parse(s0.lastHumanAt) > lastPost;
+          if (humanWaiting && (s0.stallWakes || 0) >= 1)
+            return { state: "open", note: "Not finished: someone is waiting and this wake produced nothing again. Post the verified finding (record the fact first with update_state), ask one specific question, or escalate with request_decision or request_staff_evidence. Do not wait on the same blocker a second time." };
+        }
         if (!writesStopped()) {
           const state = S.applyUpdate(st(), { next: { step: a.next_step, waits_on: a.waits_on } }, ctx.now());
           const unconfirmed = S.reconcileCompletion(state, ctx.now());
           save(state);
           if (unconfirmed) return { state: "open", note: state.next.step };
         }
-        ctx.finished = { state: "waiting", summary: `${a.next_step} (waits on ${a.waits_on})` };
+        ctx.finished = { state: "waiting", outcome, summary: `${a.next_step} (waits on ${a.waits_on})` };
         return { state: "waiting", note: "Finished. Issue no more tools." };
       }),
   ];

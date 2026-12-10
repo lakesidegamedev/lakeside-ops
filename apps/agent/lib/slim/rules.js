@@ -141,13 +141,6 @@ function checkPost(text, ctx = {}) {
     if (twin) add("spam_cap", `repeats an earlier post: "${twin.slice(0, 60)}"`, "This repeats something you already posted. Say something new, or wait for the player.");
   }
 
-  // 6b no placeholder: a post must carry something real, not only an acknowledgement or a promise to look
-  if (ctx.kind !== "resolution" && isPlaceholder(t)) add("spam_cap", "only says you will look", "This only acknowledges or promises to check. Post nothing until you have something real (a fact, a cause, a rule, what they can do now), then post that.");
-  if (ctx.kind !== "resolution") {
-    const filler = sentences(t).find(waitingCopy);
-    if (filler) add("waiting_copy", filler, "Remove the generic waiting language. Give the verified finding or specific missing record and action. For a direct timing question, give the next scheduled check or event if there is one. If nothing has changed and no question needs an answer, finish privately.");
-  }
-
   if (ctx.category === "moderation") add("paused", "moderation ticket", "Leave this ticket to the moderators.");
 
   // 7 no promises of compensation or features
@@ -167,33 +160,6 @@ function checkPost(text, ctx = {}) {
   if (vm && !answered) add("owner_voice", vm[0], "Do not speak for the owner. Ask with request_decision and tell the player it is waiting on the team.");
 
   return { ok: problems.length === 0, problems };
-}
-
-const INTENT = /^(?:(?:ok(?:ay)?|thanks?(?: you)?(?: for [^,.]{0,60})?|got it|understood|noted)[,.!]?\s*)?(?:i(?:'|\u2019)ll|i will|i(?:'|\u2019)m going to|i am going to|i(?:'|\u2019)m|i am|let me|we(?:'|\u2019)ll|we are|we(?:'|\u2019)re)\s+(?:now\s+|still\s+|also\s+)?(?:check|checking|look|looking|investigat\w*|dig\w*|review\w*|trac\w*|verif\w*|confirm\w*|find\w*|get back)\b/i;
-const ACK = /^(?:thanks?(?: you)?|got it|understood|noted|i (?:have|see|got|can see|received)|i(?:'|\u2019)ve (?:got|received|seen)|i haven(?:'|\u2019)t (?:confirmed|found|checked)(?: yet)?)\b/i;
-/** Every sentence only acknowledges or promises to look: nothing a player can use. */
-function isPlaceholder(text) {
-  const parts = sentences(text);
-  if (!parts.length || parts.length > 3 || String(text).length > 320) return false;
-  return parts.every((p) => INTENT.test(p.trim()) || ACK.test(p.trim()));
-}
-
-function waitingCopy(sentence) {
-  const text = sentence.toLowerCase().replaceAll("’", "'");
-  const phrases = [
-    "under investigation", "still being investigated", "still being established",
-    "still looking into", "still working on it", "it's still not known", "it is still not known",
-    "we still don't know", "no estimated time", "no timeframe",
-    "no time frame", "no eta", "can't give a timeframe", "can't give a time frame",
-    "cannot give a timeframe", "cannot give a time frame", "have no update",
-  ];
-  if (phrases.some(phrase => text.includes(phrase))) return true;
-  const uncertainty = ["still unknown", "still not known", "remains unknown", "remains unconfirmed", "still unconfirmed", "is still outstanding"];
-  if (uncertainty.some(phrase => text.includes(phrase)) &&
-      ["cause", "reason", "issue", "breakdown", "investigation", "record"].some(word => text.includes(word))) return true;
-  const promises = ["will update you", "i'll update you", "will let you know", "i'll let you know"];
-  const vagueTrigger = ["when it is available", "when we know", "as soon as we know", "when they arrive", "when those records arrive", "when i have more"];
-  return promises.some(phrase => text.includes(phrase)) && vagueTrigger.some(phrase => text.includes(phrase));
 }
 
 const ACCUSE = /\b(?:(?:is|are|was|were)\s+(?:definitely\s+|clearly\s+|probably\s+)?(?:an?\s+)?alts?\b|alt accounts? (?:confirmed|caught)|confirmed alts?|cheat(?:er|ers|ing|ed)?\b|(?:will be|gets?|got|be|been|are|is)\s+(?:banned|suspended|punished)|\b(?:ban|bans|banning|suspend|suspension|punish\w*)\b)/i;
@@ -222,4 +188,4 @@ function shape(text) {
     .trim();
 }
 
-module.exports = { checkPost, shape, sentences, isPlaceholder, accusation, RX };
+module.exports = { checkPost, shape, sentences, accusation, RX };
