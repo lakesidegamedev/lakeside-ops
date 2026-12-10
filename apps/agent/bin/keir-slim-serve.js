@@ -619,6 +619,27 @@ async function startPublic() {
   await tick();
   setInterval(tick, cfg.pollMs);
   setInterval(() => approvedRepairs.tick().catch(e => log(`Repair follow-up: ${e.message}`)), 60000);
+  const { checkEvidenceUpdates } = require("../lib/slim/evidence-watch");
+  let checkingEvidence = false;
+  async function checkEvidence() {
+    if (checkingEvidence || killSwitch.state().engaged) return;
+    checkingEvidence = true;
+    try {
+      const tickets = Object.keys(intakeState.data.tickets).map(Number)
+        .filter(ticket => intakeState.data.tickets[ticket].open);
+      const ready = await checkEvidenceUpdates({
+        tickets, store: rt.store, log,
+        read: id => mcp.call("ops-knowledge", "kanban_get", { id }, false),
+        enqueue: (ticket, event) => rt.host.enqueue(ticket, event),
+      });
+      for (const ticket of ready) deliver(ticket, []);
+    } finally {
+      checkingEvidence = false;
+    }
+  }
+  const syncEvidence = () => checkEvidence().catch(e => log(`Evidence follow-up: ${e.message}`));
+  void syncEvidence();
+  setInterval(syncEvidence, 2 * 60000);
   function startMentions() {
     startPublic().catch((e) => {
       log(`Discord mentions failed to start: ${e.message}`);

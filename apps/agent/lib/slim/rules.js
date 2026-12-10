@@ -143,6 +143,10 @@ function checkPost(text, ctx = {}) {
 
   // 6b no placeholder: a post must carry something real, not only an acknowledgement or a promise to look
   if (ctx.kind !== "resolution" && isPlaceholder(t)) add("spam_cap", "only says you will look", "This only acknowledges or promises to check. Post nothing until you have something real (a fact, a cause, a rule, what they can do now), then post that.");
+  if (ctx.kind !== "resolution") {
+    const filler = sentences(t).find(waitingCopy);
+    if (filler) add("waiting_copy", filler, "Remove the generic waiting language. Give the verified finding or specific missing record and action. For a direct timing question, give the next scheduled check or event if there is one. If nothing has changed and no question needs an answer, finish privately.");
+  }
 
   if (ctx.category === "moderation") add("paused", "moderation ticket", "Leave this ticket to the moderators.");
 
@@ -172,6 +176,23 @@ function isPlaceholder(text) {
   const parts = sentences(text);
   if (!parts.length || parts.length > 3 || String(text).length > 320) return false;
   return parts.every((p) => INTENT.test(p.trim()) || ACK.test(p.trim()));
+}
+
+function waitingCopy(sentence) {
+  const text = sentence.toLowerCase().replaceAll("’", "'");
+  const phrases = [
+    "under investigation", "still being investigated", "still being established",
+    "still looking into", "still working on it", "no estimated time", "no timeframe",
+    "no time frame", "no eta", "can't give a timeframe", "can't give a time frame",
+    "cannot give a timeframe", "cannot give a time frame", "have no update",
+  ];
+  if (phrases.some(phrase => text.includes(phrase))) return true;
+  const uncertainty = ["still unknown", "still not known", "remains unknown", "remains unconfirmed", "still unconfirmed", "is still outstanding"];
+  if (uncertainty.some(phrase => text.includes(phrase)) &&
+      ["cause", "reason", "issue", "breakdown", "investigation", "record"].some(word => text.includes(word))) return true;
+  const promises = ["will update you", "i'll update you", "will let you know", "i'll let you know"];
+  const vagueTrigger = ["when it is available", "when we know", "as soon as we know", "when they arrive", "when those records arrive", "when i have more"];
+  return promises.some(phrase => text.includes(phrase)) && vagueTrigger.some(phrase => text.includes(phrase));
 }
 
 const ACCUSE = /\b(?:(?:is|are|was|were)\s+(?:definitely\s+|clearly\s+|probably\s+)?(?:an?\s+)?alts?\b|alt accounts? (?:confirmed|caught)|confirmed alts?|cheat(?:er|ers|ing|ed)?\b|(?:will be|gets?|got|be|been|are|is)\s+(?:banned|suspended|punished)|\b(?:ban|bans|banning|suspend|suspension|punish\w*)\b)/i;
