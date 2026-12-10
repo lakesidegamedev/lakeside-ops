@@ -5,6 +5,8 @@ New monorepo versions use `keir-vX.Y.Z` tags. Stage and activate with `deploy/re
 
 ## Unreleased
 
+- **Keir follows up on missing support evidence.** Evidence requests get a ticket-linked work item and a private delivery receipt. Keir rechecks the ticket and work item after 30 minutes and reports findings as they become available.
+
 - **Support tells players what it can verify and follows missing evidence through.** Keir can read final no-confidence motions directly. For a record he cannot access, he can message the owner privately and get a delivery receipt without creating an approval card. Reminders are for events that can change the evidence.
 
 - **Antigravity can view ticket screenshots.** Slim Keir lets Antigravity read images saved in its private conversation directory while keeping provider credentials and the workspace out of reach.

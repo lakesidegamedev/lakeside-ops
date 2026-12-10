@@ -131,7 +131,7 @@ test("tools: a missing record reaches staff once without opening an approval or 
   const requests = [];
   ctx.adapters.requestEvidence = async (input) => {
     requests.push(input);
-    return { sent: true, messageId: "evidence-1" };
+    return { sent: true, messageId: "evidence-1", cardId: 81 };
   };
   const evidence = { record: "Final Canada motion tally on turn 540", tried: "The public page shows current motions only." };
   const request = tools.request_staff_evidence.handler;
@@ -151,6 +151,67 @@ test("tools: a delivery failure can retry the same evidence request", async () =
   assert.equal((await tools.request_staff_evidence.handler(evidence)).sent, false);
   assert.equal((await tools.request_staff_evidence.handler(evidence)).sent, true);
   assert.equal(store.load(7).evidenceRequests.length, 1);
+});
+
+test("tools: track and recheck a missing record even if the private request was already sent", async () => {
+  const { ctx, store, tools } = fakeCtx();
+  const calls = [];
+  ctx.adapters.requestEvidence = async (input) => {
+    calls.push(input);
+    return { sent: true, messageId: "evidence-1", cardId: 81 };
+  };
+  const evidence = { record: "Before and after vote breakdown", tried: "The vote history shows totals only." };
+  const state = store.load(7);
+  const at = new Date(ctx.now()).toISOString();
+  state.evidenceRequests = [{ key: evidence.record.toLowerCase(), record: evidence.record, messageId: "evidence-1", at }];
+  store.save(state);
+  const [untracked] = S.evidenceReviewEvents(state, ctx.now() + 30 * 60000);
+  assert.ok(untracked.text.includes("no confirmed work item"));
+
+  assert.equal((await tools.request_staff_evidence.handler(evidence)).cardId, 81);
+  assert.deepEqual(calls.map((call) => call.messageId), ["evidence-1"]);
+  const updated = store.load(7);
+  assert.equal(updated.evidenceRequests.length, 1);
+  assert.equal(updated.evidenceRequests[0].at, at);
+  assert.equal((await tools.request_staff_evidence.handler(evidence)).alreadySent, true);
+  assert.equal(calls.length, 1);
+
+  assert.deepEqual(S.evidenceReviewEvents(updated, ctx.now() + 29 * 60000), []);
+  const [event] = S.evidenceReviewEvents(updated, ctx.now() + 30 * 60000);
+  assert.ok(event.text.includes("81"));
+  assert.equal(event.id, untracked.id);
+  const prompt = wakePrompt({ ticket: 7, state: updated, events: [event], now: ctx.now() });
+  assert.ok(prompt.includes("Read the linked work item"));
+  updated.staffRequests = [event.id];
+  assert.deepEqual(S.evidenceReviewEvents(updated, ctx.now() + 60 * 60000), []);
+});
+
+test("live adapter tracks the evidence gap after Discord fails and can finish delivery without a second card", async () => {
+  const { createLiveAdapters } = require("../lib/slim/adapters");
+  const writes = [];
+  let attempts = 0;
+  const adapter = createLiveAdapters({
+    mcp: { call: async (service, tool, args, write) => {
+      if (tool === "support_get") return { number: 7, category: "other", status: "open" };
+      writes.push({ service, tool, args, write });
+      return { id: 81 };
+    } },
+    notifyEvidence: async () => {
+      if (++attempts === 1) throw new Error("Discord unavailable");
+      return { sent: true, messageId: "evidence-1" };
+    },
+  });
+  const input = { ticket: 7, key: "vote totals", record: "Vote totals", tried: "The public page." };
+  const first = await adapter.requestEvidence(input);
+  assert.equal(first.sent, false);
+  assert.equal(first.cardId, 81);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].tool, "kanban_add");
+  assert.equal(writes[0].write, true);
+  assert.equal(writes[0].args.ticket, 7);
+  assert.equal(writes[0].args.ticket_role, "own");
+  assert.equal((await adapter.requestEvidence({ ...input, cardId: 81 })).messageId, "evidence-1");
+  assert.equal(writes.length, 1);
 });
 
 test("live adapter reads co-located Ask history from SQLite in read-only mode", async () => {

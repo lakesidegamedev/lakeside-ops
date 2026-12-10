@@ -7,6 +7,7 @@ const { SKIP_CATEGORIES } = require("./intake");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { createHash } = require("node:crypto");
 const { execFile } = require("node:child_process");
 
 function run(cmd, args, { cwd, timeoutMs = 60000, input, env } = {}) {
@@ -65,7 +66,25 @@ function createLiveAdapters({
       if (["closed", "resolved", "merged"].includes(String(ticket.status).toLowerCase())) {
         return { sent: false, reason: "The support ticket is closed." };
       }
-      return notifyEvidence ? notifyEvidence(input) : { sent: false, reason: "Staff notifications are unavailable." };
+      let { cardId, messageId } = input;
+      let trackingError;
+      if (!cardId) {
+        const key = createHash("sha256").update(input.key).digest("hex").slice(0, 20);
+        const card = await mcp.call("ops-knowledge", "kanban_add", {
+          product: "a-house-divided", area: "support", kind: "support", lane: "blocked",
+          ticket: Number(input.ticket), ticket_role: "own", actor: "keir", assigned_to: "keir",
+          alert_key: `keir-evidence:${input.ticket}:${key}`,
+          title: `Ticket #${input.ticket} evidence: ${input.record.slice(0, 260)}`,
+          detail: `${input.record}\n\nAlready checked: ${input.tried}\n\nPlease reply in the support ticket so Keir can continue as soon as the evidence arrives.`,
+        }, true).catch(() => null);
+        if (Number.isSafeInteger(card?.id) && card.id > 0) cardId = card.id;
+        if (!cardId) trackingError = "The work board did not confirm the evidence item.";
+      }
+      if (messageId) return { sent: true, messageId, cardId, trackingError };
+      const delivery = await notifyEvidence?.({ ...input, cardId }).catch(() => null);
+      return delivery?.sent
+        ? { ...delivery, cardId, trackingError }
+        : { sent: false, cardId, trackingError, reason: delivery?.reason || "Staff delivery was not confirmed." };
     },
     async parliamentaryMotions(country) {
       const countryId = country.trim().toUpperCase();
@@ -561,7 +580,7 @@ function createReplayAdapters({ mcp, ticket, getCursor, history }) {
     ticketImages: async () => [],
     partyRoles: closed("Party roles"),
     parliamentaryMotions: closed("Current parliamentary records"),
-    requestEvidence: async () => ({ sent: true, messageId: "replay-evidence", captured: true }),
+    requestEvidence: async () => ({ sent: true, messageId: "replay-evidence", cardId: 1, captured: true }),
     modPost: async () => ({ posted: true, status: "captured" }),
     deployStatus: closed("Deploy status"),
     siteRead: closed("The public site"),

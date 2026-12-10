@@ -19,6 +19,7 @@ const crypto = require("node:crypto");
 
 const CAP = { established: 60, ruledOut: 40, promises: 30, prs: 20, approvals: 30, posts: 200, receipts: 20 };
 const CLOSE_QUIET_MS = 2 * 60 * 60 * 1000;
+const EVIDENCE_REVIEW_MS = 30 * 60 * 1000;
 
 function emptyState(ticket, now = Date.now()) {
   return {
@@ -192,6 +193,20 @@ function closureReviewEvent(state, now = Date.now()) {
   };
 }
 
+function evidenceReviewEvents(state, now = Date.now()) {
+  const seen = new Set(state.staffRequests || []);
+  return (state.evidenceRequests || []).flatMap(request => {
+    const id = `evidence-review:${crypto.createHash("sha256").update(request.key).digest("hex").slice(0, 20)}`;
+    const due = Date.parse(request.at) + EVIDENCE_REVIEW_MS;
+    if (!Number.isFinite(due) || due > now || seen.has(id)) return [];
+    const tracking = request.cardId ? `Work item ${request.cardId}.` : "There is no confirmed work item yet.";
+    return [{
+      id, role: "system", at: new Date(due).toISOString(),
+      text: `Evidence follow-up. ${tracking} Missing record: ${request.record}`,
+    }];
+  });
+}
+
 /** A plain-text rendering for people (and for the session after compaction). */
 function render(state) {
   const lines = [`Ticket ${state.ticket}${state.closed ? " (closed)" : ""}${state.paused ? ` PAUSED by ${state.paused.by}: ${state.paused.reason || "no reason given"}` : ""}`];
@@ -200,7 +215,8 @@ function render(state) {
   section("Established", state.established.map((e) => `${e.fact}${e.source ? ` (from ${e.source})` : ""}`));
   section("Ruled out", state.ruledOut.map((r) => `${r.idea}${r.why ? `: ${r.why}` : ""}`));
   section("Promises", state.promises.filter((p) => p.status === "open").map((p) => `${p.text}${p.due ? ` (due ${p.due})` : ""} [${p.id}]`));
-  section("Evidence requested from staff", (state.evidenceRequests || []).map((r) => `${r.record} (requested ${r.at})`));
+  section("Missing evidence", (state.evidenceRequests || []).map((r) =>
+    `${r.record} (${r.messageId ? "staff notified" : "private delivery unconfirmed"}, ${r.cardId ? `work item ${r.cardId}` : "no confirmed work item"}, ${r.at})`));
   if (state.next) lines.push(`Next: ${state.next.step}${state.next.waitsOn ? ` (waits on ${state.next.waitsOn})` : ""}`);
   section("Pull requests", state.prs.map((p) => `${p.url} ${p.state}`));
   section("Approvals", state.approvals.map((a) => `${a.kind} ${a.id} ${a.status}: ${a.summary}${a.answer ? ` -> ${a.answer}` : ""}`));
@@ -250,4 +266,4 @@ function createFileStore(dir) {
   };
 }
 
-module.exports = { CLOSE_QUIET_MS, lastDeliveredReply, activeRepairPrs, hasClosureHold, isClosureReply, closureReviewEvent, reconcileCompletion, emptyState, applyUpdate, addApproval, answerApproval, addReceipt, recordPost, recordHuman, postsSinceHuman, render, createFileStore };
+module.exports = { CLOSE_QUIET_MS, lastDeliveredReply, activeRepairPrs, hasClosureHold, isClosureReply, closureReviewEvent, evidenceReviewEvents, reconcileCompletion, emptyState, applyUpdate, addApproval, answerApproval, addReceipt, recordPost, recordHuman, postsSinceHuman, render, createFileStore };
