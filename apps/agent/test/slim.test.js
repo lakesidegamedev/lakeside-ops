@@ -153,6 +153,22 @@ test("tools: a delivery failure can retry the same evidence request", async () =
   assert.equal(store.load(7).evidenceRequests.length, 1);
 });
 
+test("live adapter reads co-located Ask history from SQLite in read-only mode", async () => {
+  const { createLiveAdapters } = require("../lib/slim/adapters");
+  const dbPath = "/var/lib/ask/ask.db";
+  const turn = { question: "How do turns work?", answer: "They run hourly.", surface: "drawer" };
+  const adapter = createLiveAdapters({
+    cfg: { askDbHost: "local", askDbPath: dbPath },
+    ssh: async () => assert.fail("A co-located database needs no SSH connection"),
+    sqlite: async (args, { input }) => {
+      assert.deepEqual(args, ["-readonly", "-json", dbPath]);
+      assert.ok(input.includes("= 42"));
+      return JSON.stringify([turn]);
+    },
+  });
+  assert.deepEqual(await adapter.askTicketTrace(42), { status: "found", turns: [turn] });
+});
+
 test("live adapter reads final motions by country and keeps individual ballots out", async () => {
   const { createLiveAdapters } = require("../lib/slim/adapters");
   const calls = [];

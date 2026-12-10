@@ -37,7 +37,13 @@ async function discordApi(method, route, body) {
   return r.status === 204 ? null : r.json();
 }
 
-function createLiveAdapters({ mcp, cfg = {}, ticketCheckout, notifyOwner, notifyEvidence, gh = (args, o) => run("gh", args, o), git = (args, o) => run("git", args, o), ssh = (args, o) => run("ssh", args, o) }) {
+function createLiveAdapters({
+  mcp, cfg = {}, ticketCheckout, notifyOwner, notifyEvidence,
+  gh = (args, o) => run("gh", args, o),
+  git = (args, o) => run("git", args, o),
+  ssh = (args, o) => run("ssh", args, o),
+  sqlite = (args, o) => run("sqlite3", args, o),
+}) {
   async function writableTicket(ticket) {
     const record = await mcp.call("support", "support_get", { kind: "ticket", number: Number(ticket) }, false);
     if (Number(record?.number) !== Number(ticket) || !record.category) throw new Error("Could not verify ticket category before delivery.");
@@ -125,8 +131,12 @@ function createLiveAdapters({ mcp, cfg = {}, ticketCheckout, notifyOwner, notify
         JOIN asks a ON a.user_key = l.user_key AND a.conv_id = l.conversation AND a.ts < l.created
         WHERE coalesce(a.model,'') != 'ask-action'
         ORDER BY a.ts DESC LIMIT 4;`;
-      const raw = await ssh(["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", cfg.askDbHost,
-        `sudo -n sqlite3 -readonly -json ${cfg.askDbPath}`], { input, timeoutMs: 12000 });
+      const options = { input, timeoutMs: 12000 };
+      const sqliteArgs = ["-readonly", "-json", cfg.askDbPath];
+      const raw = cfg.askDbHost === "local"
+        ? await sqlite(sqliteArgs, options)
+        : await ssh(["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", cfg.askDbHost,
+          `sudo -n sqlite3 ${sqliteArgs.join(" ")}`], options);
       const turns = raw.trim() ? JSON.parse(raw) : [];
       return { status: turns.length ? "found" : "no_linked_turns", turns };
     },
