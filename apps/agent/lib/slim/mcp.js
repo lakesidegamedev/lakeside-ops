@@ -61,9 +61,16 @@ function createSlimMcp({ configFile, readToken, gate = () => {}, fetchImpl = fet
     },
     async call(server, tool, args, write = false) {
       const r = await rpc(server, "tools/call", { name: tool, arguments: args || {} }, write);
-      const text = (r.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
+      const textBlocks = (r.content || []).filter((c) => c.type === "text").map((c) => c.text);
+      const text = textBlocks.join("\n");
       const images = (r.content || []).filter((c) => c.type === "image" && /^image\/(png|jpeg|webp|gif)$/.test(c.mimeType || "") && c.data && c.data.length <= 5600000).slice(0, 6).map((c) => ({ data: c.data, mimeType: c.mimeType }));
       let out; try { out = JSON.parse(text); } catch { out = { text }; }
+      if (server === "support" && tool === "support_get" && textBlocks.length > 1) {
+        // The support server puts the record first and attachment failures in later blocks.
+        try {
+          out = { ...JSON.parse(textBlocks[0]), attachmentWarnings: textBlocks.slice(1) };
+        } catch { /* keep the original response when the record is invalid */ }
+      }
       if (images.length && out && typeof out === "object") Object.defineProperty(out, "_images", { value: images, enumerable: false });
       return out;
     },
