@@ -37,7 +37,7 @@ async function discordApi(method, route, body) {
   return r.status === 204 ? null : r.json();
 }
 
-function createLiveAdapters({ mcp, cfg = {}, ticketCheckout, notifyOwner, gh = (args, o) => run("gh", args, o), git = (args, o) => run("git", args, o), ssh = (args, o) => run("ssh", args, o) }) {
+function createLiveAdapters({ mcp, cfg = {}, ticketCheckout, notifyOwner, notifyEvidence, gh = (args, o) => run("gh", args, o), git = (args, o) => run("git", args, o), ssh = (args, o) => run("ssh", args, o) }) {
   async function writableTicket(ticket) {
     const record = await mcp.call("support", "support_get", { kind: "ticket", number: Number(ticket) }, false);
     if (Number(record?.number) !== Number(ticket) || !record.category) throw new Error("Could not verify ticket category before delivery.");
@@ -54,6 +54,30 @@ function createLiveAdapters({ mcp, cfg = {}, ticketCheckout, notifyOwner, gh = (
   }
   return {
     ...shared({ mcp }),
+    async requestEvidence(input) {
+      const ticket = await writableTicket(input.ticket);
+      if (["closed", "resolved", "merged"].includes(String(ticket.status).toLowerCase())) {
+        return { sent: false, reason: "The support ticket is closed." };
+      }
+      return notifyEvidence ? notifyEvidence(input) : { sent: false, reason: "Staff notifications are unavailable." };
+    },
+    async parliamentaryMotions(country) {
+      const countryId = country.trim().toUpperCase();
+      if (countryId.length < 2 || countryId.length > 3 || [...countryId].some((letter) => letter < "A" || letter > "Z")) throw new Error("Use a two or three letter country code.");
+      const query = (collection, filter, fields, limit, sort) => mcp.call("heal-ops", "heal_query", {
+        env: "prod", collection, filter, projection: Object.fromEntries(fields.map((field) => [field, 1])), limit, ...(sort ? { sort } : {}),
+      }, false).then((result) => {
+        if (result?.ok !== true || !Array.isArray(result.docs)) throw new Error("The parliamentary record could not be read.");
+        return result.docs.map((row) => Object.fromEntries(fields.map((field) => [field, row[field]])));
+      });
+      const [motions, government] = await Promise.all([
+        query("noConfidenceVotes", { countryId, status: { $in: ["passed", "failed", "cancelled"] } },
+          ["_id", "status", "targetPmName", "votesFor", "votesAgainst", "closesOnTurn", "closedAt"], 5, { closedAt: -1 }),
+        query("governmentFormations", { _id: countryId },
+          ["status", "pmName", "formedTurn", "totalSeats", "majorityThreshold"], 1),
+      ]);
+      return { countryId, motions, currentGovernment: government[0] || null };
+    },
     async readTicket(n) {
       const t = await mcp.call("support", "support_get", { kind: "ticket", number: Number(n) }, false);
       const channelId = t.conversation?.channelId;
@@ -526,6 +550,8 @@ function createReplayAdapters({ mcp, ticket, getCursor, history }) {
     promotionStatus: closed("Promotion status"),
     ticketImages: async () => [],
     partyRoles: closed("Party roles"),
+    parliamentaryMotions: closed("Current parliamentary records"),
+    requestEvidence: async () => ({ sent: true, messageId: "replay-evidence", captured: true }),
     modPost: async () => ({ posted: true, status: "captured" }),
     deployStatus: closed("Deploy status"),
     siteRead: closed("The public site"),

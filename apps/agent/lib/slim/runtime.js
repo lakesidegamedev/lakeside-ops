@@ -43,7 +43,7 @@ function liveCheckout(cfg) {
  * mode "live": real adapters. mode "replay": opts.replay = { ticket, history,
  * getCursor, checkout } and every write is captured.
  */
-function createRuntime({ env = process.env, mode, replay, onWake, onEffect, alert: injectedAlert, log = console.error, mcp, sessions: injectedSessions, notifyOwner: injectedNotify } = {}) {
+function createRuntime({ env = process.env, mode, replay, onWake, onEffect, alert: injectedAlert, log = console.error, mcp, sessions: injectedSessions, notifyOwner: injectedNotify, notifyEvidence } = {}) {
   const cfg = { ...slimConfig(env), ...(mode ? { mode } : {}) };
   if (cfg.mode === "off") throw new Error("KEIR_SLIM_MODE is off");
   if (cfg.mode === "replay" && !replay) throw new Error("replay mode needs the replay inputs");
@@ -61,7 +61,7 @@ function createRuntime({ env = process.env, mode, replay, onWake, onEffect, aler
 
   const adaptersFor = (ticket) => cfg.mode === "replay"
     ? createReplayAdapters({ mcp: client, ticket, getCursor: replay.getCursor, history: replay.history })
-    : createLiveAdapters({ mcp: client, cfg, ticketCheckout: checkout, notifyOwner });
+    : createLiveAdapters({ mcp: client, cfg, ticketCheckout: checkout, notifyOwner, notifyEvidence });
   const host = createHost({
     cfg, store, sessions, toolServer, adaptersFor, killSwitch, checkoutFor: checkout,
     sandboxFor: () => (cfg.mode === "live" ? "workspace-write" : "read-only"),

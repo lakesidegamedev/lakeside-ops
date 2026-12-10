@@ -5,6 +5,8 @@ New monorepo versions use `keir-vX.Y.Z` tags. Stage and activate with `deploy/re
 
 ## Unreleased
 
+- **Support tells players what it can verify and follows missing evidence through.** Keir can read final no-confidence motions directly. For a record he cannot access, he can message the owner privately and get a delivery receipt without creating an approval card. Reminders are for events that can change the evidence.
+
 - **Antigravity can view ticket screenshots.** Slim Keir lets Antigravity read images saved in its private conversation directory while keeping provider credentials and the workspace out of reach.
 
 - **Answered tickets get a closure review.** Slim Keir reviews quiet tickets two hours after an answer or verified fix update, even when it did not set a reminder. It checks every repair and rereads the conversation. An earlier repair receipt still counts after a separate follow-up question, and verification recorded after the answer can count too. Staff clarifications can be accounted for without posting the same answer again.

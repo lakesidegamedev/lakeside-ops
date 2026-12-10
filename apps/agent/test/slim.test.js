@@ -126,6 +126,82 @@ function fakeCtx(over = {}) {
   return { ctx, store, posted, tools: Object.fromEntries(buildTools(ctx).map((t) => [t.name, t])) };
 }
 
+test("tools: a missing record reaches staff once without opening an approval or reminder", async () => {
+  const { ctx, store, tools } = fakeCtx();
+  const requests = [];
+  ctx.adapters.requestEvidence = async (input) => {
+    requests.push(input);
+    return { sent: true, messageId: "evidence-1" };
+  };
+  const evidence = { record: "Final Canada motion tally on turn 540", tried: "The public page shows current motions only." };
+  const request = tools.request_staff_evidence.handler;
+  assert.equal((await request(evidence)).sent, true);
+  assert.equal((await request({ ...evidence, record: evidence.record.toUpperCase() })).alreadySent, true);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].ticket, 7);
+  assert.equal(store.load(7).approvals.length, 0);
+  assert.equal(store.load(7).reminder, null);
+});
+
+test("tools: a delivery failure can retry the same evidence request", async () => {
+  const { ctx, store, tools } = fakeCtx();
+  let attempts = 0;
+  ctx.adapters.requestEvidence = async () => ++attempts === 1 ? { sent: false } : { sent: true, messageId: "evidence-1" };
+  const evidence = { record: "Final motion result", tried: "Game data omits closed motions." };
+  assert.equal((await tools.request_staff_evidence.handler(evidence)).sent, false);
+  assert.equal((await tools.request_staff_evidence.handler(evidence)).sent, true);
+  assert.equal(store.load(7).evidenceRequests.length, 1);
+});
+
+test("live adapter reads final motions by country and keeps individual ballots out", async () => {
+  const { createLiveAdapters } = require("../lib/slim/adapters");
+  const calls = [];
+  const adapter = createLiveAdapters({
+    mcp: { call: async (service, tool, args, write) => {
+      calls.push({ service, tool, args, write });
+      return { ok: true, docs: args.collection === "noConfidenceVotes"
+        ? [{ status: "failed", votesFor: 164, votesAgainst: 121, closesOnTurn: 540, votes: { private: "aye" } }]
+        : [{ pmName: "Prime Minister", totalSeats: 343, majorityThreshold: 172, pmCharacterId: "private" }] };
+    } },
+  });
+  const result = await adapter.parliamentaryMotions("ca");
+  assert.equal(result.countryId, "CA");
+  assert.equal(result.motions[0].votesFor, 164);
+  assert.equal(result.motions[0].votesAgainst, 121);
+  assert.equal(result.motions[0].status, "failed");
+  assert.equal(result.currentGovernment.totalSeats, 343);
+  assert.equal("votes" in result.motions[0], false);
+  assert.equal("pmCharacterId" in result.currentGovernment, false);
+  assert.ok(calls.every(({ service, tool, write }) => service === "heal-ops" && tool === "heal_query" && write === false));
+  assert.equal(calls.find(({ args }) => args.collection === "noConfidenceVotes").args.filter.countryId, "CA");
+  await assert.rejects(() => adapter.parliamentaryMotions("$ne"), /country code/);
+  assert.equal(calls.length, 2);
+});
+
+test("owner DM: an evidence request goes privately without an approval card", async () => {
+  const { createOwnerDm } = require("../lib/slim/owner-dm");
+  const writes = [];
+  let type = 0;
+  const dm = createOwnerDm({
+    token: "test", channel: "owner", ownerIds: ["10"], stateFile: path.join(tmp(), "dm.json"),
+    fetchImpl: async (url, opts) => {
+      if (opts.method === "GET") return Response.json({ type, recipients: [{ id: "10" }] });
+      writes.push({ url, body: JSON.parse(opts.body) });
+      return Response.json({ id: "1", channel_id: "owner" });
+    },
+  });
+  const request = { ticket: 7, key: "vote totals", record: "Vote totals", tried: "The public page." };
+  assert.equal((await dm.sendEvidenceRequest(request)).sent, false);
+  assert.equal(writes.length, 0);
+  type = 1;
+  assert.deepEqual(await dm.sendEvidenceRequest(request), { sent: true, messageId: "1" });
+  const { body } = writes[0];
+  assert.equal(writes[0].url.endsWith("/channels/owner/messages"), true);
+  assert.equal("components" in body, false);
+  assert.deepEqual(body.allowed_mentions, { parse: [] });
+  assert.equal(body.enforce_nonce, true);
+});
+
 test("tools: post_reply posts once rules pass and records it", async () => {
   const { tools, posted, store, ctx } = fakeCtx();
   const bad = await tools.post_reply.handler({ text: "The fix is live.", kind: "update", basis: "none" });

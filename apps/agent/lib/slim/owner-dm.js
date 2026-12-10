@@ -101,6 +101,20 @@ function createOwnerDm({ token, channel, ownerIds, mirrorOperatorIds = ownerIds,
 
   const nonce = (destination, id) => createHash("sha256").update(`${destination}:${id}`).digest("hex").slice(0, 24);
 
+  async function sendEvidenceRequest({ ticket, key, record, tried }) {
+    if (!ready) return { sent: false, reason: "Owner DM is unavailable." };
+    const target = await api("GET", `/channels/${channel}`);
+    if (target.type !== 1 || !target.recipients?.some((user) => ownerIds.includes(String(user.id)))) {
+      return { sent: false, reason: "The configured channel is not a verified owner DM." };
+    }
+    const message = await api("POST", `/channels/${channel}/messages`, {
+      content: `Ticket #${ticket} needs a record. Please reply in the ticket.\n\n${record}\n\nAlready checked: ${tried}`,
+      allowed_mentions: { parse: [] }, nonce: nonce(channel, `evidence:${ticket}:${key}`), enforce_nonce: true,
+    });
+    if (message?.channel_id !== channel || !message.id) return { sent: false, reason: "Discord did not confirm delivery." };
+    return { sent: true, messageId: message.id };
+  }
+
   function staffCard(card) {
     return {
       content: card.content,
@@ -294,7 +308,7 @@ function createOwnerDm({ token, channel, ownerIds, mirrorOperatorIds = ownerIds,
     await api("PUT", `/channels/${channel}/messages/${messageId}/reactions/${encodeURIComponent("✅")}/@me`).catch(() => {});
   }
 
-  return { ready, check, mirrorReady: () => Boolean(mirror), configureMirror, updateMirrorRoles, sendCard, flushMirrors, voteFromInteraction, answers, retireInactive, closeMirrors, escalatePendingDecisions, acknowledge, closeCard, parseAnswer };
+  return { ready, check, mirrorReady: () => Boolean(mirror), configureMirror, updateMirrorRoles, sendCard, sendEvidenceRequest, flushMirrors, voteFromInteraction, answers, retireInactive, closeMirrors, escalatePendingDecisions, acknowledge, closeCard, parseAnswer };
 }
 
 module.exports = { createOwnerDm, parseAnswer };

@@ -105,6 +105,7 @@ const rt = createRuntime({
   notifyOwner: async (req) => (await approvalTicketStatus(req.ticket)) === "active"
     ? ownerDm.sendCard({ ...req, card: renderCard(req) })
     : { sent: false, reason: "The support ticket could not be confirmed active." },
+  notifyEvidence: ownerDm.sendEvidenceRequest,
   onEffect: (ticket, e) => { if (e.kind === "post" || e.kind === "resolve") { stopTyping(ticket); clock.posted(ticket, e.at); } },
   onWake: (r) => {
     stopTyping(r.ticket);
