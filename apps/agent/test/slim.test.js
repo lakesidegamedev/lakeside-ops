@@ -35,6 +35,59 @@ test("hard rules: a plain, sourced answer passes", () => {
   assert.deepEqual(rulesHit("Hi Moshe, I found the cause."), []);
 });
 
+test("hard rules: refuse waiting boilerplate and keep the concrete answer", () => {
+  for (const text of [
+    "There is no estimated time for the breakdown yet. I will update you here when it is available.",
+    "I can’t give a timeframe for when we will know.",
+    "It’s still not known.",
+    "The vote share fell before the merger. The cause of that fall is still unknown, and the election remains under investigation.",
+    "The earlier orders are in the queue, but the reason the other attempts do nothing is still unknown.",
+    "We have no update on this yet.",
+  ]) {
+    assert.ok(rulesHit(text, { kind: "answer" }).includes("waiting_copy"), text);
+  }
+  for (const text of [
+    "The vote share fell before the merger.",
+    "The game saves how many votes were cast, but it does not save the factors that went into each count.",
+    "I will check whether the missing order is recorded when the next turn finishes.",
+    "The candidate's home region is listed as unknown.",
+  ]) {
+    assert.ok(!rulesHit(text, { kind: "answer" }).includes("waiting_copy"), text);
+  }
+});
+
+test("evidence watch: wakes on a new finding, skips its own notes and deduplicates after restart", async () => {
+  const { checkEvidenceUpdates } = require("../lib/slim/evidence-watch");
+  const state = S.emptyState(7);
+  state.evidenceRequests = [
+    { key: "vote totals", cardId: 81, at: "2026-12-10T18:00:00Z" },
+    { key: "candidate count", cardId: 82, at: "2026-12-10T18:00:00Z" },
+  ];
+  const seen = [];
+  const check = () => checkEvidenceUpdates({
+    tickets: [7],
+    store: { load: () => state },
+    read: async id => ({
+      id, tickets: [7],
+      events: [
+        { created_at: "2026-12-10T18:10:00Z", event_type: "progress", actor: id === 81 ? "codex" : "keir", summary: "Found a tally receipt" },
+        { created_at: "2026-12-10T17:10:00Z", event_type: "progress", actor: "codex", summary: "Older note" },
+      ],
+    }),
+    enqueue: (ticket, event) => {
+      seen.push({ ticket, event });
+      state.staffRequests = [...(state.staffRequests || []), event.id];
+    },
+    log: () => {},
+  });
+  assert.deepEqual(await check(), [7]);
+  assert.deepEqual(await check(), []);
+  assert.equal(seen.length, 1);
+  const prompt = wakePrompt({ ticket: 7, state, events: [seen[0].event], now: Date.parse("2026-12-10T18:10:00Z") });
+  assert.ok(prompt.includes("Read the updated work item"));
+  assert.ok(!prompt.includes("Found a tally receipt"));
+});
+
 test("hard rules: leaks", () => {
   assert.ok(rulesHit("See /root/projects/game/src/bank.ts").includes("leak_internal"));
   assert.ok(rulesHit("PR #7468 fixes it").includes("leak_internal"));
