@@ -200,6 +200,7 @@ function render(state) {
   section("Established", state.established.map((e) => `${e.fact}${e.source ? ` (from ${e.source})` : ""}`));
   section("Ruled out", state.ruledOut.map((r) => `${r.idea}${r.why ? `: ${r.why}` : ""}`));
   section("Promises", state.promises.filter((p) => p.status === "open").map((p) => `${p.text}${p.due ? ` (due ${p.due})` : ""} [${p.id}]`));
+  section("Evidence requested from staff", (state.evidenceRequests || []).map((r) => `${r.record} (requested ${r.at})`));
   if (state.next) lines.push(`Next: ${state.next.step}${state.next.waitsOn ? ` (waits on ${state.next.waitsOn})` : ""}`);
   section("Pull requests", state.prs.map((p) => `${p.url} ${p.state}`));
   section("Approvals", state.approvals.map((a) => `${a.kind} ${a.id} ${a.status}: ${a.summary}${a.answer ? ` -> ${a.answer}` : ""}`));
