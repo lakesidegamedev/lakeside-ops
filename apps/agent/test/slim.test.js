@@ -35,25 +35,47 @@ test("hard rules: a plain, sourced answer passes", () => {
   assert.deepEqual(rulesHit("Hi Moshe, I found the cause."), []);
 });
 
-test("hard rules: refuse waiting boilerplate and keep the concrete answer", () => {
-  for (const text of [
-    "There is no estimated time for the breakdown yet. I will update you here when it is available.",
-    "I can’t give a timeframe for when we will know.",
-    "It’s still not known.",
-    "The vote share fell before the merger. The cause of that fall is still unknown, and the election remains under investigation.",
-    "The earlier orders are in the queue, but the reason the other attempts do nothing is still unknown.",
-    "We have no update on this yet.",
-  ]) {
-    assert.ok(rulesHit(text, { kind: "answer" }).includes("waiting_copy"), text);
-  }
-  for (const text of [
-    "The vote share fell before the merger.",
-    "The game saves how many votes were cast, but it does not save the factors that went into each count.",
-    "I will check whether the missing order is recorded when the next turn finishes.",
-    "The candidate's home region is listed as unknown.",
-  ]) {
-    assert.ok(!rulesHit(text, { kind: "answer" }).includes("waiting_copy"), text);
-  }
+test("a post carries a recorded fact, not a wording", async () => {
+  // The phrase list is gone on purpose: the tool contract is the gate now.
+  const filler = "There is no estimated time for the breakdown yet. I will update you here when it is available.";
+  assert.ok(!rulesHit(filler, { kind: "answer" }).includes("waiting_copy"));
+  const { tools } = fakeCtx();
+  const refused = await tools.post_reply.handler({ text: filler, kind: "answer", basis: "no facts" });
+  assert.equal(refused.posted, false);
+  assert.equal(refused.problems[0].rule, "no_new_fact");
+  await tools.update_state.handler({ established: [{ fact: "the vote share fell before the merger", source: "election record turn 402" }] });
+  const posted = await tools.post_reply.handler({ text: "The vote share fell before the merger.", kind: "answer", basis: "election record turn 402" });
+  assert.equal(posted.posted, true);
+});
+
+test("a wake must produce something: finish waiting is refused until it does", async () => {
+  const { tools, store } = fakeCtx();
+  const s = store.load(7);
+  s.lastHumanAt = new Date().toISOString();
+  s.stallWakes = 1;
+  store.save(s);
+  const idle = await tools.finish.handler({ next_step: "keep looking", waits_on: "nothing" });
+  assert.equal(idle.state, "open");
+  assert.match(idle.note, /produced nothing/);
+  await tools.update_state.handler({ established: [{ fact: "the record is not in the public API", source: "gamestate turn 402" }] });
+  assert.equal((await tools.finish.handler({ next_step: "read the ledger", waits_on: "nothing" })).state, "waiting");
+});
+
+test("one open question per ticket until a fact is recorded", async () => {
+  const { tools } = fakeCtx();
+  assert.equal((await tools.post_reply.handler({ text: "Which world is this on?", kind: "question", basis: "no facts" })).posted, true);
+  const again = await tools.post_reply.handler({ text: "Can you send the turn number?", kind: "question", basis: "no facts" });
+  assert.equal(again.posted, false);
+  assert.equal(again.problems[0].rule, "one_question");
+  await tools.update_state.handler({ established: [{ fact: "the ticket names world 12", source: "ticket_read" }] });
+  assert.equal((await tools.post_reply.handler({ text: "Which sector is affected?", kind: "question", basis: "ticket_read" })).posted, true);
+});
+
+test("finish outcomes must match what the wake did", async () => {
+  const { tools } = fakeCtx();
+  assert.equal((await tools.finish.handler({ next_step: "x", waits_on: "nothing", outcome: "answered" })).state, "open");
+  assert.equal((await tools.finish.handler({ next_step: "x", waits_on: "nothing", outcome: "escalated" })).state, "open");
+  assert.equal((await tools.finish.handler({ next_step: "x", waits_on: "nothing", outcome: "asked" })).state, "open");
 });
 
 test("evidence watch: wakes on a new finding, skips its own notes and deduplicates after restart", async () => {
@@ -365,10 +387,14 @@ test("owner DM: an evidence request goes privately without an approval card", as
 });
 
 test("tools: post_reply posts once rules pass and records it", async () => {
-  const { tools, posted, store, ctx } = fakeCtx();
+  const { tools, posted, store } = fakeCtx();
   const bad = await tools.post_reply.handler({ text: "The fix is live.", kind: "update", basis: "none" });
   assert.equal(bad.posted, false);
-  assert.equal(ctx.ruleHits[0].rule, "outcome_receipt");
+  assert.equal(bad.problems[0].rule, "no_new_fact");
+  await tools.update_state.handler({ established: [{ fact: "an advance was spent on bills", source: "bank record turn 183" }] });
+  const claim = await tools.post_reply.handler({ text: "The fix is live.", kind: "update", basis: "none" });
+  assert.equal(claim.posted, false);
+  assert.equal(claim.problems[0].rule, "outcome_receipt");
   const good = await tools.post_reply.handler({ text: "I found the cause: the advance was spent on bills.", kind: "answer", basis: "bank record turn 183" });
   assert.equal(good.posted, true);
   assert.equal(posted.length, 1);
@@ -405,6 +431,7 @@ test("visual replies carry the inspected page image without logging it", async (
     const viewed = await call("site_view", { path: "/commodity/freight", focus_text: "Freight by state" });
     assert.deepEqual(viewed.content[1], { type: "image", data: png, mimeType: "image/png" });
     assert.equal(observations.find((entry) => entry.name === "site_view").result.image, undefined);
+    await call("update_state", { established: [{ fact: "the freight page has a Freight by state selector", source: "site_view" }] });
     const reply = await call("post_reply", post);
     assert.equal(JSON.parse(reply.content[0].text).delivery.visualAttached, true);
     assert.equal(outgoing.ticket, 7);
@@ -426,6 +453,7 @@ test("a requested design is staged as a PNG and delivered only to the originatin
   let outgoing;
   ctx.adapters.post = async args => { outgoing = args; return { delivered: true, visualAttached: true }; };
   const msg = { text: "Here is the proposed layout with example prices.", kind: "answer", basis: "design preview", visual_example: true };
+  await tools.update_state.handler({ established: [{ fact: "the proposed layout has example prices", source: "render_preview" }] });
   const reply = await tools.post_reply.handler(msg);
   assert.equal(reply.delivery.visualAttached, true);
   assert.equal(outgoing.ticket, ctx.ticket);
@@ -440,6 +468,7 @@ test("the verified owner panel is available to attach only through its ticket co
   let outgoing;
   ctx.adapters.post = async (args) => { outgoing = args; return { delivered: true, visualAttached: true }; };
   await tools.site_view.handler({ path: "/corporation/123/sector/0123456789abcdef01234567", panel: "build" });
+  await tools.update_state.handler({ established: [{ fact: "the build panel shows when orders went unfilled", source: "site_view" }] });
   await tools.post_reply.handler({ kind: "update", text: "The build panel now shows when orders went unfilled.", basis: "site_view", visual_example: true });
   assert.equal(outgoing.visual.privateTicket, outgoing.ticket);
   assert.equal(outgoing.visual.privateTicket, 7);
@@ -451,6 +480,7 @@ test("tools: edit_reply and delete_reply change Keir's own posts in place", asyn
   ctx.adapters.post = async () => ({ delivered: true, channelId: "c7", messageIds: ["m1", "m2"] });
   ctx.adapters.editPost = async (a) => { edits.push(a); return { edited: true }; };
   ctx.adapters.deletePost = async (a) => { deletes.push(a); return { deleted: true }; };
+  await tools.update_state.handler({ established: [{ fact: "the bank holds CA$880M", source: "bank record" }] });
   await tools.post_reply.handler({ text: "Your bank holds CA$880M.", kind: "answer", basis: "bank record" });
   assert.deepEqual(store.load(7).posts[0].messageIds, ["m1", "m2"]);
   const e = await tools.edit_reply.handler({ which: 1, text: "Your bank holds CA$860M on turn 229.", reason: "wrong figure" });
@@ -518,7 +548,9 @@ function fakeSessions(script) {
       await rpc("initialize", {});
       const tools = (await rpc("tools/list", {})).tools.map((t) => t.name);
       for (const [name, args] of script(req, tools)) await rpc("tools/call", { name, arguments: args });
-      const completion = await (await fetch(req.completionUrl)).json().catch(() => null);
+      // A refused finish leaves the completion route open until the wake ends;
+      // do not block the fake model on it.
+      const completion = await fetch(req.completionUrl, { signal: AbortSignal.timeout(500) }).then((r) => r.json()).catch(() => null);
       return { sessionId: req.sessionId || "thread-1", completion, result: "done" };
     },
   };
@@ -527,7 +559,7 @@ function fakeSessions(script) {
 function hostFixture({ mode = "replay", killSwitch = clear, script, now, adapters } = {}) {
   const dir = tmp();
   const store = S.createFileStore(path.join(dir, "tickets"));
-  const sessions = fakeSessions(script || (() => [["post_reply", { text: "Your bank failed on turn 183 when the advance was spent on bills.", kind: "update", basis: "no facts" }], ["finish", { next_step: "read the bank", waits_on: "nothing" }]]));
+  const sessions = fakeSessions(script || (() => [["update_state", { established: [{ fact: "the advance was spent on bills", source: "bank record turn 183" }] }], ["post_reply", { text: "Your bank failed on turn 183 when the advance was spent on bills.", kind: "update", basis: "bank record turn 183" }], ["finish", { next_step: "read the bank", waits_on: "nothing" }]]));
   const toolServer = createSlimToolServer();
   const posted = [];
   const reports = [];
@@ -577,7 +609,7 @@ test("host: off, kill switch and pause hold events for later; budget pauses and 
 });
 
 test("host: the spam cap holds across wakes until a person writes", async () => {
-  const f = hostFixture({ script: () => [["post_reply", { text: "Update one.", kind: "update", basis: "no facts" }], ["post_reply", { text: "Update two.", kind: "update", basis: "no facts" }], ["post_reply", { text: "Update three.", kind: "update", basis: "no facts" }], ["finish", { next_step: "x", waits_on: "player" }]] });
+  const f = hostFixture({ script: () => [["update_state", { established: [{ fact: "first fact", source: "read one" }] }], ["post_reply", { text: "Update one.", kind: "update", basis: "read one" }], ["update_state", { established: [{ fact: "second fact", source: "read two" }] }], ["post_reply", { text: "Update two.", kind: "update", basis: "read two" }], ["update_state", { established: [{ fact: "third fact", source: "read three" }] }], ["post_reply", { text: "Update three.", kind: "update", basis: "read three" }], ["finish", { next_step: "x", waits_on: "player" }]] });
   const r = await f.host.deliver(3, [{ role: "player", at: "2026-11-24T10:00:00Z", text: "hi" }]);
   assert.equal(f.posted.length, 2);
   assert.equal(r.ruleHits[0].rule, "spam_cap");
@@ -1147,6 +1179,7 @@ test("a post is reported the moment it happens (typing stops, clock stops)", asy
   const f = fakeCtx();
   const seen = [];
   f.ctx.onEffect = (e) => seen.push(e.kind);
+  await f.tools.update_state.handler({ established: [{ fact: "the label column wraps each word", source: "screenshot" }] });
   await f.tools.post_reply.handler({ text: "The label column is too narrow, so each word wraps. A fix is being built.", kind: "answer", basis: "screenshot" });
   assert.deepEqual(seen, ["post"]);
 });
@@ -1207,25 +1240,28 @@ test("spam cap: a reply to a new message always goes; an extra post is held and 
   const f = fakeCtx();
   f.ctx.now = () => Date.parse("2026-11-26T04:50:00Z");
   let t = f.store.load(7); t.lastHumanAt = "2026-11-26T04:46:00Z"; t.posts = s.posts; f.store.save(t);
-  const r = await f.tools.post_reply.handler({ text: "One more detail about the map labels for you.", kind: "update", basis: "no facts" });
+  await f.tools.update_state.handler({ established: [{ fact: "the map labels wrap on the district page", source: "screenshot" }] });
+  const r = await f.tools.post_reply.handler({ text: "One more detail about the map labels for you.", kind: "update", basis: "screenshot" });
   assert.equal(r.posted, false);
   assert.match(r.note, /woken in \d+ minutes/);
   const rem = f.store.load(7).reminder;
   assert.ok(rem.minutes >= 5 && rem.minutes <= 22, `reminder ${rem.minutes}`);
 });
 
-test("no placeholder posts: an acknowledgement or a promise to look is refused; real content passes", () => {
-  for (const t of [
+test("no placeholder posts: an acknowledgement or a promise to look is refused until a fact is recorded", async () => {
+  const { tools, store } = fakeCtx();
+  for (const text of [
     "I have the bill you linked. I'll check whether voting is open and whether your seat is eligible.",
     "I haven't confirmed what closed your bank. I'll check the closure record and look for any notice.",
-    "Thanks, I have the bill link. I'm checking why the Pennsylvania bill shows as expired.",
-  ]) assert.ok(rules.checkPost(t, base()).problems.some((p) => p.match === "only says you will look"), t);
-  for (const t of [
-    "The Canadians First Act is still open in the House of Commons. Your seat can vote once the second reading starts.",
-    "Found it. Your bill isn't expired. Its vote is still open and I'll check why the page says expired.",
-    "Your bank failed on turn 183. I'll check the other two banks next.",
-  ]) assert.deepEqual(rules.checkPost(t, base()).problems, [], t);
-  assert.deepEqual(rules.checkPost("I'll check and post here.", base({ kind: "resolution" })).problems.filter((p) => p.match === "only says you will look"), []);
+    "I'll check and post here.",
+  ]) {
+    const r = await tools.post_reply.handler({ text, kind: "answer", basis: "no facts" });
+    assert.equal(r.posted, false, text);
+    assert.equal(r.problems[0].rule, "no_new_fact", text);
+  }
+  await tools.update_state.handler({ established: [{ fact: "the bill is still open in the House of Commons", source: "parliamentary motions turn 540" }] });
+  assert.equal((await tools.post_reply.handler({ text: "The Canadians First Act is still open in the House of Commons. Your seat can vote once the second reading starts.", kind: "answer", basis: "parliamentary motions turn 540" })).posted, true);
+  assert.equal(store.load(7).posts.length, 1);
 });
 
 test("intake: a brand-new ticket carries its channel and opening time, and the cheap check spots it", async () => {
@@ -1558,6 +1594,7 @@ test("contested ad fill needs a receipt and market evidence before another publi
   ctx.adapters.mcpCall = async () => [proof.action, proof.comparison];
   await tools.game_read.handler({ server: "gamestate", tool: "trace_order" });
   assert.equal((await tools.review_disputed_diagnosis.handler(proof)).recorded, true);
+  await tools.update_state.handler({ established: [{ fact: "the turn 330 national order filled zero while eligible outlets had unsold airtime", source: "review_disputed_diagnosis" }] });
   assert.equal((await post()).posted, true);
   assert.equal((await post()).posted, false);
   assert.equal(posted.length, 1);
@@ -2284,6 +2321,7 @@ test("quiet closure can account for staff clarifications while guarding new play
 
 test("a delivered answer gets a closure review even when the wake finishes waiting for confirmation", async () => {
   const f = hostFixture({ script: () => [
+    ["update_state", { established: [{ fact: "production starts after construction and settlement", source: "construction rules" }] }],
     ["post_reply", { text: "Production starts after construction and settlement.", kind: "answer", basis: "Construction rules" }],
     ["finish", { next_step: "Wait for the player to confirm.", waits_on: "the player" }],
   ] });

@@ -76,7 +76,7 @@ function wakePrompt({ ticket, state, events, now, first, intro, teamUpdates = []
 
   if (events.some((e) => ["player", "owner", "staff", "participant"].includes(e.role))) parts.push("Investigate the reported outcome before replying. If a fix did not help, check the exact outcome still broken. Share what you can verify now. If the person is following up on missing evidence, read the ticket and its linked work item and take the best remaining investigative step before replying. Leave repeated status out of answers to new questions.");
   parts.push("Check ticket_read for the current channel before relying on old conclusions. Account for each later report. For a bug, trace the shared cause and every affected caller, test another applicable case, and verify the outcome on the live game. Record remaining work and take the next available step.");
-  parts.push("Do what the ticket needs now, keep the state current, and end with finish.");
+  parts.push("Do what the ticket needs now, keep the state current, and end with finish, saying what this wake produced. A wake that produced nothing does not end waiting: post a verified finding (record the fact first), ask one question, or escalate to the owner or staff.");
   return parts.join("\n\n");
 }
 
@@ -170,7 +170,17 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
     savePending(n, []);
 
     const operatorMessages = queued.filter(e => ["staff", "participant"].includes(e.role) && cfg.fullOperatorIds?.includes(String(e.authorId)));
-    const ctx = { operatorMessages, ticket: n, cfg, store, adapters: adaptersFor(n), killSwitch, now, effects: [], ruleHits: [], finished: null, playerNames: () => store.load(n).playerNames || [], ownerSpoke: queued.some((e) => e.role === "owner"), onEffect: (e) => onEffect(n, e) };
+    // What the ticket already held when this wake started. A wake advances it
+    // only by adding to one of these counts, never by rewording a wait.
+    const pre = store.load(n);
+    const baseline = {
+      established: (pre.established || []).length,
+      receipts: (pre.receipts?.fixLive?.length || 0) + (pre.receipts?.paid?.length || 0),
+      approvals: (pre.approvals || []).length,
+      evidenceRequests: (pre.evidenceRequests || []).length,
+      posts: (pre.posts || []).length,
+    };
+    const ctx = { operatorMessages, ticket: n, cfg, store, adapters: adaptersFor(n), killSwitch, now, baseline, effects: [], ruleHits: [], finished: null, playerNames: () => store.load(n).playerNames || [], ownerSpoke: queued.some((e) => e.role === "owner"), onEffect: (e) => onEffect(n, e) };
     const tools = buildTools(ctx);
     const provider = cfg.provider || "codex";
     const usesBrokerWorkspace = provider !== "codex";
@@ -293,6 +303,27 @@ function createHost({ cfg, store, sessions, toolServer, adaptersFor, killSwitch,
       if (needsRetry && !retryAt) log(`[keir-slim] ticket ${n}: closure review did not finish after retry`);
     }
     store.save(state);
+    // A wake that added nothing to the ticket is the failure mode: the ticket
+    // must move (a verified fact, a question, an escalation) or the next wake
+    // is told to escalate instead of waiting again.
+    if (!closureReview && !outcome.error && !outcome.timedOut) {
+      const s3 = store.load(n);
+      const b = ctx.baseline;
+      const receipts = (s3.receipts?.fixLive?.length || 0) + (s3.receipts?.paid?.length || 0);
+      const produced = (s3.established || []).length > b.established || receipts > b.receipts
+        || (s3.approvals || []).length > b.approvals || (s3.evidenceRequests || []).length > b.evidenceRequests
+        || (s3.posts || []).length > b.posts;
+      if (produced) {
+        if (s3.stallWakes) { s3.stallWakes = 0; store.save(s3); }
+      } else if (!s3.closed && !s3.paused) {
+        s3.stallWakes = (s3.stallWakes || 0) + 1;
+        store.save(s3);
+        if (s3.stallWakes >= 2) {
+          s3.stallWakes = 0; store.save(s3);
+          log(`[keir-slim] ticket ${n}: two wakes produced nothing; finish now requires a finding, a question or an escalation`);
+        }
+      }
+    }
     // The owner asked Keir something and the wake ended without a post: wake again at once, at most twice.
     {
       const s2 = store.load(n);

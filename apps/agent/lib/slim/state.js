@@ -41,6 +41,7 @@ function emptyState(ticket, now = Date.now()) {
     paused: null,
     reminder: null,
     budget: { day: null, wakes: 0, minutes: 0, alerted: false },
+    stallWakes: 0,
     closed: false,
   };
 }
