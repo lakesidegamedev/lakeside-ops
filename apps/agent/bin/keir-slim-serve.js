@@ -274,13 +274,15 @@ async function tick() {
         const due = r && ((r.minutes && Date.now() >= Date.parse(r.setAt) + r.minutes * 60000) || (!r.minutes && turned));
         const pendingFile = path.join(cfg.stateDir, "pending", `ticket-${n}.json`);
         const held = fs.existsSync(pendingFile) && JSON.parse(fs.readFileSync(pendingFile, "utf8") || "[]").length > 0;
-        const review = intakeState.data.tickets[n]?.open && !busy.has(n) && !killSwitch.state().engaged
-          ? S.closureReviewEvent(s) : null;
+        const canReview = intakeState.data.tickets[n]?.open && !busy.has(n) && !killSwitch.state().engaged;
+        const review = canReview ? S.closureReviewEvent(s) : null;
+        const evidenceReviews = canReview ? S.evidenceReviewEvents(s) : [];
+        for (const event of evidenceReviews) rt.host.enqueue(n, event);
         const events = [];
         if (due) events.push({ role: "reminder", at: new Date().toISOString(), text: `${r.reason}${turned ? ` (turn ${turn} has run)` : ""}` });
         if (review) events.push(review);
         if (events.length) deliver(n, events);
-        else if (held && !killSwitch.state().engaged) deliver(n, []);
+        else if (evidenceReviews.length || (held && !killSwitch.state().engaged)) deliver(n, []);
       }
     } catch (e) { beat.errors.push(`reminders: ${e.message}`); }
   } finally {

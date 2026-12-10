@@ -143,7 +143,7 @@ function buildTools(ctx) {
     tool("ticket_state", "Read this ticket's state record (what is established, ruled out, promised, next, approvals, receipts).", obj({}), async () => ({ text: S.render(st()), state: st() })),
 
     // ---------------------------------------------------------------- writes
-    tool("request_staff_evidence", "Ask staff directly for a specific record you cannot access after trying other reads. Sends a private message and returns a delivery receipt. Use once per missing record, and continue any part of the ticket you can verify.", obj({
+    tool("request_staff_evidence", "Track a specific missing record on the work board and ask staff privately after trying other reads. A card ID confirms tracking. A message ID confirms private delivery. If one fails, retry the same record to finish that step. Continue all investigation you can do yourself.", obj({
       record: str("the precise record or result needed, including scope and turn", { minLength: 1, maxLength: 350 }),
       tried: str("the reads already tried and what they returned", { minLength: 1, maxLength: 450 }),
     }, ["record", "tried"]), async ({ record, tried }) => {
@@ -154,14 +154,16 @@ function buildTools(ctx) {
       const key = record.toLowerCase();
       const s = st();
       const existing = (s.evidenceRequests || []).find((request) => request.key === key);
-      if (existing) return { sent: true, alreadySent: true, messageId: existing.messageId };
-      const result = await ctx.adapters.requestEvidence({ ticket: ctx.ticket, key, record, tried });
-      if (result?.sent !== true || !result.messageId) return { sent: false, reason: result?.reason || "Staff delivery was not confirmed." };
-      const entry = { key, record, messageId: result.messageId, at: new Date(ctx.now()).toISOString() };
+      if (existing?.messageId && existing.cardId) {
+        return { sent: true, alreadySent: true, messageId: existing.messageId, cardId: existing.cardId };
+      }
+      const result = await ctx.adapters.requestEvidence({ ticket: ctx.ticket, key, record, tried, messageId: existing?.messageId, cardId: existing?.cardId });
+      if (!result?.cardId && !result?.messageId) return result || { sent: false, reason: "Staff delivery was not confirmed." };
+      const entry = { key, record, messageId: result.messageId, cardId: result.cardId, at: existing?.at || new Date(ctx.now()).toISOString() };
       const fresh = st();
-      fresh.evidenceRequests = [...(fresh.evidenceRequests || []), entry].slice(-20);
+      fresh.evidenceRequests = [...(fresh.evidenceRequests || []).filter(request => request.key !== key), entry].slice(-20);
       save(fresh);
-      capture("request_evidence", { record, messageId: result.messageId });
+      capture("request_evidence", { record, messageId: result.messageId, cardId: result.cardId });
       return result;
     }),
     tool("update_state", "Keep the ticket state current. Established facts need their source read. Promises you made to the player go here. next is your next step and what it waits on.",

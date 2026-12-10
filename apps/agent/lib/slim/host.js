@@ -62,13 +62,16 @@ function wakePrompt({ ticket, state, events, now, first, intro, teamUpdates = []
   if (state.paused) parts.push(`The ticket is PAUSED by ${state.paused.by}. Do not post or change anything; finish.`);
   parts.push("New since you last finished:", formatEvents(events) || "- (nothing new; you were woken by a reminder)");
   parts.push("Ticket state:", S.render(state));
+  if (events.some(e => e.id?.startsWith("evidence-review:"))) {
+    parts.push("Read the linked work item with kanban_read if there is one, and read the ticket for a staff reply. Try the best remaining independent read if the record is still missing. Complete any missing tracking or delivery for the same record with request_staff_evidence. Record the result or exact access blocker. Send a player update only for a new finding or an actionable question.");
+  }
   if (events.some((e) => e.id?.startsWith("discord-staff:"))) {
     parts.push("Staff requested a ticket progress check. Read the latest ticket history and verify the current blocker or next checkpoint. Continue any authorized work you can do now. If work is already underway, follow it through and avoid starting a duplicate. Post meaningful progress in this ticket. Keep replies focused on the ticket, its status and anything the player needs to know. Leave agents, work boards, branches and other developer details out of Discord.");
   }
   const ownerQuestion = [...events].reverse().find((event) => event.role === "owner" && addressedToKeir(event.text));
   if (ownerQuestion) parts.push(`Answer this owner follow-up in the ticket: ${String(ownerQuestion.text).slice(0, 500)}`);
 
-  if (events.some((e) => ["player", "owner", "staff", "participant"].includes(e.role))) parts.push("Investigate the reported outcome before replying. If a fix did not help, check the exact outcome still broken. Share what you can verify now. Ask staff for a missing record after trying alternative reads, and set a reminder only when a named event can change what you know.");
+  if (events.some((e) => ["player", "owner", "staff", "participant"].includes(e.role))) parts.push("Investigate the reported outcome before replying. If a fix did not help, check the exact outcome still broken. Share what you can verify now. If the person is following up on missing evidence, read the ticket and its linked work item and take the best remaining investigative step before replying. Leave repeated status out of answers to new questions.");
   parts.push("Check ticket_read for the current channel before relying on old conclusions. Account for each later report. For a bug, trace the shared cause and every affected caller, test another applicable case, and verify the outcome on the live game. Record remaining work and take the next available step.");
   parts.push("Do what the ticket needs now, keep the state current, and end with finish.");
   return parts.join("\n\n");
