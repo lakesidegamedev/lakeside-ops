@@ -182,7 +182,8 @@ function waitingCopy(sentence) {
   const text = sentence.toLowerCase().replaceAll("’", "'");
   const phrases = [
     "under investigation", "still being investigated", "still being established",
-    "still looking into", "still working on it", "no estimated time", "no timeframe",
+    "still looking into", "still working on it", "it's still not known", "it is still not known",
+    "we still don't know", "no estimated time", "no timeframe",
     "no time frame", "no eta", "can't give a timeframe", "can't give a time frame",
     "cannot give a timeframe", "cannot give a time frame", "have no update",
   ];

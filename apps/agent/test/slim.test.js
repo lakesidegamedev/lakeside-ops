@@ -39,6 +39,7 @@ test("hard rules: refuse waiting boilerplate and keep the concrete answer", () =
   for (const text of [
     "There is no estimated time for the breakdown yet. I will update you here when it is available.",
     "I can’t give a timeframe for when we will know.",
+    "It’s still not known.",
     "The vote share fell before the merger. The cause of that fall is still unknown, and the election remains under investigation.",
     "The earlier orders are in the queue, but the reason the other attempts do nothing is still unknown.",
     "We have no update on this yet.",
