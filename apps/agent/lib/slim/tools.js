@@ -4,6 +4,7 @@
 // capture effects instead of performing them.
 
 const crypto = require("node:crypto");
+const { isDeepStrictEqual } = require("node:util");
 const S = require("./state");
 const rules = require("./rules");
 const ownercopy = require("./ownercopy");
@@ -373,6 +374,30 @@ function buildTools(ctx) {
         save(s);
         capture("mod_summary", { text });
         return r;
+      }),
+    tool("request_retired_company_repair", "Request live approval to clear stale account links from companies with a vacancy caretaker after character retirement. Supply the verified retired character ID and affected company IDs. Keir verifies the records, lists the companies for the owner, and executes the repair after approval.",
+      obj({ character_id: str("retired character ID"), company_ids: strList("affected company IDs", 12) }, ["character_id", "company_ids"]),
+      async ({ character_id, company_ids }) => {
+        const blocked = writesStopped(); if (blocked) throw new Error(blocked);
+        const existing = st().approvals.find(item => item.payload?.retiredCompanyRepair && item.status === "pending");
+        if (existing) return { requested: false, pending: { id: existing.id, question: existing.summary } };
+        const plan = await require("./retired-company-repair").prepareRetiredCompanyRepair(
+          ctx.adapters.dbQuery, character_id, company_ids);
+        const names = plan.records.map(record => record.name);
+        const why = `On the live game, ${names.join(", ")} still link to an account from a retired character. Keir will remove the old account and caretaker links. Their current managers, shares and finances stay as they are.`;
+        if (why.length > 1200) throw new Error("The company names do not fit on the approval card. Choose fewer companies.");
+        const previous = st().approvals.find(item => item.payload?.retiredCompanyRepair && item.status === "answered" &&
+          item.payload.retiredCompanyRepair.epoch === plan.epoch &&
+          isDeepStrictEqual(item.payload.retiredCompanyRepair.records, plan.records));
+        if (previous) return { requested: false, alreadyDecided: { question: previous.summary, answer: previous.answer } };
+        return approval("decision", {
+          summary: "Clear the retired account links from these companies?",
+          question: "Clear the retired account links from these companies?",
+          why,
+          options: [{ label: "Clear the old links", detail: "Keir applies the repair and verifies the companies." },
+            { label: "Leave the companies as they are", detail: "Keep the current links." }],
+          changeClass: "data", retiredCompanyRepair: plan,
+        });
       }),
     tool("request_decision", "Ask the owner one plain multiple choice question. Before asking, check this ticket's history and state for an owner or staff decision on the same question: if they already decided, use it and do not ask. The owner is not technical: the question first, plain words, no ids or code terms. Two to four options, your recommendation first, each a short label and a one-line description. The ticket waits on the answer.",
       obj({
