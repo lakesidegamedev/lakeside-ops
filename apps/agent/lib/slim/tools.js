@@ -180,6 +180,17 @@ function buildTools(ctx) {
       const key = record.toLowerCase();
       const s = st();
       const existing = (s.evidenceRequests || []).find((request) => request.key === key);
+      // A reworded repeat of the same ask used to open a new card and send a new
+      // private message on every review. Two open records are the ceiling; the
+      // ticket pays for wording, not for evidence.
+      const open = (s.evidenceRequests || []).filter((request) => request.messageId && request.cardId);
+      if (!existing && open.length >= 2) {
+        const newest = open[open.length - 1];
+        return {
+          sent: true, alreadySent: true, messageId: newest.messageId, cardId: newest.cardId,
+          note: "Two evidence records are already open with staff and neither has a finding. Do not open another: wait for the reply, keep working the reads you can do, or answer what is verified. Put any added detail in ticket state.",
+        };
+      }
       const cardId = existing?.trackingVerified ? existing.cardId : undefined;
       if (existing?.messageId && cardId) {
         return { sent: true, alreadySent: true, messageId: existing.messageId, cardId };
