@@ -218,6 +218,19 @@ test("tools: a missing record reaches staff once without opening an approval or 
   assert.equal(store.load(7).reminder, null);
 });
 
+test("tools: a reworded evidence request cannot open a third record", async () => {
+  const { ctx, tools } = fakeCtx();
+  let n = 0;
+  ctx.adapters.requestEvidence = async () => ({ sent: true, messageId: `m${++n}`, cardId: 100 + n });
+  const ask = (record) => tools.request_staff_evidence.handler({ record, tried: "checked the public reads" });
+  assert.equal((await ask("the first missing record")).alreadySent, undefined);
+  assert.equal((await ask("the second missing record")).alreadySent, undefined);
+  const third = await ask("the first missing record, worded differently");
+  assert.equal(third.alreadySent, true);
+  assert.equal(third.cardId, 102);
+  assert.equal(n, 2);
+});
+
 test("tools: a delivery failure can retry the same evidence request", async () => {
   const { ctx, store, tools } = fakeCtx();
   let attempts = 0;
