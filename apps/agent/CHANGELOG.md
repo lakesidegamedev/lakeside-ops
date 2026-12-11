@@ -5,6 +5,8 @@ New monorepo versions use `keir-vX.Y.Z` tags. Stage and activate with `deploy/re
 
 ## Unreleased
 
+- **Keir reads the game database directly.** New read-only `db_query`, `db_count` and `db_collections` tools go through `heal_query` on Keir's read token. When no dedicated tool answers, Keir reads the collection itself instead of asking staff for a record; `heal_query` cannot write and rejects server-side JS.
+
 - **A player-only desk does not ask the owner for records.** `request_staff_evidence` is closed in player-only mode: no private message, no work item, no "with the team". Keir answers from its own reads and names the record the game does not keep.
 
 - **Owner approvals work in the DM and cannot be claimed without a card.** The DM card now carries the button ids this service answers, so a click records the decision even in player-only mode with no #dev-bot mirror. A reply that says a decision is with the team is refused unless an approval or evidence request is actually open.

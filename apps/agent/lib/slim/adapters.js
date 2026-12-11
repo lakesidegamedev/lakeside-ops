@@ -28,6 +28,11 @@ function shared({ mcp }) {
     mcpCall: (server, tool, args) => mcp.call(server, tool, args, false),
     historySearch: (args) => mcp.call("support", "support_history_search", args, false),
     historyRead: (args) => mcp.call("support", "support_history_get", args, false),
+    // The game database, read-only, through the same query tool operations uses.
+    // heal_query cannot write, has no aggregation and rejects $where/$function.
+    dbQuery: (args) => mcp.call("heal-ops", "heal_query", { env: "prod", ...args }, false),
+    dbCount: (args) => mcp.call("heal-ops", "heal_count", { env: "prod", ...args }, false),
+    dbCollections: () => mcp.call("heal-ops", "heal_collections", { env: "prod" }, false),
   };
 }
 

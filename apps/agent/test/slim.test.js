@@ -227,6 +227,18 @@ test("tools: a missing record reaches staff once without opening an approval or 
   assert.equal(store.load(7).reminder, null);
 });
 
+test("db_query reads the game database directly and caps the rows", async () => {
+  const { ctx, tools } = fakeCtx();
+  const calls = [];
+  ctx.adapters.dbQuery = async (a) => { calls.push({ kind: "query", ...a }); return { ok: true, docs: [] }; };
+  ctx.adapters.dbCount = async (a) => { calls.push({ kind: "count", ...a }); return { ok: true, count: 0 }; };
+  await tools.db_query.handler({ collection: "statePartyOrg", filter: { stateId: "CA" }, limit: 999 });
+  assert.deepEqual(calls[0], { kind: "query", collection: "statePartyOrg", filter: { stateId: "CA" }, limit: 200 });
+  await assert.rejects(tools.db_query.handler({ collection: "../etc/passwd" }), /exact collection name/);
+  await tools.db_count.handler({ collection: "elections", filter: { countryId: "ca" } });
+  assert.deepEqual(calls[1], { kind: "count", collection: "elections", filter: { countryId: "ca" } });
+});
+
 test("tools: a player-only desk does not ask staff for records", async () => {
   const { ctx, tools } = fakeCtx();
   ctx.cfg = { ...ctx.cfg, playerOnly: true };
