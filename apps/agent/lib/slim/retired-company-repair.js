@@ -123,8 +123,7 @@ async function executeRetiredCompanyRepair(mcp, { ticket, approvalId, plan, star
 
 function turnInProgress(reason) {
   const message = String(reason || "").toLowerCase();
-  return message.startsWith("turn in flight") || message.startsWith("turn is in progress") ||
-    message.includes("guards failing, no token issued: turn in flight");
+  return message.includes("[turn-lock-free] turn in flight");
 }
 
 module.exports = { prepareRetiredCompanyRepair, executeRetiredCompanyRepair };

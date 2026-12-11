@@ -16,7 +16,7 @@ function fixture() {
     liquidCapital: 100,
   }));
   const ids = companies.map(row => row._id);
-  const scope = { worldEpochId: "example-world", active: false, retired: true, turnLocked: false, precise: true };
+  const scope = { worldEpochId: "example-world", active: false, retired: true, turnLocked: false, precise: true, applyRefusal: null };
   const query = async ({ collection, projection }) => {
     const rows = {
       gameState: [{ worldEpochId: scope.worldEpochId }],
@@ -35,13 +35,14 @@ function fixture() {
       calls.push({ tool, args, write });
       if (tool === "heal_query") return query(args);
       if (tool === "heal_adhoc_plan") return scope.turnLocked
-        ? { ok: true, guards: { ok: false, refusal: "Turn is in progress" } }
+        ? { ok: true, guards: { ok: false, refusal: "[turn-lock-free] turn in flight (phase clearing)" } }
         : { ok: true, guards: { ok: true }, token: { id: "token" },
           plan: { affected: ids.length, touched: [{ collection: "corporations", ids: scope.precise ? [...ids].reverse() : [...ids.slice(1), "d".repeat(24)] }] } };
       assert.equal(tool, "heal_adhoc_apply");
       assert.equal(write, true);
       assert.equal(args.confirmAdminApply, true);
       assert.equal(args.token, "token");
+      if (scope.applyRefusal) return { ok: false, refusal: scope.applyRefusal };
       for (const row of companies) {
         for (const field of args.action.unset) delete row[field];
       }
@@ -89,4 +90,14 @@ test("no write when the reviewed state changes, the turn is busy, or a previous 
   companies[2].caretakerCeo.appointmentSource = "owner";
   await assert.rejects(prepare(), { message: "Every company must have the verified account link, a vacancy caretaker and no shareholders." });
   assert.equal(calls.some(call => call.tool === "heal_adhoc_apply"), false);
+});
+
+test("a verified pre-write turn refusal permits automatic replanning", async () => {
+  const { companies, scope, prepare, execute } = fixture();
+  const plan = await prepare();
+  scope.applyRefusal = "[turn-lock-free] turn in flight (phase clearing)";
+  assert.deepEqual(await execute(plan), { status: "waiting" });
+  assert.ok(companies.every(row => row.userId === formerAccount));
+  scope.applyRefusal = null;
+  assert.deepEqual(await execute(plan), { status: "verified", runId: "run-id" });
 });
