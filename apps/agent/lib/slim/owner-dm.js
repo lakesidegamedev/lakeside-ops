@@ -156,24 +156,43 @@ function createOwnerDm({ token, channel, ownerIds, mirrorOperatorIds = ownerIds,
     if (!ready) return { sent: false, reason: "owner DM channel or bot token not configured" };
     const previous = Object.entries(data.cards).find(([, saved]) => saved.id === id);
     if (previous) return { sent: true, messageId: previous[0] };
-    const m = await api("POST", `/channels/${channel}/messages`, { content: card.content.slice(0, 1990), embeds: card.embeds, components: card.components,
+    // The card is rendered with the game bot's ids for the #dev-bot mirror. In
+    // the owner DM Keir answers its own buttons, so rewrite them to the ids this
+    // service handles and drop the explain button (a typed reply covers it).
+    const dmCard = {
+      ...card,
+      components: (card.components || []).map((row) => ({
+        ...row,
+        components: (row.components || [])
+          .filter((b) => !String(b.custom_id || "").includes(":explain:"))
+          .map((b) => (String(b.custom_id || "").startsWith("keir_decision:") ? { ...b, custom_id: b.custom_id.replace("keir_decision:", "keir_slim_approval:") } : b)),
+      })).filter((row) => row.components.length),
+    };
+    const m = await api("POST", `/channels/${channel}/messages`, { content: card.content.slice(0, 1990), embeds: card.embeds, components: dmCard.components,
       allowed_mentions: { parse: [] }, nonce: nonce(channel, id), enforce_nonce: true });
-    data.cards[m.id] = { ticket, kind, id, content: m.content, open: true, sentAt: now(), rendered: card, ...(test ? { test: true } : {}) };
+    data.cards[m.id] = { ticket, kind, id, content: m.content, open: true, sentAt: now(), rendered: dmCard, ...(test ? { test: true } : {}) };
     save();
     return { sent: true, messageId: m.id };
   }
 
   async function voteFromInteraction(event, approvalOf, canSend, ticketAvailable) {
     const match = /^keir_slim_approval:(approve|reject|choose[1-6]):([a-f0-9]{12})$/.exec(event.data?.custom_id || "");
-    if (!match || !mirror || event.type !== 3 || event.application_id !== mirror.applicationId ||
-        event.guild_id !== mirror.guildId || event.channel_id !== mirror.channelId) return;
-    const card = Object.values(data.cards).find((entry) => entry.mirrorId === event.message?.id && entry.mirrorChannel === mirror.channelId);
-    const user = event.member?.user;
+    if (!match || event.type !== 3) return;
+    const user = event.member?.user || event.user;
+    // Buttons work in the owner DM as well as the #dev-bot mirror. Player-only
+    // mode has no mirror; the card the owner is holding must still answer.
+    const dm = String(event.channel_id) === String(channel) && ownerIds.includes(String(user?.id));
+    const mirrored = mirror && event.application_id === mirror.applicationId &&
+      event.guild_id === mirror.guildId && event.channel_id === mirror.channelId;
+    if (!dm && !mirrored) return;
+    const card = dm
+      ? data.cards[String(event.message?.id)]
+      : Object.values(data.cards).find((entry) => entry.mirrorId === event.message?.id && entry.mirrorChannel === mirror.channelId);
     const respond = (content) => api("POST", `/interactions/${event.id}/${event.token}/callback`, { type: 4, data: { content, flags: 64, allowed_mentions: { parse: [] } } });
     if (!card || buttonId(card.id) !== match[2]) return respond("This approval card is unavailable.");
     if (!canSend()) return respond("Keir is paused. Try again when it resumes.");
     if (!user?.id || user.bot) return respond("Developer access is required.");
-    if (accessFor({ authorId: user.id, memberRoleIds: event.member.roles, roles: mirror.roles, ownerIds: mirrorOperatorIds }) !== "engineering") return respond("Developer access is required.");
+    if (!dm && accessFor({ authorId: user.id, memberRoleIds: event.member.roles, roles: mirror.roles, ownerIds: mirrorOperatorIds }) !== "engineering") return respond("Developer access is required.");
     if (!card.test && !ticketAvailable(card.ticket)) return respond("This ticket is closed or paused.");
     const approval = card.test ? { status: "pending" } : approvalOf(card.ticket, card.id);
     if (!card.open || card.vote || approval?.status !== "pending") return respond("This card has already been answered.");

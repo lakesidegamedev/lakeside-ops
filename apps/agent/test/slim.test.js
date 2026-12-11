@@ -48,6 +48,13 @@ test("a post carries a recorded fact, not a wording", async () => {
   assert.equal(posted.posted, true);
 });
 
+test("a handoff claim needs the card it describes", () => {
+  const s = S.emptyState(1);
+  assert.ok(rulesHit("The change is with the team for a decision.", { state: s }).includes("handoff_claim"));
+  const pending = S.addApproval(s, "decision", { question: "Cash or rebuild?", options: ["Cash", "Rebuild"] }).state;
+  assert.ok(!rulesHit("The change is with the team for a decision.", { state: pending }).includes("handoff_claim"));
+});
+
 test("a wake must produce something: finish waiting is refused until it does", async () => {
   const { tools, store } = fakeCtx();
   const s = store.load(7);
@@ -136,7 +143,9 @@ test("hard rules: name, promises, owner voice", () => {
   assert.ok(rulesHit("You'll get a refund.").includes("no_promise"));
   assert.ok(rulesHit("Egg decided to pay you back.").includes("owner_voice"));
   assert.ok(rulesHit("The developers will add this next week.").includes("owner_voice"));
-  assert.deepEqual(rulesHit("Compensation is with the team now."), []);
+  assert.ok(rulesHit("Compensation is with the team now.").includes("handoff_claim"));
+  const pending = S.addApproval(S.emptyState(1), "compensation", { amount: "CA$1", recipient: "sababa" }).state;
+  assert.deepEqual(rulesHit("Compensation is with the team now.", { state: pending }), []);
 });
 
 test("hard rules: one spam cap, resolution exempt", () => {
@@ -802,6 +811,39 @@ test("owner DM: a clicked card is read back once; typed letters still work", asy
   assert.deepEqual(got[0].answer, { status: "answered", text: "B) Rebuild" });
   dm.closeCard(got[0].approvalId);
   assert.deepEqual(await dm.answers(approvalOf), [], "read once");
+});
+
+test("owner DM: a card button in the DM records the decision", async () => {
+  const { createOwnerDm } = require("../lib/slim/owner-dm");
+  const oc = require("../lib/slim/ownercopy");
+  const callbacks = [];
+  const messages = new Map();
+  let next = 100;
+  const fetchImpl = async (url, opts = {}) => {
+    const route = new URL(url).pathname.replace("/api/v10", "");
+    const ok = (b) => ({ ok: true, status: 200, json: async () => b });
+    if (route.startsWith("/interactions/")) { callbacks.push(JSON.parse(opts.body)); return ok({}); }
+    if (opts.method === "POST") {
+      const msg = { ...JSON.parse(opts.body), id: String(next++), channel_id: route.split("/")[2] };
+      messages.set(msg.id, msg);
+      return ok(msg);
+    }
+    const mid = route.split("/").at(-1);
+    return ok(messages.get(mid) || []);
+  };
+  const dm = createOwnerDm({ token: "t", channel: "owner", ownerIds: ["owner"], stateFile: path.join(tmp(), "dm.json"), fetchImpl });
+  const options = [{ label: "Cash", detail: "d" }, { label: "Rebuild", detail: "d" }];
+  const approval = { status: "pending", kind: "decision", payload: { question: "Cash or rebuild?", why: "w", options } };
+  const card = oc.renderCard({ ticket: 9, kind: "decision", id: "decision-aaaaaaaaaa", payload: approval.payload });
+  await dm.sendCard({ ticket: 9, kind: "decision", id: "decision-aaaaaaaaaa", card });
+  const sent = messages.get(String(next - 1));
+  assert.ok(sent.components.flatMap((r) => r.components).every((b) => String(b.custom_id).startsWith("keir_slim_approval:")));
+  const event = { type: 3, channel_id: "owner", id: "i", token: "tok",
+    data: { custom_id: `keir_slim_approval:choose2:${oc.buttonId("decision-aaaaaaaaaa")}` }, message: { id: sent.id }, user: { id: "owner" } };
+  await dm.voteFromInteraction(event, () => approval, () => true, () => true);
+  assert.match(callbacks.at(-1).data.content, /recorded/);
+  const [vote] = await dm.answers(() => approval);
+  assert.deepEqual(vote.answer, { status: "answered", text: "B) Rebuild" });
 });
 
 test("owner DM: only open unanswered decisions reach the delegate after two hours", async () => {
