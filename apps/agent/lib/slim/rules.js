@@ -159,6 +159,17 @@ function checkPost(text, ctx = {}) {
   const vm = voice.exec(t);
   if (vm && !answered) add("owner_voice", vm[0], "Do not speak for the owner. Ask with request_decision and tell the player it is waiting on the team.");
 
+  // A handoff claim needs the card it describes. "With the team" is only true
+  // while an owner approval or an evidence request is open on this ticket.
+  const lower = t.toLowerCase();
+  const handoff = ["with the team", "with the staff", "with the owner", "with the developers", "with the dev team", "handed it to the team", "passed it to the team"];
+  const phrase = handoff.find((p) => lower.includes(p));
+  if (phrase) {
+    const pending = (state.approvals || []).some((a) => a.status === "pending");
+    const requested = (state.evidenceRequests || []).some((r) => r.messageId);
+    if (!pending && !requested) add("handoff_claim", phrase, "No decision card or evidence request is open. Call request_decision (or request_staff_evidence) first, then tell the player it is with the team.");
+  }
+
   return { ok: problems.length === 0, problems };
 }
 
