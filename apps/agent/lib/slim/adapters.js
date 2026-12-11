@@ -314,12 +314,9 @@ function createLiveAdapters({
       return { delivered: r.notification?.status !== "failed", status };
     },
     async approval({ ticket, kind, id, payload }) {
-      // Durable first, then the owner is told. The owner's answer comes back as an event.
-      const dir = path.join(cfg.stateDir, "approvals");
-      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ ticket, kind, id, payload, at: new Date().toISOString(), status: "pending" }, null, 2), { mode: 0o600 });
-      const sent = notifyOwner ? await notifyOwner({ ticket, kind, id, payload }) : { sent: false, reason: "no owner channel configured" };
-      return { recorded: true, ...sent };
+      return notifyOwner
+        ? notifyOwner({ ticket, kind, id, payload })
+        : { sent: false, reason: "No owner channel configured." };
     },
     async openPr({ ticket, title, body, tests, draft = false }) {
       const cwd = ticketCheckout(ticket);

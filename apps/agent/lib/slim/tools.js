@@ -593,9 +593,14 @@ function buildTools(ctx) {
 
   async function approval(kind, payload) {
     const { state, approval: a } = S.addApproval(st(), kind, payload, ctx.now());
+    const delivery = await ctx.adapters.approval({ ticket: ctx.ticket, kind, id: a.id, payload });
+    if (delivery?.sent && delivery.messageId) {
+      a.messageId = delivery.messageId;
+    } else if (!delivery?.captured) {
+      return { requested: false, note: delivery?.reason || "Discord did not confirm delivery of the approval card." };
+    }
     save(state);
-    const sent = await ctx.adapters.approval({ ticket: ctx.ticket, kind, id: a.id, payload });
-    capture(`request_${kind}`, { id: a.id, payload, sent });
+    capture(`request_${kind}`, { id: a.id, payload, sent: delivery });
     return { requested: true, id: a.id, note: "The ticket now waits on the owner. Tell the player only that it is with the team." };
   }
 }

@@ -196,7 +196,7 @@ function fakeCtx(over = {}) {
     adapters: {
       post: async (p) => { posted.push(p); return { delivered: true }; },
       resolve: async () => ({ delivered: true }),
-      approval: async () => ({ recorded: true }),
+      approval: async () => ({ sent: true, messageId: "owner-card" }),
       openPr: async () => ({ opened: true, url: "https://example.invalid/pull/1" }),
       changedFiles: async () => ["src/components/OperationsCard.tsx"],
       duplicatePrs: async () => ({ strong: [], related: [] }),
@@ -521,9 +521,24 @@ test("tools: approvals record and the ticket waits on the owner", async () => {
   await assert.rejects(tools.request_decision.handler({ question: "Cash?", options: ["Cash"], why: "x" }), /two to four/);
   const r = await tools.request_decision.handler({ question: "Cash or rebuild?", options: ["Cash (recommended)", "Rebuild"], why: "cash is faster" });
   assert.equal(r.requested, true);
+  assert.equal(store.load(7).approvals[0].messageId, "owner-card");
   await tools.request_compensation.handler({ amount: "CA$88M", recipient: "Greenbaum Group", basis: "equity before failure", evidence: "bank record" });
   await tools.request_promote.handler({ pr: "https://example.invalid/pull/1", what: "bank fix", why: "ticket", risk: "banks only", evidence: "tests" });
   assert.deepEqual(store.load(7).approvals.map((a) => a.kind), ["decision", "compensation", "promote"]);
+});
+
+test("tools: a failed approval delivery leaves the ticket available for a retry", async () => {
+  const { ctx, tools, store } = fakeCtx();
+  const ask = { question: "Cash or rebuild?", options: ["Cash", "Rebuild"], why: "Cash is faster." };
+  ctx.adapters.approval = async () => ({ sent: false, reason: "Discord unavailable." });
+  const first = await tools.request_decision.handler(ask);
+  assert.equal(first.requested, false);
+  assert.equal(store.load(7).approvals.length, 0);
+  assert.equal(store.load(7).next, null);
+  ctx.adapters.approval = async () => ({ sent: true, messageId: "delivered-card" });
+  const retry = await tools.request_decision.handler(ask);
+  assert.equal(retry.requested, true);
+  assert.equal(store.load(7).approvals[0].messageId, "delivered-card");
 });
 
 test("tools: writes stop when paused; reads still work; game reads refuse writes", async () => {
