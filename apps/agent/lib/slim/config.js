@@ -28,6 +28,9 @@ function slimConfig(env = process.env) {
   const operationsIds = [...new Set([...fullOperatorIds, ...list(env.KEIR_SLIM_TRUSTED_OPERATIONS_IDS)])];
   return {
     mode,
+    // A player-only desk answers from its own reads. It has no staff channel to
+    // ask and no #dev-bot mirror, so it must not open record requests either.
+    playerOnly: String(env.KEIR_SLIM_PLAYER_ONLY || "") === "1",
     provider,
     stateDir,
     killSwitchFile: env.KEIR_KILL_SWITCH_FILE || "/var/lib/keir-operator/kill-switch",
