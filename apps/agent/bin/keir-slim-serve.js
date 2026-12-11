@@ -195,7 +195,7 @@ async function tick() {
     beat.unmatchedTicketChannels = unmatchedChannels;
     // 2 owner answers
     try {
-      if (approvalsLive() && fs.existsSync(approvalTestFile) && ownerDm.mirrorReady()) {
+      if (approvalsLive() && fs.existsSync(approvalTestFile) && ownerDm.ready) {
         const id = fs.readFileSync(approvalTestFile, "utf8").trim();
         if (!/^promote-[a-f0-9]{10}$/.test(id)) throw new Error("Invalid approval test request.");
         const card = renderCard({ ticket: 0, id, kind: "promote", payload: {
@@ -205,7 +205,8 @@ async function tick() {
         card.embeds[0].title = "Can you respond to this approval card?";
         card.components[0].components[0].label = "Approve test";
         card.components[0].components[1].label = "Decline test";
-        await ownerDm.sendCard({ ticket: 0, id, kind: "promote", card, test: true });
+        const delivery = await ownerDm.sendCard({ ticket: 0, id, kind: "promote", card, test: true });
+        if (!delivery.sent) throw new Error(delivery.reason);
         fs.unlinkSync(approvalTestFile);
       }
       ownerDm.retireInactive((ticket) => !approvalTicketClosed(ticket));
