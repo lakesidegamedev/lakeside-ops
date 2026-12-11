@@ -227,6 +227,17 @@ test("tools: a missing record reaches staff once without opening an approval or 
   assert.equal(store.load(7).reminder, null);
 });
 
+test("tools: a player-only desk does not ask staff for records", async () => {
+  const { ctx, tools } = fakeCtx();
+  ctx.cfg = { ...ctx.cfg, playerOnly: true };
+  let called = false;
+  ctx.adapters.requestEvidence = async () => { called = true; return { sent: true, messageId: "m", cardId: 1 }; };
+  const r = await tools.request_staff_evidence.handler({ record: "the settlement record", tried: "checked the public reads" });
+  assert.equal(r.sent, false);
+  assert.equal(r.unavailable, true);
+  assert.equal(called, false);
+});
+
 test("tools: a reworded evidence request cannot open a third record", async () => {
   const { ctx, tools } = fakeCtx();
   let n = 0;

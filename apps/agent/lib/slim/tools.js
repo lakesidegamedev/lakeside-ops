@@ -169,11 +169,19 @@ function buildTools(ctx) {
     tool("ticket_state", "Read this ticket's state record (what is established, ruled out, promised, next, approvals, receipts).", obj({}), async () => ({ text: S.render(st()), state: st() })),
 
     // ---------------------------------------------------------------- writes
-    tool("request_staff_evidence", "Track a specific missing record on the work board and ask staff privately after trying other reads. A card ID confirms tracking. A message ID confirms private delivery. If one fails, retry the same record to finish that step. Continue all investigation you can do yourself.", obj({
+    tool("request_staff_evidence", ctx.cfg.playerOnly
+      ? "Unavailable on this desk: it answers from its own reads and never asks staff for records. Use update_state and answer with what is verified, naming the record the game does not keep."
+      : "Track a specific missing record on the work board and ask staff privately after trying other reads. A card ID confirms tracking. A message ID confirms private delivery. If one fails, retry the same record to finish that step. Continue all investigation you can do yourself.", obj({
       record: str("the precise record or result needed, including scope and turn", { minLength: 1, maxLength: 350 }),
       tried: str("the reads already tried and what they returned", { minLength: 1, maxLength: 450 }),
     }, ["record", "tried"]), async ({ record, tried }) => {
       const blocked = writesStopped(); if (blocked) throw new Error(blocked);
+      if (ctx.cfg.playerOnly) {
+        return {
+          sent: false, unavailable: true,
+          reason: "This desk answers from its own reads; it does not ask staff for records. Do not say it is with staff. Answer from what you can verify here, say plainly which record the game does not keep, and finish.",
+        };
+      }
       record = record.trim();
       tried = tried.trim();
       if (!record || !tried) throw new Error("Specify the missing evidence and the reads you tried.");
