@@ -5,6 +5,8 @@ New monorepo versions use `keir-vX.Y.Z` tags. Stage and activate with `deploy/re
 
 ## Unreleased
 
+- **Evidence escalations are capped.** A reworded repeat of an open evidence request no longer opens a new work item or sends another private message on each review. Two open records per ticket are the ceiling; further asks return the newest record and tell Keir to wait for the finding.
+
 - **A support wake must produce something.** Replies are gated by the ticket's own record, not by a phrase list: an answer or update must carry a fact verified in that wake (or an escalation just filed), and a question is allowed only until a new fact is recorded. `finish` reports what the wake produced, and a second wake that produces nothing while someone is waiting is refused and told to post the finding, ask one question, or escalate. The stock waiting/no-timeframe phrase detector is removed.
 
 - **Support updates lead with a finding or a concrete next step.** Keir automatically revisits a ticket when staff add findings to its linked evidence item.
