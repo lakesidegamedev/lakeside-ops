@@ -11,10 +11,12 @@ function approvedWork(approval, answer) {
   const letter = /^([A-D])\)/.exec(answer.text || "")?.[1];
   const option = letter && approval.payload.options?.[letter.charCodeAt(0) - 65];
   if (!option?.label || /^(?:leave .+ as (?:it is|they are)|keep .+ unchanged|decline|reject|no change|do nothing)\b/i.test(option.label.trim())) return null;
-  return { title: approval.payload.question, outcome: option.label, plan: option.detail };
+  if (approval.payload.retiredCompanyRepair && letter !== "A") return null;
+  return { title: approval.payload.question, outcome: option.label, plan: option.detail,
+    ...(approval.payload.retiredCompanyRepair && { retiredCompanyRepair: approval.payload.retiredCompanyRepair }) };
 }
 
-function createApprovedRepairs({ file, mcp, mayAct, ticketStatus, wakeTicket, log }) {
+function createApprovedRepairs({ file, mcp, mayAct, ticketStatus, wakeTicket, log, isOwner, executeRetiredRepair }) {
   let pending = {};
   try { pending = JSON.parse(fs.readFileSync(file, "utf8")); }
   catch (error) { if (error.code !== "ENOENT") throw error; }
@@ -27,6 +29,7 @@ function createApprovedRepairs({ file, mcp, mayAct, ticketStatus, wakeTicket, lo
   function record(ticket, approval, answer, actor) {
     const work = approvedWork(approval, answer);
     if (!work || !actor || !mayAct() || pending[approval.id]) return false;
+    if (work.retiredCompanyRepair && !isOwner?.(actor)) return false;
     pending[approval.id] = { ticket, actor, ...work };
     save();
     return true;
@@ -47,6 +50,34 @@ function createApprovedRepairs({ file, mcp, mayAct, ticketStatus, wakeTicket, lo
         }
         if (status !== "active" || !mayAct()) continue;
         try {
+          if (repair.retiredCompanyRepair) {
+            if (!repair.result) {
+              const result = await executeRetiredRepair({
+                ticket: repair.ticket, approvalId: id, plan: repair.retiredCompanyRepair,
+                wasStarted: repair.started === true,
+                starting: async () => {
+                  if (await ticketStatus(repair.ticket) !== "active" || !mayAct()) throw new Error("Repair no longer active");
+                  repair.started = true;
+                  save();
+                },
+              });
+              if (result.status === "waiting") {
+                if (repair.started) { delete repair.started; save(); }
+                continue;
+              }
+              repair.result = result;
+              save();
+            }
+            const { status, reason, runId } = repair.result;
+            const verified = status === "verified";
+            await wakeTicket(repair.ticket, { role: "system", id: `repair-${status}:${id}`, at: new Date().toISOString(),
+              text: verified
+                ? `Keir verified the approved company unlink on the live game.${runId ? ` Heal receipt ${runId}.` : ""} Check the player-facing outcome and continue the other ticket work.`
+                : `The approved company unlink has no verified result. ${reason} Check the live data and report the blocker accurately.` });
+            delete pending[id];
+            save();
+            continue;
+          }
           const reason = `Approved outcome for ticket ${repair.ticket} (${id}): ${repair.outcome}`.slice(0, 1200);
           if (!repair.card) {
             const result = await mcp.call("ops-knowledge", "kanban_add", {

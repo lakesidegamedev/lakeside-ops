@@ -126,6 +126,8 @@ const deliver = (n, events, opts) => queue.deliver(n, events, opts);
 const approvedRepairs = require("../lib/slim/approved-repairs").createApprovedRepairs({
   file: path.join(cfg.stateDir, "approved-repairs.json"), mcp,
   mayAct: approvalsLive, ticketStatus: approvalTicketStatus, log,
+  isOwner: actor => cfg.ownerIds.includes(actor),
+  executeRetiredRepair: args => require("../lib/slim/retired-company-repair").executeRetiredCompanyRepair(mcp, args),
   wakeTicket: (ticket, event) => { rt.host.enqueue(ticket, event); tickSoon(); },
 });
 

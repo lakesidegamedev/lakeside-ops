@@ -133,6 +133,7 @@ function createOwnerDm({ token, channel, ownerIds, mirrorOperatorIds = ownerIds,
       if (!card.open || card.mirrorId || !card.rendered) continue;
       const approval = card.test ? null : approvalOf(card.ticket, card.id);
       if (!card.test && approval?.status !== "pending") continue;
+      if (approval?.payload?.retiredCompanyRepair) continue;
       if (!card.test) {
         const status = await ticketStatus(card.ticket);
         if (status === "inactive") closeCard(card.id, "The ticket is closed.");
@@ -196,6 +197,7 @@ function createOwnerDm({ token, channel, ownerIds, mirrorOperatorIds = ownerIds,
     if (!card.test && !ticketAvailable(card.ticket)) return respond("This ticket is closed or paused.");
     const approval = card.test ? { status: "pending" } : approvalOf(card.ticket, card.id);
     if (!card.open || card.vote || approval?.status !== "pending") return respond("This card has already been answered.");
+    if (approval.payload?.retiredCompanyRepair && !ownerIds.includes(String(user.id))) return respond("The owner approves this live repair.");
     const choice = Number(match[1].slice(-1));
     const option = optionLabel(approval.payload?.options?.[choice - 1]);
     if (match[1].startsWith("choose") && !option) return respond("This option is no longer available.");
@@ -272,7 +274,7 @@ function createOwnerDm({ token, channel, ownerIds, mirrorOperatorIds = ownerIds,
 
   async function closeMirrors() {
     for (const [messageId, card] of Object.entries(data.cards)) {
-      if (card.open || card.mirrorClosed || (!card.mirrorId && !card.voidReason)) continue;
+      if (card.open || card.mirrorClosed || (!card.mirrorId && !card.voidReason && !card.vote)) continue;
       const outcome = outcomeFor(card, messageId);
       const finalize = (destination, id, original) => api("PATCH", `/channels/${destination}/messages/${id}`, {
         content: `${original}\n\n${outcome}`, components: [], allowed_mentions: { parse: [] },
@@ -293,6 +295,7 @@ function createOwnerDm({ token, channel, ownerIds, mirrorOperatorIds = ownerIds,
       const ticketLink = activeTicket(card.ticket);
       const approval = approvalOf(card.ticket, card.id);
       if (!ticketLink || approval?.status !== "pending") continue;
+      if (approval.payload?.retiredCompanyRepair) continue;
 
       // If the original message cannot be checked, defer instead of inferring silence.
       const ownerMessage = await api("GET", `/channels/${channel}/messages/${messageId}`);

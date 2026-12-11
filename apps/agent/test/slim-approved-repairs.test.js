@@ -95,3 +95,38 @@ test("the trusted analyst checks current Discord roles before answering the acce
   assert.match((await judge(message)).text, /chair role can see/);
   assert.equal((await judge({ ...message, authorId: "ordinary-developer" })).text, "Understood.");
 });
+
+test("owner approval applies a bounded support repair and wakes verification without a handoff", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "keir-executable-repair-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "repairs.json");
+  const calls = [];
+  const wakes = [];
+  const approved = { id: "decision-retired-companies", kind: "decision", payload: {
+    changeClass: "data",
+    question: "Remove the old links?",
+    options: [{ label: "Clear the old links", detail: "Keep managers and finances." }, { label: "Leave them unchanged" }],
+    retiredCompanyRepair: { records: [{ _id: "a".repeat(24) }] },
+  } };
+  const options = {
+    file, mayAct: () => true, ticketStatus: async () => "active", log() {},
+    isOwner: actor => actor === "owner",
+    wakeTicket: async (_ticket, event) => wakes.push(event),
+    executeRetiredRepair: async ({ ticket, approvalId, plan, starting }) => {
+      calls.push({ ticket, approvalId, plan });
+      starting();
+      return { status: "verified", runId: "heal-audit-1" };
+    },
+    mcp: { call: async (_server, tool) => { throw Error("Unexpected manual handoff: " + tool); } },
+  };
+  const answer = { status: "answered", text: "A) Clear the old links" };
+  const worker = createApprovedRepairs(options);
+  assert.equal(worker.record(4321, approved, answer, "developer"), false);
+  assert.equal(worker.record(4321, approved, answer, "owner"), true);
+  await worker.tick();
+  await createApprovedRepairs(options).tick();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].approvalId, approved.id);
+  assert.equal(wakes.length, 1);
+  assert.ok(wakes[0].text.includes("heal-audit-1"));
+});

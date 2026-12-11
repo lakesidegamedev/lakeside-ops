@@ -867,6 +867,7 @@ test("owner DM: a card button in the DM records the decision", async () => {
       return ok(msg);
     }
     const mid = route.split("/").at(-1);
+    if (opts.method === "PATCH") Object.assign(messages.get(mid), JSON.parse(opts.body));
     return ok(messages.get(mid) || []);
   };
   const dm = createOwnerDm({ token: "t", channel: "owner", ownerIds: ["owner"], stateFile: path.join(tmp(), "dm.json"), fetchImpl });
@@ -882,6 +883,10 @@ test("owner DM: a card button in the DM records the decision", async () => {
   assert.match(callbacks.at(-1).data.content, /recorded/);
   const [vote] = await dm.answers(() => approval);
   assert.deepEqual(vote.answer, { status: "answered", text: "B) Rebuild" });
+  dm.closeCard("decision-aaaaaaaaaa");
+  await dm.closeMirrors();
+  assert.deepEqual(sent.components, []);
+  assert.ok(sent.content.includes("Answered") && sent.content.includes("B. Rebuild"));
 });
 
 test("owner DM: only open unanswered decisions reach the delegate after two hours", async () => {
