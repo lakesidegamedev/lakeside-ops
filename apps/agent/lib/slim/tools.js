@@ -160,6 +160,32 @@ function buildTools(ctx) {
         }
         return card;
       }),
+    tool("db_collections", "List the game database collections available to db_query, with document counts. Read-only.",
+      obj({}), async () => ctx.adapters.dbCollections()),
+    tool("db_query", "Read any game-state collection directly (read-only) when no dedicated Gamestate tool answers. db_collections lists the names. Filter with Mongo operators, project the fields you need, cap the rows. Use this instead of asking anyone for a record. Never put a path, account id or internal detail in a player reply.",
+      obj({
+        collection: str("exact collection name from db_collections"),
+        filter: { type: "object", description: "Mongo field matches; use $oid/$date for ObjectIds and dates" },
+        projection: { type: "object", description: "fields to include or exclude, 1/0" },
+        sort: { type: "object", description: "field directions, 1 or -1" },
+        limit: { type: "integer", minimum: 1, maximum: 200, description: "rows to return, default 25" },
+      }, ["collection"]),
+      async ({ collection, ...query }) => {
+        const name = String(collection || "");
+        const valid = name.length > 0 && name.length <= 80 &&
+          [...name].every((ch) => (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9") || ch === "_");
+        if (!valid) throw new Error("Use an exact collection name from db_collections.");
+        return ctx.adapters.dbQuery({ collection: name, ...query, limit: Math.min(200, query.limit || 25) });
+      }),
+    tool("db_count", "Count documents in a game-state collection for a filter, without reading them. Read-only.",
+      obj({ collection: str("exact collection name from db_collections"), filter: { type: "object", description: "Mongo field matches" } }, ["collection"]),
+      async ({ collection, filter }) => {
+        const name = String(collection || "");
+        const valid = name.length > 0 && name.length <= 80 &&
+          [...name].every((ch) => (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9") || ch === "_");
+        if (!valid) throw new Error("Use an exact collection name from db_collections.");
+        return ctx.adapters.dbCount({ collection: name, ...(filter ? { filter } : {}) });
+      }),
     tool("knowledge_read", "Read operations notes and runbooks.",
       obj({ tool: str("which read", { enum: KNOWLEDGE_READS }), args: { type: "object" } }, ["tool", "args"]),
       async ({ tool: name, args }) => ctx.adapters.mcpCall("ops-knowledge", name, args)),
