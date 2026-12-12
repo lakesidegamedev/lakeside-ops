@@ -12,16 +12,17 @@ const developer = "444444444444444444";
 const token = "fixture-native-confirm-token";
 const rowId = "123456789012345678901234";
 
-function setup(t, { fail = false, sandbox = false } = {}) {
+function setup(t, { fail = false, sandbox = false, moneyDelta = 0, touched } = {}) {
   const calls = [];
   let now = TIME;
   let message = { content: "Investigate the game record" };
   let validDeveloper = true;
+  let currentDeveloper = developer;
   const ops = createStaffHealOps({
     file: ":memory:", channel, botId, now: () => now,
     async verifyDeveloper() {
       if (!validDeveloper) throw new Error("Developer role required");
-      return { origin: { channel, developer }, message };
+      return { origin: { channel, developer: currentDeveloper }, message };
     },
     upstream: {
       async listTools() {
@@ -31,7 +32,7 @@ function setup(t, { fail = false, sandbox = false } = {}) {
       async callTool(call) {
         calls.push(call);
         if (call.name === "heal_adhoc_plan") return { content: [{ text: JSON.stringify({
-          plan: { summary: "Clear stale order", affected: 1, moneyDelta: 0 },
+          plan: { summary: "Clear stale order", affected: 1, moneyDelta, ...(touched && { touched }) },
           token: { id: token, expiresAt: new Date(TIME + 60_000).toISOString() }
         }) }] };
         if (fail) throw new Error("Lost response");
@@ -41,7 +42,8 @@ function setup(t, { fail = false, sandbox = false } = {}) {
   });
   t.after(() => ops.close());
   const call = (name, args = {}) => ops.callTool({ name, arguments: { message_id: messageId, ...args } });
-  return { ...ops, calls, call, authorize(text, replyOptions = {}) {
+  return { ...ops, calls, call, authorize(text, replyOptions = {}, actor = developer) {
+    currentDeveloper = actor;
     message = { content: "Approve", referenced_message: { content: text, channel_id: channel, author: { id: botId }, ...replyOptions } };
   }, advance(ms = 65_000) { now = TIME + ms; }, removeRole() { validDeveloper = false; }, async prepare() {
     const data = await call("heal_adhoc_plan", { env: sandbox ? "sandbox" : "prod", collection: "corporations",
@@ -110,4 +112,24 @@ test("can continue verified reads after the original request is more than 30 min
   ops.removeRole();
   await assert.rejects(ops.call("heal_query"), /Developer role required/);
   assert.equal(ops.calls.length, 1);
+});
+
+test("requires a second Developer when money delta exceeds $100M", async t => {
+  const ops = setup(t, { moneyDelta: 150_000_000 });
+  const preview = await ops.prepare();
+  assert.match(preview.approval_message, /"requiresSecondApprover":true/);
+  ops.authorize(preview.approval_message, {}, developer);
+  await assert.rejects(ops.call("heal_adhoc_apply", { approval_id: preview.approval_id }), /second Developer/);
+
+  ops.authorize(preview.approval_message, {}, "555555555555555555");
+  assert.match((await ops.call("heal_adhoc_apply", { approval_id: preview.approval_id })).content[0].text, /fixture/);
+});
+
+test("summarizes oversized touched records so large documents still produce an approval", async t => {
+  const ops = setup(t, { touched: [{ _id: rowId, history: "x".repeat(3000) }] });
+  const preview = await ops.prepare();
+  assert(!preview.approval_error);
+  assert(preview.approval_message.length <= 1800);
+  ops.authorize(preview.approval_message);
+  assert.match((await ops.call("heal_adhoc_apply", { approval_id: preview.approval_id })).content[0].text, /fixture/);
 });

@@ -1,7 +1,7 @@
 "use strict";
 
 const { z } = require("zod");
-const { createDiscordOriginVerifier } = require("../../coordination/discord-intake");
+const { createDiscordOriginVerifier, requestAge, REQUEST_WINDOW } = require("../../coordination/discord-intake");
 const { OWNER, isAllowedRepo } = require("./staff-github");
 const { requestText, workTarget, isFinishMerge } = require("./discord-pr-request");
 
@@ -10,6 +10,7 @@ const PR = /^https:\/\/github\.com\/([a-z0-9-]+)\/([a-z0-9_.-]+)\/pull\/(\d{1,9}
 const SNOWFLAKE = /^\d{17,22}$/;
 const AHD = "lakesidegamedev/ahdgame";
 const AHD_CHECKS = ["verify", "dependency-review", "custom-rules"];
+const PROMOTION_BASES = new Set(["main", "master", "staging", "production", "release"]);
 
 function identify(url) {
   const match = PR.exec(url);
@@ -25,13 +26,30 @@ function samePull(a, b) {
   return first.repo === second.repo && first.number === second.number;
 }
 
-function createDiscordMergeAuthorization({ botId, ...options }) {
+function isPromotionMerge(repo, baseRef, files) {
+  const base = String(baseRef || "").toLowerCase();
+  if (repo !== AHD && PROMOTION_BASES.has(base)) return true;
+  return files.some(file => String(file?.filename || "").startsWith(".github/workflows/"));
+}
+
+function andyOriginMessageId(branch) {
+  if (typeof branch !== "string" || !branch.startsWith("andy/")) return "";
+  const rest = branch.slice("andy/".length);
+  const dash = rest.indexOf("-");
+  return dash > 0 ? rest.slice(0, dash) : "";
+}
+
+function createDiscordMergeAuthorization({ botId, now = Date.now, ...options }) {
   const verifiedOrigin = createDiscordOriginVerifier({ ...options, botId, allowReply: true });
   const primaryRepo = options.primaryRepo;
   const approvals = new Map();
 
   return async ({ url, head, message_id }) => {
     const { message, origin } = await verifiedOrigin(message_id);
+    const age = requestAge(message_id, now());
+    if (age < 0 || age > REQUEST_WINDOW) {
+      throw new Error("A recent Developer authorization is required to merge");
+    }
     const written = requestText(message, botId);
     const continuation = /^(?:(?:what|how) about (?:this|that) one|same for this one)[?!:.]?\s+["“]([\s\S]+?)["”]?$/i.exec(written);
     const text = continuation ? continuation[1].trim() : written;
@@ -42,6 +60,7 @@ function createDiscordMergeAuthorization({ botId, ...options }) {
     const reviewRequired = Boolean(reviewAndMerge) || finishAndMerge;
     let authorizedUrl;
     let approvedHead;
+    let explicitProposal = false;
     if (instruction) {
       const target = instruction[1].replace(/^<|>$/g, "");
       authorizedUrl = /^#?\d+$/.test(target)
@@ -56,6 +75,7 @@ function createDiscordMergeAuthorization({ botId, ...options }) {
         const proposal = /^Approve merging (https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/pull\/\d+) at `([a-f0-9]{40})`\?$/im
           .exec(reply.content);
         [, authorizedUrl, approvedHead] = proposal ?? [];
+        explicitProposal = Boolean(authorizedUrl && approvedHead);
       }
     }
     if (!authorizedUrl || !samePull(authorizedUrl, url) ||
@@ -71,7 +91,23 @@ function createDiscordMergeAuthorization({ botId, ...options }) {
     return {
       receipt: `Discord Developer request ${origin.channel}/${origin.message}`,
       reviewRequired,
-      pinHead
+      pinHead,
+      explicitProposal,
+      requireExplicitProposal() {
+        if (!explicitProposal) {
+          throw new Error("Promotion merges and workflow changes require a Developer reply to Andy's merge proposal");
+        }
+      },
+      async verifyNotSameRequester(branch) {
+        const originMessageId = andyOriginMessageId(branch);
+        if (!originMessageId) {
+          throw new Error("Andy-authored PRs require a second Developer to approve the merge");
+        }
+        const originMessage = await options.discord(`/channels/${options.channelId}/messages/${originMessageId}`);
+        if (!originMessage?.author?.id || originMessage.author.id === origin.developer) {
+          throw new Error("Andy-authored PRs require a second Developer to approve the merge");
+        }
+      }
     };
   };
 }
@@ -128,12 +164,20 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
     if (repo === AHD && (pr.base.ref !== "development" || pr.head.ref === "staging" || pr.head.ref === "main")) {
       throw new Error("Andy is configured to merge AHDGame feature PRs into development");
     }
+    if (pr.head?.ref?.startsWith("andy/")) {
+      await authorization?.verifyNotSameRequester?.(pr.head.ref);
+    }
 
-    const [rules, checks, repository] = await Promise.all([
+    const [rules, checks, repository, files] = await Promise.all([
       request(`${api}/rules/branches/${encodeURIComponent(pr.base.ref)}`),
       request(`${api}/commits/${head}/check-runs?per_page=100`),
-      organization ? request(api) : null
+      organization ? request(api) : null,
+      request(`${pull}/files?per_page=100`)
     ]);
+    const fileList = Array.isArray(files) ? files : [];
+    if (isPromotionMerge(repo, pr.base.ref, fileList)) {
+      authorization?.requireExplicitProposal?.();
+    }
     if (repository?.permissions?.push === false) throw new Error("The staff GitHub credential lacks write access to this repository");
     const mergeMethod = !repository || repository.allow_squash_merge ? "squash"
       : repository.allow_merge_commit ? "merge"

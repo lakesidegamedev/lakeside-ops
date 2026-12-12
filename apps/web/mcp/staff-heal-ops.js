@@ -19,7 +19,16 @@ const MESSAGE = { type: "string", pattern: "^\\d{17,22}$", description: "Trigger
 const REFERENCE = { type: "string", pattern: "^[a-f0-9]{16}$", description: "Approval reference returned by Heal Ops planning" };
 const APPROVE = /^(?:yes|approve[d]?|go ahead|do it|apply(?: it)?)[.!]?$/i;
 const ROLLBACK = /^approve rollback (prod|sandbox|dev) (run_[\dTZ:-]+_[a-f0-9]{8})[.!]?$/i;
+const MONEY_SECOND_APPROVER_THRESHOLD = 100_000_000;
 const result = data => ({ content: [{ type: "text", text: JSON.stringify(data) }] });
+
+function summarizeTouched(touched) {
+  if (!Array.isArray(touched)) return { truncated: true };
+  return {
+    count: touched.length,
+    ids: touched.slice(0, 10).map(record => record?._id ?? record?.id ?? String(record).slice(0, 40))
+  };
+}
 
 function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, now = Date.now }) {
   const db = new DatabaseSync(file);
@@ -55,20 +64,32 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, n
 
     const ref = randomBytes(8).toString("hex");
     const { operator: _operator, ...visibleArgs } = args;
+    const planMoney = Math.abs(Number(prepared.plan?.moneyDelta || 0)) || 0;
+    const argMoney = Math.abs(Number(args.amount || 0)) || 0;
+    const moneyDelta = Math.max(planMoney, argMoney);
     const review = {
       operation: APPLY_FOR.get(name),
       ...visibleArgs,
       summary: prepared.plan?.summary,
       affected: prepared.plan?.affected,
       moneyDelta: prepared.plan?.moneyDelta,
+      ...(moneyDelta > MONEY_SECOND_APPROVER_THRESHOLD && { requiresSecondApprover: true }),
       affectedRecords: prepared.plan?.touched
     };
-    const details = JSON.stringify(review);
-    const approvalMessage = `Approve Heal Ops plan ${ref}?\n${details}`;
+    let approvalMessage = `Approve Heal Ops plan ${ref}?\n${JSON.stringify(review)}`;
+    if (approvalMessage.length > 1800) {
+      review.affectedRecords = summarizeTouched(prepared.plan?.touched);
+      approvalMessage = `Approve Heal Ops plan ${ref}?\n${JSON.stringify(review)}`;
+    }
     if (approvalMessage.length > 1800) {
       return result({ ...preview, approval_error: "The complete plan exceeds the Discord review limit. Use a smaller plan." });
     }
-    const spec = { name: APPLY_FOR.get(name), args: { ...planArgs, token: token.id, ...(requestedBy && { requestedBy }) } };
+    const spec = {
+      name: APPLY_FOR.get(name),
+      requester: identity.origin.developer,
+      moneyDelta,
+      args: { ...planArgs, token: token.id, ...(requestedBy && { requestedBy }) }
+    };
     prune.run(now() - REQUEST_WINDOW);
     save.run(ref, Date.parse(token.expiresAt), channel, JSON.stringify(spec), approvalMessage);
     return result({ ...preview, approval_id: ref, approval_message: approvalMessage, expires_at: token.expiresAt });
@@ -83,6 +104,10 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, n
     }
     const spec = JSON.parse(row.spec);
     if (name !== spec.name) throw new Error("The requested action differs from the reviewed plan");
+    if (Math.abs(Number(spec.moneyDelta || 0)) > MONEY_SECOND_APPROVER_THRESHOLD &&
+        (!spec.requester || identity.origin.developer === spec.requester)) {
+      throw new Error("Repairs with money delta over $100M require approval from a second Developer");
+    }
     if (row.result) return JSON.parse(row.result);
     if (row.expires <= now()) throw new Error("Heal Ops approval expired. Prepare a fresh plan");
     if (reserve.run(reference).changes !== 1) {

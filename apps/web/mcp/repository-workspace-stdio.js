@@ -112,6 +112,9 @@ async function openRepository({ repo, base, messageId, access }) {
   const target = repository.full_name;
   if (target?.toLowerCase() !== fullName.toLowerCase()) throw new Error("The GitHub repository changed");
   const checkout = base || (target.toLowerCase() === "lakesidegamedev/ahdgame" ? "development" : repository.default_branch);
+  if (target.toLowerCase() === "lakesidegamedev/ahdgame" && checkout !== "development") {
+    throw new Error("AHDGame workspaces must branch from development");
+  }
   if (!BRANCH.test(checkout || "") || checkout.includes("..")) throw new Error("Use a valid base branch");
   const id = createHash("sha256").update(JSON.stringify([origin, target, checkout])).digest("hex").slice(0, 32);
   return prepareWorkspace({
@@ -224,7 +227,7 @@ async function ensurePullRequest(config, commit, subject, body) {
   return pr.html_url;
 }
 
-async function publish(config, files, subject, runGit = exec, openPull = ensurePullRequest, body) {
+async function publish(config, files, subject, runGit = exec, openPull = ensurePullRequest, body, { allowWorkflows = false } = {}) {
   if (!files.every(relativeFile) || !subject.trim() || /[\x00-\x1f]/.test(subject)) {
     throw new Error("Use repository-relative files and a single-line commit subject");
   }
@@ -267,6 +270,9 @@ async function publish(config, files, subject, runGit = exec, openPull = ensureP
     if (!staged.length || staged.some(name => !selected(name))) {
       throw new Error("The staged files do not match the requested patch");
     }
+    if (!allowWorkflows && staged.some(name => name.startsWith(".github/workflows/"))) {
+      throw new Error("Modifying .github/workflows requires an explicit workflow request from a Developer");
+    }
     await git("-c", "user.name=Andy Burnham", "-c", "user.email=andy-burnham@users.noreply.github.com",
       "commit", "-m", subject);
     commit = await git("rev-parse", "HEAD");
@@ -278,6 +284,9 @@ async function publish(config, files, subject, runGit = exec, openPull = ensureP
     staged = await changedPaths(config.head, local);
     if (!staged.length || staged.some(name => !selected(name))) {
       throw new Error("The existing commit does not match the requested patch");
+    }
+    if (!allowWorkflows && staged.some(name => name.startsWith(".github/workflows/"))) {
+      throw new Error("Modifying .github/workflows requires an explicit workflow request from a Developer");
     }
   }
   if (currentRemote !== commit) await git("push", `--force-with-lease=${ref}:${expectedRemote}`, remote, `HEAD:${ref}`);
@@ -341,14 +350,16 @@ async function start() {
       files: z.array(z.string().min(1)).min(1), subject: z.string().min(1), body: z.string().optional() },
     async ({ workspace_id, message_id, files, subject, body }) => {
       const config = loadWorkspace(workspace_id);
+      let allowWorkflows = Boolean(process.env.STAFF_REPO_WORKSPACE_FILE);
       if (access) {
-        const { origin } = await access.verify(message_id || config.origin.message);
+        const { origin, message } = await access.verify(message_id || config.origin.message);
         if (origin.message !== config.origin?.message || origin.channel !== config.origin?.channel ||
             origin.developer !== config.origin?.developer) {
           throw new Error("Use the original Developer request that opened this workspace");
         }
+        allowWorkflows = String(message?.content || "").toLowerCase().includes("workflow");
       }
-      const result = await publish(config, files, subject, exec, ensurePullRequest, body);
+      const result = await publish(config, files, subject, exec, ensurePullRequest, body, { allowWorkflows });
       checkpointPublish(config, result, files, subject);
       return result;
     });

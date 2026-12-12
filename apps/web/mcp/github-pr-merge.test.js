@@ -108,12 +108,15 @@ const botId = "333333333333333333";
 const roleId = "444444444444444444";
 const authorId = "555555555555555555";
 
-function discord({ fields = {}, roles = [roleId], previous } = {}) {
+function discord({ fields = {}, roles = [roleId], previous, clock = () => now, extraMessages = {} } = {}) {
   return createDiscordMergeAuthorization({
-    guildId, channelId, botId, roleId, primaryRepo: repo,
+    guildId, channelId, botId, roleId, primaryRepo: repo, now: clock,
     async discord(route) {
       if (route.startsWith("/guilds/")) return { user: { id: authorId }, roles };
       if (route.includes("?before=")) return previous ? [previous] : [];
+      for (const [id, msg] of Object.entries(extraMessages)) {
+        if (route.endsWith(`/messages/${id}`)) return msg;
+      }
       return {
         id: messageId, channel_id: channelId, author: { id: authorId }, mentions: [{ id: botId }],
         content: `<@${botId}> please merge PR #42`, ...fields
@@ -182,4 +185,31 @@ test("rejects role failures and review text describing a merge", async () => {
   ]) {
     await assert.rejects(discord(options)({ url, head, message_id: messageId }));
   }
+});
+
+test("rejects expired merge authorizations", async () => {
+  const authorize = discord({ clock: () => now + 31 * 60_000 });
+  await assert.rejects(authorize({ url, head, message_id: messageId }), /recent Developer authorization/);
+});
+
+test("requires a second Developer for Andy-authored PRs", async () => {
+  const originMsgId = "777777777777777777";
+  const sameAuthor = discord({ extraMessages: { [originMsgId]: { id: originMsgId, author: { id: authorId } } } });
+  const approvalSame = await sameAuthor({ url, head, message_id: messageId });
+  await assert.rejects(approvalSame.verifyNotSameRequester(`andy/${originMsgId}-deadbeef`), /second Developer/);
+
+  const secondAuthor = discord({ extraMessages: { [originMsgId]: { id: originMsgId, author: { id: "666666666666666666" } } } });
+  const approvalSecond = await secondAuthor({ url, head, message_id: messageId });
+  await approvalSecond.verifyNotSameRequester(`andy/${originMsgId}-deadbeef`);
+});
+
+test("requires an explicit proposal reply for promotion bases and workflow changes", async () => {
+  const directAuth = await discord()({ url, head, message_id: messageId });
+  assert.throws(() => directAuth.requireExplicitProposal(), /Promotion merges and workflow changes/);
+
+  const proposal = { author: { id: botId }, channel_id: channelId, content: `Approve merging ${url} at \`${head}\`?` };
+  const replyAuth = await discord({ fields: { content: "Yes", mentions: [], referenced_message: proposal } })({
+    url, head, message_id: messageId
+  });
+  replyAuth.requireExplicitProposal();
 });

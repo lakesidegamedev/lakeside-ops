@@ -148,3 +148,16 @@ test("hydrates the public npm lock without forwarding credentials or reaching pr
     "node_modules/auth": { resolved: "https://user:password@registry.npmjs.org/package.tgz", integrity: "sha512-auth" }
   } }), [{ url, integrity: "sha512-fixture" }]);
 });
+
+test("publish refuses .github/workflows changes unless explicitly authorized", async () => {
+  const workflowFile = ".github/workflows/deploy.yml";
+  const { git } = gitFixture();
+  const workflowGit = async (command, args) => {
+    const flags = args.slice(6);
+    if (flags[0] === "diff" && flags.includes("--name-only")) return { stdout: workflowFile + "\0" };
+    return git(command, args);
+  };
+  await assert.rejects(publish(config, [workflowFile], subject, workflowGit), /explicit workflow request/);
+  const allowed = await publish(config, [workflowFile], subject, workflowGit, undefined, undefined, { allowWorkflows: true });
+  assert.equal(allowed.commit, patch);
+});
