@@ -14,7 +14,7 @@ const READ = new Set([
   "heal_lookup", "heal_list", "heal_status", "heal_detect", "heal_verify", "heal_history",
   "heal_query", "heal_count", "heal_collections", "heal_scaffold"
 ]);
-const allowed = name => READ.has(name) || APPLY_FOR.has(name) || APPLY.has(name);
+const allowed = name => READ.has(name) || APPLY_FOR.has(name) || APPLY.has(name) || name === "heal_batch_plan";
 const MESSAGE = { type: "string", pattern: "^\\d{17,22}$", description: "Triggering Discord Developer message ID" };
 const GRANT = { type: "string", pattern: "^[a-f0-9]{16,32}$", description: "Optional button grant ID from a #dev-bot escalation button" };
 const REFERENCE = { type: "string", pattern: "^[a-f0-9]{16}$", description: "Approval reference returned by Heal Ops planning" };
@@ -80,6 +80,8 @@ function createStaffHealOps({
   const load = db.prepare("SELECT * FROM staff_heal_approval WHERE ref = ? AND channel = ?");
   const reserve = db.prepare("UPDATE staff_heal_approval SET state = 'applying' WHERE ref = ? AND state = 'pending'");
   const finish = db.prepare("UPDATE staff_heal_approval SET state = 'done', result = ? WHERE ref = ?");
+  const markPartial = db.prepare("UPDATE staff_heal_approval SET state = 'partial', result = ? WHERE ref = ?");
+  const rollbackPending = db.prepare("UPDATE staff_heal_approval SET state = 'pending' WHERE ref = ? AND state = 'applying'");
   const prune = db.prepare("DELETE FROM staff_heal_approval WHERE expires < ? AND state != 'applying'");
   const loadGrant = db.prepare("SELECT developer, expires FROM staff_heal_grant WHERE grant_id = ? AND channel = ?");
 
@@ -196,6 +198,135 @@ function createStaffHealOps({
     });
   }
 
+  function buildCardExpiry(earliestUpstreamMs) {
+    const cardExpiresMs = cardTtlMs > 0 ? Math.max(earliestUpstreamMs, now() + cardTtlMs) : earliestUpstreamMs;
+    return { cardExpiresMs, cardExpiresIso: new Date(cardExpiresMs).toISOString() };
+  }
+
+  async function planBatch(args, identity) {
+    if (!Array.isArray(args.steps) || args.steps.length < 1 || args.steps.length > 50) {
+      throw new Error("heal_batch_plan requires between 1 and 50 steps");
+    }
+    const ticketNum = Number(args.ticket_number);
+    const ticketNumber = Number.isInteger(ticketNum) && ticketNum > 0 ? ticketNum : null;
+    const operator = `Andy for Developer ${identity.origin.developer}`;
+    const preparedSteps = [];
+    let totalAffected = 0;
+    let totalMoneyDelta = 0;
+    let earliestUpstreamMs = Infinity;
+    let firstEnv = "prod";
+
+    for (let i = 0; i < args.steps.length; i++) {
+      const entry = args.steps[i] || {};
+      if (!APPLY_FOR.has(entry.tool) || !entry.args || typeof entry.args !== "object" || Array.isArray(entry.args)) {
+        throw new Error(`Batch step ${i + 1} must name an allowed plan tool and plain args object`);
+      }
+      const { requestedBy, ticket_number: _tn, message_id: _mid, grant_id: _gid, ...stepPlanArgs } = entry.args;
+      if (i === 0 && stepPlanArgs.env) firstEnv = stepPlanArgs.env;
+      const upstreamResult = await upstream.callTool({
+        name: entry.tool,
+        arguments: { ...stepPlanArgs, operator }
+      });
+      if (upstreamResult.isError) {
+        throw new Error(`Batch step ${i + 1} failed: ${upstreamResult.content?.[0]?.text || "dry-run error"}`);
+      }
+      const prepared = JSON.parse(upstreamResult.content[0].text);
+      const { token } = prepared;
+      const upstreamExpiresMs = Date.parse(token?.expiresAt);
+      if (!token?.id || !Number.isFinite(upstreamExpiresMs)) {
+        throw new Error(`Batch step ${i + 1} could not stage (no confirmation token returned)`);
+      }
+      const planMoney = Math.abs(Number(prepared.plan?.moneyDelta || 0)) || 0;
+      const argMoney = Math.abs(Number(stepPlanArgs.amount || 0)) || 0;
+      const stepMoney = Math.max(planMoney, argMoney);
+      const stepAffected = Number.isFinite(Number(prepared.plan?.affected)) ? Number(prepared.plan.affected) : null;
+      if (stepAffected !== null) totalAffected += stepAffected;
+      totalMoneyDelta += stepMoney;
+      earliestUpstreamMs = Math.min(earliestUpstreamMs, upstreamExpiresMs);
+      const label = String(entry.label || prepared.plan?.summary || `${APPLY_FOR.get(entry.tool)} (${stepPlanArgs.collection || "record"})`).slice(0, 120);
+      preparedSteps.push({
+        label,
+        name: APPLY_FOR.get(entry.tool),
+        planName: entry.tool,
+        planArgs: stepPlanArgs,
+        upstreamExpiresAt: upstreamExpiresMs,
+        expectedAffected: stepAffected,
+        moneyDelta: stepMoney,
+        args: { ...stepPlanArgs, token: token.id, ...(requestedBy && { requestedBy }) }
+      });
+    }
+
+    const ref = randomBytes(8).toString("hex");
+    const batchSummary = String(args.summary || preparedSteps.map(s => s.label).join("; ")).slice(0, 800);
+    const { cardExpiresMs, cardExpiresIso } = buildCardExpiry(earliestUpstreamMs);
+    const spec = {
+      kind: "batch",
+      name: "heal_batch_apply",
+      requester: identity.origin.developer,
+      moneyDelta: totalMoneyDelta,
+      ...(ticketNumber && { ticketNumber }),
+      summary: batchSummary,
+      steps: preparedSteps
+    };
+    const review = {
+      operation: `heal_batch_apply (${preparedSteps.length} steps)`,
+      summary: batchSummary.slice(0, 300),
+      stepCount: preparedSteps.length,
+      affected: totalAffected,
+      moneyDelta: totalMoneyDelta,
+      ...(totalMoneyDelta > MONEY_SECOND_APPROVER_THRESHOLD && { requiresSecondApprover: true }),
+      steps: preparedSteps.map(s => s.label).slice(0, 8)
+    };
+    let approvalMessage = `Approve Heal Ops batch ${ref}?\n${JSON.stringify(review)}`;
+    if (approvalMessage.length > 1800) {
+      approvalMessage = `Approve Heal Ops batch ${ref}?\n${JSON.stringify({
+        operation: review.operation,
+        stepCount: review.stepCount,
+        affected: review.affected,
+        moneyDelta: review.moneyDelta,
+        ...(review.requiresSecondApprover && { requiresSecondApprover: true })
+      })}`;
+    }
+    prune.run(now() - Math.max(REQUEST_WINDOW, cardTtlMs));
+    save.run(ref, cardExpiresMs, channel, JSON.stringify(spec), approvalMessage);
+    let planCard = null;
+    if (typeof postPlanCard === "function") {
+      try {
+        planCard = await postPlanCard({
+          ref,
+          operation: `heal_batch_apply (${preparedSteps.length} steps)`,
+          env: firstEnv,
+          collection: preparedSteps.length === 1 ? preparedSteps[0].planArgs?.collection || null : "batch",
+          summary: batchSummary,
+          affected: totalAffected,
+          moneyDelta: totalMoneyDelta,
+          requiresSecondApprover: totalMoneyDelta > MONEY_SECOND_APPROVER_THRESHOLD,
+          expiresAt: cardExpiresIso,
+          stepCount: preparedSteps.length,
+          stepSummaries: preparedSteps.map(s => s.label)
+        });
+      } catch {
+        planCard = null;
+      }
+    }
+    return result({
+      ok: true,
+      batch: true,
+      approval_id: ref,
+      step_count: preparedSteps.length,
+      total_affected: totalAffected,
+      total_money_delta: totalMoneyDelta,
+      expires_at: cardExpiresIso,
+      ...(planCard?.id
+        ? {
+            plan_card_posted: true,
+            plan_card_message_id: planCard.id,
+            next_step: "The Apply All batch card is already posted in Discord. Tell the dev to click Apply All on that card — do not ask them to reply yes and do not paste JSON."
+          }
+        : { approval_message: approvalMessage })
+    });
+  }
+
   function inspectApplyResponse(response) {
     const text = response?.content?.[0]?.text || "";
     let parsed = null;
@@ -204,7 +335,7 @@ function createStaffHealOps({
     }
     const failed = Boolean(response?.isError) || Boolean(parsed && parsed.ok === false);
     const errText = failed ? String(parsed?.error || parsed?.message || text || "") : "";
-    return { failed, errText };
+    return { failed, errText, parsed };
   }
 
   async function refreshUpstreamToken(spec, developerId) {
@@ -238,12 +369,55 @@ function createStaffHealOps({
     return fresh.token.id;
   }
 
+  async function executeSingleStep(step, developerId, onPreApplyError) {
+    const runUpstreamApply = tokenId => upstream.callTool({
+      name: step.name,
+      arguments: {
+        ...step.args,
+        token: tokenId,
+        operator: `Andy for Developer ${developerId}`,
+        confirmAdminApply: true,
+        ...(step.args.env === "prod" && { confirmProd: true })
+      }
+    });
+    let activeToken = step.args.token;
+    let refreshed = false;
+    if (step.planName && step.upstreamExpiresAt && now() >= step.upstreamExpiresAt - 15_000) {
+      try {
+        activeToken = await refreshUpstreamToken(step, developerId);
+        refreshed = true;
+      } catch (error) {
+        if (onPreApplyError) onPreApplyError();
+        throw error;
+      }
+    }
+    let response = await runUpstreamApply(activeToken);
+    let status = inspectApplyResponse(response);
+    if (status.failed && !refreshed && step.planName) {
+      const lowered = status.errText.toLowerCase();
+      if (lowered.includes("expired") || lowered.includes("turn") || lowered.includes("token")) {
+        try {
+          activeToken = await refreshUpstreamToken(step, developerId);
+        } catch (error) {
+          if (onPreApplyError) onPreApplyError();
+          throw error;
+        }
+        response = await runUpstreamApply(activeToken);
+        status = inspectApplyResponse(response);
+      }
+    }
+    return { response, ...status };
+  }
+
   async function applyByRef(reference, developerId, expectedName) {
     const row = load.get(reference, channel);
     if (!row) throw new Error(`Unknown Heal Ops approval reference ${reference} for this channel`);
     const spec = JSON.parse(row.spec);
     if (expectedName && expectedName !== spec.name) {
       throw new Error("The requested action differs from the reviewed plan");
+    }
+    if (row.state === "partial") {
+      throw new Error("This batch partially applied earlier. Check the Heal Ops receipts before retrying");
     }
     if (row.result) {
       return {
@@ -264,45 +438,90 @@ function createStaffHealOps({
     if (reserve.run(reference).changes !== 1) {
       throw new Error("This repair already started. Check the Heal Ops receipt before retrying");
     }
-    const rollbackPending = db.prepare("UPDATE staff_heal_approval SET state = 'pending' WHERE ref = ? AND state = 'applying'");
-    const runUpstreamApply = tokenId => upstream.callTool({
-      name: spec.name,
-      arguments: {
-        ...spec.args,
-        token: tokenId,
-        operator: `Andy for Developer ${developerId}`,
-        confirmAdminApply: true,
-        ...(spec.args.env === "prod" && { confirmProd: true })
-      }
-    });
-    let activeToken = spec.args.token;
-    let refreshed = false;
-    if (spec.planName && spec.upstreamExpiresAt && now() >= spec.upstreamExpiresAt - 15_000) {
-      try {
-        activeToken = await refreshUpstreamToken(spec, developerId);
-        refreshed = true;
-      } catch (error) {
-        rollbackPending.run(reference);
-        throw error;
-      }
-    }
-    let response = await runUpstreamApply(activeToken);
-    let status = inspectApplyResponse(response);
-    let failed = status.failed;
-    if (failed && !refreshed && spec.planName) {
-      const lowered = status.errText.toLowerCase();
-      if (lowered.includes("expired") || lowered.includes("turn") || lowered.includes("token")) {
+    if (spec.kind === "batch") {
+      const completed = [];
+      let totalAffected = 0;
+      for (let i = 0; i < spec.steps.length; i++) {
+        const step = spec.steps[i];
         try {
-          activeToken = await refreshUpstreamToken(spec, developerId);
+          const outcome = await executeSingleStep(
+            step,
+            developerId,
+            completed.length === 0 ? () => rollbackPending.run(reference) : null
+          );
+          if (outcome.failed) {
+            if (completed.length === 0) {
+              rollbackPending.run(reference);
+              return {
+                ...outcome.response,
+                ticketNumber: spec.ticketNumber || null,
+                requester: spec.requester || null
+              };
+            }
+            const partialPayload = {
+              ok: false,
+              batch: true,
+              appliedCount: completed.length,
+              totalSteps: spec.steps.length,
+              failedStep: i + 1,
+              failedLabel: step.label,
+              error: outcome.errText || "Step failed",
+              runs: completed
+            };
+            markPartial.run(JSON.stringify(partialPayload), reference);
+            return {
+              isError: true,
+              content: [{ type: "text", text: JSON.stringify(partialPayload) }],
+              ticketNumber: spec.ticketNumber || null,
+              requester: spec.requester || null
+            };
+          }
+          const runId = outcome.parsed?.runId || null;
+          const stepAffected = Number.isFinite(Number(outcome.parsed?.affected))
+            ? Number(outcome.parsed.affected)
+            : (step.expectedAffected ?? 0);
+          totalAffected += stepAffected;
+          completed.push({ step: i + 1, label: step.label, runId, affected: stepAffected });
         } catch (error) {
-          rollbackPending.run(reference);
-          throw error;
+          if (completed.length === 0) throw error;
+          const partialPayload = {
+            ok: false,
+            batch: true,
+            appliedCount: completed.length,
+            totalSteps: spec.steps.length,
+            failedStep: i + 1,
+            failedLabel: step.label,
+            error: error.message || "Step error",
+            runs: completed
+          };
+          markPartial.run(JSON.stringify(partialPayload), reference);
+          return {
+            isError: true,
+            content: [{ type: "text", text: JSON.stringify(partialPayload) }],
+            ticketNumber: spec.ticketNumber || null,
+            requester: spec.requester || null
+          };
         }
-        response = await runUpstreamApply(activeToken);
-        status = inspectApplyResponse(response);
-        failed = status.failed;
       }
+      const batchResponse = result({
+        ok: true,
+        batch: true,
+        appliedCount: completed.length,
+        totalSteps: spec.steps.length,
+        affected: totalAffected,
+        moneyDelta: spec.moneyDelta,
+        runIds: completed.map(r => r.runId).filter(Boolean),
+        runs: completed
+      });
+      finish.run(JSON.stringify(batchResponse), reference);
+      return {
+        ...batchResponse,
+        ticketNumber: spec.ticketNumber || null,
+        requester: spec.requester || null
+      };
     }
+
+    const { response, failed } = await executeSingleStep(spec, developerId, () => rollbackPending.run(reference));
     if (!failed) {
       finish.run(JSON.stringify(response), reference);
     } else {
@@ -351,7 +570,34 @@ function createStaffHealOps({
             }) },
           required: [...(tool.inputSchema.required || [])]
         } };
-      })
+      }).concat([{
+        name: "heal_batch_plan",
+        description: "Stage multiple Heal Ops repairs (1-50 steps, e.g. multiple companies or follow-up writes) together into ONE 4-hour Apply All approval card in #dev-bot instead of separate cards.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            summary: { type: "string", description: "Short plain-English summary of what the batch repairs together" },
+            ticket_number: { type: "integer", description: "Optional support ticket number this batch belongs to" },
+            message_id: MESSAGE,
+            grant_id: GRANT,
+            steps: {
+              type: "array",
+              minItems: 1,
+              maxItems: 50,
+              items: {
+                type: "object",
+                properties: {
+                  tool: { type: "string", enum: ["heal_plan", "heal_adhoc_plan", "heal_compensate_plan"] },
+                  label: { type: "string", description: "Short label for this step shown on the card" },
+                  args: { type: "object", description: "Arguments for the underlying plan tool (excluding message_id/grant_id)" }
+                },
+                required: ["tool", "args"]
+              }
+            }
+          },
+          required: ["steps"]
+        }
+      }])
     };
   }
 
@@ -369,6 +615,7 @@ function createStaffHealOps({
       return upstream.callTool({ name, arguments: { env: args.env, runId: args.runId, confirmAdminApply: true } });
     }
     if (APPLY.has(name)) return apply(name, args.approval_id, identity);
+    if (name === "heal_batch_plan") return planBatch(args, identity);
     if (APPLY_FOR.has(name)) return plan(name, args, identity);
     return upstream.callTool({ name, arguments: args });
   }

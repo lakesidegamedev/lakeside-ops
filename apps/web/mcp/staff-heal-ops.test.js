@@ -97,7 +97,7 @@ test("an interrupted write cannot be repeated without checking the receipt", asy
 test("preserves the lookup and rejects unknown tool names and unverified database reads", async t => {
   const ops = setup(t);
   const { tools } = await ops.listTools();
-  assert.deepEqual(tools.map(tool => tool.name), ["heal_lookup", "heal_query", "heal_adhoc_plan", "heal_adhoc_apply"]);
+  assert.deepEqual(tools.map(tool => tool.name), ["heal_lookup", "heal_query", "heal_adhoc_plan", "heal_adhoc_apply", "heal_batch_plan"]);
   ops.removeRole();
   await assert.rejects(ops.call("heal_query"), /Developer role required/);
   await assert.rejects(ops.call("heal_future_writer"), /Unknown/);
@@ -205,4 +205,89 @@ test("card keeps 4-hour TTL and safely refreshes expired upstream token on Apply
   affected = 1;
   const recovered = await ops.applyByRef(preview2.approval_id, developer);
   assert.equal(JSON.parse(recovered.content[0].text).ok, true);
+});
+
+test("heal_batch_plan stages one card, sums $100M check, refreshes tokens, and applies all steps", async t => {
+  let seq = 0;
+  const cards = [];
+  const ops = setup(t, {
+    async postPlanCard(card) { cards.push(card); return { id: "777777777777777777" }; },
+    async onCall(call, currentNow) {
+      if (call.name === "heal_adhoc_plan") {
+        seq += 1;
+        return { content: [{ text: JSON.stringify({
+          plan: { summary: `Fix ${call.arguments.filter?.name}`, affected: 1, moneyDelta: call.arguments.amount || 0 },
+          token: { id: `btok-${seq}`, expiresAt: new Date(currentNow + 60_000).toISOString() }
+        }) }] };
+      }
+      return { content: [{ text: JSON.stringify({ ok: true, runId: `run-${call.arguments.token}`, affected: 1 }) }] };
+    }
+  });
+  const res = await ops.call("heal_batch_plan", {
+    ticket_number: 1979,
+    summary: "Fix three corps at once",
+    steps: [
+      { tool: "heal_adhoc_plan", label: "Corp A ($60M)", args: { env: "prod", collection: "corporations", filter: { name: "A" }, expectedMax: 1, amount: 60_000_000, action: { kind: "unset", unset: ["x"] } } },
+      { tool: "heal_adhoc_plan", label: "Corp B ($60M)", args: { env: "prod", collection: "corporations", filter: { name: "B" }, expectedMax: 1, amount: 60_000_000, action: { kind: "unset", unset: ["x"] } } },
+      { tool: "heal_adhoc_plan", label: "Corp C ($0)", args: { env: "prod", collection: "corporations", filter: { name: "C" }, expectedMax: 1, action: { kind: "unset", unset: ["x"] } } }
+    ]
+  });
+  const preview = JSON.parse(res.content[0].text);
+  assert.equal(preview.batch, true);
+  assert.equal(preview.step_count, 3);
+  assert.equal(preview.total_affected, 3);
+  assert.equal(preview.total_money_delta, 120_000_000);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].stepCount, 3);
+  assert.equal(cards[0].requiresSecondApprover, true);
+
+  await assert.rejects(
+    ops.applyByRef(preview.approval_id, developer),
+    err => err.code === "second_approver_required"
+  );
+  ops.advance(25 * 60_000);
+  const applied = await ops.applyByRef(preview.approval_id, "555555555555555555");
+  const parsed = JSON.parse(applied.content[0].text);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.appliedCount, 3);
+  assert.equal(parsed.totalSteps, 3);
+  assert.equal(parsed.runIds.length, 3);
+  assert.equal(applied.ticketNumber, 1979);
+});
+
+test("heal_batch_plan marks partial failure and refuses blind replay", async t => {
+  let stepNum = 0;
+  const ops = setup(t, {
+    async postPlanCard() { return { id: "666666666666666666" }; },
+    async onCall(call, currentNow) {
+      if (call.name === "heal_adhoc_plan") {
+        stepNum += 1;
+        return { content: [{ text: JSON.stringify({
+          plan: { summary: "Step", affected: 1, moneyDelta: 0 },
+          token: { id: `ptok-${stepNum}`, expiresAt: new Date(currentNow + 60_000).toISOString() }
+        }) }] };
+      }
+      if (call.arguments.token === "ptok-2") {
+        return { isError: true, content: [{ text: '{"ok":false,"error":"Document vanished"}' }] };
+      }
+      return { content: [{ text: '{"ok":true,"runId":"run-1","affected":1}' }] };
+    }
+  });
+  const res = await ops.call("heal_batch_plan", {
+    summary: "Two steps",
+    steps: [
+      { tool: "heal_adhoc_plan", label: "First", args: { env: "prod", collection: "corporations", filter: { _id: "1" }, expectedMax: 1, action: { kind: "unset", unset: ["x"] } } },
+      { tool: "heal_adhoc_plan", label: "Second", args: { env: "prod", collection: "corporations", filter: { _id: "2" }, expectedMax: 1, action: { kind: "unset", unset: ["x"] } } }
+    ]
+  });
+  const preview = JSON.parse(res.content[0].text);
+  const out = await ops.applyByRef(preview.approval_id, developer);
+  assert.equal(out.isError, true);
+  const body = JSON.parse(out.content[0].text);
+  assert.equal(body.appliedCount, 1);
+  assert.equal(body.failedStep, 2);
+  await assert.rejects(
+    ops.applyByRef(preview.approval_id, developer),
+    err => err.message.includes("partially applied")
+  );
 });

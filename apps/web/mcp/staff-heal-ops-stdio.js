@@ -43,9 +43,14 @@ async function start() {
     const filterLine = card.visibleArgs?.filter ? `- **Filter:** \`${JSON.stringify(card.visibleArgs.filter).slice(0, 300)}\`` : null;
     const actionLine = card.visibleArgs?.action ? `- **Action:** \`${JSON.stringify(card.visibleArgs.action).slice(0, 400)}\`` : null;
     const amountLine = card.visibleArgs?.amount !== undefined ? `- **Amount:** ${card.visibleArgs.amount}` : null;
+    const stepLines = Array.isArray(card.stepSummaries) && card.stepSummaries.length
+      ? card.stepSummaries.slice(0, 12).map((label, idx) => `  ${idx + 1}. ${label}`)
+          .concat(card.stepSummaries.length > 12 ? [`  …and ${card.stepSummaries.length - 12} more step(s)`] : [])
+      : [];
     const lines = [
       card.summary ? card.summary.slice(0, 900) : "Prepared Heal Ops repair.",
-      card.collection ? `- **Collection:** \`${card.collection}\`` : null,
+      ...(stepLines.length ? ["- **Steps:**", ...stepLines] : []),
+      card.collection && !stepLines.length ? `- **Collection:** \`${card.collection}\`` : null,
       filterLine,
       actionLine,
       amountLine,
@@ -54,6 +59,10 @@ async function start() {
       card.requiresSecondApprover ? "- **Second approver:** ⚠️ Over $100M — a different Developer must click Apply" : null,
       Number.isFinite(expiresUnix) ? `- **Expires:** <t:${expiresUnix}:R>` : null
     ].filter(Boolean);
+    const title = card.stepCount
+      ? `Heal Ops Batch Plan ${card.ref} (${card.stepCount} steps · ${card.env})`
+      : `Heal Ops Plan ${card.ref} (${card.env})`;
+    const applyLabel = card.stepCount ? `Apply All (${card.stepCount})` : "Apply Heal";
     const response = await fetch(`https://discord.com/api/v10/channels/${channel}/messages`, {
       method: "POST",
       headers: {
@@ -63,7 +72,7 @@ async function start() {
       },
       body: JSON.stringify({
         embeds: [{
-          title: `Heal Ops Plan ${card.ref} (${card.env})`,
+          title,
           description: lines.join("\n").slice(0, 3500),
           color: card.requiresSecondApprover ? 0xf59e0b : 0x10b981,
           footer: { text: `${card.operation} · Plan ${card.ref}` }
@@ -71,7 +80,7 @@ async function start() {
         components: [{
           type: 1,
           components: [
-            { type: 2, style: 3, label: "Apply Heal", custom_id: `heal_apply:${card.ref}` },
+            { type: 2, style: 3, label: applyLabel, custom_id: `heal_apply:${card.ref}` },
             { type: 2, style: 4, label: "Cancel", custom_id: `heal_cancel:${card.ref}` }
           ]
         }]
