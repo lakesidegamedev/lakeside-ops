@@ -30,6 +30,31 @@ function summarizeTouched(touched) {
   };
 }
 
+function summarizeArgs(visibleArgs) {
+  const compact = {};
+  for (const [key, value] of Object.entries(visibleArgs)) {
+    const serialized = JSON.stringify(value);
+    if (serialized && serialized.length > 300) {
+      if (Array.isArray(value)) compact[key] = { count: value.length, truncated: true };
+      else if (value && typeof value === "object") compact[key] = { keys: Object.keys(value).slice(0, 12), truncated: true };
+      else compact[key] = String(value).slice(0, 120) + "...";
+    } else {
+      compact[key] = value;
+    }
+  }
+  return compact;
+}
+
+function containsExactBlock(content, block) {
+  if (typeof content !== "string" || !block) return false;
+  const idx = content.indexOf(block);
+  if (idx === -1) return false;
+  const beforeOk = idx === 0 || content[idx - 1] === "\n";
+  const afterIdx = idx + block.length;
+  const afterOk = afterIdx === content.length || content[afterIdx] === "\n";
+  return beforeOk && afterOk;
+}
+
 function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, now = Date.now }) {
   const db = new DatabaseSync(file);
   db.exec(`CREATE TABLE IF NOT EXISTS staff_heal_approval (
@@ -77,9 +102,21 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, n
       affectedRecords: prepared.plan?.touched
     };
     let approvalMessage = `Approve Heal Ops plan ${ref}?\n${JSON.stringify(review)}`;
-    if (approvalMessage.length > 1800) {
+    if (approvalMessage.length > 1500) {
       review.affectedRecords = summarizeTouched(prepared.plan?.touched);
       approvalMessage = `Approve Heal Ops plan ${ref}?\n${JSON.stringify(review)}`;
+    }
+    if (approvalMessage.length > 1500) {
+      const compactReview = {
+        operation: review.operation,
+        ...summarizeArgs(visibleArgs),
+        summary: review.summary,
+        affected: review.affected,
+        moneyDelta: review.moneyDelta,
+        ...(review.requiresSecondApprover && { requiresSecondApprover: true }),
+        affectedRecords: review.affectedRecords
+      };
+      approvalMessage = `Approve Heal Ops plan ${ref}?\n${JSON.stringify(compactReview)}`;
     }
     if (approvalMessage.length > 1800) {
       return result({ ...preview, approval_error: "The complete plan exceeds the Discord review limit. Use a smaller plan." });
@@ -99,7 +136,7 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, n
     const row = load.get(reference, channel);
     const reply = identity.message.referenced_message;
     if (!row || !APPROVE.test(identity.text) || reply?.author?.id !== botId ||
-        reply.channel_id !== channel || reply.content?.trim() !== row.message) {
+        reply.channel_id !== channel || !containsExactBlock(reply.content?.trim(), row.message)) {
       throw new Error("This repair needs a verified Developer reply to Andy's exact Heal Ops plan");
     }
     const spec = JSON.parse(row.spec);
@@ -137,7 +174,11 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, n
           description: "Apply the stored Heal Ops plan after a verified Developer approves it in reply to Andy. Use the same approval ID and the triggering approval message ID.",
           inputSchema: { type: "object", properties: { approval_id: REFERENCE, message_id: MESSAGE },
             required: ["approval_id", "message_id"] } };
-        return { ...tool, inputSchema: {
+        return { ...tool,
+          ...(APPLY_FOR.has(tool.name) && {
+            description: `${tool.description || ""} Stage the plan and include approval_message verbatim as its own block in your Discord reply; never call apply in the same turn.`.trim()
+          }),
+          inputSchema: {
           ...tool.inputSchema, properties: { ...properties, message_id: MESSAGE,
             ...(APPLY_FOR.has(tool.name) && { requestedBy: { type: "string", description: "Game staff account ID required for a financial credit" } }) },
           required: [...(tool.inputSchema.required || []), "message_id"]

@@ -130,6 +130,6 @@ test("summarizes oversized touched records so large documents still produce an a
   const preview = await ops.prepare();
   assert(!preview.approval_error);
   assert(preview.approval_message.length <= 1800);
-  ops.authorize(preview.approval_message);
+  ops.authorize(`Staged repair:\n${preview.approval_message}\nReply yes to confirm.`);
   assert.match((await ops.call("heal_adhoc_apply", { approval_id: preview.approval_id })).content[0].text, /fixture/);
 });
