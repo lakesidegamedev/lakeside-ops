@@ -45,9 +45,9 @@ function setup(t, { fail = false, sandbox = false, moneyDelta = 0, touched, post
   return { ...ops, calls, call, authorize(text, replyOptions = {}, actor = developer) {
     currentDeveloper = actor;
     message = { content: "Approve", referenced_message: { content: text, channel_id: channel, author: { id: botId }, ...replyOptions } };
-  }, advance(ms = 65_000) { now = TIME + ms; }, removeRole() { validDeveloper = false; }, async prepare() {
+  }, advance(ms = 65_000) { now = TIME + ms; }, removeRole() { validDeveloper = false; }, async prepare(extra = {}) {
     const data = await call("heal_adhoc_plan", { env: sandbox ? "sandbox" : "prod", collection: "corporations",
-      filter: { _id: rowId }, expectedMax: 1, action: { kind: "unset", unset: ["pendingDivestiture"] } });
+      filter: { _id: rowId }, expectedMax: 1, action: { kind: "unset", unset: ["pendingDivestiture"] }, ...extra });
     return JSON.parse(data.content[0].text);
   } };
 }
@@ -140,9 +140,12 @@ test("posts plan card on prepare and applies cleanly via applyByRef with second-
     moneyDelta: 150_000_000,
     async postPlanCard(card) { cards.push(card); return { id: "999999999999999999" }; }
   });
-  const preview = await ops.prepare();
+  const preview = await ops.prepare({ ticket_number: 1979 });
   assert.equal(preview.plan_card_posted, true);
   assert.equal(preview.plan_card_message_id, "999999999999999999");
+  assert.equal(preview.approval_message, undefined);
+  assert.equal(typeof preview.next_step, "string");
+  assert.equal(ops.calls[0].arguments.ticket_number, undefined);
   assert.equal(cards.length, 1);
   assert.equal(cards[0].requiresSecondApprover, true);
   await assert.rejects(
@@ -151,8 +154,12 @@ test("posts plan card on prepare and applies cleanly via applyByRef with second-
   );
   const applied = await ops.applyByRef(preview.approval_id, "555555555555555555");
   assert(applied.content[0].text.includes("fixture"));
+  assert.equal(applied.ticketNumber, 1979);
+  assert.equal(applied.requester, developer);
   const cached = await ops.applyByRef(preview.approval_id, "555555555555555555");
   assert.equal(cached.alreadyApplied, true);
+  assert.equal(cached.ticketNumber, 1979);
+  assert.equal(cached.requester, developer);
   assert.deepEqual(cached.content, applied.content);
   assert.equal(ops.calls.length, 2);
   const opsExpired = setup(t);

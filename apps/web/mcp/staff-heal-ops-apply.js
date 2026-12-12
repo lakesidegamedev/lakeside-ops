@@ -61,7 +61,13 @@ async function main() {
         if (parseErr.message !== text && !parseErr.message.includes("JSON")) throw parseErr;
       }
     }
-    process.stdout.write(JSON.stringify({ ok: true, alreadyApplied: Boolean(result?.alreadyApplied), result }));
+    process.stdout.write(JSON.stringify({
+      ok: true,
+      alreadyApplied: Boolean(result?.alreadyApplied),
+      ticketNumber: result?.ticketNumber || null,
+      requester: result?.requester || null,
+      result
+    }));
   } finally {
     ops.close();
     await upstream.close().catch(() => {});

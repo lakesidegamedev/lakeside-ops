@@ -92,7 +92,9 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, p
   }
 
   async function plan(name, args, identity) {
-    const { requestedBy, ...planArgs } = args;
+    const { requestedBy, ticket_number: rawTicketNumber, ...planArgs } = args;
+    const ticketNum = Number(rawTicketNumber);
+    const ticketNumber = Number.isInteger(ticketNum) && ticketNum > 0 ? ticketNum : null;
     const operator = `Andy for Developer ${identity.origin.developer}`;
     const upstreamResult = await upstream.callTool({ name, arguments: { ...planArgs, operator } });
     if (upstreamResult.isError) return upstreamResult;
@@ -138,6 +140,7 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, p
       name: APPLY_FOR.get(name),
       requester: identity.origin.developer,
       moneyDelta,
+      ...(ticketNumber && { ticketNumber }),
       args: { ...planArgs, token: token.id, ...(requestedBy && { requestedBy }) }
     };
     prune.run(now() - REQUEST_WINDOW);
@@ -164,9 +167,14 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, p
     return result({
       ...preview,
       approval_id: ref,
-      approval_message: approvalMessage,
       expires_at: token.expiresAt,
-      ...(planCard?.id && { plan_card_posted: true, plan_card_message_id: planCard.id })
+      ...(planCard?.id
+        ? {
+            plan_card_posted: true,
+            plan_card_message_id: planCard.id,
+            next_step: "The Apply Heal / Cancel card is already posted in Discord. Tell the dev to click Apply Heal on that card — do not ask them to reply yes and do not paste JSON."
+          }
+        : { approval_message: approvalMessage })
     });
   }
 
@@ -177,7 +185,14 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, p
     if (expectedName && expectedName !== spec.name) {
       throw new Error("The requested action differs from the reviewed plan");
     }
-    if (row.result) return { ...JSON.parse(row.result), alreadyApplied: true };
+    if (row.result) {
+      return {
+        ...JSON.parse(row.result),
+        alreadyApplied: true,
+        ticketNumber: spec.ticketNumber || null,
+        requester: spec.requester || null
+      };
+    }
     if (row.state === "cancelled") throw new Error("This Heal Ops plan was cancelled");
     if (row.expires <= now()) throw new Error("Heal Ops approval expired. Prepare a fresh plan");
     if (Math.abs(Number(spec.moneyDelta || 0)) > MONEY_SECOND_APPROVER_THRESHOLD &&
@@ -207,7 +222,11 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, p
     } else {
       db.prepare("UPDATE staff_heal_approval SET state = 'pending' WHERE ref = ? AND state = 'applying'").run(reference);
     }
-    return response;
+    return {
+      ...response,
+      ticketNumber: spec.ticketNumber || null,
+      requester: spec.requester || null
+    };
   }
 
   async function apply(name, reference, identity) {
@@ -240,7 +259,10 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, p
           }),
           inputSchema: {
           ...tool.inputSchema, properties: { ...properties, message_id: MESSAGE, grant_id: GRANT,
-            ...(APPLY_FOR.has(tool.name) && { requestedBy: { type: "string", description: "Game staff account ID required for a financial credit" } }) },
+            ...(APPLY_FOR.has(tool.name) && {
+              requestedBy: { type: "string", description: "Game staff account ID required for a financial credit" },
+              ticket_number: { type: "integer", description: "Optional support ticket number this repair belongs to" }
+            }) },
           required: [...(tool.inputSchema.required || [])]
         } };
       })
