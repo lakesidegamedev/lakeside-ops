@@ -203,6 +203,21 @@ function createStaffHealOps({
     return { cardExpiresMs, cardExpiresIso: new Date(cardExpiresMs).toISOString() };
   }
 
+  function describeStageFailure(prepared) {
+    if (prepared?.ok === false || prepared?.error) {
+      return prepared.error || prepared.reason || prepared.message || "upstream rejected plan";
+    }
+    const guardNotes = Array.isArray(prepared?.guards)
+      ? prepared.guards
+          .filter(g => g && (g.ok === false || g.passed === false || g.status === "fail" || g.status === "block"))
+          .map(g => g.reason || g.message || g.detail || g.name)
+          .filter(Boolean)
+      : [];
+    if (guardNotes.length > 0) return guardNotes.join("; ");
+    if (prepared?.plan?.affected === 0) return "matched 0 documents";
+    return prepared?.reason || prepared?.message || "no confirmation token returned";
+  }
+
   async function planBatch(args, identity) {
     if (!Array.isArray(args.steps) || args.steps.length < 1 || args.steps.length > 50) {
       throw new Error("heal_batch_plan requires between 1 and 50 steps");
@@ -231,10 +246,13 @@ function createStaffHealOps({
         throw new Error(`Batch step ${i + 1} failed: ${upstreamResult.content?.[0]?.text || "dry-run error"}`);
       }
       const prepared = JSON.parse(upstreamResult.content[0].text);
+      if (prepared?.ok === false || prepared?.error) {
+        throw new Error(`Batch step ${i + 1} could not stage: ${describeStageFailure(prepared)}`);
+      }
       const { token } = prepared;
       const upstreamExpiresMs = Date.parse(token?.expiresAt);
       if (!token?.id || !Number.isFinite(upstreamExpiresMs)) {
-        throw new Error(`Batch step ${i + 1} could not stage (no confirmation token returned)`);
+        throw new Error(`Batch step ${i + 1} could not stage (${describeStageFailure(prepared)})`);
       }
       const planMoney = Math.abs(Number(prepared.plan?.moneyDelta || 0)) || 0;
       const argMoney = Math.abs(Number(stepPlanArgs.amount || 0)) || 0;

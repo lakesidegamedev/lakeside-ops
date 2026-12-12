@@ -291,3 +291,48 @@ test("heal_batch_plan marks partial failure and refuses blind replay", async t =
     err => err.message.includes("partially applied")
   );
 });
+
+test("heal_batch_plan surfaces upstream rejection, guard verdict, and 0-match details", async t => {
+  let mode = "error";
+  const ops = setup(t, {
+    async onCall() {
+      if (mode === "error") {
+        return { content: [{ text: JSON.stringify({ ok: false, error: "unknown operator: $oid" }) }] };
+      }
+      if (mode === "zero") {
+        return { content: [{ text: JSON.stringify({ ok: true, plan: { affected: 0, moneyDelta: 0 } }) }] };
+      }
+      return {
+        content: [{
+          text: JSON.stringify({
+            ok: true,
+            plan: { affected: 1, moneyDelta: 0 },
+            guards: [{ name: "turnLock", status: "block", reason: "turn 604 in progress" }]
+          })
+        }]
+      };
+    }
+  });
+  const step = {
+    tool: "heal_adhoc_plan",
+    label: "Step 1",
+    args: { env: "prod", collection: "corporations", filter: { _id: "1" }, expectedMax: 1, action: { kind: "unset", unset: ["x"] } }
+  };
+
+  await assert.rejects(
+    ops.call("heal_batch_plan", { summary: "Err case", steps: [step] }),
+    err => err.message.includes("unknown operator: $oid")
+  );
+
+  mode = "zero";
+  await assert.rejects(
+    ops.call("heal_batch_plan", { summary: "Zero case", steps: [step] }),
+    err => err.message.includes("matched 0 documents")
+  );
+
+  mode = "guard";
+  await assert.rejects(
+    ops.call("heal_batch_plan", { summary: "Guard case", steps: [step] }),
+    err => err.message.includes("turn 604 in progress")
+  );
+});
