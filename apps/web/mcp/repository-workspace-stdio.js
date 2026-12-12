@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
 const { createHash, randomBytes } = require("node:crypto");
+const { DatabaseSync } = require("node:sqlite");
 const { promisify } = require("node:util");
 const { isAllowedRepo, githubCredential, staffDiscordAccess } = require("./staff-github");
 const { JOB_ID, workspaceJob } = require("./repository-workspace-jobs");
@@ -34,6 +35,40 @@ const { StdioServerTransport } = require("@modelcontextprotocol/sdk/server/stdio
 const PR = /^https:\/\/github\.com\/([a-z0-9-]+\/[a-z0-9_.-]+)\/pull\/(\d{1,9})\/?$/i;
 const WORKSPACE_ID = /^[a-f0-9]{32}$/;
 
+function isGrantId(value) {
+  return typeof value === "string" && value.length >= 16 && value.length <= 64 &&
+    [...value].every(c => "0123456789abcdef".includes(c));
+}
+
+async function resolveOrigin({
+  messageId,
+  grantId,
+  access,
+  channel = process.env.STAFF_DISCORD_CHANNEL_ID,
+  dbPath = process.env.STAFF_BUTTON_GRANT_DB,
+  requireFresh = true,
+  now = Date.now
+}) {
+  if (messageId) return access.verify(messageId);
+  if (!grantId) throw new Error("Pass either message_id or grant_id from the Developer request");
+  if (!isGrantId(grantId) || !dbPath || !channel) {
+    throw new Error("The #dev-bot button grant expired. Click the button again or send a Developer message");
+  }
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    const row = db.prepare(
+      "SELECT grant_id, channel, developer, expires FROM staff_heal_grant WHERE grant_id = ? AND channel = ?"
+    ).get(grantId, String(channel));
+    if (!row || (requireFresh && row.expires <= now())) {
+      throw new Error("The #dev-bot button grant expired. Click the button again or send a Developer message");
+    }
+    return { origin: { channel: row.channel, developer: row.developer, grant: grantId }, message: null };
+  } finally {
+    db.close();
+  }
+}
+
 function loadWorkspace(id) {
   const file = process.env.STAFF_REPO_WORKSPACE_FILE ||
     (WORKSPACE_ID.test(id || "") && path.join(process.env.STAFF_REPO_WORKSPACE_ROOT, id, "workspace.json"));
@@ -44,7 +79,7 @@ function loadWorkspace(id) {
       config.branch.includes("..") || ["main", "staging", "development", "master"].includes(config.branch) ||
       !path.isAbsolute(config.workspace) || (process.env.STAFF_REPO_WORKSPACE_FILE
         ? !Number.isFinite(expires) || expires <= Date.now()
-        : !config.origin?.message)) {
+        : !(config.origin?.message || config.origin?.grant))) {
     throw new Error("An authorized repository workspace is required");
   }
   return config;
@@ -76,7 +111,7 @@ function allowedRepositories() {
   return (process.env.STAFF_REPO_WORKSPACE_REPOS || "").split(",").map(repo => repo.trim());
 }
 
-async function openWorkspace({ url, messageId, access }) {
+async function openWorkspace({ url, messageId, grantId, access }) {
   const match = PR.exec(url);
   const allow = allowedRepositories();
   const organization = process.env.STAFF_GITHUB_ORG;
@@ -84,7 +119,7 @@ async function openWorkspace({ url, messageId, access }) {
     throw new Error("Use a GitHub pull request URL from the configured organization");
   }
   const [, repo, number] = match;
-  const { origin } = await access.verify(messageId);
+  const { origin } = await resolveOrigin({ messageId, grantId, access });
   const [pr, repository] = await Promise.all([
     githubRequest(`/repos/${repo}/pulls/${number}`),
     githubRequest(`/repos/${repo}`)
@@ -100,14 +135,14 @@ async function openWorkspace({ url, messageId, access }) {
   });
 }
 
-async function openRepository({ repo, base, messageId, access }) {
+async function openRepository({ repo, base, messageId, grantId, access }) {
   const organization = process.env.STAFF_GITHUB_ORG;
   const name = repo.replace(/^https:\/\/github\.com\//i, "").replace(/\/$/, "");
   const fullName = name.includes("/") ? name : `${organization || allowedRepositories()[0].split("/")[0]}/${name}`;
   if (!isAllowedRepo(fullName, organization, allowedRepositories())) {
     throw new Error("Use a repository from the configured GitHub organization");
   }
-  const { origin } = await access.verify(messageId);
+  const { origin } = await resolveOrigin({ messageId, grantId, access });
   const repository = await githubRequest(`/repos/${fullName}`);
   const target = repository.full_name;
   if (target?.toLowerCase() !== fullName.toLowerCase()) throw new Error("The GitHub repository changed");
@@ -117,8 +152,9 @@ async function openRepository({ repo, base, messageId, access }) {
   }
   if (!BRANCH.test(checkout || "") || checkout.includes("..")) throw new Error("Use a valid base branch");
   const id = createHash("sha256").update(JSON.stringify([origin, target, checkout])).digest("hex").slice(0, 32);
+  const originTag = origin.message || `grant-${String(origin.grant).slice(0, 12)}`;
   return prepareWorkspace({
-    id, repo: target, origin, checkout, branch: `andy/${origin.message}-${id.slice(0, 8)}`,
+    id, repo: target, origin, checkout, branch: `andy/${originTag}-${id.slice(0, 8)}`,
     url: repository.html_url, newPull: true
   });
 }
@@ -319,14 +355,15 @@ async function start() {
       }
     });
   }
+  const buttonGrantId = z.string().min(16).max(64).optional().describe("Button grant ID from a #dev-bot button click when no Discord message_id is present");
   if (access) {
     tool("open_pr_workspace", "Open the verified Developer request's pull request at its current head for editing and tests.",
-      { url: z.string(), message_id: discordMessageId },
-      ({ url, message_id }) => openWorkspace({ url, messageId: message_id, access }));
+      { url: z.string(), message_id: discordMessageId.optional(), grant_id: buttonGrantId },
+      ({ url, message_id, grant_id }) => openWorkspace({ url, messageId: message_id, grantId: grant_id, access }));
     tool("open_repository_workspace",
       "Open any Lakeside repository for a verified Developer request, starting from the supplied base or the project's development branch. Use the same terminal for repository reads, edits and tests. Publishing will open a PR.",
-      { repo: z.string().min(1), base: z.string().optional(), message_id: discordMessageId },
-      ({ repo, base, message_id }) => openRepository({ repo, base, messageId: message_id, access }));
+      { repo: z.string().min(1), base: z.string().optional(), message_id: discordMessageId.optional(), grant_id: buttonGrantId },
+      ({ repo, base, message_id, grant_id }) => openRepository({ repo, base, messageId: message_id, grantId: grant_id, access }));
   }
   tool("workspace_terminal",
     "Run a command in the authorized worktree or check a previous job ID. Commands keep running while you wait or continue working. With neither input, list previous jobs for this workspace.",
@@ -337,7 +374,18 @@ async function start() {
     async ({ workspace_id, command, job_id, wait_seconds, timeout_seconds, workdir }) => {
       const config = loadWorkspace(workspace_id);
       if (access) {
-        const { origin } = await access.verify(config.origin.message);
+        let origin;
+        if (config.origin?.message) {
+          ({ origin } = await access.verify(config.origin.message));
+        } else if (config.origin?.grant) {
+          ({ origin } = await resolveOrigin({
+            grantId: config.origin.grant,
+            channel: config.origin.channel,
+            requireFresh: false
+          }));
+        } else {
+          throw new Error("An authorized repository workspace is required");
+        }
         if (origin.channel !== config.origin.channel || origin.developer !== config.origin.developer) {
           throw new Error("This workspace belongs to a different Developer channel or request");
         }
@@ -346,18 +394,32 @@ async function start() {
     });
   tool("publish_pr_fix",
     "Commit and publish selected files or directories from the authorized workspace. Select a directory to include its generated deletions. A repository workspace opens a pull request. A PR workspace updates the existing PR.",
-    { workspace_id: workspaceId.optional(), message_id: discordMessageId.optional(),
+    { workspace_id: workspaceId.optional(), message_id: discordMessageId.optional(), grant_id: buttonGrantId,
       files: z.array(z.string().min(1)).min(1), subject: z.string().min(1), body: z.string().optional() },
-    async ({ workspace_id, message_id, files, subject, body }) => {
+    async ({ workspace_id, message_id, grant_id, files, subject, body }) => {
       const config = loadWorkspace(workspace_id);
       let allowWorkflows = Boolean(process.env.STAFF_REPO_WORKSPACE_FILE);
       if (access) {
-        const { origin, message } = await access.verify(message_id || config.origin.message);
-        if (origin.message !== config.origin?.message || origin.channel !== config.origin?.channel ||
-            origin.developer !== config.origin?.developer) {
+        if (config.origin?.message) {
+          const { origin, message } = await access.verify(message_id || config.origin.message);
+          if (origin.message !== config.origin?.message || origin.channel !== config.origin?.channel ||
+              origin.developer !== config.origin?.developer) {
+            throw new Error("Use the original Developer request that opened this workspace");
+          }
+          allowWorkflows = String(message?.content || "").toLowerCase().includes("workflow");
+        } else if (config.origin?.grant) {
+          const { origin } = await resolveOrigin({
+            grantId: grant_id || config.origin.grant,
+            channel: config.origin.channel,
+            requireFresh: true
+          });
+          if (origin.channel !== config.origin?.channel || origin.developer !== config.origin?.developer) {
+            throw new Error("Use the original Developer request that opened this workspace");
+          }
+          allowWorkflows = false;
+        } else {
           throw new Error("Use the original Developer request that opened this workspace");
         }
-        allowWorkflows = String(message?.content || "").toLowerCase().includes("workflow");
       }
       const result = await publish(config, files, subject, exec, ensurePullRequest, body, { allowWorkflows });
       checkpointPublish(config, result, files, subject);
@@ -371,4 +433,4 @@ if (require.main === module) start().catch(error => {
   process.exitCode = 1;
 });
 
-module.exports = { publish, sandboxArguments };
+module.exports = { publish, sandboxArguments, resolveOrigin };

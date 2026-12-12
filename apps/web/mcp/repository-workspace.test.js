@@ -4,9 +4,10 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { mkdtempSync, rmSync, mkdirSync, rmdirSync, writeFileSync, unlinkSync } = require("node:fs");
 const { execFileSync } = require("node:child_process");
+const { DatabaseSync } = require("node:sqlite");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
-const { publish, sandboxArguments } = require("./repository-workspace-stdio");
+const { publish, sandboxArguments, resolveOrigin } = require("./repository-workspace-stdio");
 const { workspaceJob } = require("./repository-workspace-jobs");
 const { npmTarballs } = require("./repository-workspace-npm");
 
@@ -160,4 +161,49 @@ test("publish refuses .github/workflows changes unless explicitly authorized", a
   await assert.rejects(publish(config, [workflowFile], subject, workflowGit), /explicit workflow request/);
   const allowed = await publish(config, [workflowFile], subject, workflowGit, undefined, undefined, { allowWorkflows: true });
   assert.equal(allowed.commit, patch);
+});
+
+test("resolveOrigin verifies valid, expired, and missing #dev-bot button grants", async t => {
+  const dir = mkdtempSync(path.join(tmpdir(), "staff-workspace-grants-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const dbPath = path.join(dir, "approved-heals.sqlite");
+  const grantId = "0123456789abcdef01234567";
+  const nowMs = 1_700_000_000_000;
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec("CREATE TABLE staff_heal_grant (grant_id TEXT PRIMARY KEY, channel TEXT NOT NULL, developer TEXT NOT NULL, expires INTEGER NOT NULL)");
+    db.prepare("INSERT INTO staff_heal_grant (grant_id, channel, developer, expires) VALUES (?, ?, ?, ?)").run(
+      grantId, "1479993850205569034", "333052320252297216", nowMs + 60_000
+    );
+  } finally {
+    db.close();
+  }
+
+  const valid = await resolveOrigin({
+    grantId,
+    channel: "1479993850205569034",
+    dbPath,
+    now: () => nowMs
+  });
+  assert.deepEqual(valid, {
+    origin: { channel: "1479993850205569034", developer: "333052320252297216", grant: grantId },
+    message: null
+  });
+
+  await assert.rejects(
+    resolveOrigin({ grantId, channel: "999999999999999999", dbPath, now: () => nowMs }),
+    err => err.message.includes("button grant expired")
+  );
+  await assert.rejects(
+    resolveOrigin({ grantId, channel: "1479993850205569034", dbPath, requireFresh: true, now: () => nowMs + 120_000 }),
+    err => err.message.includes("button grant expired")
+  );
+  const terminalRead = await resolveOrigin({
+    grantId, channel: "1479993850205569034", dbPath, requireFresh: false, now: () => nowMs + 120_000
+  });
+  assert.equal(terminalRead.origin.developer, "333052320252297216");
+  await assert.rejects(
+    resolveOrigin({ channel: "1479993850205569034", dbPath }),
+    err => err.message.includes("Pass either message_id or grant_id")
+  );
 });
