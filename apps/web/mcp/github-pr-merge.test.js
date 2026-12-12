@@ -213,3 +213,20 @@ test("requires an explicit proposal reply for promotion bases and workflow chang
   });
   replyAuth.requireExplicitProposal();
 });
+
+test("accepts valid #dev-bot button grant_id and still blocks promotion bases without explicit reply", async () => {
+  const validGrant = "a1b2c3d4e5f60718";
+  const auth = createDiscordMergeAuthorization({
+    guildId, channelId, botId, roleId, primaryRepo: repo,
+    discord: async () => { throw new Error("should not call discord"); },
+    verifyGrant: async id => {
+      if (id !== validGrant) throw new Error("The #dev-bot button grant expired");
+      return { channel: channelId, developer: authorId };
+    }
+  });
+  const granted = await auth({ url, head, grant_id: validGrant });
+  assert.match(granted.receipt, /button grant/);
+  assert.throws(() => granted.requireExplicitProposal(), /Promotion merges/);
+  await assert.rejects(auth({ url, head, grant_id: "0000000000000000" }), /expired/);
+  await assert.rejects(auth({ url, head, grant_id: "bad-grant!" }), /invalid/);
+});

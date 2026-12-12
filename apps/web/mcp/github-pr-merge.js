@@ -39,12 +39,32 @@ function andyOriginMessageId(branch) {
   return dash > 0 ? rest.slice(0, dash) : "";
 }
 
-function createDiscordMergeAuthorization({ botId, now = Date.now, ...options }) {
+function isGrantId(value) {
+  return typeof value === "string" && value.length >= 16 && value.length <= 64 &&
+    [...value].every(c => "0123456789abcdef".includes(c));
+}
+
+function createDiscordMergeAuthorization({ botId, now = Date.now, verifyGrant, ...options }) {
   const verifiedOrigin = createDiscordOriginVerifier({ ...options, botId, allowReply: true });
   const primaryRepo = options.primaryRepo;
   const approvals = new Map();
 
-  return async ({ url, head, message_id }) => {
+  return async ({ url, head, message_id, grant_id }) => {
+    if (!message_id && grant_id) {
+      if (!verifyGrant || !isGrantId(grant_id)) {
+        throw new Error("The #dev-bot button grant expired or is invalid. Click the button again or reply in #dev-bot");
+      }
+      const grant = await verifyGrant(grant_id);
+      return {
+        receipt: `Discord Developer button grant ${grant.channel}/${grant_id} (${grant.developer})`,
+        reviewRequired: false,
+        explicitProposal: false,
+        developer: grant.developer,
+        requireExplicitProposal() {
+          throw new Error("Promotion merges and workflow changes require a Developer reply to Andy's merge proposal");
+        },
+      };
+    }
     const { message, origin } = await verifiedOrigin(message_id);
     const age = requestAge(message_id, now());
     if (age < 0 || age > REQUEST_WINDOW) {
@@ -227,7 +247,8 @@ function registerGitHubMerge(server, merge) {
     {
       url: z.string().max(250).describe("GitHub PR URL"),
       head: z.string().regex(SHA).describe("Full GitHub PR head SHA"),
-      message_id: z.string().regex(SNOWFLAKE).optional().describe("Original triggering Discord Developer message ID")
+      message_id: z.string().regex(SNOWFLAKE).optional().describe("Original triggering Discord Developer message ID"),
+      grant_id: z.string().min(16).max(64).optional().describe("Optional button grant ID from a #dev-bot escalation button")
     }, async args => {
       try {
         return { content: [{ type: "text", text: JSON.stringify(await merge(args)) }] };

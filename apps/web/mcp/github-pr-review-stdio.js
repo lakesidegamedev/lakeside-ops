@@ -1,6 +1,7 @@
 "use strict";
 
 const fs = require("node:fs");
+const { DatabaseSync } = require("node:sqlite");
 const { McpServer } = require("@modelcontextprotocol/sdk/server/mcp.js");
 const { StdioServerTransport } = require("@modelcontextprotocol/sdk/server/stdio.js");
 const { createGitHubReview, createProductionStatus, registerGitHubReview } = require("./github-pr-review");
@@ -25,8 +26,26 @@ function mergeConfig(staff) {
     } };
   }
 
+  const grantDbPath = process.env.STAFF_BUTTON_GRANT_DB;
+  const verifyGrant = grantDbPath && staff?.channelId ? grantId => {
+    const db = new DatabaseSync(grantDbPath);
+    try {
+      db.exec("PRAGMA busy_timeout = 5000");
+      const row = db.prepare(
+        "SELECT grant_id, channel, developer, expires FROM staff_heal_grant WHERE grant_id = ? AND channel = ?"
+      ).get(grantId, String(staff.channelId));
+      if (!row || row.expires <= Date.now()) {
+        throw new Error("The #dev-bot button grant expired. Click the button again or reply in #dev-bot");
+      }
+      return { channel: row.channel, developer: row.developer };
+    } finally {
+      db.close();
+    }
+  } : undefined;
+
   const authorize = createDiscordMergeAuthorization({
     ...staff,
+    verifyGrant,
     primaryRepo: process.env.STAFF_GITHUB_PRIMARY_REPO ?? repositories?.[0]
   });
   return { ...config, authorize };
