@@ -225,53 +225,78 @@ function createStaffHealOps({
     const ticketNum = Number(args.ticket_number);
     const ticketNumber = Number.isInteger(ticketNum) && ticketNum > 0 ? ticketNum : null;
     const operator = `Andy for Developer ${identity.origin.developer}`;
-    const preparedSteps = [];
-    let totalAffected = 0;
-    let totalMoneyDelta = 0;
-    let earliestUpstreamMs = Infinity;
-    let firstEnv = "prod";
-
-    for (let i = 0; i < args.steps.length; i++) {
-      const entry = args.steps[i] || {};
+    const validated = args.steps.map((rawEntry, i) => {
+      const entry = rawEntry || {};
       if (!APPLY_FOR.has(entry.tool) || !entry.args || typeof entry.args !== "object" || Array.isArray(entry.args)) {
         throw new Error(`Batch step ${i + 1} must name an allowed plan tool and plain args object`);
       }
       const { requestedBy, ticket_number: _tn, message_id: _mid, grant_id: _gid, ...stepPlanArgs } = entry.args;
-      if (i === 0 && stepPlanArgs.env) firstEnv = stepPlanArgs.env;
-      const upstreamResult = await upstream.callTool({
-        name: entry.tool,
-        arguments: { ...stepPlanArgs, operator }
-      });
-      if (upstreamResult.isError) {
-        throw new Error(`Batch step ${i + 1} failed: ${upstreamResult.content?.[0]?.text || "dry-run error"}`);
+      return { entry, stepPlanArgs, requestedBy };
+    });
+
+    const firstEnv = validated[0]?.stepPlanArgs?.env || "prod";
+    const stepSlots = new Array(validated.length);
+    const stepErrors = new Array(validated.length);
+    const workerCount = Math.min(6, validated.length);
+    let cursor = 0;
+    let stopNewWork = false;
+
+    async function runWorker() {
+      while (!stopNewWork) {
+        const idx = cursor++;
+        if (idx >= validated.length) return;
+        const { entry, stepPlanArgs, requestedBy } = validated[idx];
+        try {
+          const upstreamResult = await upstream.callTool({
+            name: entry.tool,
+            arguments: { ...stepPlanArgs, operator }
+          });
+          if (upstreamResult.isError) {
+            throw new Error(`Batch step ${idx + 1} failed: ${upstreamResult.content?.[0]?.text || "dry-run error"}`);
+          }
+          const prepared = JSON.parse(upstreamResult.content[0].text);
+          if (prepared?.ok === false || prepared?.error) {
+            throw new Error(`Batch step ${idx + 1} could not stage: ${describeStageFailure(prepared)}`);
+          }
+          const { token } = prepared;
+          const upstreamExpiresMs = Date.parse(token?.expiresAt);
+          if (!token?.id || !Number.isFinite(upstreamExpiresMs)) {
+            throw new Error(`Batch step ${idx + 1} could not stage (${describeStageFailure(prepared)})`);
+          }
+          const planMoney = Math.abs(Number(prepared.plan?.moneyDelta || 0)) || 0;
+          const argMoney = Math.abs(Number(stepPlanArgs.amount || 0)) || 0;
+          const stepMoney = Math.max(planMoney, argMoney);
+          const stepAffected = Number.isFinite(Number(prepared.plan?.affected)) ? Number(prepared.plan.affected) : null;
+          const label = String(entry.label || prepared.plan?.summary || `${APPLY_FOR.get(entry.tool)} (${stepPlanArgs.collection || "record"})`).slice(0, 120);
+          stepSlots[idx] = {
+            label,
+            name: APPLY_FOR.get(entry.tool),
+            planName: entry.tool,
+            planArgs: stepPlanArgs,
+            upstreamExpiresAt: upstreamExpiresMs,
+            expectedAffected: stepAffected,
+            moneyDelta: stepMoney,
+            args: { ...stepPlanArgs, token: token.id, ...(requestedBy && { requestedBy }) }
+          };
+        } catch (err) {
+          stepErrors[idx] = err;
+          stopNewWork = true;
+        }
       }
-      const prepared = JSON.parse(upstreamResult.content[0].text);
-      if (prepared?.ok === false || prepared?.error) {
-        throw new Error(`Batch step ${i + 1} could not stage: ${describeStageFailure(prepared)}`);
-      }
-      const { token } = prepared;
-      const upstreamExpiresMs = Date.parse(token?.expiresAt);
-      if (!token?.id || !Number.isFinite(upstreamExpiresMs)) {
-        throw new Error(`Batch step ${i + 1} could not stage (${describeStageFailure(prepared)})`);
-      }
-      const planMoney = Math.abs(Number(prepared.plan?.moneyDelta || 0)) || 0;
-      const argMoney = Math.abs(Number(stepPlanArgs.amount || 0)) || 0;
-      const stepMoney = Math.max(planMoney, argMoney);
-      const stepAffected = Number.isFinite(Number(prepared.plan?.affected)) ? Number(prepared.plan.affected) : null;
-      if (stepAffected !== null) totalAffected += stepAffected;
-      totalMoneyDelta += stepMoney;
-      earliestUpstreamMs = Math.min(earliestUpstreamMs, upstreamExpiresMs);
-      const label = String(entry.label || prepared.plan?.summary || `${APPLY_FOR.get(entry.tool)} (${stepPlanArgs.collection || "record"})`).slice(0, 120);
-      preparedSteps.push({
-        label,
-        name: APPLY_FOR.get(entry.tool),
-        planName: entry.tool,
-        planArgs: stepPlanArgs,
-        upstreamExpiresAt: upstreamExpiresMs,
-        expectedAffected: stepAffected,
-        moneyDelta: stepMoney,
-        args: { ...stepPlanArgs, token: token.id, ...(requestedBy && { requestedBy }) }
-      });
+    }
+
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+    const firstError = stepErrors.find(Boolean);
+    if (firstError) throw firstError;
+
+    const preparedSteps = stepSlots;
+    let totalAffected = 0;
+    let totalMoneyDelta = 0;
+    let earliestUpstreamMs = Infinity;
+    for (const step of preparedSteps) {
+      if (step.expectedAffected !== null) totalAffected += step.expectedAffected;
+      totalMoneyDelta += step.moneyDelta;
+      earliestUpstreamMs = Math.min(earliestUpstreamMs, step.upstreamExpiresAt);
     }
 
     const ref = randomBytes(8).toString("hex");

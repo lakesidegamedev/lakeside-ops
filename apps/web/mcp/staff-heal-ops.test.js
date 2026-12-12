@@ -336,3 +336,55 @@ test("heal_batch_plan surfaces upstream rejection, guard verdict, and 0-match de
     err => err.message.includes("turn 604 in progress")
   );
 });
+
+test("heal_batch_plan stages concurrent dry-runs while preserving exact step order", async t => {
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const ops = setup(t, {
+    async postPlanCard() { return { id: "777777777777777777" }; },
+    async onCall(call, currentNow) {
+      if (call.name === "heal_adhoc_plan") {
+        const stepId = call.arguments.filter._id;
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        // Stagger reverse completion times so out-of-order resolution would fail without index slots
+        await new Promise(resolve => setTimeout(resolve, (10 - Number(stepId)) * 3));
+        inFlight -= 1;
+        return {
+          content: [{
+            text: JSON.stringify({
+              plan: { summary: `Fix ${stepId}`, affected: 1, moneyDelta: 0 },
+              token: { id: `ctok-${stepId}`, expiresAt: new Date(currentNow + 60_000).toISOString() }
+            })
+          }]
+        };
+      }
+      return { content: [{ text: JSON.stringify({ ok: true, runId: `run-${call.arguments.token}`, affected: 1 }) }] };
+    }
+  });
+
+  const steps = Array.from({ length: 8 }, (_, idx) => ({
+    tool: "heal_adhoc_plan",
+    label: `Step ${idx + 1}`,
+    args: {
+      env: "prod",
+      collection: "corporations",
+      filter: { _id: String(idx + 1) },
+      expectedMax: 1,
+      action: { kind: "unset", unset: ["x"] }
+    }
+  }));
+
+  const res = await ops.call("heal_batch_plan", { summary: "8 concurrent steps", steps });
+  const preview = JSON.parse(res.content[0].text);
+  assert.equal(preview.step_count, 8);
+  assert.equal(preview.total_affected, 8);
+  assert.equal(maxInFlight > 1, true);
+
+  const applied = await ops.applyByRef(preview.approval_id, developer);
+  const parsed = JSON.parse(applied.content[0].text);
+  assert.deepEqual(
+    parsed.runIds,
+    ["run-ctok-1", "run-ctok-2", "run-ctok-3", "run-ctok-4", "run-ctok-5", "run-ctok-6", "run-ctok-7", "run-ctok-8"]
+  );
+});
