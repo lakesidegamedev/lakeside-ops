@@ -21,6 +21,7 @@ const REFERENCE = { type: "string", pattern: "^[a-f0-9]{16}$", description: "App
 const APPROVE = /^(?:yes|approve[d]?|go ahead|do it|apply(?: it)?)[.!]?$/i;
 const ROLLBACK = /^approve rollback (prod|sandbox|dev) (run_[\dTZ:-]+_[a-f0-9]{8})[.!]?$/i;
 const MONEY_SECOND_APPROVER_THRESHOLD = 100_000_000;
+const DEFAULT_CARD_TTL_MS = Number(process.env.STAFF_HEAL_CARD_TTL_MS || 4 * 60 * 60_000);
 const result = data => ({ content: [{ type: "text", text: JSON.stringify(data) }] });
 
 function summarizeTouched(touched) {
@@ -56,7 +57,16 @@ function containsExactBlock(content, block) {
   return beforeOk && afterOk;
 }
 
-function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, postPlanCard, now = Date.now }) {
+function createStaffHealOps({
+  file,
+  channel,
+  botId,
+  verifyDeveloper,
+  upstream,
+  postPlanCard,
+  now = Date.now,
+  cardTtlMs = typeof postPlanCard === "function" ? DEFAULT_CARD_TTL_MS : 0
+}) {
   const db = new DatabaseSync(file);
   db.exec("PRAGMA busy_timeout = 5000;");
   db.exec(`CREATE TABLE IF NOT EXISTS staff_heal_approval (
@@ -136,15 +146,23 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, p
     if (approvalMessage.length > 1800) {
       return result({ ...preview, approval_error: "The complete plan exceeds the Discord review limit. Use a smaller plan." });
     }
+    const upstreamExpiresMs = Date.parse(token.expiresAt);
+    const cardExpiresMs = cardTtlMs > 0 ? Math.max(upstreamExpiresMs, now() + cardTtlMs) : upstreamExpiresMs;
+    const cardExpiresIso = new Date(cardExpiresMs).toISOString();
     const spec = {
       name: APPLY_FOR.get(name),
+      planName: name,
+      planArgs,
+      upstreamExpiresAt: upstreamExpiresMs,
+      expectedAffected: prepared.plan?.affected ?? null,
+      expectedSummary: prepared.plan?.summary || "",
       requester: identity.origin.developer,
       moneyDelta,
       ...(ticketNumber && { ticketNumber }),
       args: { ...planArgs, token: token.id, ...(requestedBy && { requestedBy }) }
     };
-    prune.run(now() - REQUEST_WINDOW);
-    save.run(ref, Date.parse(token.expiresAt), channel, JSON.stringify(spec), approvalMessage);
+    prune.run(now() - Math.max(REQUEST_WINDOW, cardTtlMs));
+    save.run(ref, cardExpiresMs, channel, JSON.stringify(spec), approvalMessage);
     let planCard = null;
     if (typeof postPlanCard === "function") {
       try {
@@ -157,7 +175,7 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, p
           affected: prepared.plan?.affected ?? null,
           moneyDelta,
           requiresSecondApprover: moneyDelta > MONEY_SECOND_APPROVER_THRESHOLD,
-          expiresAt: token.expiresAt,
+          expiresAt: cardExpiresIso,
           visibleArgs
         });
       } catch {
@@ -167,7 +185,7 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, p
     return result({
       ...preview,
       approval_id: ref,
-      expires_at: token.expiresAt,
+      expires_at: cardExpiresIso,
       ...(planCard?.id
         ? {
             plan_card_posted: true,
@@ -176,6 +194,48 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, p
           }
         : { approval_message: approvalMessage })
     });
+  }
+
+  function inspectApplyResponse(response) {
+    const text = response?.content?.[0]?.text || "";
+    let parsed = null;
+    if (text) {
+      try { parsed = JSON.parse(text); } catch { /* non-JSON text */ }
+    }
+    const failed = Boolean(response?.isError) || Boolean(parsed && parsed.ok === false);
+    const errText = failed ? String(parsed?.error || parsed?.message || text || "") : "";
+    return { failed, errText };
+  }
+
+  async function refreshUpstreamToken(spec, developerId) {
+    if (!spec.planName || !spec.planArgs) {
+      throw new Error("Heal Ops approval expired. Prepare a fresh plan");
+    }
+    const operator = `Andy for Developer ${developerId}`;
+    const upstreamResult = await upstream.callTool({ name: spec.planName, arguments: { ...spec.planArgs, operator } });
+    if (upstreamResult.isError) {
+      throw new Error(upstreamResult.content?.[0]?.text || "Could not refresh Heal Ops confirmation token");
+    }
+    const fresh = JSON.parse(upstreamResult.content[0].text);
+    if (!fresh?.token?.id) {
+      throw new Error("Live check refused the Heal Ops repair. Click Re-stage Plan to inspect.");
+    }
+    const freshPlanMoney = Math.abs(Number(fresh.plan?.moneyDelta || 0)) || 0;
+    const freshArgMoney = Math.abs(Number(spec.planArgs?.amount || 0)) || 0;
+    const freshMoney = Math.max(freshPlanMoney, freshArgMoney);
+    if (spec.expectedAffected != null && fresh.plan?.affected !== spec.expectedAffected) {
+      throw new Error("Live game state changed since this card was posted (affected record count changed). Click Re-stage Plan to review.");
+    }
+    if (freshMoney > Math.abs(Number(spec.moneyDelta || 0))) {
+      throw new Error("Live game state changed since this card was posted (money delta increased). Click Re-stage Plan to review.");
+    }
+    if (freshMoney > MONEY_SECOND_APPROVER_THRESHOLD &&
+        (!spec.requester || String(developerId) === String(spec.requester))) {
+      const error = new Error("Repairs with money delta over $100M require approval from a second Developer");
+      error.code = "second_approver_required";
+      throw error;
+    }
+    return fresh.token.id;
   }
 
   async function applyByRef(reference, developerId, expectedName) {
@@ -204,23 +264,49 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, p
     if (reserve.run(reference).changes !== 1) {
       throw new Error("This repair already started. Check the Heal Ops receipt before retrying");
     }
-    const response = await upstream.callTool({ name: spec.name, arguments: {
-      ...spec.args,
-      operator: `Andy for Developer ${developerId}`,
-      confirmAdminApply: true,
-      ...(spec.args.env === "prod" && { confirmProd: true })
-    } });
-    let failed = Boolean(response?.isError);
-    if (!failed && response?.content?.[0]?.text) {
+    const rollbackPending = db.prepare("UPDATE staff_heal_approval SET state = 'pending' WHERE ref = ? AND state = 'applying'");
+    const runUpstreamApply = tokenId => upstream.callTool({
+      name: spec.name,
+      arguments: {
+        ...spec.args,
+        token: tokenId,
+        operator: `Andy for Developer ${developerId}`,
+        confirmAdminApply: true,
+        ...(spec.args.env === "prod" && { confirmProd: true })
+      }
+    });
+    let activeToken = spec.args.token;
+    let refreshed = false;
+    if (spec.planName && spec.upstreamExpiresAt && now() >= spec.upstreamExpiresAt - 15_000) {
       try {
-        const parsed = JSON.parse(response.content[0].text);
-        if (parsed && parsed.ok === false) failed = true;
-      } catch { /* non-JSON text */ }
+        activeToken = await refreshUpstreamToken(spec, developerId);
+        refreshed = true;
+      } catch (error) {
+        rollbackPending.run(reference);
+        throw error;
+      }
+    }
+    let response = await runUpstreamApply(activeToken);
+    let status = inspectApplyResponse(response);
+    let failed = status.failed;
+    if (failed && !refreshed && spec.planName) {
+      const lowered = status.errText.toLowerCase();
+      if (lowered.includes("expired") || lowered.includes("turn") || lowered.includes("token")) {
+        try {
+          activeToken = await refreshUpstreamToken(spec, developerId);
+        } catch (error) {
+          rollbackPending.run(reference);
+          throw error;
+        }
+        response = await runUpstreamApply(activeToken);
+        status = inspectApplyResponse(response);
+        failed = status.failed;
+      }
     }
     if (!failed) {
       finish.run(JSON.stringify(response), reference);
     } else {
-      db.prepare("UPDATE staff_heal_approval SET state = 'pending' WHERE ref = ? AND state = 'applying'").run(reference);
+      rollbackPending.run(reference);
     }
     return {
       ...response,

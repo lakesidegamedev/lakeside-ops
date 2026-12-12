@@ -12,7 +12,7 @@ const developer = "444444444444444444";
 const token = "fixture-native-confirm-token";
 const rowId = "123456789012345678901234";
 
-function setup(t, { fail = false, sandbox = false, moneyDelta = 0, touched, postPlanCard } = {}) {
+function setup(t, { fail = false, sandbox = false, moneyDelta = 0, affected = 1, touched, postPlanCard, onCall } = {}) {
   const calls = [];
   let now = TIME;
   let message = { content: "Investigate the game record" };
@@ -31,9 +31,10 @@ function setup(t, { fail = false, sandbox = false, moneyDelta = 0, touched, post
       },
       async callTool(call) {
         calls.push(call);
+        if (onCall) return onCall(call, now);
         if (call.name === "heal_adhoc_plan") return { content: [{ text: JSON.stringify({
-          plan: { summary: "Clear stale order", affected: 1, moneyDelta, ...(touched && { touched }) },
-          token: { id: token, expiresAt: new Date(TIME + 60_000).toISOString() }
+          plan: { summary: "Clear stale order", affected, moneyDelta, ...(touched && { touched }) },
+          token: { id: token, expiresAt: new Date(now + 60_000).toISOString() }
         }) }] };
         if (fail) throw new Error("Lost response");
         return { content: [{ text: '{"ok":true,"runId":"fixture"}' }] };
@@ -166,4 +167,42 @@ test("posts plan card on prepare and applies cleanly via applyByRef with second-
   const expiredPlan = await opsExpired.prepare();
   opsExpired.advance();
   await assert.rejects(opsExpired.applyByRef(expiredPlan.approval_id, developer), err => err.message.includes("expired"));
+});
+
+test("card keeps 4-hour TTL and safely refreshes expired upstream token on Apply", async t => {
+  let planCount = 0;
+  let affected = 1;
+  const cards = [];
+  const ops = setup(t, {
+    async postPlanCard(card) { cards.push(card); return { id: "888888888888888888" }; },
+    async onCall(call, currentNow) {
+      if (call.name === "heal_adhoc_plan") {
+        planCount += 1;
+        return { content: [{ text: JSON.stringify({
+          plan: { summary: "Clear stale order", affected, moneyDelta: 0 },
+          token: { id: `tok-${planCount}`, expiresAt: new Date(currentNow + 60_000).toISOString() }
+        }) }] };
+      }
+      return { content: [{ text: JSON.stringify({ ok: true, usedToken: call.arguments.token }) }] };
+    }
+  });
+  const preview = await ops.prepare({ ticket_number: 1979 });
+  assert.equal(Date.parse(cards[0].expiresAt), TIME + 4 * 60 * 60_000);
+  // Advance past the 10m/60s upstream token expiry, well inside the 4h card window
+  ops.advance(20 * 60_000);
+  const applied = await ops.applyByRef(preview.approval_id, developer);
+  assert.equal(planCount, 2);
+  assert.equal(JSON.parse(applied.content[0].text).usedToken, "tok-2");
+
+  // If live affected count changed on refresh, applyByRef must refuse and stay pending (recoverable)
+  const preview2 = await ops.prepare();
+  ops.advance(40 * 60_000);
+  affected = 3;
+  await assert.rejects(
+    ops.applyByRef(preview2.approval_id, developer),
+    err => err.message.includes("affected record count changed")
+  );
+  affected = 1;
+  const recovered = await ops.applyByRef(preview2.approval_id, developer);
+  assert.equal(JSON.parse(recovered.content[0].text).ok, true);
 });
