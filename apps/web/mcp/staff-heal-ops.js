@@ -56,8 +56,9 @@ function containsExactBlock(content, block) {
   return beforeOk && afterOk;
 }
 
-function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, now = Date.now }) {
+function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, postPlanCard, now = Date.now }) {
   const db = new DatabaseSync(file);
+  db.exec("PRAGMA busy_timeout = 5000;");
   db.exec(`CREATE TABLE IF NOT EXISTS staff_heal_approval (
     ref TEXT PRIMARY KEY, expires INTEGER NOT NULL, channel TEXT NOT NULL, spec TEXT NOT NULL,
     message TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', result TEXT
@@ -141,7 +142,72 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, n
     };
     prune.run(now() - REQUEST_WINDOW);
     save.run(ref, Date.parse(token.expiresAt), channel, JSON.stringify(spec), approvalMessage);
-    return result({ ...preview, approval_id: ref, approval_message: approvalMessage, expires_at: token.expiresAt });
+    let planCard = null;
+    if (typeof postPlanCard === "function") {
+      try {
+        planCard = await postPlanCard({
+          ref,
+          operation: APPLY_FOR.get(name),
+          env: args.env || "prod",
+          collection: args.collection || null,
+          summary: prepared.plan?.summary || "",
+          affected: prepared.plan?.affected ?? null,
+          moneyDelta,
+          requiresSecondApprover: moneyDelta > MONEY_SECOND_APPROVER_THRESHOLD,
+          expiresAt: token.expiresAt,
+          visibleArgs
+        });
+      } catch {
+        planCard = null;
+      }
+    }
+    return result({
+      ...preview,
+      approval_id: ref,
+      approval_message: approvalMessage,
+      expires_at: token.expiresAt,
+      ...(planCard?.id && { plan_card_posted: true, plan_card_message_id: planCard.id })
+    });
+  }
+
+  async function applyByRef(reference, developerId, expectedName) {
+    const row = load.get(reference, channel);
+    if (!row) throw new Error(`Unknown Heal Ops approval reference ${reference} for this channel`);
+    const spec = JSON.parse(row.spec);
+    if (expectedName && expectedName !== spec.name) {
+      throw new Error("The requested action differs from the reviewed plan");
+    }
+    if (row.result) return { ...JSON.parse(row.result), alreadyApplied: true };
+    if (row.state === "cancelled") throw new Error("This Heal Ops plan was cancelled");
+    if (row.expires <= now()) throw new Error("Heal Ops approval expired. Prepare a fresh plan");
+    if (Math.abs(Number(spec.moneyDelta || 0)) > MONEY_SECOND_APPROVER_THRESHOLD &&
+        (!spec.requester || String(developerId) === String(spec.requester))) {
+      const error = new Error("Repairs with money delta over $100M require approval from a second Developer");
+      error.code = "second_approver_required";
+      throw error;
+    }
+    if (reserve.run(reference).changes !== 1) {
+      throw new Error("This repair already started. Check the Heal Ops receipt before retrying");
+    }
+    const response = await upstream.callTool({ name: spec.name, arguments: {
+      ...spec.args,
+      operator: `Andy for Developer ${developerId}`,
+      confirmAdminApply: true,
+      ...(spec.args.env === "prod" && { confirmProd: true })
+    } });
+    let failed = Boolean(response?.isError);
+    if (!failed && response?.content?.[0]?.text) {
+      try {
+        const parsed = JSON.parse(response.content[0].text);
+        if (parsed && parsed.ok === false) failed = true;
+      } catch { /* non-JSON text */ }
+    }
+    if (!failed) {
+      finish.run(JSON.stringify(response), reference);
+    } else {
+      db.prepare("UPDATE staff_heal_approval SET state = 'pending' WHERE ref = ? AND state = 'applying'").run(reference);
+    }
+    return response;
   }
 
   async function apply(name, reference, identity) {
@@ -151,25 +217,7 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, n
         reply.channel_id !== channel || !containsExactBlock(reply.content?.trim(), row.message)) {
       throw new Error("This repair needs a verified Developer reply to Andy's exact Heal Ops plan");
     }
-    const spec = JSON.parse(row.spec);
-    if (name !== spec.name) throw new Error("The requested action differs from the reviewed plan");
-    if (Math.abs(Number(spec.moneyDelta || 0)) > MONEY_SECOND_APPROVER_THRESHOLD &&
-        (!spec.requester || identity.origin.developer === spec.requester)) {
-      throw new Error("Repairs with money delta over $100M require approval from a second Developer");
-    }
-    if (row.result) return JSON.parse(row.result);
-    if (row.expires <= now()) throw new Error("Heal Ops approval expired. Prepare a fresh plan");
-    if (reserve.run(reference).changes !== 1) {
-      throw new Error("This repair already started. Check the Heal Ops receipt before retrying");
-    }
-    const response = await upstream.callTool({ name, arguments: {
-      ...spec.args,
-      operator: `Andy for Developer ${identity.origin.developer}`,
-      confirmAdminApply: true,
-      ...(spec.args.env === "prod" && { confirmProd: true })
-    } });
-    finish.run(JSON.stringify(response), reference);
-    return response;
+    return applyByRef(reference, identity.origin.developer, name);
   }
 
   async function listTools() {
@@ -188,7 +236,7 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, n
             required: ["approval_id", "message_id"] } };
         return { ...tool,
           ...(APPLY_FOR.has(tool.name) && {
-            description: `${tool.description || ""} Stage the plan and include approval_message verbatim as its own block in your Discord reply; never call apply in the same turn.`.trim()
+            description: `${tool.description || ""} If plan_card_posted is true, an interactive Apply/Cancel card is already posted in #dev-bot (do not paste raw JSON); otherwise include approval_message verbatim. Never call apply in the same turn.`.trim()
           }),
           inputSchema: {
           ...tool.inputSchema, properties: { ...properties, message_id: MESSAGE, grant_id: GRANT,
@@ -217,7 +265,7 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, n
     return upstream.callTool({ name, arguments: args });
   }
 
-  return { listTools, callTool, close: () => db.close() };
+  return { listTools, callTool, applyByRef, close: () => db.close() };
 }
 
 module.exports = { createStaffHealOps };

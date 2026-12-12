@@ -4,10 +4,11 @@ const snowflake = /^\d{17,22}$/;
 const DISCORD_EPOCH = 1420070400000n;
 const REQUEST_WINDOW = 30 * 60_000;
 
-function createDiscordOriginVerifier({ guildId, channelId, botId, roleId, discord, allowReply = false, requireAddress = true }) {
+function createDiscordOriginVerifier({ guildId, channelId, botId, roleId, operatorIds = [], discord, allowReply = false, requireAddress = true }) {
   if (![guildId, channelId, botId, roleId].every(value => snowflake.test(value))) {
     throw new Error("Configure the staff guild, channel, bot, and Developer role");
   }
+  const operators = new Set((operatorIds || []).map(String).filter(Boolean));
 
   return async function verifiedOrigin(messageId) {
     if (!snowflake.test(messageId)) throw new Error("Use the original Discord message ID");
@@ -21,7 +22,7 @@ function createDiscordOriginVerifier({ guildId, channelId, botId, roleId, discor
     }
 
     const member = await discord(`/guilds/${guildId}/members/${author.id}`);
-    if (member?.user?.id !== author.id || !member.roles?.includes(roleId)) {
+    if (member?.user?.id !== author.id || (!member.roles?.includes(roleId) && !operators.has(String(author.id)))) {
       throw new Error("A current Developer role is required for this request");
     }
     return { origin: { channel: channelId, message: messageId, developer: author.id }, message };
@@ -32,8 +33,8 @@ function requestAge(messageId, now) {
   return now - Number((BigInt(messageId) >> 22n) + DISCORD_EPOCH);
 }
 
-function createDiscordIntake({ guildId, channelId, botId, roleId, discord, coordinator, now = Date.now }) {
-  const verifiedOrigin = createDiscordOriginVerifier({ guildId, channelId, botId, roleId, discord });
+function createDiscordIntake({ guildId, channelId, botId, roleId, operatorIds = [], discord, coordinator, now = Date.now }) {
+  const verifiedOrigin = createDiscordOriginVerifier({ guildId, channelId, botId, roleId, operatorIds, discord });
 
   function verifiedTask(task, origin) {
     if (!task) return null;

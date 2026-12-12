@@ -90,4 +90,12 @@ test("can verify the current Developer author without requiring special message 
   assert.deepEqual((await verify(messageId)).origin, origin);
   roles = [];
   await assert.rejects(verify(messageId), /Developer role/);
+
+  const verifyWithOp = createDiscordOriginVerifier({
+    guildId, channelId, botId, roleId, operatorIds: [authorId], requireAddress: false,
+    async discord(route) {
+      return route.startsWith("/guilds/") ? { user: actor, roles: [] } : message;
+    }
+  });
+  assert.deepEqual((await verifyWithOp(messageId)).origin, origin);
 });

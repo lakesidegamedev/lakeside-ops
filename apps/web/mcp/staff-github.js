@@ -75,10 +75,13 @@ async function githubCredential() {
 
 function staffDiscordOptions() {
   const bot = readCredentials("discord.env");
+  const operatorIds = String(process.env.STAFF_FULL_OPERATOR_IDS || "")
+    .split(",").map(value => value.trim()).filter(Boolean);
   return {
     guildId: process.env.STAFF_DISCORD_GUILD_ID,
     channelId: process.env.STAFF_DISCORD_CHANNEL_ID,
     roleId: process.env.STAFF_DISCORD_DEVELOPER_ROLE_ID,
+    operatorIds,
     botId: bot.ANDY_BURNHAM_APP_ID,
     async discord(route) {
       const response = await fetch("https://discord.com/api/v10" + route, {

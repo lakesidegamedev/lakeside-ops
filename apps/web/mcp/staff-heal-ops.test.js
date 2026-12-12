@@ -12,14 +12,14 @@ const developer = "444444444444444444";
 const token = "fixture-native-confirm-token";
 const rowId = "123456789012345678901234";
 
-function setup(t, { fail = false, sandbox = false, moneyDelta = 0, touched } = {}) {
+function setup(t, { fail = false, sandbox = false, moneyDelta = 0, touched, postPlanCard } = {}) {
   const calls = [];
   let now = TIME;
   let message = { content: "Investigate the game record" };
   let validDeveloper = true;
   let currentDeveloper = developer;
   const ops = createStaffHealOps({
-    file: ":memory:", channel, botId, now: () => now,
+    file: ":memory:", channel, botId, postPlanCard, now: () => now,
     async verifyDeveloper() {
       if (!validDeveloper) throw new Error("Developer role required");
       return { origin: { channel, developer: currentDeveloper }, message };
@@ -132,4 +132,31 @@ test("summarizes oversized touched records so large documents still produce an a
   assert(preview.approval_message.length <= 1800);
   ops.authorize(`Staged repair:\n${preview.approval_message}\nReply yes to confirm.`);
   assert.match((await ops.call("heal_adhoc_apply", { approval_id: preview.approval_id })).content[0].text, /fixture/);
+});
+
+test("posts plan card on prepare and applies cleanly via applyByRef with second-approver check", async t => {
+  const cards = [];
+  const ops = setup(t, {
+    moneyDelta: 150_000_000,
+    async postPlanCard(card) { cards.push(card); return { id: "999999999999999999" }; }
+  });
+  const preview = await ops.prepare();
+  assert.equal(preview.plan_card_posted, true);
+  assert.equal(preview.plan_card_message_id, "999999999999999999");
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].requiresSecondApprover, true);
+  await assert.rejects(
+    ops.applyByRef(preview.approval_id, developer),
+    err => err.code === "second_approver_required"
+  );
+  const applied = await ops.applyByRef(preview.approval_id, "555555555555555555");
+  assert(applied.content[0].text.includes("fixture"));
+  const cached = await ops.applyByRef(preview.approval_id, "555555555555555555");
+  assert.equal(cached.alreadyApplied, true);
+  assert.deepEqual(cached.content, applied.content);
+  assert.equal(ops.calls.length, 2);
+  const opsExpired = setup(t);
+  const expiredPlan = await opsExpired.prepare();
+  opsExpired.advance();
+  await assert.rejects(opsExpired.applyByRef(expiredPlan.approval_id, developer), err => err.message.includes("expired"));
 });
