@@ -12,7 +12,7 @@ const APPLY_FOR = new Map([
 const APPLY = new Set([...APPLY_FOR.values(), "heal_rollback"]);
 const READ = new Set([
   "heal_lookup", "heal_list", "heal_status", "heal_detect", "heal_verify", "heal_history",
-  "heal_query", "heal_count", "heal_collections", "heal_scaffold"
+  "heal_query", "heal_count", "heal_collections", "heal_aggregate", "heal_scaffold"
 ]);
 const allowed = name => READ.has(name) || APPLY_FOR.has(name) || APPLY.has(name) || name === "heal_batch_plan";
 const MESSAGE = { type: "string", pattern: "^\\d{17,22}$", description: "Triggering Discord Developer message ID" };

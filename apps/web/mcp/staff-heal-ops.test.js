@@ -388,3 +388,46 @@ test("heal_batch_plan stages concurrent dry-runs while preserving exact step ord
     ["run-ctok-1", "run-ctok-2", "run-ctok-3", "run-ctok-4", "run-ctok-5", "run-ctok-6", "run-ctok-7", "run-ctok-8"]
   );
 });
+
+test("lists and forwards heal_aggregate as a verified read-only tool", async t => {
+  let receivedCall = null;
+  const ops = setup(t, {
+    async onCall(call) {
+      receivedCall = call;
+      return { content: [{ text: JSON.stringify({ ok: true, count: 1, rows: [{ _id: 605, total: 100 }] }) }] };
+    }
+  });
+  const baseList = await ops.listTools();
+  assert.equal(baseList.tools.some(tool => tool.name === "heal_aggregate"), false);
+
+  const customOps = createStaffHealOps({
+    file: ":memory:", channel, botId, now: () => TIME,
+    async verifyDeveloper() { return { origin: { channel, developer }, message: { content: "Check totals" } }; },
+    upstream: {
+      async listTools() {
+        return { tools: ["heal_query", "heal_aggregate"].map(name => ({ name, inputSchema: { type: "object", properties: {} } })) };
+      },
+      async callTool(call) {
+        receivedCall = call;
+        return { content: [{ text: JSON.stringify({ ok: true, count: 1, rows: [{ _id: 605, total: 100 }] }) }] };
+      }
+    }
+  });
+  t.after(() => customOps.close());
+
+  const listed = await customOps.listTools();
+  assert.deepEqual(listed.tools.map(tool => tool.name), ["heal_query", "heal_aggregate", "heal_batch_plan"]);
+
+  const res = await customOps.callTool({
+    name: "heal_aggregate",
+    arguments: {
+      message_id: messageId,
+      env: "prod",
+      collection: "financialTxLog",
+      pipeline: [{ $match: { type: "corp_capacity_build" } }, { $group: { _id: "$turn", count: { $sum: 1 } } }]
+    }
+  });
+  assert.equal(receivedCall.name, "heal_aggregate");
+  assert.deepEqual(receivedCall.arguments.collection, "financialTxLog");
+  assert.equal(JSON.parse(res.content[0].text).count, 1);
+});
