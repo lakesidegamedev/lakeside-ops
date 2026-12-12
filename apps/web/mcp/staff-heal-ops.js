@@ -16,6 +16,7 @@ const READ = new Set([
 ]);
 const allowed = name => READ.has(name) || APPLY_FOR.has(name) || APPLY.has(name);
 const MESSAGE = { type: "string", pattern: "^\\d{17,22}$", description: "Triggering Discord Developer message ID" };
+const GRANT = { type: "string", pattern: "^[a-f0-9]{16,32}$", description: "Optional button grant ID from a #dev-bot escalation button" };
 const REFERENCE = { type: "string", pattern: "^[a-f0-9]{16}$", description: "Approval reference returned by Heal Ops planning" };
 const APPROVE = /^(?:yes|approve[d]?|go ahead|do it|apply(?: it)?)[.!]?$/i;
 const ROLLBACK = /^approve rollback (prod|sandbox|dev) (run_[\dTZ:-]+_[a-f0-9]{8})[.!]?$/i;
@@ -61,13 +62,24 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, n
     ref TEXT PRIMARY KEY, expires INTEGER NOT NULL, channel TEXT NOT NULL, spec TEXT NOT NULL,
     message TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', result TEXT
   )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS staff_heal_grant (
+    grant_id TEXT PRIMARY KEY, channel TEXT NOT NULL, developer TEXT NOT NULL, expires INTEGER NOT NULL
+  )`);
   const save = db.prepare("INSERT INTO staff_heal_approval (ref, expires, channel, spec, message) VALUES (?, ?, ?, ?, ?)");
   const load = db.prepare("SELECT * FROM staff_heal_approval WHERE ref = ? AND channel = ?");
   const reserve = db.prepare("UPDATE staff_heal_approval SET state = 'applying' WHERE ref = ? AND state = 'pending'");
   const finish = db.prepare("UPDATE staff_heal_approval SET state = 'done', result = ? WHERE ref = ?");
   const prune = db.prepare("DELETE FROM staff_heal_approval WHERE expires < ? AND state != 'applying'");
+  const loadGrant = db.prepare("SELECT developer, expires FROM staff_heal_grant WHERE grant_id = ? AND channel = ?");
 
-  async function developer(messageId, isRollback) {
+  async function developer(messageId, isRollback, grantId) {
+    if (!messageId && grantId && !isRollback) {
+      const grant = loadGrant.get(grantId, channel);
+      if (!grant || grant.expires <= now()) {
+        throw new Error("The #dev-bot button grant expired. Click the button again or send a Developer message");
+      }
+      return { origin: { channel, developer: grant.developer }, message: null, text: "" };
+    }
     const verified = await verifyDeveloper(messageId);
     const age = requestAge(messageId, now());
     if (verified.origin.channel !== channel || age < 0 || verified.message.edited_timestamp) {
@@ -179,9 +191,9 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, n
             description: `${tool.description || ""} Stage the plan and include approval_message verbatim as its own block in your Discord reply; never call apply in the same turn.`.trim()
           }),
           inputSchema: {
-          ...tool.inputSchema, properties: { ...properties, message_id: MESSAGE,
+          ...tool.inputSchema, properties: { ...properties, message_id: MESSAGE, grant_id: GRANT,
             ...(APPLY_FOR.has(tool.name) && { requestedBy: { type: "string", description: "Game staff account ID required for a financial credit" } }) },
-          required: [...(tool.inputSchema.required || []), "message_id"]
+          required: [...(tool.inputSchema.required || [])]
         } };
       })
     };
@@ -190,8 +202,9 @@ function createStaffHealOps({ file, channel, botId, verifyDeveloper, upstream, n
   async function callTool({ name, arguments: input = {} }) {
     if (!allowed(name)) throw new Error("Unknown Heal Ops tool");
     if (name === "heal_lookup") return upstream.callTool({ name, arguments: input });
-    const { message_id, ...args } = input;
-    const identity = await developer(message_id, name === "heal_rollback");
+    const { message_id, grant_id, ...args } = input;
+    const isApplyOrRollback = APPLY.has(name) || name === "heal_rollback";
+    const identity = await developer(message_id, name === "heal_rollback", isApplyOrRollback ? undefined : grant_id);
     if (name === "heal_rollback") {
       const match = ROLLBACK.exec(identity.text);
       if (!match || match[1].toLowerCase() !== args.env || match[2] !== args.runId) {
