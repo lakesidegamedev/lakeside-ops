@@ -13,7 +13,8 @@ const validChecks = ["verify", "dependency-review", "custom-rules"].map((name, i
 }));
 
 function gitHub({ checks = validChecks, promotion = [], initialHead = head, deny = false, writeLanded = true,
-  reviewRequired = false, organization, ruleError } = {}) {
+  reviewRequired = false, organization, ruleError, headRef = "fix/loan", baseRef = "development",
+  headRepo = repo, files } = {}) {
   const writes = [];
   let merged = false;
   const merge = createGitHubMerge({
@@ -32,6 +33,10 @@ function gitHub({ checks = validChecks, promotion = [], initialHead = head, deny
         return ruleError ? Response.json({ message: ruleError }, { status: 403 }) : Response.json([]);
       }
       if (route.searchParams.has("base")) return Response.json(promotion);
+      if (files && route.pathname.endsWith("/files")) {
+        const page = Number(route.searchParams.get("page") || 1);
+        return Response.json(files.slice((page - 1) * 100, page * 100));
+      }
       if (options.method === "PUT") {
         assert.match(route.pathname, /\/pulls\/42\/merge$/);
         writes.push(JSON.parse(options.body));
@@ -39,7 +44,8 @@ function gitHub({ checks = validChecks, promotion = [], initialHead = head, deny
         return Response.json({ merged: true, sha: receipt });
       }
       return Response.json({
-        head: { sha: initialHead, ref: "fix/loan" }, base: { ref: "development", sha: "a".repeat(40) }, merged,
+        head: { sha: initialHead, ref: headRef, repo: { full_name: headRepo } },
+        base: { ref: baseRef, sha: "a".repeat(40) }, merged,
         merge_commit_sha: merged ? receipt : null, html_url: url, state: "open", mergeable: true
       });
     }
@@ -98,6 +104,40 @@ test("conditional merges can follow a local review while respecting the live req
 test("does not claim a merge until GitHub confirms the result", async () => {
   const { merge } = gitHub({ writeLanded: false });
   await assert.rejects(merge({ url, head }), /did not verify/);
+});
+
+test("merges AHDGame release promotes as merge commits without the promotion wait", async () => {
+  const workflow = [{ filename: ".github/workflows/ci.yml" }];
+  for (const [headRef, baseRef] of [["development", "staging"], ["staging", "main"]]) {
+    const { merge, writes } = gitHub({ headRef, baseRef, files: workflow, promotion: [{ html_url: url }] });
+    const result = await merge({ url, head });
+    assert.equal(result.status, "merged");
+    assert.equal(result.release, `${headRef} -> ${baseRef}`);
+    assert.equal(result.migrations_pending, undefined);
+    assert.deepEqual(writes, [{ sha: head, merge_method: "merge" }]);
+  }
+});
+
+test("flags pending migrations on a main release, even past the first page of files", async () => {
+  const files = Array.from({ length: 150 }, (_, index) => ({ filename: `src/file-${index}.ts` }));
+  files.push({ filename: "src/lib/migrations/registry.ts" });
+  const { merge } = gitHub({ headRef: "staging", baseRef: "main", files });
+  assert.match((await merge({ url, head })).migrations_pending, /migration registry/);
+});
+
+test("still refuses other AHDGame bases, forks, and unauthorized releases", async () => {
+  for (const options of [
+    { headRef: "fix/loan", baseRef: "main" },
+    { headRef: "development", baseRef: "main" },
+    { headRef: "staging", baseRef: "main", headRepo: "someone/AHDGame" }
+  ]) {
+    const { merge, writes } = gitHub(options);
+    await assert.rejects(merge({ url, head }), /feature PRs into development/);
+    assert.deepEqual(writes, []);
+  }
+  const denied = gitHub({ headRef: "staging", baseRef: "main", deny: true });
+  await assert.rejects(denied.merge({ url, head }), /approval required/);
+  assert.deepEqual(denied.writes, []);
 });
 
 const now = Date.parse("2026-12-07T01:00:00Z");

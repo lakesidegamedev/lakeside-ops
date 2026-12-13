@@ -11,6 +11,9 @@ const SNOWFLAKE = /^\d{17,22}$/;
 const AHD = "lakesidegamedev/ahdgame";
 const AHD_CHECKS = ["verify", "dependency-review", "custom-rules"];
 const PROMOTION_BASES = new Set(["main", "master", "staging", "production", "release"]);
+const AHD_RELEASE_HOPS = new Set(["development->staging", "staging->main"]);
+const MIGRATION_REGISTRY = "src/lib/migrations/registry.ts";
+const MAX_FILE_PAGES = 30;
 
 function identify(url) {
   const match = PR.exec(url);
@@ -30,6 +33,15 @@ function isPromotionMerge(repo, baseRef, files) {
   const base = String(baseRef || "").toLowerCase();
   if (repo !== AHD && PROMOTION_BASES.has(base)) return true;
   return files.some(file => String(file?.filename || "").startsWith(".github/workflows/"));
+}
+
+// AHDGame release promotes (development -> staging -> main) from the canonical
+// repository. They need a Developer authorization like any merge, and always
+// land as merge commits so the branches keep converging.
+function isAhdRelease(repo, pr) {
+  if (repo !== AHD) return false;
+  const headRepo = String(pr.head?.repo?.full_name || AHD).toLowerCase();
+  return headRepo === AHD && AHD_RELEASE_HOPS.has(`${pr.head?.ref}->${pr.base?.ref}`);
 }
 
 function andyOriginMessageId(branch) {
@@ -181,8 +193,10 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
     }
     if (pr.state !== "open" || pr.draft) throw new Error("The PR must be open and ready for review");
     if (pr.mergeable === false) throw new Error("GitHub reports this PR has merge conflicts");
-    if (repo === AHD && (pr.base.ref !== "development" || pr.head.ref === "staging" || pr.head.ref === "main")) {
-      throw new Error("Andy is configured to merge AHDGame feature PRs into development");
+    const release = isAhdRelease(repo, pr);
+    if (repo === AHD && !release &&
+        (pr.base.ref !== "development" || pr.head.ref === "staging" || pr.head.ref === "main")) {
+      throw new Error("Andy merges AHDGame feature PRs into development, and release promotes development -> staging -> main");
     }
     if (pr.head?.ref?.startsWith("andy/")) {
       await authorization?.verifyNotSameRequester?.(pr.head.ref);
@@ -195,13 +209,25 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
       request(`${pull}/files?per_page=100`)
     ]);
     const fileList = Array.isArray(files) ? files : [];
-    if (isPromotionMerge(repo, pr.base.ref, fileList)) {
+    if (release && fileList.length === 100) {
+      for (let page = 2; page <= MAX_FILE_PAGES; page += 1) {
+        const more = await request(`${pull}/files?per_page=100&page=${page}`);
+        if (!Array.isArray(more) || !more.length) break;
+        fileList.push(...more);
+        if (more.length < 100) break;
+      }
+    }
+    if (!release && isPromotionMerge(repo, pr.base.ref, fileList)) {
       authorization?.requireExplicitProposal?.();
     }
     if (repository?.permissions?.push === false) throw new Error("The staff GitHub credential lacks write access to this repository");
-    const mergeMethod = !repository || repository.allow_squash_merge ? "squash"
-      : repository.allow_merge_commit ? "merge"
-        : repository.allow_rebase_merge ? "rebase" : "squash";
+    if (release && repository && repository.allow_merge_commit === false) {
+      throw new Error("Release promotes need merge commits; enable allow_merge_commit on the repository first");
+    }
+    const mergeMethod = release ? "merge"
+      : !repository || repository.allow_squash_merge ? "squash"
+        : repository.allow_merge_commit ? "merge"
+          : repository.allow_rebase_merge ? "rebase" : "squash";
     const required = new Set(repo === AHD ? AHD_CHECKS : []);
     for (const rule of rules) {
       if (rule.type === "required_status_checks") {
@@ -217,7 +243,7 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
       }
     }
     if (blocked.length) return { status: "waiting_for_required_checks", url: pr.html_url, head, blocked };
-    if (repo === AHD) {
+    if (repo === AHD && !release) {
       const promotes = await request(`${api}/pulls?state=open&base=staging&head=lakesidegamedev%3Adevelopment&per_page=1`);
       if (promotes.length) {
         return { status: "waiting_for_promotion", url: pr.html_url, head, promotion: promotes[0].html_url };
@@ -234,16 +260,24 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
     if (!verified.merged || verified.head?.sha !== head || !SHA.test(verified.merge_commit_sha || "")) {
       throw mergeError ?? new Error("GitHub did not verify a merge of the requested head");
     }
-    return {
+    const result = {
       status: "merged", url: verified.html_url, head, base: verified.base.ref,
       merge_commit: verified.merge_commit_sha, merged_by: verified.merged_by?.login, authority
     };
+    if (release) {
+      result.release = `${pr.head.ref} -> ${pr.base.ref}`;
+      if (pr.base.ref === "main" && fileList.some(file => file?.filename === MIGRATION_REGISTRY)) {
+        result.migrations_pending =
+          "This release adds migration registry entries. Nothing runs them on deploy: tell #dev-bot a Developer must run them between turns after the prod deploy (promote runbook step 7).";
+      }
+    }
+    return result;
   };
 }
 
 function registerGitHubMerge(server, merge) {
   server.tool("merge_pull_request",
-    "Execute an explicitly authorized staff PR merge. Call for a direct merge instruction or a Developer approval of your exact PR and head. Checks GitHub's required checks and verifies the resulting merge commit. Waiting states are not merges.",
+    "Execute an explicitly authorized staff PR merge. Call for a direct merge instruction, a Developer approval of your exact PR and head, or a #dev-bot button grant. Handles AHDGame feature PRs into development and release promotes (development -> staging, staging -> main, merged as merge commits). Checks GitHub's required checks and verifies the resulting merge commit. Waiting states are not merges; report any migrations_pending note to #dev-bot.",
     {
       url: z.string().max(250).describe("GitHub PR URL"),
       head: z.string().regex(SHA).describe("Full GitHub PR head SHA"),
