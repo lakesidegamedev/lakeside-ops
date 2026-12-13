@@ -3,6 +3,7 @@
 const snowflake = /^\d{17,22}$/;
 const DISCORD_EPOCH = 1420070400000n;
 const REQUEST_WINDOW = 30 * 60_000;
+const MAX_THREAD_LOOKUPS = 25;
 
 function createDiscordOriginVerifier({ guildId, channelId, botId, roleId, operatorIds = [], discord, allowReply = false, requireAddress = true }) {
   if (![guildId, channelId, botId, roleId].every(value => snowflake.test(value))) {
@@ -10,13 +11,58 @@ function createDiscordOriginVerifier({ guildId, channelId, botId, roleId, operat
   }
   const operators = new Set((operatorIds || []).map(String).filter(Boolean));
 
+  // Andy answers each #dev-bot request in its own thread. A follow-up typed in
+  // one of those threads lives in the thread channel, not the parent, so look
+  // through the active threads under the configured channel (newest first,
+  // only threads opened before the message) when the parent lookup misses.
+  async function findInThread(messageId) {
+    let listing;
+    try {
+      listing = await discord(`/guilds/${guildId}/threads/active`);
+    } catch {
+      return null;
+    }
+    const target = BigInt(messageId);
+    const threads = (Array.isArray(listing?.threads) ? listing.threads : [])
+      .filter(thread => thread?.parent_id === channelId && snowflake.test(String(thread.id)) &&
+        BigInt(thread.id) <= target)
+      .sort((a, b) => (BigInt(b.id) > BigInt(a.id) ? 1 : BigInt(b.id) < BigInt(a.id) ? -1 : 0))
+      .slice(0, MAX_THREAD_LOOKUPS);
+    for (const thread of threads) {
+      try {
+        const message = await discord(`/channels/${thread.id}/messages/${messageId}`);
+        if (message?.id === messageId && message.channel_id === thread.id) return { message, thread };
+      } catch {
+        // Not in this thread; keep looking.
+      }
+    }
+    return null;
+  }
+
   return async function verifiedOrigin(messageId) {
     if (!snowflake.test(messageId)) throw new Error("Use the original Discord message ID");
-    const message = await discord(`/channels/${channelId}/messages/${messageId}`);
+    let message;
+    let thread = null;
+    let parentError;
+    try {
+      message = await discord(`/channels/${channelId}/messages/${messageId}`);
+    } catch (error) {
+      parentError = error;
+    }
+    if (message?.id !== messageId || message?.channel_id !== channelId) {
+      const found = await findInThread(messageId);
+      if (found) {
+        ({ message, thread } = found);
+      } else if (parentError) {
+        throw parentError;
+      }
+    }
     const author = message?.author;
+    const inBotThread = Boolean(thread) && thread.owner_id === botId;
     const addressed = message?.mentions?.some(mention => mention.id === botId) ||
-      (allowReply && message?.referenced_message?.author?.id === botId);
-    if (message?.id !== messageId || message.channel_id !== channelId || !snowflake.test(author?.id) ||
+      (allowReply && message?.referenced_message?.author?.id === botId) || inBotThread;
+    const expectedChannel = thread ? thread.id : channelId;
+    if (message?.id !== messageId || message.channel_id !== expectedChannel || !snowflake.test(author?.id) ||
         author.bot || message.webhook_id || (requireAddress && !addressed)) {
       throw new Error("Use the original Developer message addressed to this bot");
     }
@@ -25,7 +71,9 @@ function createDiscordOriginVerifier({ guildId, channelId, botId, roleId, operat
     if (member?.user?.id !== author.id || (!member.roles?.includes(roleId) && !operators.has(String(author.id)))) {
       throw new Error("A current Developer role is required for this request");
     }
-    return { origin: { channel: channelId, message: messageId, developer: author.id }, message };
+    const origin = { channel: channelId, message: messageId, developer: author.id };
+    if (thread) origin.thread = thread.id;
+    return { origin, message };
   };
 }
 

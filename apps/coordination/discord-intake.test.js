@@ -99,3 +99,32 @@ test("can verify the current Developer author without requiring special message 
   });
   assert.deepEqual((await verifyWithOp(messageId)).origin, origin);
 });
+
+function threadVerifier({ owner = botId, parent = channelId, threadId, fields = {} } = {}) {
+  const thread = { id: threadId, parent_id: parent, owner_id: owner };
+  const followUp = { id: messageId, channel_id: threadId, author: actor, content: "merge 8910", mentions: [], ...fields };
+  return createDiscordOriginVerifier({
+    guildId, channelId, botId, roleId,
+    async discord(route) {
+      if (route === `/channels/${channelId}/messages/${messageId}`) throw new Error("Discord could not verify the request (HTTP 404)");
+      if (route === `/guilds/${guildId}/threads/active`) return { threads: [thread] };
+      if (route === `/channels/${threadId}/messages/${messageId}`) return followUp;
+      if (route.startsWith(`/guilds/${guildId}/members/`)) return { user: actor, roles: [roleId] };
+      throw new Error(`unexpected route ${route}`);
+    }
+  });
+}
+
+test("accepts an unmentioned Developer follow-up inside Andy's own #dev-bot thread", async () => {
+  const threadId = (BigInt(messageId) - 5n).toString();
+  const { origin: verified } = await threadVerifier({ threadId })(messageId);
+  assert.deepEqual(verified, { channel: channelId, message: messageId, developer: authorId, thread: threadId });
+});
+
+test("rejects thread messages outside #dev-bot, in threads Andy did not open, or from before the thread", async () => {
+  const older = (BigInt(messageId) - 5n).toString();
+  const newer = (BigInt(messageId) + 5n).toString();
+  await assert.rejects(threadVerifier({ threadId: older, parent: guildId })(messageId), /could not verify/);
+  await assert.rejects(threadVerifier({ threadId: older, owner: authorId })(messageId), /addressed to this bot/);
+  await assert.rejects(threadVerifier({ threadId: newer })(messageId), /could not verify/);
+});
