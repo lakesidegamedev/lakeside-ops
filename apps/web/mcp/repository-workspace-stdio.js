@@ -171,7 +171,7 @@ async function prepareWorkspace({ id, repo, origin, checkout, branch, head, url,
   fs.mkdirSync(directory, { mode: 0o700 });
   try {
     const workspace = path.join(directory, "source");
-    await exec("/usr/bin/git", ["-c", "core.hooksPath=/dev/null", "clone", "--quiet", "--depth=1", "--single-branch",
+    await exec("/usr/bin/git", ["-c", "core.hooksPath=/dev/null", "clone", "--quiet", "--depth=50", "--single-branch",
       "--branch", checkout, `https://github.com/${repo}.git`, workspace], {
       env: gitEnvironment(), maxBuffer: 1024 * 1024
     });
@@ -209,6 +209,14 @@ function sandboxArguments({ workspace, dependencies, toolchain }, command, workd
   ];
   if (dependencies) {
     args.push("--ro-bind", dependencies, "/workspace/node_modules");
+    for (const cacheSubdir of [".vitest-cache", ".vite"]) {
+      const hostCacheDir = path.join(dependencies, cacheSubdir);
+      try {
+        if (fs.statSync(hostCacheDir).isDirectory()) {
+          args.push("--tmpfs", `/workspace/node_modules/${cacheSubdir}`);
+        }
+      } catch {}
+    }
   }
   if (toolchain) args.push("--ro-bind", toolchain, "/toolchain");
   if (npmCache) {
@@ -218,6 +226,7 @@ function sandboxArguments({ workspace, dependencies, toolchain }, command, workd
   args.push(
     "--setenv", "PATH", toolchain ? "/toolchain/bin:/usr/bin:/bin" : "/usr/bin:/bin",
     "--setenv", "HOME", "/tmp",
+    "--setenv", "VITEST_FS_MODULE_CACHE_PATH", "/tmp/fsmc",
     "--setenv", "CI", "1",
     "--chdir", path.posix.join("/workspace", workdir),
     "--", "/bin/bash", "-o", "pipefail", "-c", command
@@ -334,6 +343,28 @@ async function publish(config, files, subject, runGit = exec, openPull = ensureP
 const workspaceId = z.string().regex(WORKSPACE_ID);
 const discordMessageId = z.string().regex(/^\d{17,22}$/);
 
+const CONVENTIONAL_TYPES = new Set([
+  "feat", "fix", "docs", "perf", "refactor", "test", "chore", "ci", "build", "style", "revert"
+]);
+
+function isConventionalSubject(subject) {
+  const text = String(subject || "").trim();
+  const colon = text.indexOf(": ");
+  if (colon <= 0) return false;
+  const header = text.slice(0, colon);
+  const summary = text.slice(colon + 2).trim();
+  if (!summary) return false;
+  const cleanHeader = header.endsWith("!") ? header.slice(0, -1) : header;
+  const openParen = cleanHeader.indexOf("(");
+  if (openParen === -1) {
+    return CONVENTIONAL_TYPES.has(cleanHeader);
+  }
+  if (!cleanHeader.endsWith(")") || openParen === 0) return false;
+  const typePart = cleanHeader.slice(0, openParen);
+  const scopePart = cleanHeader.slice(openParen + 1, -1);
+  return CONVENTIONAL_TYPES.has(typePart) && Boolean(scopePart.trim());
+}
+
 function checkpointPublish(config, result, files, subject) {
   const file = process.env.STAFF_REPO_WORKSPACE_FILE || path.join(path.dirname(config.workspace), "workspace.json");
   const pending = `${file}.${randomBytes(8).toString("hex")}`;
@@ -398,6 +429,9 @@ async function start() {
       files: z.array(z.string().min(1)).min(1), subject: z.string().min(1), body: z.string().optional() },
     async ({ workspace_id, message_id, grant_id, files, subject, body }) => {
       const config = loadWorkspace(workspace_id);
+      if (config.base && !config.lastPublish && !isConventionalSubject(subject)) {
+        throw new Error("New PR subjects must use Conventional Commits (e.g. 'fix(scope): summary' or 'feat(scope): summary') so lint-title passes");
+      }
       let allowWorkflows = Boolean(process.env.STAFF_REPO_WORKSPACE_FILE);
       if (access) {
         if (config.origin?.message) {
@@ -433,4 +467,4 @@ if (require.main === module) start().catch(error => {
   process.exitCode = 1;
 });
 
-module.exports = { publish, sandboxArguments, resolveOrigin };
+module.exports = { publish, sandboxArguments, resolveOrigin, isConventionalSubject };

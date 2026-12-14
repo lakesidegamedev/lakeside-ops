@@ -137,3 +137,60 @@ test("reads the bounded tail of an exact-head Actions job without sending creden
   assert.deepEqual(result.failed_steps, ["Run tests"]);
   await assert.rejects(review.ciLog(url, head, 22), /different PR revision/);
 });
+
+test("lists pull requests, reads discussion comments, and filters diffs by prefix", async () => {
+  const review = createGitHubReview({
+    organization: "lakesidegamedev",
+    async fetchImpl(target) {
+      const route = new URL(target);
+      if (route.pathname === "/repos/lakesidegamedev/AHDGame/pulls" && !route.pathname.endsWith("/42")) {
+        return Response.json([{
+          number: 99, html_url: url.replace("/42", "/99"), title: "fix: market", state: "open", draft: false,
+          user: { login: "alice" }, base: { ref: "development" }, head: { ref: "fix/market", sha: head },
+          updated_at: "2026-12-14T00:00:00Z", labels: [{ name: "bug" }]
+        }]);
+      }
+      if (route.pathname.endsWith("/pulls/42/comments")) {
+        return Response.json([{
+          id: 11, in_reply_to_id: null, user: { login: "rev" }, created_at: "2026-12-14T01:00:00Z",
+          commit_id: head, path: "src/a.ts", line: 12, body: "Handle null"
+        }]);
+      }
+      if (route.pathname.endsWith("/issues/42/comments")) {
+        return Response.json([{
+          id: 12, user: { login: "dev" }, created_at: "2026-12-14T02:00:00Z", body: "Updated"
+        }]);
+      }
+      if (route.pathname.endsWith("/reviews")) return Response.json([]);
+      if (route.pathname.endsWith("/files")) {
+        return Response.json([
+          { filename: "src/lib/a.ts", status: "modified", patch: "+a", additions: 1, deletions: 0 },
+          { filename: "messages/en/x.json", status: "modified", patch: "+b", additions: 1, deletions: 0 }
+        ]);
+      }
+      return Response.json({
+        html_url: url, title: "PR", state: "open", changed_files: 2,
+        base: { sha: base, ref: "development" }, head: { sha: head }
+      });
+    }
+  });
+  const list = await review.listPulls("AHDGame", { state: "open", base: "development", limit: 10 });
+  assert.equal(list.count, 1);
+  assert.equal(list.pulls[0].number, 99);
+  assert.deepEqual(list.pulls[0].labels, ["bug"]);
+
+  const disc = await review.discussion(url);
+  assert.equal(disc.count, 2);
+  const parsed = JSON.parse(disc.text);
+  assert.equal(parsed[0].kind, "inline");
+  assert.equal(parsed[0].path, "src/a.ts");
+  assert.equal(parsed[1].kind, "comment");
+
+  const filtered = await review.changes(url, head, undefined, 0, undefined, {
+    path_prefix: "src/",
+    exclude_prefixes: ["messages/"]
+  });
+  assert.equal(filtered.matched_files, 1);
+  assert.match(filtered.text, /src\/lib\/a\.ts/);
+  assert.doesNotMatch(filtered.text, /messages\/en\/x\.json/);
+});

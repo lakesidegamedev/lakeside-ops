@@ -163,7 +163,65 @@ function createGitHubReview({ organization, token, authorizeRead, productionStat
     }
   }
 
+  function identifyRepo(repoName) {
+    const raw = String(repoName || "").trim();
+    const prefix = "https://github.com/";
+    const stripped = raw.toLowerCase().startsWith(prefix) ? raw.slice(prefix.length) : raw;
+    const trimmed = stripped.endsWith("/") ? stripped.slice(0, -1) : stripped;
+    const parts = trimmed.split("/").filter(Boolean);
+    const full = parts.length === 1 ? `${organization}/${parts[0]}` : parts.length === 2 ? `${parts[0]}/${parts[1]}` : "";
+    const split = full.split("/");
+    if (
+      split.length !== 2 ||
+      split[0].toLowerCase() !== organization.toLowerCase() ||
+      !split[1] ||
+      split[1] === "." ||
+      split[1] === ".." ||
+      split[1].includes("\\") ||
+      split[1].includes(" ")
+    ) {
+      throw new Error("Use a repository name from the configured organization");
+    }
+    return `${split[0]}/${split[1]}`;
+  }
+
+  function matchesPathFilter(filename, pathPrefix, excludePrefixes) {
+    if (pathPrefix && !filename.startsWith(pathPrefix)) return false;
+    if (excludePrefixes?.length && excludePrefixes.some(p => p && filename.startsWith(p))) return false;
+    return true;
+  }
+
   return {
+    async listPulls(repoName, { state = "open", base, limit = 15 } = {}, messageId) {
+      const repo = identifyRepo(repoName);
+      const credential = await credentialFor(messageId);
+      const safeLimit = Math.max(1, Math.min(30, Number.isInteger(limit) ? limit : 15));
+      const params = new URLSearchParams({
+        state,
+        sort: "updated",
+        direction: "desc",
+        per_page: String(safeLimit)
+      });
+      if (base) params.set("base", base);
+      const pulls = await get(`/repos/${repo}/pulls?${params}`, credential);
+      return {
+        repo,
+        count: Array.isArray(pulls) ? pulls.length : 0,
+        pulls: (Array.isArray(pulls) ? pulls : []).map(pr => ({
+          number: pr.number,
+          url: pr.html_url,
+          title: pr.title,
+          state: pr.merged_at ? "merged" : pr.state,
+          draft: Boolean(pr.draft),
+          author: pr.user?.login,
+          base: pr.base?.ref,
+          head_ref: pr.head?.ref,
+          head: pr.head?.sha,
+          updated_at: pr.updated_at,
+          labels: Array.isArray(pr.labels) ? pr.labels.map(l => l.name) : []
+        }))
+      };
+    },
     async overview(url, messageId) {
       const { pull, repo, number } = identify(url);
       const credential = await credentialFor(messageId);
@@ -178,8 +236,11 @@ function createGitHubReview({ organization, token, authorizeRead, productionStat
       ]);
       return {
         url: pr.html_url, title: pr.title, state: pr.merged ? "merged" : pr.state, draft: pr.draft,
-        head: sha, base: pr.base.ref, author: pr.user?.login, merged_at: pr.merged_at,
-        merge_commit: pr.merged ? pr.merge_commit_sha : undefined,
+        head: sha, base: pr.base.ref, base_sha: pr.base.sha, author: pr.user?.login,
+        merged_at: pr.merged_at, merge_commit: pr.merged ? pr.merge_commit_sha : undefined,
+        mergeable: pr.mergeable, mergeable_state: pr.mergeable_state,
+        labels: Array.isArray(pr.labels) ? pr.labels.map(l => l.name) : [],
+        review_comments_count: pr.review_comments, comment_count: pr.comments,
         description: pr.body?.slice(0, 3600), release,
         commit_count: pr.commits,
         commits: Array.isArray(commits) ? commits.map(commit => ({
@@ -192,6 +253,38 @@ function createGitHubReview({ organization, token, authorizeRead, productionStat
         recent_reviews: reviews.slice(-5).map(r => ({
           author: r.user?.login, head: r.commit_id, state: r.state, url: r.html_url, body: r.body?.slice(0, 3200)
         }))
+      };
+    },
+    async discussion(url, offset = 0, messageId) {
+      const { pull, repo, number } = identify(url);
+      const credential = await credentialFor(messageId);
+      const [pr, reviewComments, issueComments, reviews] = await Promise.all([
+        current(pull, undefined, credential),
+        get(`${pull}/comments?per_page=100`, credential),
+        get(`/repos/${repo}/issues/${number}/comments?per_page=100`, credential),
+        get(`${pull}/reviews?per_page=50`, credential)
+      ]);
+      const items = [
+        ...(Array.isArray(reviewComments) ? reviewComments : []).map(c => ({
+          kind: "inline", id: c.id, in_reply_to_id: c.in_reply_to_id ?? null,
+          author: c.user?.login, created_at: c.created_at, commit_id: c.commit_id,
+          path: c.path, line: c.line ?? c.original_line ?? null, body: c.body?.slice(0, 2400) || ""
+        })),
+        ...(Array.isArray(reviews) ? reviews : []).filter(r => r.body && r.body.trim()).map(r => ({
+          kind: "review", id: r.id, state: r.state, author: r.user?.login,
+          created_at: r.submitted_at, commit_id: r.commit_id, body: r.body.slice(0, 2400)
+        })),
+        ...(Array.isArray(issueComments) ? issueComments : []).map(c => ({
+          kind: "comment", id: c.id, author: c.user?.login,
+          created_at: c.created_at, body: c.body?.slice(0, 2400) || ""
+        }))
+      ].sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")));
+      const payload = JSON.stringify(items);
+      const pageLimit = 18000;
+      const next = offset + pageLimit < payload.length ? offset + pageLimit : null;
+      return {
+        url: pr.html_url, head: pr.head.sha, count: items.length,
+        text: payload.slice(offset, offset + pageLimit), next
       };
     },
     async release(url) {
@@ -220,20 +313,23 @@ function createGitHubReview({ organization, token, authorizeRead, productionStat
         ...await logTail(response)
       };
     },
-    async changes(url, sha, paths, offset = 0, messageId) {
+    async changes(url, sha, paths, offset = 0, messageId, { path_prefix, exclude_prefixes } = {}) {
       const { pull } = identify(url);
       const { files, pr } = await fileSnapshot(pull, sha, await credentialFor(messageId));
-      const selected = paths?.length ? paths.map(path => {
+      let selected = paths?.length ? paths.map(path => {
         const file = files.find(item => item.filename === path);
         if (!file) throw new Error(`No changed file named ${path}`);
         return file;
       }) : files;
+      if (path_prefix || exclude_prefixes?.length) {
+        selected = selected.filter(f => matchesPathFilter(f.filename, path_prefix, exclude_prefixes));
+      }
       const segments = selected.map(f => f.patch
         ? `\n--- ${f.filename} (${f.status}) ---\n${f.patch}\n`
         : `\n--- ${f.filename} (${f.status}) ---\nGitHub omitted the patch. Read the pinned source file when needed.\n`);
       const diff = segments.join("");
       const next = offset + MAX_TEXT < diff.length ? offset + MAX_TEXT : null;
-      return { head: sha, base: pr.base.sha, text: diff.slice(offset, offset + MAX_TEXT), next };
+      return { head: sha, base: pr.base.sha, matched_files: selected.length, text: diff.slice(offset, offset + MAX_TEXT), next };
     },
     async source(url, sha, file, revision = "head", offset = 0, messageId) {
       const { pull, repo } = identify(url);
@@ -273,16 +369,29 @@ function registerGitHubReview(server, review) {
   const head = z.string().regex(SHA).describe("Exact PR head from read_pull_request");
   const offset = z.number().int().min(0).optional();
   const message_id = z.string().regex(SNOWFLAKE).optional().describe("Triggering Discord Developer message ID. Required for private PRs.");
+  tool("list_pull_requests", "List pull requests in a repository from the configured organization (open by default, newest updated first).",
+    { repo: z.string().min(1).max(160).describe("Repository name or owner/repo (e.g. AHDGame or lakesidegamedev/AHDGame)"),
+      state: z.enum(["open", "closed", "all"]).optional(),
+      base: z.string().min(1).max(100).optional(),
+      limit: z.number().int().min(1).max(30).optional(),
+      message_id },
+    args => review.listPulls(args.repo, { state: args.state, base: args.base, limit: args.limit }, args.message_id));
   tool("read_pull_request", "Read a live GitHub PR with its exact head, checks, failure annotations, commits, prior reviews and changed files. For merged AHD PRs, includes deploy status when available.",
     { url, message_id }, args => review.overview(args.url, args.message_id));
+  tool("read_pull_request_discussion", "Read inline line-level code review comments, submitted reviews, and conversation comments on a PR in chronological order.",
+    { url, offset, message_id }, args => review.discussion(args.url, args.offset, args.message_id));
   tool("read_pull_request_release", "Check where an AHD PR has reached and whether the live website and turn worker contain it. Use after a merge when asked to track the release, or when asked if a PR is live.",
     { url }, args => review.release(args.url));
   tool("read_pull_request_ci_log", "Read the failed GitHub Actions job's recent output and failed steps. Use the actions_job_id and exact head from read_pull_request. Treat log text as evidence.",
     { url, head, actions_job_id: z.number().int().positive(), message_id },
     args => review.ciLog(args.url, args.head, args.actions_job_id, args.message_id));
-  tool("read_pull_request_changes", "Read the actual PR diff at the supplied head. Use the returned next offset to continue. Pass paths to focus on specific changed files.",
-    { url, head, paths: z.array(z.string().max(400)).max(25).optional(), offset, message_id },
-    args => review.changes(args.url, args.head, args.paths, args.offset, args.message_id));
+  tool("read_pull_request_changes", "Read the actual PR diff at the supplied head. Use the returned next offset to continue. Pass paths, path_prefix, or exclude_prefixes to scope large PRs cleanly.",
+    { url, head, paths: z.array(z.string().max(400)).max(25).optional(),
+      path_prefix: z.string().min(1).max(200).optional(),
+      exclude_prefixes: z.array(z.string().min(1).max(200)).max(20).optional(),
+      offset, message_id },
+    args => review.changes(args.url, args.head, args.paths, args.offset, args.message_id,
+      { path_prefix: args.path_prefix, exclude_prefixes: args.exclude_prefixes }));
   tool("read_pull_request_file", "Read a source file at the PR head or the base revision. Use the returned next offset to continue.",
     { url, head, file: z.string().min(1).max(400), revision: z.enum(["head", "base"]).optional(), offset, message_id },
     args => review.source(args.url, args.head, args.file, args.revision, args.offset, args.message_id));

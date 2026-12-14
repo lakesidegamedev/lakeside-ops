@@ -7,7 +7,7 @@ const { execFileSync } = require("node:child_process");
 const { DatabaseSync } = require("node:sqlite");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
-const { publish, sandboxArguments, resolveOrigin } = require("./repository-workspace-stdio");
+const { publish, sandboxArguments, resolveOrigin, isConventionalSubject } = require("./repository-workspace-stdio");
 const { workspaceJob } = require("./repository-workspace-jobs");
 const { npmTarballs } = require("./repository-workspace-npm");
 
@@ -206,4 +206,14 @@ test("resolveOrigin verifies valid, expired, and missing #dev-bot button grants"
     resolveOrigin({ channel: "1479993850205569034", dbPath }),
     err => err.message.includes("Pass either message_id or grant_id")
   );
+});
+
+test("sandbox sets VITEST_FS_MODULE_CACHE_PATH and validates conventional PR subjects", () => {
+  const args = sandboxArguments(config, "npx vitest run");
+  const idx = args.indexOf("VITEST_FS_MODULE_CACHE_PATH");
+  assert(idx !== -1 && args[idx + 1] === "/tmp/fsmc");
+  assert.equal(isConventionalSubject("fix(market): clamp mobile status bar overflow"), true);
+  assert.equal(isConventionalSubject("feat!: rework group supply"), true);
+  assert.equal(isConventionalSubject("Address the review"), false);
+  assert.equal(isConventionalSubject("fix: "), false);
 });
