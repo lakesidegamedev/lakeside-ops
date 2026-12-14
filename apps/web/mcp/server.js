@@ -30,6 +30,7 @@ const { registerReportTools, buildReportServer } = require("./report-publish-ser
 const { createCompanyStore, registerCompanyTools } = require("./company-tools");
 const { createTrackerStore, registerTrackerTools } = require("./tracker-tools");
 const { registerSupportEvidenceTools } = require("./support-evidence");
+const { registerBoxProjectsTool } = require("./box-projects");
 const { summarizeEntry } = require("../ollama-summarize");
 const fs = require("fs");
 const path = require("path");
@@ -297,25 +298,7 @@ async function main() {
       }
     );
 
-    server.tool(
-      "box_projects",
-      "Look up where a project lives on this box and what backs it: canonical path, category (projects/personal/misc), git remote/default branch, worktrees dir, and every systemd unit + port that depends on it. Backed by /root/projects.manifest.json — the single source of truth other tools (finder page, metroforge-mcp, grand-century-mcp) read from too. Omit `name` to list every tracked project.",
-      {
-        name: z.string().optional().describe('Exact project name (e.g. "a-house-divided", "metroforge"). Omit to list all.'),
-      },
-      async ({ name }) => {
-        delete require.cache[require.resolve("../../../projects.manifest.json")];
-        const manifest = require("../../../projects.manifest.json");
-        if (!name) {
-          return jsonResult(
-            Object.entries(manifest.entries).map(([n, e]) => ({ name: n, category: e.category, path: e.path }))
-          );
-        }
-        const entry = manifest.entries[name];
-        if (!entry) return errorResult(`no manifest entry named "${name}" — call without \`name\` to list all tracked projects`);
-        return jsonResult({ name, ...entry });
-      }
-    );
+    registerBoxProjectsTool(server, { jsonResult, errorResult });
 
 
     // Codebase retrieval: the same hybrid index Ask answers players from, so an
