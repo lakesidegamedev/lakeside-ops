@@ -11,6 +11,7 @@ StateDirectory=hermes-staff
 WorkingDirectory=/var/lib/hermes-staff
 UMask=0077
 LoadCredential=discord.env:/etc/andy-burnham-discord.env
+LoadCredential=github.env:/etc/hermes-staff/github.env
 ExecStart=/usr/bin/node /opt/hermes-staff-tools/current/github-workspace/apps/web/mcp/andy-release-watch.js
 TimeoutStartSec=90s
 NoNewPrivileges=yes

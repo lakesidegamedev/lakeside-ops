@@ -34,6 +34,7 @@ const { StdioServerTransport } = require("@modelcontextprotocol/sdk/server/stdio
 
 const PR = /^https:\/\/github\.com\/([a-z0-9-]+\/[a-z0-9_.-]+)\/pull\/(\d{1,9})\/?$/i;
 const WORKSPACE_ID = /^[a-f0-9]{32}$/;
+const { enqueueReleaseApproval } = require("./andy-release-approval");
 
 function isGrantId(value) {
   return typeof value === "string" && value.length >= 16 && value.length <= 64 &&
@@ -423,6 +424,14 @@ async function start() {
       }
       const result = await publish(config, files, subject, exec, ensurePullRequest, body, { allowWorkflows });
       checkpointPublish(config, result, files, subject);
+      if (access && config.repo.toLowerCase() === "lakesidegamedev/ahdgame" && config.base === "development") {
+        try {
+          const releaseApproval = await enqueueReleaseApproval(result.pull_request, config.origin);
+          return { ...result, release_approval: releaseApproval };
+        } catch (error) {
+          return { ...result, release_approval: { status: "not_registered", error: error.message } };
+        }
+      }
       return result;
     });
   await server.connect(new StdioServerTransport());

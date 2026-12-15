@@ -5,8 +5,10 @@ const path = require("node:path");
 const { createHash, randomUUID } = require("node:crypto");
 const { z } = require("zod");
 const { createGitHubReview, createProductionStatus } = require("./github-pr-review");
-const { readCredentials } = require("./staff-github");
+const { githubCredential, readCredentials } = require("./staff-github");
 const { runReleaseNudge } = require("./andy-release-nudge");
+const { runReleaseApprovals } = require("./andy-release-approval");
+const { createGitHubMerge } = require("./github-pr-merge");
 
 const DIR = "/var/lib/hermes-staff/pr-release-watches";
 const SOCKET = "/run/lakeside-ahd-pr-status.sock";
@@ -97,16 +99,29 @@ async function runWatches({ dir = DIR, status, deliver, now = Date.now(), report
 async function main() {
   const credentials = readCredentials("discord.env");
   const review = createGitHubReview({ organization: "lakesidegamedev", productionStatus: createProductionStatus(SOCKET) });
-  async function deliver(channel, body) {
-    const response = await fetch(`https://discord.com/api/v10/channels/${channel}/messages`, {
-      method: "POST", headers: { authorization: `Bot ${credentials.DISCORD_BOT_TOKEN}`, "content-type": "application/json" },
+  async function deliver(channel, body, card) {
+    const endpoint = `https://discord.com/api/v10/channels/${channel}/messages`;
+    const response = await fetch(card ? `${endpoint}/${card}` : endpoint, {
+      method: card ? "PATCH" : "POST", headers: { authorization: `Bot ${credentials.DISCORD_BOT_TOKEN}`, "content-type": "application/json" },
       body: JSON.stringify(body), signal: AbortSignal.timeout(8000), redirect: "error"
     });
-    await response.body?.cancel();
-    if (!response.ok) throw new Error(`Discord returned HTTP ${response.status}`);
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`Discord returned HTTP ${response.status}`);
+    }
+    return (await response.json()).id;
   }
+  const approvalMerge = developer => createGitHubMerge({
+    organization: "lakesidegamedev", token: githubCredential,
+    authorize: () => `Exact approval on Andy's Discord card by developer ${developer}`
+  });
   await Promise.all([
     runWatches({ status: review.release, deliver }),
+    runReleaseApprovals({
+      inspect: url => approvalMerge()({ url }, { inspect: true, releaseCard: true }),
+      merge: (input, developer) => approvalMerge(developer)(input, { releaseCard: true }),
+      status: review.release, deliver
+    }),
     runReleaseNudge({
       channel: process.env.ANDY_AHD_RELEASE_NUDGE_CHANNEL,
       stateFile: path.join(path.dirname(DIR), "ahd-release-nudge.json"), deliver

@@ -1,0 +1,157 @@
+"use strict";
+
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const { randomUUID } = require("node:crypto");
+
+const DIR = "/var/lib/hermes-staff/ahd-release-approvals";
+const WINDOW = 24 * 60 * 60 * 1000;
+const REPO = "https://github.com/lakesidegamedev/AHDGame/pull/";
+const BUTTON = "andy_release";
+
+function pullNumber(value) {
+  const raw = String(value).toLowerCase();
+  if (!raw.startsWith(REPO.toLowerCase())) return null;
+  const last = raw.slice(REPO.length);
+  const number = Number(last);
+  return Number.isSafeInteger(number) && number > 0 && String(number) === last ? number : null;
+}
+
+function snowflake(value) {
+  return typeof value === "string" && value.length >= 17 && value.length <= 22 &&
+    [...value].every(character => character >= "0" && character <= "9");
+}
+
+async function save(file, value, create = false) {
+  const temp = `${file}.${randomUUID()}.tmp`;
+  await fs.writeFile(temp, JSON.stringify(value), { mode: 0o600, flag: "wx" });
+  try {
+    if (create) await fs.link(temp, file);
+    else await fs.rename(temp, file);
+  } catch (error) {
+    if (!create || error.code !== "EEXIST") throw error;
+  } finally {
+    await fs.rm(temp, { force: true });
+  }
+}
+
+async function enqueueReleaseApproval(url, origin, { dir = DIR, now = Date.now() } = {}) {
+  const number = pullNumber(url);
+  if (number === null || !snowflake(origin.channel) || !snowflake(origin.developer) ||
+      (origin.message && !snowflake(origin.message))) throw new Error("Use an AHD PR and its verified developer origin");
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  await save(path.join(dir, `${number}.json`), {
+    number, channel: origin.channel, requester: origin.developer, message: origin.thread ? undefined : origin.message,
+    deadline: now + WINDOW
+  }, true);
+  return { status: "watching_for_approval", number };
+}
+
+function approvalPath(dir, number, head) {
+  return path.join(dir, `${number}-${head}.click`);
+}
+
+async function readClick(dir, entry, head, now) {
+  if (entry.phase !== "ready" || entry.head !== head) return null;
+  const click = await fs.readFile(approvalPath(dir, entry.number, head), "utf8").then(JSON.parse).catch(error => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!click || click.card !== entry.card || click.channel !== entry.channel ||
+      !snowflake(click.developer) || click.developer === entry.requester ||
+      !Number.isSafeInteger(click.at) || click.at >= entry.deadline || click.at > now) return null;
+  return click;
+}
+
+async function runReleaseApprovals({ dir = DIR, inspect, merge, status, deliver, now = Date.now(), report = console.error }) {
+  const names = await fs.readdir(dir).catch(error => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  await Promise.all(names.filter(name => name.endsWith(".json") && pullNumber(REPO + name.slice(0, -5)))
+    .map(async name => {
+      try {
+        const file = path.join(dir, name);
+        const entry = JSON.parse(await fs.readFile(file, "utf8"));
+        if (entry.done) return;
+        const url = REPO + entry.number;
+        async function update(phase, detail, { head, title, button = false, done = false, deadline = entry.deadline } = {}) {
+          if (entry.phase === phase && entry.head === head) return;
+          const components = button ? [{ type: 1, components: [{
+            type: 2, style: 3, label: "Approve and release", custom_id: `${BUTTON}:${entry.number}:${head}`
+          }] }] : [];
+          const body = {
+            embeds: [{ title: `AHD #${entry.number}${title ? ` · ${title.slice(0, 170)}` : ""}`, url, description: detail }],
+            components, allowed_mentions: { parse: [], replied_user: false }
+          };
+          if (!entry.card) {
+            body.nonce = `andy-approval-${entry.number}`;
+            body.enforce_nonce = true;
+            if (entry.message) body.message_reference = { message_id: entry.message, fail_if_not_exists: false };
+          }
+          const card = await deliver(entry.channel, body, entry.card);
+          if (!snowflake(card)) throw new Error("Discord did not confirm the approval card ID");
+          await save(file, { ...entry, card, phase, head, done, deadline });
+        }
+
+        const candidate = await inspect(url).catch(async error => {
+          if (now >= entry.deadline) {
+            await update("unavailable", "Andy could not confirm the release status before the watch ended.", { done: true });
+            return null;
+          }
+          throw error;
+        });
+        if (!candidate) return;
+        if (candidate.status === "already_merged") {
+          const released = await status(url);
+          if (released.status === "live") {
+            return update("live", "Live on the website and turn worker.", { done: true });
+          }
+          if (entry.phase !== "shipping") {
+            if (!entry.card) return save(file, { ...entry, phase: "shipping", deadline: now + WINDOW });
+            return update("shipping", "Merged. Andy is checking the live website and turn worker.", { deadline: now + WINDOW });
+          }
+          if (now >= entry.deadline) {
+            return update("release_unconfirmed", "The website and turn worker still need a confirmed live result.", { done: true });
+          }
+          return;
+        }
+        if (candidate.status === "closed") {
+          if (entry.card) return update("closed", "This pull request closed before it merged.", { done: true });
+          return save(file, { ...entry, done: true });
+        }
+        if (candidate.status === "outside_release_card_scope") {
+          return update("manual", "This change needs review and approval on GitHub.", { done: true });
+        }
+        if (now >= entry.deadline) {
+          return update("expired", "Approval watch ended. Check the pull request for its current status.", { done: true });
+        }
+        if (candidate.status === "ready") {
+          const { head, title } = candidate;
+          const click = await readClick(dir, entry, head, now);
+          if (!click) {
+            return update("ready", "Required checks passed. A second developer can approve this fix for the live game.", {
+              head, title, button: true
+            });
+          }
+          const result = await merge({ url, head }, click.developer);
+          if (["merged", "already_merged"].includes(result.status)) {
+            return update("shipping", "Approved and merged. Andy is checking the live website and turn worker.", {
+              title, deadline: now + WINDOW
+            });
+          }
+          return;
+        }
+        if (entry.phase === "ready") {
+          const detail = entry.head !== candidate.head
+            ? "The pull request changed. Andy is waiting for checks on the new revision."
+            : "Andy is waiting until this pull request can merge.";
+          return update("rechecking", detail, { head: candidate.head });
+        }
+      } catch (error) {
+        report(`Andy AHD release approval ${name}: ${error.message}`);
+      }
+    }));
+}
+
+module.exports = { DIR, enqueueReleaseApproval, runReleaseApprovals };

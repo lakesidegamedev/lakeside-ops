@@ -1,0 +1,69 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+const { test } = require("node:test");
+const { enqueueReleaseApproval, runReleaseApprovals } = require("./andy-release-approval");
+
+const url = "https://github.com/lakesidegamedev/AHDGame/pull/9071";
+const origin = { channel: "100000000000000001", developer: "100000000000000002", message: "100000000000000003" };
+const card = "100000000000000004";
+const developer = "100000000000000005";
+
+test("keeps one card through CI, a changed head, verified approval and the live deploy", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "andy-release-approval-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await enqueueReleaseApproval(url, origin, { dir, now: 100 });
+  await enqueueReleaseApproval(url, origin, { dir, now: 200 });
+
+  const firstHead = "a".repeat(40);
+  const head = "b".repeat(40);
+  const sent = [];
+  const merges = [];
+  let candidate = { status: "waiting_for_required_checks", head: firstHead };
+  let released = { status: "not_live_on_both" };
+  const run = now => runReleaseApprovals({
+    dir, now, inspect: async () => candidate, status: async () => released, report: assert.fail,
+    deliver: async (channel, body, existing) => { sent.push({ channel, body, existing }); return card; },
+    merge: async (input, actor) => {
+      merges.push({ input, actor });
+      candidate = { status: "already_merged" };
+      return { status: "merged" };
+    }
+  });
+  const click = (revision, actor) => fs.writeFile(path.join(dir, `9071-${revision}.click`), JSON.stringify({
+    card, channel: origin.channel, developer: actor, at: 110
+  }));
+
+  await run(103);
+  assert.equal(sent.length, 0);
+  candidate = { status: "ready", head: firstHead, title: "Sector prices" };
+  await run(104);
+  await run(105);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].body.components[0].components[0].custom_id, `andy_release:9071:${firstHead}`);
+
+  await click(firstHead, developer);
+  candidate = { status: "waiting_for_required_checks", head };
+  await run(111);
+  assert.deepEqual(sent[1].body.components, []);
+  assert.equal(merges.length, 0);
+  candidate = { status: "ready", head, title: "Sector prices" };
+  await run(112);
+  await click(head, origin.developer);
+  await run(113);
+  assert.equal(merges.length, 0);
+  await click(head, developer);
+  await run(114);
+  await run(115);
+  assert.deepEqual(merges, [{ input: { url, head }, actor: developer }]);
+  assert.ok(sent.at(-1).body.embeds[0].description.includes("checking the live website and turn worker"));
+  released = { status: "live" };
+  await run(116);
+  await run(117);
+  assert.equal(sent.length, 5);
+  assert.equal(sent.filter(message => !message.existing).length, 1);
+  assert.equal(sent.at(-1).body.embeds[0].description, "Live on the website and turn worker.");
+});

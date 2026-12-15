@@ -175,21 +175,32 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
     return data;
   }
 
-  return async (input) => {
-    const head = input.head.toLowerCase();
+  return async (input, { inspect = false, releaseCard = false } = {}) => {
     const { repo, number } = identify(input.url);
-    if (!SHA.test(head) || !isAllowedRepo(repo, organization, repositories)) {
+    if ((!inspect && !SHA.test(input.head)) || !isAllowedRepo(repo, organization, repositories)) {
       throw new Error("Use an allowed PR and its exact 40-character head");
     }
-    const authorization = await authorize({ ...input, head });
+    const authorization = inspect ? undefined : await authorize({ ...input, head: input.head.toLowerCase() });
     const authority = authorization?.receipt ?? authorization;
     const api = `/repos/${repo}`;
     const pull = `${api}/pulls/${number}`;
     const pr = await request(pull);
+    const head = inspect ? pr.head?.sha : input.head.toLowerCase();
     if (pr.head?.sha !== head) throw new Error("The PR head changed. Read the updated PR before merging");
     authorization?.pinHead?.();
     if (pr.merged) {
       return { status: "already_merged", url: pr.html_url, head, merge_commit: pr.merge_commit_sha };
+    }
+    if (releaseCard) {
+      const state = { url: pr.html_url, head, title: pr.title };
+      if (pr.state === "closed") return { ...state, status: "closed" };
+      if (repo !== AHD || pr.base?.ref !== "development" || !pr.head?.ref?.startsWith("andy/") ||
+          pr.head?.repo?.full_name?.toLowerCase() !== AHD || !SHA.test(head)) {
+        return { ...state, status: "outside_release_card_scope" };
+      }
+      if (pr.draft || pr.labels?.some(label => label.name === "hold") || pr.mergeable !== true) {
+        return { ...state, status: "waiting_for_mergeable_pr" };
+      }
     }
     if (pr.state !== "open" || pr.draft) throw new Error("The PR must be open and ready for review");
     if (pr.mergeable === false) throw new Error("GitHub reports this PR has merge conflicts");
@@ -209,13 +220,20 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
       request(`${pull}/files?per_page=100`)
     ]);
     const fileList = Array.isArray(files) ? files : [];
-    if (release && fileList.length === 100) {
+    let filesComplete = Array.isArray(files) && fileList.length < 100;
+    if ((release || releaseCard) && fileList.length === 100) {
       for (let page = 2; page <= MAX_FILE_PAGES; page += 1) {
         const more = await request(`${pull}/files?per_page=100&page=${page}`);
-        if (!Array.isArray(more) || !more.length) break;
+        if (!Array.isArray(more)) break;
         fileList.push(...more);
-        if (more.length < 100) break;
+        if (more.length < 100) {
+          filesComplete = true;
+          break;
+        }
       }
+    }
+    if (releaseCard && (!filesComplete || isPromotionMerge(repo, pr.base.ref, fileList))) {
+      return { status: "outside_release_card_scope", url: pr.html_url, head, title: pr.title };
     }
     if (!release && isPromotionMerge(repo, pr.base.ref, fileList)) {
       authorization?.requireExplicitProposal?.();
@@ -249,6 +267,7 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
         return { status: "waiting_for_promotion", url: pr.html_url, head, promotion: promotes[0].html_url };
       }
     }
+    if (inspect) return { status: "ready", url: pr.html_url, head, title: pr.title };
     let mergeError;
     try {
       const merged = await request(`${pull}/merge`, "PUT", { sha: head, merge_method: mergeMethod });
