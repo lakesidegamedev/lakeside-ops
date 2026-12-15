@@ -30,6 +30,7 @@ const { registerCreateTicket, createSupportTicket, findGuildMemberByUsername, GU
 const { registerWebIntake, createSessionVerifier, createStandingCheck } = require("./support-web-intake");
 const { registerMerge } = require("./support-merge");
 const { isSuggestionDone, requestSuggestionAnnouncement } = require("./support-suggestion-announce");
+const { saveSuggestionDisposition } = require("./support-suggestion-disposition");
 
 const PORT = parseInt(process.env.SUPPORT_MCP_PORT || "9735", 10);
 const OPEN_TICKET = { status: { $nin: ["closed", "resolved", "rejected"] } };
@@ -224,15 +225,23 @@ async function main() {
 
     server.tool(
       "support_set_status",
-      "Update a non-terminal status of a ticket or suggestion (WRITE-scoped token required). Appends an entry to statusHistory. Gameplay and mechanics ticket statuses also sync their tracker item: open or triaging maps to open, in_progress maps to active, and blocked or parked maps to blocked. For a ticket becoming resolved or closed, always call support_resolve so the end-user receipt, actions, follow-up, and ticket-channel notification are persisted together. Setting a suggestion to completed posts it to the suggestions channel straight away; put what changed, in player words, in the note.",
+      "Update a non-terminal status of a ticket or suggestion (WRITE-scoped token required). Appends an entry to statusHistory. Gameplay and mechanics ticket statuses also sync their tracker item: open or triaging maps to open, in_progress maps to active, and blocked or parked maps to blocked. For a ticket becoming resolved or closed, call support_resolve. For suggestions, public_update publishes the decision or progress on the original in-game timeline. A completed suggestion triggers the existing Discord announcement; use public_update for what changed in player words.",
       {
         kind: z.enum(["ticket", "suggestion"]),
         number: z.number().int(),
         status: z.string().min(1).max(40),
         note: z.string().max(500).optional(),
+        public_update: z.string().trim().min(1).max(1400).optional(),
+        public_update_stage: z.enum(["testing", "live"]).optional(),
       },
-      async ({ kind, number, status, note }) => {
+      async ({ kind, number, status, note, public_update, public_update_stage }) => {
         if (!auth || auth.scopes?.write !== true) return errorResult("write scope required — this token is read-only");
+        if (kind === "ticket" && (public_update || public_update_stage)) {
+          return errorResult("For ticket receipts, use support_public_update.");
+        }
+        if (public_update_stage && !public_update) {
+          return errorResult("Add public_update when recording a testing or live milestone.");
+        }
         const col = kind === "ticket" ? Tickets : Suggestions;
         const key = kind === "ticket" ? { ticketNumber: number } : { issueNumber: number };
         const existing = await col.findOne(key);
@@ -254,16 +263,29 @@ async function main() {
           await TrackerItems.updateOne({ id: built.id }, built.update, { upsert: true });
           trackerFields = { trackerItemId: built.id, trackerUpdatedAt: now };
         }
-        await col.updateOne(key, {
-          $set: {
-            status,
-            updatedAt: now,
-            ...trackerFields,
-          },
-          $push: { statusHistory: entry },
-        });
-        // A completed suggestion posts to the suggestions channel now, not on
-        // the next turn. The note becomes the post's "what changed".
+        let publicUpdate;
+        if (public_update) {
+          const result = await saveSuggestionDisposition({
+            suggestions: Suggestions,
+            existing,
+            number,
+            entry,
+            message: public_update,
+            stage: public_update_stage,
+          });
+          if (result.error) return errorResult(result.error);
+          publicUpdate = result.publicUpdate;
+        } else {
+          await col.updateOne(key, {
+            $set: {
+              status,
+              updatedAt: now,
+              ...trackerFields,
+            },
+            $push: { statusHistory: entry },
+          });
+        }
+        // Ask the game to announce a completion immediately.
         const announcement =
           kind === "suggestion" && isSuggestionDone(status) ? await requestSuggestionAnnouncement() : null;
         return jsonResult({
@@ -272,6 +294,7 @@ async function main() {
           number,
           previousStatus: existing.status ?? null,
           status,
+          ...(publicUpdate ? { publicUpdate } : {}),
           ...(announcement ? { announcement } : {}),
         });
       }
