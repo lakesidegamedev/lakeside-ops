@@ -12,14 +12,14 @@ const developer = "444444444444444444";
 const token = "fixture-native-confirm-token";
 const rowId = "123456789012345678901234";
 
-function setup(t, { fail = false, sandbox = false, moneyDelta = 0, affected = 1, touched, postPlanCard, onCall } = {}) {
+function setup(t, { fail = false, sandbox = false, moneyDelta = 0, affected = 1, touched, postPlanCard, onCall, soloApprovers } = {}) {
   const calls = [];
   let now = TIME;
   let message = { content: "Investigate the game record" };
   let validDeveloper = true;
   let currentDeveloper = developer;
   const ops = createStaffHealOps({
-    file: ":memory:", channel, botId, postPlanCard, now: () => now,
+    file: ":memory:", channel, botId, postPlanCard, soloApprovers, now: () => now,
     async verifyDeveloper() {
       if (!validDeveloper) throw new Error("Developer role required");
       return { origin: { channel, developer: currentDeveloper }, message };
@@ -430,4 +430,53 @@ test("lists and forwards heal_aggregate as a verified read-only tool", async t =
   assert.equal(receivedCall.name, "heal_aggregate");
   assert.deepEqual(receivedCall.arguments.collection, "financialTxLog");
   assert.equal(JSON.parse(res.content[0].text).count, 1);
+});
+
+
+test("only configured verified Developers can approve their own large repairs", async t => {
+  const owners = [developer, "555555555555555555"];
+  const cards = [];
+  for (const actor of [...owners, "666666666666666666", "777777777777777777"]) {
+    const ops = setup(t, {
+      moneyDelta: 150_000_000,
+      soloApprovers: new Set(owners),
+      async postPlanCard(card) { cards.push(card); return { id: botId }; }
+    });
+    ops.authorize("", {}, actor);
+    const preview = await ops.prepare();
+    const card = cards.at(-1);
+    assert.equal(card.requiresSecondApprover, !owners.includes(actor));
+    if (owners.includes(actor)) {
+      ops.advance();
+      const response = await ops.applyByRef(preview.approval_id, actor);
+      assert.equal(JSON.parse(response.content[0].text).runId, "fixture");
+      assert.deepEqual(ops.calls.map(call => call.name), ["heal_adhoc_plan", "heal_adhoc_plan", "heal_adhoc_apply"]);
+      assert.equal(ops.calls.at(-1).arguments.operator, `Andy for Developer ${actor}`);
+      assert.equal(ops.calls.at(-1).arguments.confirmProd, true);
+    } else {
+      await assert.rejects(ops.applyByRef(preview.approval_id, actor), { code: "second_approver_required" });
+      assert.equal(ops.calls.length, 1);
+    }
+  }
+});
+
+test("uses the batch requester when refreshing a step above the second-approval threshold", async t => {
+  const alternate = "555555555555555555";
+  const ops = setup(t, {
+    moneyDelta: 150_000_000,
+    async postPlanCard() { return { id: botId }; }
+  });
+  const result = await ops.call("heal_batch_plan", {
+    steps: [{
+      tool: "heal_adhoc_plan",
+      args: {env: "prod", collection: "corporations", filter: { _id: rowId },
+        expectedMax: 1, action: { kind: "unset", unset: ["pendingDivestiture"] }}
+    }]
+  });
+  const preview = JSON.parse(result.content[0].text);
+  ops.advance();
+  await assert.rejects(ops.applyByRef(preview.approval_id, developer), { code: "second_approver_required" });
+  const applied = await ops.applyByRef(preview.approval_id, alternate);
+  assert.equal(JSON.parse(applied.content[0].text).appliedCount, 1);
+  assert.deepEqual(ops.calls.map(call => call.name), ["heal_adhoc_plan", "heal_adhoc_plan", "heal_adhoc_apply"]);
 });
