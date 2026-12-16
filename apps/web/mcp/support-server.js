@@ -31,6 +31,11 @@ const { registerWebIntake, createSessionVerifier, createStandingCheck } = requir
 const { registerMerge } = require("./support-merge");
 const { isSuggestionDone, requestSuggestionAnnouncement } = require("./support-suggestion-announce");
 const { saveSuggestionDisposition } = require("./support-suggestion-disposition");
+const {
+  isDiscordSuggestionDisposition,
+  publishSuggestionDiscordDisposition,
+  resolveSuggestionWebhook,
+} = require("./support-suggestion-discord-disposition");
 
 const PORT = parseInt(process.env.SUPPORT_MCP_PORT || "9735", 10);
 const OPEN_TICKET = { status: { $nin: ["closed", "resolved", "rejected"] } };
@@ -225,7 +230,7 @@ async function main() {
 
     server.tool(
       "support_set_status",
-      "Update a non-terminal status of a ticket or suggestion (WRITE-scoped token required). Appends an entry to statusHistory. Gameplay and mechanics ticket statuses also sync their tracker item: open or triaging maps to open, in_progress maps to active, and blocked or parked maps to blocked. For a ticket becoming resolved or closed, call support_resolve. For suggestions, public_update publishes the decision or progress on the original in-game timeline. A completed suggestion triggers the existing Discord announcement; use public_update for what changed in player words.",
+      "Update a non-terminal status of a ticket or suggestion (WRITE-scoped token required). Appends an entry to statusHistory. Gameplay and mechanics ticket statuses also sync their tracker item: open or triaging maps to open, in_progress maps to active, and blocked or parked maps to blocked. For a ticket becoming resolved or closed, call support_resolve. For suggestions, public_update publishes the explanation on the original in-game timeline. With a new Planned, In progress, or Not implementing decision it also posts a card through the existing Suggestions app. A completed suggestion triggers the existing Implemented card.",
       {
         kind: z.enum(["ticket", "suggestion"]),
         number: z.number().int(),
@@ -285,9 +290,26 @@ async function main() {
             $push: { statusHistory: entry },
           });
         }
-        // Ask the game to announce a completion immediately.
-        const announcement =
+        let announcement =
           kind === "suggestion" && isSuggestionDone(status) ? await requestSuggestionAnnouncement() : null;
+        if (kind === "suggestion" && public_update && isDiscordSuggestionDisposition(status)) {
+          const decisionEntry = status !== existing.status
+            ? { ...entry, publicUpdate: public_update }
+            : existing.statusHistory?.at(-1);
+          if (decisionEntry?.publicUpdate === public_update && !decisionEntry.event) {
+            try {
+              const webhook = await resolveSuggestionWebhook({ db });
+              announcement = await publishSuggestionDiscordDisposition({
+                suggestions: Suggestions,
+                suggestion: { ...existing, status },
+                entry: decisionEntry,
+                webhook,
+              });
+            } catch {
+              announcement = { status: "unconfirmed" };
+            }
+          }
+        }
         return jsonResult({
           ok: true,
           kind,
