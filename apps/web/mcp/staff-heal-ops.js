@@ -44,7 +44,6 @@ function readSoloApprovers() {
   }
 }
 
-
 function summarizeTouched(touched) {
   if (!Array.isArray(touched)) return { truncated: true };
   return {
@@ -107,7 +106,7 @@ function createStaffHealOps({
   const prune = db.prepare("DELETE FROM staff_heal_approval WHERE expires < ? AND state != 'applying'");
   const loadGrant = db.prepare("SELECT developer, expires FROM staff_heal_grant WHERE grant_id = ? AND channel = ?");
 
-  function requiresSecondApprover(amount, requester, approver = requester) {
+  function requiresSecondApprover(amount, requester, approver) {
     if (Math.abs(Number(amount || 0)) <= MONEY_SECOND_APPROVER_THRESHOLD) return false;
     return !isDiscordId(requester) || !isDiscordId(approver) ||
       (requester === approver && !soloApprovers.has(approver));
@@ -155,13 +154,15 @@ function createStaffHealOps({
     const planMoney = Math.abs(Number(prepared.plan?.moneyDelta || 0)) || 0;
     const argMoney = Math.abs(Number(args.amount || 0)) || 0;
     const moneyDelta = Math.max(planMoney, argMoney);
+    const requester = identity.origin.developer;
+    const secondApproverRequired = requiresSecondApprover(moneyDelta, requester, requester);
     const review = {
       operation: APPLY_FOR.get(name),
       ...visibleArgs,
       summary: prepared.plan?.summary,
       affected: prepared.plan?.affected,
       moneyDelta: prepared.plan?.moneyDelta,
-      ...(requiresSecondApprover(moneyDelta, identity.origin.developer) && { requiresSecondApprover: true }),
+      ...(secondApproverRequired && { requiresSecondApprover: true }),
       affectedRecords: prepared.plan?.touched
     };
     let approvalMessage = `Approve Heal Ops plan ${ref}?\n${JSON.stringify(review)}`;
@@ -194,7 +195,7 @@ function createStaffHealOps({
       upstreamExpiresAt: upstreamExpiresMs,
       expectedAffected: prepared.plan?.affected ?? null,
       expectedSummary: prepared.plan?.summary || "",
-      requester: identity.origin.developer,
+      requester,
       moneyDelta,
       ...(ticketNumber && { ticketNumber }),
       args: { ...planArgs, token: token.id, ...(requestedBy && { requestedBy }) }
@@ -212,7 +213,7 @@ function createStaffHealOps({
           summary: prepared.plan?.summary || "",
           affected: prepared.plan?.affected ?? null,
           moneyDelta,
-          requiresSecondApprover: requiresSecondApprover(moneyDelta, identity.origin.developer),
+          requiresSecondApprover: secondApproverRequired,
           expiresAt: cardExpiresIso,
           visibleArgs
         });
@@ -338,10 +339,12 @@ function createStaffHealOps({
     const ref = randomBytes(8).toString("hex");
     const batchSummary = String(args.summary || preparedSteps.map(s => s.label).join("; ")).slice(0, 800);
     const { cardExpiresMs, cardExpiresIso } = buildCardExpiry(earliestUpstreamMs);
+    const requester = identity.origin.developer;
+    const secondApproverRequired = requiresSecondApprover(totalMoneyDelta, requester, requester);
     const spec = {
       kind: "batch",
       name: "heal_batch_apply",
-      requester: identity.origin.developer,
+      requester,
       moneyDelta: totalMoneyDelta,
       ...(ticketNumber && { ticketNumber }),
       summary: batchSummary,
@@ -353,7 +356,7 @@ function createStaffHealOps({
       stepCount: preparedSteps.length,
       affected: totalAffected,
       moneyDelta: totalMoneyDelta,
-      ...(requiresSecondApprover(totalMoneyDelta, identity.origin.developer) && { requiresSecondApprover: true }),
+      ...(secondApproverRequired && { requiresSecondApprover: true }),
       steps: preparedSteps.map(s => s.label).slice(0, 8)
     };
     let approvalMessage = `Approve Heal Ops batch ${ref}?\n${JSON.stringify(review)}`;
@@ -379,7 +382,7 @@ function createStaffHealOps({
           summary: batchSummary,
           affected: totalAffected,
           moneyDelta: totalMoneyDelta,
-          requiresSecondApprover: requiresSecondApprover(totalMoneyDelta, identity.origin.developer),
+          requiresSecondApprover: secondApproverRequired,
           expiresAt: cardExpiresIso,
           stepCount: preparedSteps.length,
           stepSummaries: preparedSteps.map(s => s.label)
@@ -484,6 +487,7 @@ function createStaffHealOps({
   }
 
   async function applyByRef(reference, developerId, expectedName) {
+    if (!isDiscordId(developerId)) throw new Error("Developer identity required");
     const row = load.get(reference, channel);
     if (!row) throw new Error(`Unknown Heal Ops approval reference ${reference} for this channel`);
     const spec = JSON.parse(row.spec);

@@ -447,6 +447,8 @@ test("only configured verified Developers can approve their own large repairs", 
     const card = cards.at(-1);
     assert.equal(card.requiresSecondApprover, !owners.includes(actor));
     if (owners.includes(actor)) {
+      await assert.rejects(ops.applyByRef(preview.approval_id), { message: "Developer identity required" });
+      assert.equal(ops.calls.length, 1);
       ops.advance();
       const response = await ops.applyByRef(preview.approval_id, actor);
       assert.equal(JSON.parse(response.content[0].text).runId, "fixture");
