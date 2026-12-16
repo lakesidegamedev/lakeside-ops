@@ -1,6 +1,8 @@
 "use strict";
 
 const { randomBytes } = require("node:crypto");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const { requestAge, REQUEST_WINDOW } = require("../../coordination/discord-intake");
 
@@ -23,6 +25,24 @@ const ROLLBACK = /^approve rollback (prod|sandbox|dev) (run_[\dTZ:-]+_[a-f0-9]{8
 const MONEY_SECOND_APPROVER_THRESHOLD = 100_000_000;
 const DEFAULT_CARD_TTL_MS = Number(process.env.STAFF_HEAL_CARD_TTL_MS || 4 * 60 * 60_000);
 const result = data => ({ content: [{ type: "text", text: JSON.stringify(data) }] });
+
+function isDiscordId(value) {
+  return typeof value === "string" && value.length >= 17 && value.length <= 22 &&
+    [...value].every(character => character >= "0" && character <= "9");
+}
+
+function readSoloApprovers() {
+  const directory = process.env.CREDENTIALS_DIRECTORY;
+  if (!directory) return new Set();
+  try {
+    const ids = readFileSync(join(directory, "heal-solo-approvers"), "utf8")
+      .split("\n").map(line => line.trim()).filter(Boolean);
+    return ids.every(isDiscordId) ? new Set(ids) : new Set();
+  } catch {
+    // When the credential is missing or unreadable, use the standard approval rule.
+    return new Set();
+  }
+}
 
 function summarizeTouched(touched) {
   if (!Array.isArray(touched)) return { truncated: true };
@@ -64,6 +84,7 @@ function createStaffHealOps({
   verifyDeveloper,
   upstream,
   postPlanCard,
+  soloApprovers = readSoloApprovers(),
   now = Date.now,
   cardTtlMs = typeof postPlanCard === "function" ? DEFAULT_CARD_TTL_MS : 0
 }) {
@@ -84,6 +105,20 @@ function createStaffHealOps({
   const rollbackPending = db.prepare("UPDATE staff_heal_approval SET state = 'pending' WHERE ref = ? AND state = 'applying'");
   const prune = db.prepare("DELETE FROM staff_heal_approval WHERE expires < ? AND state != 'applying'");
   const loadGrant = db.prepare("SELECT developer, expires FROM staff_heal_grant WHERE grant_id = ? AND channel = ?");
+
+  function requiresSecondApprover(amount, requester, approver) {
+    if (Math.abs(Number(amount || 0)) <= MONEY_SECOND_APPROVER_THRESHOLD) return false;
+    return !isDiscordId(requester) || !isDiscordId(approver) ||
+      (requester === approver && !soloApprovers.has(approver));
+  }
+
+  function enforceSecondApprover(amount, requester, approver) {
+    if (!requiresSecondApprover(amount, requester, approver)) return;
+    const error = new Error("Repairs with money delta over $100M require approval from a second Developer");
+    error.code = "second_approver_required";
+    throw error;
+  }
+
 
   async function developer(messageId, isRollback, grantId) {
     if (!messageId && grantId && !isRollback) {
@@ -119,13 +154,15 @@ function createStaffHealOps({
     const planMoney = Math.abs(Number(prepared.plan?.moneyDelta || 0)) || 0;
     const argMoney = Math.abs(Number(args.amount || 0)) || 0;
     const moneyDelta = Math.max(planMoney, argMoney);
+    const requester = identity.origin.developer;
+    const secondApproverRequired = requiresSecondApprover(moneyDelta, requester, requester);
     const review = {
       operation: APPLY_FOR.get(name),
       ...visibleArgs,
       summary: prepared.plan?.summary,
       affected: prepared.plan?.affected,
       moneyDelta: prepared.plan?.moneyDelta,
-      ...(moneyDelta > MONEY_SECOND_APPROVER_THRESHOLD && { requiresSecondApprover: true }),
+      ...(secondApproverRequired && { requiresSecondApprover: true }),
       affectedRecords: prepared.plan?.touched
     };
     let approvalMessage = `Approve Heal Ops plan ${ref}?\n${JSON.stringify(review)}`;
@@ -158,7 +195,7 @@ function createStaffHealOps({
       upstreamExpiresAt: upstreamExpiresMs,
       expectedAffected: prepared.plan?.affected ?? null,
       expectedSummary: prepared.plan?.summary || "",
-      requester: identity.origin.developer,
+      requester,
       moneyDelta,
       ...(ticketNumber && { ticketNumber }),
       args: { ...planArgs, token: token.id, ...(requestedBy && { requestedBy }) }
@@ -176,7 +213,7 @@ function createStaffHealOps({
           summary: prepared.plan?.summary || "",
           affected: prepared.plan?.affected ?? null,
           moneyDelta,
-          requiresSecondApprover: moneyDelta > MONEY_SECOND_APPROVER_THRESHOLD,
+          requiresSecondApprover: secondApproverRequired,
           expiresAt: cardExpiresIso,
           visibleArgs
         });
@@ -302,10 +339,12 @@ function createStaffHealOps({
     const ref = randomBytes(8).toString("hex");
     const batchSummary = String(args.summary || preparedSteps.map(s => s.label).join("; ")).slice(0, 800);
     const { cardExpiresMs, cardExpiresIso } = buildCardExpiry(earliestUpstreamMs);
+    const requester = identity.origin.developer;
+    const secondApproverRequired = requiresSecondApprover(totalMoneyDelta, requester, requester);
     const spec = {
       kind: "batch",
       name: "heal_batch_apply",
-      requester: identity.origin.developer,
+      requester,
       moneyDelta: totalMoneyDelta,
       ...(ticketNumber && { ticketNumber }),
       summary: batchSummary,
@@ -317,7 +356,7 @@ function createStaffHealOps({
       stepCount: preparedSteps.length,
       affected: totalAffected,
       moneyDelta: totalMoneyDelta,
-      ...(totalMoneyDelta > MONEY_SECOND_APPROVER_THRESHOLD && { requiresSecondApprover: true }),
+      ...(secondApproverRequired && { requiresSecondApprover: true }),
       steps: preparedSteps.map(s => s.label).slice(0, 8)
     };
     let approvalMessage = `Approve Heal Ops batch ${ref}?\n${JSON.stringify(review)}`;
@@ -343,7 +382,7 @@ function createStaffHealOps({
           summary: batchSummary,
           affected: totalAffected,
           moneyDelta: totalMoneyDelta,
-          requiresSecondApprover: totalMoneyDelta > MONEY_SECOND_APPROVER_THRESHOLD,
+          requiresSecondApprover: secondApproverRequired,
           expiresAt: cardExpiresIso,
           stepCount: preparedSteps.length,
           stepSummaries: preparedSteps.map(s => s.label)
@@ -381,7 +420,7 @@ function createStaffHealOps({
     return { failed, errText, parsed };
   }
 
-  async function refreshUpstreamToken(spec, developerId) {
+  async function refreshUpstreamToken(spec, developerId, requester) {
     if (!spec.planName || !spec.planArgs) {
       throw new Error("Heal Ops approval expired. Prepare a fresh plan");
     }
@@ -403,16 +442,11 @@ function createStaffHealOps({
     if (freshMoney > Math.abs(Number(spec.moneyDelta || 0))) {
       throw new Error("Live game state changed since this card was posted (money delta increased). Click Re-stage Plan to review.");
     }
-    if (freshMoney > MONEY_SECOND_APPROVER_THRESHOLD &&
-        (!spec.requester || String(developerId) === String(spec.requester))) {
-      const error = new Error("Repairs with money delta over $100M require approval from a second Developer");
-      error.code = "second_approver_required";
-      throw error;
-    }
+    enforceSecondApprover(freshMoney, requester, developerId);
     return fresh.token.id;
   }
 
-  async function executeSingleStep(step, developerId, onPreApplyError) {
+  async function executeSingleStep(step, developerId, requester, onPreApplyError) {
     const runUpstreamApply = tokenId => upstream.callTool({
       name: step.name,
       arguments: {
@@ -427,7 +461,7 @@ function createStaffHealOps({
     let refreshed = false;
     if (step.planName && step.upstreamExpiresAt && now() >= step.upstreamExpiresAt - 15_000) {
       try {
-        activeToken = await refreshUpstreamToken(step, developerId);
+        activeToken = await refreshUpstreamToken(step, developerId, requester);
         refreshed = true;
       } catch (error) {
         if (onPreApplyError) onPreApplyError();
@@ -440,7 +474,7 @@ function createStaffHealOps({
       const lowered = status.errText.toLowerCase();
       if (lowered.includes("expired") || lowered.includes("turn") || lowered.includes("token")) {
         try {
-          activeToken = await refreshUpstreamToken(step, developerId);
+          activeToken = await refreshUpstreamToken(step, developerId, requester);
         } catch (error) {
           if (onPreApplyError) onPreApplyError();
           throw error;
@@ -453,6 +487,7 @@ function createStaffHealOps({
   }
 
   async function applyByRef(reference, developerId, expectedName) {
+    if (!isDiscordId(developerId)) throw new Error("Developer identity required");
     const row = load.get(reference, channel);
     if (!row) throw new Error(`Unknown Heal Ops approval reference ${reference} for this channel`);
     const spec = JSON.parse(row.spec);
@@ -472,12 +507,7 @@ function createStaffHealOps({
     }
     if (row.state === "cancelled") throw new Error("This Heal Ops plan was cancelled");
     if (row.expires <= now()) throw new Error("Heal Ops approval expired. Prepare a fresh plan");
-    if (Math.abs(Number(spec.moneyDelta || 0)) > MONEY_SECOND_APPROVER_THRESHOLD &&
-        (!spec.requester || String(developerId) === String(spec.requester))) {
-      const error = new Error("Repairs with money delta over $100M require approval from a second Developer");
-      error.code = "second_approver_required";
-      throw error;
-    }
+    enforceSecondApprover(spec.moneyDelta, spec.requester, developerId);
     if (reserve.run(reference).changes !== 1) {
       throw new Error("This repair already started. Check the Heal Ops receipt before retrying");
     }
@@ -490,6 +520,7 @@ function createStaffHealOps({
           const outcome = await executeSingleStep(
             step,
             developerId,
+            spec.requester,
             completed.length === 0 ? () => rollbackPending.run(reference) : null
           );
           if (outcome.failed) {
@@ -564,7 +595,7 @@ function createStaffHealOps({
       };
     }
 
-    const { response, failed } = await executeSingleStep(spec, developerId, () => rollbackPending.run(reference));
+    const { response, failed } = await executeSingleStep(spec, developerId, spec.requester, () => rollbackPending.run(reference));
     if (!failed) {
       finish.run(JSON.stringify(response), reference);
     } else {
