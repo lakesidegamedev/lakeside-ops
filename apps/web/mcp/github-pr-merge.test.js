@@ -202,6 +202,45 @@ test("resolves finish and merge against the same Developer's immediately precedi
     /does not authorize/);
 });
 
+test("named approval and slash approval work for verified developers", async () => {
+  const input = { url, head, message_id: messageId };
+  for (const content of ["Approve #42", "/approve #42",
+    "The card never appeared. I am approving it.\n\n/approve #42"]) {
+    const authorize = discord({ fields: { content } });
+    assert.match((await authorize(input)).receipt, /Developer request/);
+    await assert.rejects(authorize({ ...input, url: url.replace("42", "43") }), /does not authorize/);
+  }
+  for (const content of ["Approve #42?", "Do not approve #42", "> /approve #42", "Approve #42 and #43"]) {
+    await assert.rejects(discord({ fields: { content } })(input), /does not authorize/);
+  }
+  await assert.rejects(discord({ fields: { content: "Approve #42" }, roles: [] })(input), /Developer role/);
+});
+
+test("resolves merge it through the same developer's approval in the reply chain", async () => {
+  const precedingId = "777777777777777777";
+  const prior = { id: precedingId, author: { id: authorId }, channel_id: channelId,
+    content: "The card never appeared.\n/approve #42" };
+  const botReply = { author: { id: botId }, channel_id: channelId, content: `[${url}](<${url}>) waits for #43.`,
+    message_reference: { message_id: precedingId }, referenced_message: prior };
+  const fields = { content: "I need you to merge it, less word salad too", mentions: [], referenced_message: botReply };
+  const input = { url, head, message_id: messageId };
+  const authorize = discord({ fields });
+  assert.match((await authorize(input)).receipt, /Developer request/);
+  await assert.rejects(authorize({ ...input, url: url.replace("42", "43") }), /does not authorize/);
+  await assert.rejects(discord({ fields: { ...fields, referenced_message: { ...botReply,
+    referenced_message: { ...prior, author: { id: "888888888888888888" } } } } })(input), /does not authorize/);
+});
+
+test("can collect an approval while an open promotion holds the merge", async () => {
+  const promotion = url.replace("42", "43");
+  const { merge, writes } = gitHub({ promotion: [{ html_url: promotion }], headRef: "andy/current-developer-pr", files: [] });
+  const candidate = await merge({ url }, { inspect: true, releaseCard: true });
+  assert.equal(candidate.status, "ready");
+  assert.equal(candidate.promotion, promotion);
+  assert.equal((await merge({ url, head }, { releaseCard: true })).status, "waiting_for_promotion");
+  assert.deepEqual(writes, []);
+});
+
 test("a reply approves the exact PR from Andy's merge proposal after a long CI run", async () => {
   const proposal = { author: { id: botId }, channel_id: channelId, content: `Approve merging ${url} at \`${head}\`?` };
   const authorize = discord({ fields: { content: "Yes", mentions: [], referenced_message: proposal } });
@@ -228,19 +267,17 @@ test("rejects role failures and review text describing a merge", async () => {
 });
 
 test("rejects expired merge authorizations", async () => {
-  const authorize = discord({ clock: () => now + 31 * 60_000 });
+  const authorize = discord({ clock: () => now + (4 * 60 + 1) * 60_000 });
   await assert.rejects(authorize({ url, head, message_id: messageId }), /recent Developer authorization/);
 });
 
-test("requires a second Developer for Andy-authored PRs", async () => {
-  const originMsgId = "777777777777777777";
-  const sameAuthor = discord({ extraMessages: { [originMsgId]: { id: originMsgId, author: { id: authorId } } } });
-  const approvalSame = await sameAuthor({ url, head, message_id: messageId });
-  await assert.rejects(approvalSame.verifyNotSameRequester(`andy/${originMsgId}-deadbeef`), /second Developer/);
-
-  const secondAuthor = discord({ extraMessages: { [originMsgId]: { id: originMsgId, author: { id: "666666666666666666" } } } });
-  const approvalSecond = await secondAuthor({ url, head, message_id: messageId });
-  await approvalSecond.verifyNotSameRequester(`andy/${originMsgId}-deadbeef`);
+test("the verified requesting Developer can approve their own Andy feature PR", async () => {
+  const authorize = discord({ fields: { content: "Approve #42" } });
+  const result = await authorize({ url, head, message_id: messageId });
+  result.pinHead();
+  const { merge, writes } = gitHub({ headRef: "andy/current-developer-pr", files: [] });
+  assert.equal((await merge({ url, head })).status, "merged");
+  assert.equal(writes.length, 1);
 });
 
 test("requires an explicit proposal reply for promotion bases and workflow changes", async () => {

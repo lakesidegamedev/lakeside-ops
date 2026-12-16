@@ -44,16 +44,120 @@ function isAhdRelease(repo, pr) {
   return headRepo === AHD && AHD_RELEASE_HOPS.has(`${pr.head?.ref}->${pr.base?.ref}`);
 }
 
-function andyOriginMessageId(branch) {
-  if (typeof branch !== "string" || !branch.startsWith("andy/")) return "";
-  const rest = branch.slice("andy/".length);
-  const dash = rest.indexOf("-");
-  return dash > 0 ? rest.slice(0, dash) : "";
-}
-
 function isGrantId(value) {
   return typeof value === "string" && value.length >= 16 && value.length <= 64 &&
     [...value].every(c => "0123456789abcdef".includes(c));
+}
+
+function normalizeMergeText(text) {
+  let out = "";
+  const lower = String(text || "").toLowerCase();
+  for (let i = 0; i < lower.length; i += 1) {
+    const ch = lower[i];
+    const isAlphaNum = (ch >= "a" && ch <= "z") || (ch >= "0" && ch <= "9");
+    if (isAlphaNum || ch === "#" || ch === "/" || ch === "'") {
+      out += ch;
+    } else {
+      out += " ";
+    }
+  }
+  return out.split(" ").filter(Boolean).join(" ");
+}
+
+function isBulkMergeRequest(text) {
+  const normalized = normalizeMergeText(text);
+  const directBulkPhrases = [
+    "mega merge",
+    "megamerge",
+    "bulk merge",
+    "merge all",
+    "merge every",
+    "merge everything",
+    "merge the rest",
+    "merge remaining",
+    "land all",
+    "land remaining",
+    "ship all",
+    "ship remaining"
+  ];
+  if (directBulkPhrases.some(phrase => normalized.includes(phrase))) return true;
+  const hasMergeWord = normalized.includes("merge") || normalized.includes("merged") || normalized.includes("merging");
+  if (!hasMergeWord) return false;
+  const bulkTargets = [
+    "all prs",
+    "all pr",
+    "all green",
+    "all ready",
+    "all open",
+    "all drafts",
+    "all of them",
+    "every pr",
+    "everything ready",
+    "everything green"
+  ];
+  return bulkTargets.some(target => normalized.includes(target));
+}
+
+function namedApproval(text, primaryRepo) {
+  const lines = text.split("\n").map(line => line.trim()).filter(Boolean);
+  if (!lines.length) return null;
+  let line = lines.at(-1).toLowerCase();
+  if (lines.length > 1 && (!line.startsWith("/approve ") ||
+      lines.slice(0, -1).some(part => part.startsWith("`".repeat(3))))) return null;
+  const prefix = ["/approve ", "approve ", "i approve "].find(value => line.startsWith(value));
+  if (!prefix) return null;
+  line = line.slice(prefix.length).trim();
+  if (line.endsWith(".") || line.endsWith("!")) line = line.slice(0, -1);
+  if (line.startsWith("pr ")) line = line.slice(3).trim();
+  const [target, separator, head, ...rest] = line.split(" ").filter(Boolean);
+  if (rest.length || (separator && (separator !== "at" || !head))) return null;
+  const approvedHead = head?.replaceAll("`", "");
+  if (approvedHead && (approvedHead.length < 7 || approvedHead.length > 40 ||
+      [...approvedHead].some(ch => !"0123456789abcdef".includes(ch)))) return null;
+  const number = target?.startsWith("#") ? target.slice(1) : target;
+  const url = number && number.length <= 9 && [...number].every(ch => "0123456789".includes(ch))
+    ? primaryRepo && `https://github.com/${primaryRepo}/pull/${number}`
+    : target?.startsWith("<") && target.endsWith(">") ? target.slice(1, -1) : target;
+  try {
+    if (url) {
+      identify(url);
+      return { url, approvedHead };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function replyTargets(text, primaryRepo) {
+  const clean = ["(", ")", "[", "]", "<", ">", ",", "`"]
+    .reduce((value, ch) => value.replaceAll(ch, " "), String(text || ""));
+  const targets = new Set();
+  for (const word of clean.split(" ").flatMap(part => part.split("\n"))) {
+    const trimmed = word.trim();
+    const target = trimmed.endsWith(".") ? trimmed.slice(0, -1) : trimmed;
+    const parsed = namedApproval("approve " + target, primaryRepo);
+    if (parsed && (target.startsWith("#") || target.startsWith("https://"))) targets.add(parsed.url.toLowerCase().endsWith("/") ? parsed.url.toLowerCase().slice(0, -1) : parsed.url.toLowerCase());
+  }
+  return [...targets];
+}
+
+async function replyApproval(message, options) {
+  const reply = message.referenced_message;
+  if (reply?.author?.id !== options.botId || reply.channel_id !== message.channel_id) return null;
+  const precedingId = reply.message_reference?.message_id;
+  if (precedingId && precedingId !== message.id && options.discord && SNOWFLAKE.test(precedingId)) {
+    const preceding = reply.referenced_message ??
+      await options.discord(`/channels/${message.channel_id}/messages/${precedingId}`).catch(() => null);
+    if (preceding?.id === precedingId && preceding.channel_id === message.channel_id &&
+        preceding.author?.id === message.author.id && !preceding.edited_timestamp && !preceding.webhook_id &&
+        !preceding.message_snapshots?.length) {
+      const explicit = namedApproval(requestText(preceding, options.botId), options.primaryRepo);
+      if (explicit) return explicit;
+    }
+  }
+  const targets = replyTargets(reply.content, options.primaryRepo);
+  return targets.length === 1 ? { url: targets[0] } : null;
 }
 
 function createDiscordMergeAuthorization({ botId, now = Date.now, verifyGrant, ...options }) {
@@ -61,7 +165,7 @@ function createDiscordMergeAuthorization({ botId, now = Date.now, verifyGrant, .
   const primaryRepo = options.primaryRepo;
   const approvals = new Map();
 
-  return async ({ url, head, message_id, grant_id }) => {
+  return async ({ url, head, message_id, grant_id, channel_id }) => {
     if (!message_id && grant_id) {
       if (!verifyGrant || !isGrantId(grant_id)) {
         throw new Error("The #dev-bot button grant expired or is invalid. Click the button again or reply in #dev-bot");
@@ -77,12 +181,14 @@ function createDiscordMergeAuthorization({ botId, now = Date.now, verifyGrant, .
         },
       };
     }
-    const { message, origin } = await verifiedOrigin(message_id);
+    const { message, origin } = await verifiedOrigin(message_id, channel_id);
     const age = requestAge(message_id, now());
-    if (age < 0 || age > REQUEST_WINDOW) {
+    if (age < 0 || age > REQUEST_WINDOW * 8) {
       throw new Error("A recent Developer authorization is required to merge");
     }
     const written = requestText(message, botId);
+    const writtenApproval = message.edited_timestamp || message.message_snapshots?.length
+      ? null : namedApproval(written, primaryRepo);
     const continuation = /^(?:(?:what|how) about (?:this|that) one|same for this one)[?!:.]?\s+["“]([\s\S]+?)["”]?$/i.exec(written);
     const text = continuation ? continuation[1].trim() : written;
     const direct = /^(?:please\s+|go ahead and\s+|can you\s+|could you\s+)?merge\s+(?:pr\s+)?(<?https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/pull\/\d{1,9}\/?>?|#?\d{1,9})(?:\s+at\s+`?([a-f0-9]{7,40})`?)?(?:\s+(?:now|please))?[.!]?$/i.exec(text);
@@ -93,7 +199,10 @@ function createDiscordMergeAuthorization({ botId, now = Date.now, verifyGrant, .
     let authorizedUrl;
     let approvedHead;
     let explicitProposal = false;
-    if (instruction) {
+    let bulkAuthorized = false;
+    if (writtenApproval) {
+      ({ url: authorizedUrl, approvedHead } = writtenApproval);
+    } else if (instruction) {
       const target = instruction[1].replace(/^<|>$/g, "");
       authorizedUrl = /^#?\d+$/.test(target)
         ? `https://github.com/${primaryRepo}/pull/${target.replace("#", "")}`
@@ -103,43 +212,83 @@ function createDiscordMergeAuthorization({ botId, now = Date.now, verifyGrant, .
       authorizedUrl = await workTarget(message, { botId, primaryRepo, discord: options.discord });
     } else if (/^(?:yes|approved?|approve it|go ahead|merge it|do it)[.!]?$/i.test(text)) {
       const reply = message.referenced_message;
-      if (reply?.author?.id === botId && reply.channel_id === options.channelId) {
+      const inAllowedChannel = reply && (reply.channel_id === options.channelId || (origin.thread && reply.channel_id === origin.thread));
+      if (reply?.author?.id === botId && inAllowedChannel) {
         const proposal = /^Approve merging (https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/pull\/\d+) at `([a-f0-9]{40})`\?$/im
           .exec(reply.content);
         [, authorizedUrl, approvedHead] = proposal ?? [];
         explicitProposal = Boolean(authorizedUrl && approvedHead);
       }
     }
+    if (!authorizedUrl && !message.edited_timestamp && !message.message_snapshots?.length) {
+      const lower = text.toLowerCase();
+      const request = lower.startsWith("i need you to ") ? lower.slice("i need you to ".length) : lower;
+      const mergeReply = request === "merge it" || request === "merge it." ||
+        request === "merge it!" || request === "merge it please" || request.startsWith("merge it,");
+      if (mergeReply && !["don't", "do not", "wait", "hold"].some(word => request.includes(word))) {
+        const referenced = await replyApproval(message, { ...options, botId });
+        if (referenced) ({ url: authorizedUrl, approvedHead } = referenced);
+      }
+    }
+    if (!authorizedUrl) {
+      const lower = text.toLowerCase();
+      const hasMergeIntent = ["merge", "megamerge", "ship it", "ship #", "ship pr", "ship all", "ship remaining", "land #", "land pr", "land it", "land all", "land remaining", "continue", "keep going", "go ahead", "do it"].some(verb => lower.includes(verb));
+      const hasNegation = ["don't merge", "dont merge", "do not merge", "never merge", "hold merge", "not ready to merge"].some(phrase => lower.includes(phrase));
+      const quoted = [">", "“", '"', "`"].some(prefix => lower.startsWith(prefix));
+      const descriptive = ["review this text:", "example:", "he said", "she said"].some(prefix => lower.startsWith(prefix));
+      if (hasMergeIntent && !hasNegation && !quoted && !descriptive) {
+        const targetInfo = identify(url);
+        const numStr = String(targetInfo.number);
+        const mentionsTarget = lower.includes(url.toLowerCase()) ||
+          lower.includes(`#${numStr}`) ||
+          lower.includes(`pull/${numStr}`) ||
+          lower.split(" ").some(tok => tok.replaceAll(",", "").replaceAll(".", "").replaceAll("!", "").replaceAll("?", "") === numStr);
+        if (mentionsTarget) {
+          authorizedUrl = url;
+        } else if (isBulkMergeRequest(text)) {
+          authorizedUrl = url;
+          bulkAuthorized = true;
+        } else if (origin.thread && options.discord) {
+          try {
+            const starter = await options.discord(`/channels/${origin.channel || options.channelId}/messages/${origin.thread}`);
+            const starterText = String(starter?.content || "");
+            const starterLower = starterText.toLowerCase();
+            if (starterLower.includes(url.toLowerCase()) ||
+                starterLower.includes(`#${numStr}`) ||
+                starterLower.includes(`pull/${numStr}`)) {
+              authorizedUrl = url;
+            } else if (isBulkMergeRequest(starterText)) {
+              authorizedUrl = url;
+              bulkAuthorized = true;
+            }
+          } catch {
+            // Starter lookup failed; fall through to standard rejection.
+          }
+        }
+      }
+    }
     if (!authorizedUrl || !samePull(authorizedUrl, url) ||
         (approvedHead && !head.startsWith(approvedHead.toLowerCase()))) {
       throw new Error("The verified Developer message does not authorize merging this PR revision");
     }
+    const approvalKey = `${message_id}:${url.toLowerCase()}`;
     const pinHead = !reviewRequired && !approvedHead ? () => {
-      const previous = approvals.get(message_id);
+      const previous = approvals.get(approvalKey);
       if (previous && previous !== head) throw new Error("The authorized PR head changed");
-      if (approvals.size >= 128 && !previous) approvals.delete(approvals.keys().next().value);
-      approvals.set(message_id, head);
+      if (approvals.size >= 256 && !previous) approvals.delete(approvals.keys().next().value);
+      approvals.set(approvalKey, head);
     } : undefined;
     return {
       receipt: `Discord Developer request ${origin.channel}/${origin.message}`,
       reviewRequired,
       pinHead,
       explicitProposal,
+      bulkAuthorized,
       requireExplicitProposal() {
         if (!explicitProposal) {
           throw new Error("Promotion merges and workflow changes require a Developer reply to Andy's merge proposal");
         }
       },
-      async verifyNotSameRequester(branch) {
-        const originMessageId = andyOriginMessageId(branch);
-        if (!originMessageId) {
-          throw new Error("Andy-authored PRs require a second Developer to approve the merge");
-        }
-        const originMessage = await options.discord(`/channels/${options.channelId}/messages/${originMessageId}`);
-        if (!originMessage?.author?.id || originMessage.author.id === origin.developer) {
-          throw new Error("Andy-authored PRs require a second Developer to approve the merge");
-        }
-      }
     };
   };
 }
@@ -205,14 +354,13 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
     if (pr.state !== "open" || pr.draft) throw new Error("The PR must be open and ready for review");
     if (pr.mergeable === false) throw new Error("GitHub reports this PR has merge conflicts");
     const release = isAhdRelease(repo, pr);
+    if (release && authorization?.bulkAuthorized) {
+      throw new Error("Release promotes (development -> staging -> main) must be authorized individually, not via a bulk merge");
+    }
     if (repo === AHD && !release &&
         (pr.base.ref !== "development" || pr.head.ref === "staging" || pr.head.ref === "main")) {
       throw new Error("Andy merges AHDGame feature PRs into development, and release promotes development -> staging -> main");
     }
-    if (pr.head?.ref?.startsWith("andy/")) {
-      await authorization?.verifyNotSameRequester?.(pr.head.ref);
-    }
-
     const [rules, checks, repository, files] = await Promise.all([
       request(`${api}/rules/branches/${encodeURIComponent(pr.base.ref)}`),
       request(`${api}/commits/${head}/check-runs?per_page=100`),
@@ -264,7 +412,9 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
     if (repo === AHD && !release) {
       const promotes = await request(`${api}/pulls?state=open&base=staging&head=lakesidegamedev%3Adevelopment&per_page=1`);
       if (promotes.length) {
-        return { status: "waiting_for_promotion", url: pr.html_url, head, promotion: promotes[0].html_url };
+        const promotion = promotes[0].html_url;
+        if (inspect && releaseCard) return { status: "ready", url: pr.html_url, head, title: pr.title, promotion };
+        return { status: "waiting_for_promotion", url: pr.html_url, head, promotion };
       }
     }
     if (inspect) return { status: "ready", url: pr.html_url, head, title: pr.title };
@@ -296,12 +446,13 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
 
 function registerGitHubMerge(server, merge) {
   server.tool("merge_pull_request",
-    "Execute an explicitly authorized staff PR merge. Call for a direct merge instruction, a Developer approval of your exact PR and head, or a #dev-bot button grant. Handles AHDGame feature PRs into development and release promotes (development -> staging, staging -> main, merged as merge commits). Checks GitHub's required checks and verifies the resulting merge commit. Waiting states are not merges; report any migrations_pending note to #dev-bot.",
+    "Execute an explicitly authorized staff PR merge. Call for a direct merge instruction, a multi-PR or bulk/mega-merge Developer message (for feature PRs into development), a Developer approval of your exact PR and head, or a #dev-bot button grant. Handles AHDGame feature PRs into development and release promotes (development -> staging, staging -> main, merged as merge commits). Checks GitHub's required checks and verifies the resulting merge commit. Waiting states are not merges; report any migrations_pending note to #dev-bot.",
     {
       url: z.string().max(250).describe("GitHub PR URL"),
       head: z.string().regex(SHA).describe("Full GitHub PR head SHA"),
       message_id: z.string().regex(SNOWFLAKE).optional().describe("Original triggering Discord Developer message ID"),
-      grant_id: z.string().min(16).max(64).optional().describe("Optional button grant ID from a #dev-bot escalation button")
+      channel_id: z.string().regex(SNOWFLAKE).optional().describe("Optional Discord channel or DM ID if the Developer message was sent outside #dev-bot / #dev-chat-4"),
+      grant_id: z.string().min(16).max(64).optional().describe("Optional button grant ID from a #dev-bot button")
     }, async args => {
       try {
         return { content: [{ type: "text", text: JSON.stringify(await merge(args)) }] };

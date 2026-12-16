@@ -58,7 +58,7 @@ async function readClick(dir, entry, head, now) {
     throw error;
   });
   if (!click || click.card !== entry.card || click.channel !== entry.channel ||
-      !snowflake(click.developer) || click.developer === entry.requester ||
+      !snowflake(click.developer) ||
       !Number.isSafeInteger(click.at) || click.at >= entry.deadline || click.at > now) return null;
   return click;
 }
@@ -130,10 +130,12 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, status, deliver,
           const { head, title } = candidate;
           const click = await readClick(dir, entry, head, now);
           if (!click) {
-            return update("ready", "Required checks passed. A second developer can approve this fix for the live game.", {
-              head, title, button: true
-            });
+            const detail = candidate.promotion
+              ? `Required checks passed. Any Developer can approve now. The merge waits for the [open promotion](${candidate.promotion}).`
+              : "Required checks passed. Any Developer can approve this fix for the live game.";
+            return update("ready", detail, { head, title, button: true });
           }
+          if (candidate.promotion) return;
           const result = await merge({ url, head }, click.developer);
           if (["merged", "already_merged"].includes(result.status)) {
             return update("shipping", "Approved and merged. Andy is checking the live website and turn worker.", {
