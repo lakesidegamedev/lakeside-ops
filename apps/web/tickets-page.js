@@ -236,49 +236,62 @@ const COMMUNITY_CSS = `
 /* Public support receipt. This is intentionally one visual system: the
    capability page is a customer document, not a staff dashboard with pieces
    removed. */
-.cm-receipt{max-width:760px;margin:0 auto;padding:var(--s-4) 0 var(--s-8)}
-.cm-receipt-back{display:inline-flex;align-items:center;gap:.4rem;color:var(--text-3);text-decoration:none;font-size:.82rem;margin:var(--s-3) 0 var(--s-5)}
-.cm-receipt-back:hover{color:var(--text-2)}
-.cm-receipt-hero{border:1px solid var(--border);border-top:3px solid var(--accent);border-radius:2px;background:var(--surface);padding:clamp(1.25rem,4vw,2.25rem);margin-bottom:var(--s-4)}
-.cm-receipt-kicker{font-size:.72rem;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin-bottom:.7rem}
-.cm-receipt-title{font-size:clamp(1.55rem,4vw,2.25rem);line-height:1.1;letter-spacing:-.035em;font-weight:800;color:var(--text);margin:0}
-.cm-receipt-status{display:flex;align-items:center;gap:.55rem;margin-top:1rem;color:var(--text-2);font-size:.95rem}
+.cm-receipt{max-width:820px;margin:0 auto;padding:var(--s-4) 0 var(--s-8);--rc:var(--accent)}
+.cm-receipt-back{display:inline-flex;align-items:center;gap:.4rem;color:var(--text-3);text-decoration:none;font-size:.82rem;min-height:2rem;margin:var(--s-3) 0 var(--s-4)}
+.cm-receipt-back:hover{color:var(--text)}
+.cm-receipt-hero{border:1px solid var(--border);border-top:3px solid var(--rc);border-radius:var(--r-lg,14px);background:var(--surface);padding:clamp(1.25rem,4vw,2.1rem);margin-bottom:var(--s-4);box-shadow:var(--e1,none)}
+.cm-receipt-hero[data-state="resolved"]{--rc:var(--green,#22c55e)}
+.cm-receipt-hero[data-state="terminal"]{--rc:var(--amber,#eab308)}
+.cm-receipt-hero-top{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap;margin-bottom:.85rem}
+.cm-receipt-kicker{font-size:.72rem;font-weight:750;letter-spacing:.12em;text-transform:uppercase;color:var(--rc);margin:0}
+.cm-receipt-title{font-size:clamp(1.6rem,4vw,2.3rem);line-height:1.12;letter-spacing:-.035em;font-weight:760;color:var(--text);margin:0;overflow-wrap:anywhere}
+.cm-receipt-status{display:flex;align-items:center;gap:.55rem;margin-top:1rem;color:var(--text-2);font-size:.93rem;line-height:1.5}
 .cm-receipt-status .cm-badge{font-size:.68rem}
-.cm-receipt-intro{margin:1rem 0 0;color:var(--text-2);font-size:.98rem;line-height:1.6;max-width:58ch}
-.cm-receipt-meta{display:flex;flex-wrap:wrap;gap:.45rem 1rem;margin-top:1.2rem;color:var(--text-3);font-size:.78rem}
+.cm-receipt-intro{margin:.85rem 0 0;color:var(--text-2);font-size:.96rem;line-height:1.62;max-width:60ch}
+.cm-receipt-meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));border:1px solid var(--border);border-radius:var(--r-md,10px);background:var(--glass-1,transparent);overflow:hidden;margin:1.25rem 0 0}
+.cm-receipt-meta>div{min-width:0;padding:.6rem .8rem;border-left:1px solid var(--border)}
+.cm-receipt-meta>div:first-child{border-left:0}
+.cm-receipt-meta dt{font-size:.64rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3);margin-bottom:.18rem}
+.cm-receipt-meta dd{margin:0;font-size:.85rem;font-weight:600;color:var(--text);line-height:1.35;overflow-wrap:anywhere}
 .cm-receipt-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(220px,.75fr);gap:var(--s-4)}
-.cm-receipt-panel{border:1px solid var(--border);border-radius:2px;background:var(--surface);padding:clamp(1rem,3vw,1.35rem);margin-bottom:var(--s-4)}
-.cm-receipt-panel h2{font-size:.76rem;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--text-3);margin:0 0 .8rem}
-.cm-receipt-copy{white-space:pre-wrap;color:var(--text-2);font-size:.94rem;line-height:1.65}
-.cm-receipt-actions{list-style:none;padding:0;margin:.9rem 0 0;display:flex;flex-direction:column;gap:.6rem}
-.cm-receipt-actions li{display:flex;gap:.55rem;color:var(--text-2);font-size:.9rem;line-height:1.5}
-.cm-receipt-actions li::before{content:"✓";display:inline-flex;align-items:center;justify-content:center;flex:0 0 1.25rem;height:1.25rem;border-radius:50%;background:var(--green-soft,rgba(80,200,120,.15));color:var(--green,#50c878);font-weight:800;font-size:.72rem;margin-top:.1rem}
-.cm-receipt-followup{border-left:3px solid var(--accent);padding:.1rem 0 .1rem .8rem;color:var(--text-2);font-size:.9rem;line-height:1.55}
-.cm-receipt-context{border:1px solid color-mix(in srgb,var(--accent) 32%,var(--border));border-radius:2px;background:var(--accent-soft);padding:1rem 1.1rem;margin-bottom:var(--s-4)}
-.cm-receipt-context h2{font-size:.78rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin:0 0 .45rem}
+.cm-receipt-panel{border:1px solid var(--border);border-radius:var(--r-lg,14px);background:var(--surface);padding:clamp(1.05rem,3vw,1.4rem);margin-bottom:var(--s-4)}
+.cm-receipt-panel h2,.cm-receipt-work h2{font-size:.76rem;font-weight:750;letter-spacing:.085em;text-transform:uppercase;color:var(--text-3);margin:0 0 .85rem;display:flex;align-items:center;gap:.5rem}
+.cm-receipt-panel h2::before,.cm-receipt-work h2::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--rc);flex:none}
+.cm-receipt-panel h2.cm-receipt-subhead{margin-top:var(--s-5)}
+.cm-receipt-copy{white-space:pre-wrap;color:var(--text);font-size:.95rem;line-height:1.68;overflow-wrap:anywhere}
+.cm-receipt-actions{list-style:none;padding:0;margin:.95rem 0 0;display:flex;flex-direction:column;gap:.65rem}
+.cm-receipt-actions li{display:flex;gap:.6rem;color:var(--text-2);font-size:.9rem;line-height:1.5}
+.cm-receipt-actions li::before{content:"✓";display:inline-flex;align-items:center;justify-content:center;flex:0 0 1.25rem;height:1.25rem;border-radius:50%;background:var(--ok-soft,var(--green-soft,rgba(80,200,120,.15)));color:var(--ok,var(--green,#50c878));font-weight:800;font-size:.72rem;margin-top:.1rem}
+.cm-receipt-followup{border-left:3px solid var(--rc);background:color-mix(in srgb,var(--rc) 6%,transparent);border-radius:0 var(--r-sm,8px) var(--r-sm,8px) 0;padding:.55rem .85rem;color:var(--text-2);font-size:.9rem;line-height:1.58;white-space:pre-wrap}
+.cm-receipt-context{border:1px solid color-mix(in srgb,var(--rc) 32%,var(--border));border-radius:var(--r-lg,14px);background:var(--accent-soft);padding:1rem 1.1rem;margin-bottom:var(--s-4)}
+.cm-receipt-context h2{font-size:.78rem;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--rc);margin:0 0 .45rem}
 .cm-receipt-context p{color:var(--text-2);font-size:.9rem;line-height:1.55;margin:0}
 .cm-receipt-context ul{margin:.65rem 0 0;padding-left:1.15rem;color:var(--text-2);font-size:.88rem;line-height:1.55}
 .cm-receipt-context li+li{margin-top:.35rem}
 .cm-receipt-work{margin-bottom:var(--s-4)}
-.cm-receipt-work h2{font-size:.76rem;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--text-3);margin:0 0 .65rem}
 .cm-receipt-timeline{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:0}
-.cm-receipt-event{position:relative;display:grid;grid-template-columns:1rem minmax(0,1fr);gap:.7rem;align-items:start;padding:0 0 1rem}
+.cm-receipt-event{position:relative;display:grid;grid-template-columns:1.1rem minmax(0,1fr);gap:.75rem;align-items:start;padding:0 0 1.05rem}
 .cm-receipt-event:last-child{padding-bottom:0}
-.cm-receipt-event::before{content:"";width:.55rem;height:.55rem;border-radius:50%;background:var(--accent);margin-top:.28rem;box-shadow:0 0 0 4px var(--accent-soft)}
-.cm-receipt-event:not(:last-child)::after{content:"";position:absolute;left:.24rem;top:.9rem;bottom:.15rem;width:1px;background:var(--border-2)}
+.cm-receipt-event::before{content:"";width:.55rem;height:.55rem;border-radius:50%;background:var(--accent);margin:.3rem 0 0 .27rem;box-shadow:0 0 0 4px var(--accent-soft)}
+.cm-receipt-event[data-kind="resolution"]::before{background:var(--green,#22c55e);box-shadow:0 0 0 4px var(--green-soft,rgba(34,197,94,.14))}
+.cm-receipt-event[data-kind="reported"]::before{background:var(--text-3)}
+.cm-receipt-event[data-kind="development"]::before,.cm-receipt-event[data-kind="heal"]::before,.cm-receipt-event[data-kind="production"]::before{background:var(--info,var(--accent-2))}
+.cm-receipt-event:not(:last-child)::after{content:"";position:absolute;left:.54rem;top:1rem;bottom:.1rem;width:1px;background:var(--border-2)}
 .cm-receipt-event-main{min-width:0}
 .cm-receipt-event-head{display:flex;justify-content:space-between;align-items:baseline;gap:1rem;min-width:0}
-.cm-receipt-event .label{font-weight:700;color:var(--text-2);font-size:.88rem}
-.cm-receipt-event .date{color:var(--text-3);font-size:.75rem;white-space:nowrap;flex:0 0 auto}
-.cm-receipt-event .detail{color:var(--text-3);font-size:.82rem;line-height:1.5;margin-top:.25rem;white-space:pre-wrap}
+.cm-receipt-event .label{font-weight:650;color:var(--text);font-size:.88rem}
+.cm-receipt-event .date{color:var(--text-3);font-size:.75rem;white-space:nowrap;flex:0 0 auto;font-variant-numeric:tabular-nums}
+.cm-receipt-event .detail{color:var(--text-2);font-size:.83rem;line-height:1.55;margin-top:.25rem;white-space:pre-wrap;overflow-wrap:anywhere}
 .cm-receipt-muted{color:var(--text-3);font-size:.86rem;line-height:1.55}
-.cm-receipt-toolbar{display:flex;flex-wrap:wrap;gap:.5rem;margin:1rem 0}
-.cm-receipt-toolbar button{border:1px solid var(--border);border-radius:2px;background:var(--surface);color:var(--text-2);padding:.5rem .8rem;font:inherit;font-size:.8rem;cursor:pointer}
-.cm-receipt-toolbar button:hover{border-color:var(--accent)}
+.cm-receipt-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin:1rem 0}
+.cm-receipt-toolbar button{display:inline-flex;align-items:center;justify-content:center;min-height:2.25rem;border:1px solid var(--border);border-radius:var(--r-sm,8px);background:var(--surface);color:var(--text-2);padding:.5rem .85rem;font:inherit;font-size:.8rem;font-weight:600;cursor:pointer;transition:border-color var(--t),color var(--t),background var(--t)}
+.cm-receipt-toolbar button:hover{border-color:var(--border-2);color:var(--text);background:var(--glass-2)}
 .cm-receipt-toolbar button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.cm-receipt .cm-badge,.cm-receipt .cm-gh-link{border-radius:2px}
+.cm-receipt-toolbar #receipt-action-status{font-size:.78rem;color:var(--text-3);margin-left:.25rem}
+.cm-receipt .cm-badge{border-radius:var(--r-sm,8px)}
+.cm-receipt .cm-gh-link{border-radius:var(--r-sm,8px);background:var(--glass-1,var(--surface))}
 .cm-receipt details summary{cursor:pointer;color:var(--text-2);font-size:.85rem}
-@media print{.cm-receipt-toolbar,.cm-receipt-back{display:none}.cm-receipt{max-width:none}.cm-receipt-panel,.cm-receipt-hero{break-inside:avoid}.cm-receipt-grid{display:block}}
+@media print{.cm-receipt-toolbar,.cm-receipt-back{display:none}.cm-receipt{max-width:none;padding:0}.cm-receipt-panel,.cm-receipt-hero,.cm-receipt-context{break-inside:avoid;box-shadow:none}.cm-receipt-grid{display:block}.cm-receipt-panel{margin-bottom:14px}.cm-receipt-hero{border-top-width:3px}.cm-receipt-meta{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .cm-receipt-footer{color:var(--text-3);font-size:.78rem;line-height:1.5;padding:0 .2rem}
 .cm-receipt-footer a{color:var(--accent);text-decoration:none}
 .cm-head{padding:8px 0 20px;border-bottom:1px solid var(--border)}
@@ -295,7 +308,7 @@ const COMMUNITY_CSS = `
 .cm-list{border-radius:10px}
 .cm-row{grid-template-columns:72px minmax(0,1fr) auto;padding:15px 20px}
 .cm-title{font-size:.91rem;font-weight:680}
-@media (max-width:680px){.cm-receipt-grid{grid-template-columns:1fr}.cm-receipt-event-head{display:block}.cm-receipt-event .date{display:block;white-space:normal;margin-top:.18rem}.cm-receipt-event .detail{margin-top:.35rem}.cm-head{padding:var(--s-4) 0}.cm-tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding-bottom:.4rem;margin:var(--s-3) 0}.cm-tab{white-space:nowrap;min-height:40px;display:inline-flex;align-items:center}.cm-row{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"num right" "main main";gap:.4rem;padding:var(--s-4)}.cm-num{grid-area:num}.cm-main{grid-area:main}.cm-right{grid-area:right;flex-wrap:wrap;justify-content:flex-end}.cm-title{white-space:normal;overflow-wrap:anywhere}.cm-list-summary{align-items:baseline}}
+@media (max-width:680px){.cm-receipt-grid{grid-template-columns:1fr}.cm-receipt-meta{grid-template-columns:repeat(2,minmax(0,1fr))}.cm-receipt-meta>div{border-left:0;border-top:1px solid var(--border)}.cm-receipt-meta>div:nth-child(-n+2){border-top:0}.cm-receipt-meta>div:nth-child(even){border-left:1px solid var(--border)}.cm-receipt-event-head{display:block}.cm-receipt-event .date{display:block;white-space:normal;margin-top:.18rem}.cm-receipt-event .detail{margin-top:.35rem}.cm-head{padding:var(--s-4) 0}.cm-tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding-bottom:.4rem;margin:var(--s-3) 0}.cm-tab{white-space:nowrap;min-height:40px;display:inline-flex;align-items:center}.cm-row{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"num right" "main main";gap:.4rem;padding:var(--s-4)}.cm-num{grid-area:num}.cm-main{grid-area:main}.cm-right{grid-area:right;flex-wrap:wrap;justify-content:flex-end}.cm-title{white-space:normal;overflow-wrap:anywhere}.cm-list-summary{align-items:baseline}}
 `;
 
 function statusBadge(status, label = null) {
@@ -693,7 +706,7 @@ function renderPublicReceiptBody({ ticket, github }) {
   const reported = String(t.description || (thread[0] && thread[0].content) || "").trim();
   const timeline = publicTimeline(t);
   const timelineHtml = timeline.length
-    ? `<ol class="cm-receipt-timeline">${timeline.map((event) => `<li class="cm-receipt-event">
+    ? `<ol class="cm-receipt-timeline">${timeline.map((event) => `<li class="cm-receipt-event" data-kind="${esc(event.kind || "status")}">
         <div class="cm-receipt-event-main"><div class="cm-receipt-event-head"><div class="label">${esc(event.label)}</div><time class="date" datetime="${esc(event.at.toISOString())}">${esc(fmtDate(event.at))}</time></div>
         ${event.detail ? `<div class="detail">${esc(event.detail)}</div>` : ""}</div>
       </li>`).join("")}</ol>`
@@ -706,7 +719,7 @@ function renderPublicReceiptBody({ ticket, github }) {
     ${(t.imageUrls || []).length ? `<div class="cm-imgs" style="margin-top:1rem">${t.imageUrls.slice(0, MAX_TOP_IMAGES).map(attachment).join("")}</div>` : ""}</section>`;
   const resolutionPanel = receiptReady
     ? `<section class="cm-receipt-panel"><h2>What we did</h2><div class="cm-receipt-copy">${esc(receipt.message)}</div>${actions}
-        ${receipt.followUp ? `<h2 style="margin-top:1.2rem">Follow-up</h2><div class="cm-receipt-followup">${esc(receipt.followUp)}</div>` : ""}
+        ${receipt.followUp ? `<h2 class="cm-receipt-subhead">Follow-up</h2><div class="cm-receipt-followup">${esc(receipt.followUp)}</div>` : ""}
         <p class="cm-receipt-muted" style="margin-top:1rem">${esc(resolutionSourceLabel(receipt.source))}.</p></section>`
     : terminal
       ? `<section class="cm-receipt-panel"><h2>Resolution</h2><p class="cm-receipt-copy">We recorded the outcome and are preparing the player-facing receipt details. Please check back soon.</p></section>`
@@ -725,12 +738,19 @@ function renderPublicReceiptBody({ ticket, github }) {
     body: `<main class="cm-receipt">
       <a class="cm-receipt-back" href="https://www.ahousedividedgame.com">${icon("arrow-left", { size: 14 })} Back to the game</a>
       ${renderContextBanner(t)}
-      <header class="cm-receipt-hero">
-        <div class="cm-receipt-kicker">Support receipt</div>
+      <header class="cm-receipt-hero" data-state="${receiptReady ? "resolved" : terminal ? "terminal" : "open"}">
+        <div class="cm-receipt-hero-top">
+          <div class="cm-receipt-kicker">Support receipt</div>
+          ${ticketStatusBadge(t, publicStatusLabel(t.status || "open"))}
+        </div>
         <h1 class="cm-receipt-title">${esc(t.title || "Your support report")}</h1>
-        <div class="cm-receipt-status">${ticketStatusBadge(t, publicStatusLabel(t.status || "open"))}<span>${esc(receiptReady ? "This report is complete." : terminal ? "The outcome is recorded." : "This report is still in progress.")}</span></div>
         <p class="cm-receipt-intro">${esc(receiptReady ? "Your report is closed. This page is the permanent record of what you reported, what we changed, and what to do next." : terminal ? "Your report outcome is recorded. The player-facing resolution details are being prepared for this receipt." : "Your report has been received. This page is the permanent record of the work and updates connected to it.")}</p>
-        <div class="cm-receipt-meta">${t.category ? `<span>${esc(t.category)}</span>` : ""}<span>Reported ${esc(fmtDate(t.createdAt))}</span>${receiptReady ? `<span>Closed ${esc(fmtDate(receipt.resolvedAt || t.closedAt))}</span>` : `<span>Last updated ${esc(fmtDate(t.updatedAt || t.createdAt))}</span>`}</div>
+        <p class="cm-receipt-status"><span>${esc(receiptReady ? "This report is complete." : terminal ? "The outcome is recorded." : "This report is still in progress.")}</span></p>
+        <dl class="cm-receipt-meta">
+          ${t.category ? `<div><dt>Category</dt><dd>${esc(t.category)}</dd></div>` : ""}
+          <div><dt>Reported</dt><dd>${esc(fmtDate(t.createdAt))}</dd></div>
+          ${receiptReady ? `<div><dt>Closed</dt><dd>${esc(fmtDate(receipt.resolvedAt || t.closedAt))}</dd></div>` : `<div><dt>Last updated</dt><dd>${esc(fmtDate(t.updatedAt || t.createdAt))}</dd></div>`}
+        </dl>
       </header>
       <nav class="cm-receipt-toolbar" aria-label="Receipt actions"><button type="button" id="receipt-copy">Copy receipt link</button><button type="button" id="receipt-refresh">Refresh status</button><button type="button" id="receipt-print">Print receipt</button><span id="receipt-action-status" role="status" aria-live="polite"></span></nav>
       ${reportedPanel}

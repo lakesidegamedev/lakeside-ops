@@ -111,6 +111,48 @@ describe("routing", () => {
     assert.equal(await handleHubRoute(req(u), res, new URL(u, "http://x"), ctx(null)), false);
   });
 
+  it("redirects signed-out library visitors and gives non-admins a real notice page", async () => {
+    const out = mkRes();
+    assert.equal(await handleHubRoute(req("/library"), out, new URL("/library", "http://x"), ctx(null)), true);
+    assert.equal(out.status, 302);
+    assert.equal(out.headers.location, "/auth/game?next=https%3A%2F%2Fops.test%2Flibrary");
+
+    const local = mkRes();
+    await handleHubRoute(req("/library"), local, new URL("/library", "http://x"), { ...ctx(null), loginHref: () => "/" });
+    assert.equal(local.headers.location, "/");
+
+    const mod = mkRes();
+    assert.equal(await handleHubRoute(req("/library"), mod, new URL("/library", "http://x"), ctx("moderator")), true);
+    assert.equal(mod.status, 403);
+    assert.ok(mod.headers["content-type"].startsWith("text/html"));
+    assert.ok(mod.body.includes("ops admins"));
+    assert.ok(mod.body.includes("Switch account"));
+  });
+
+  it("keeps failed embeds frameable and failed API requests JSON", async () => {
+    const broken = { ...ctx("admin"), resolveSession: async () => { throw new Error("unavailable"); } };
+    for (const path of ["/reports/market-audit?embed=1", "/api/hub/library/docs"]) {
+      const res = mkRes();
+      await handleHubRoute(req(path), res, new URL(path, "http://x"), broken);
+      assert.equal(res.status, 500);
+      if (path.startsWith("/api/")) {
+        assert.ok(JSON.parse(res.body).error);
+      } else {
+        assert.equal(res.headers["x-frame-options"], "SAMEORIGIN");
+        assert.ok(res.body.includes("Try again"));
+      }
+    }
+  });
+
+  it("wraps fragments once and preserves complete documents", () => {
+    const fragment = library.embedHtml("<section>Report</section>");
+    assert.ok(fragment.startsWith("<!doctype html>"));
+    assert.ok(fragment.includes("<body><section>Report</section>"));
+    const full = library.embedHtml("<HTML><BODY>Report</BODY></HTML>");
+    assert.ok(full.startsWith("<HTML><BODY>Report<script>"));
+    assert.equal(full.split("<script>").length, 2);
+  });
+
   it("maps paths to hub views", () => {
     assert.equal(viewFor("/kanban"), "board");
     assert.equal(viewFor("/t/abc"), "tickets");
