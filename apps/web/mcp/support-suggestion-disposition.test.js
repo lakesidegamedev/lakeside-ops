@@ -62,5 +62,8 @@ test("supplies the existing completion announcement with the approved public tex
 
 test("rejects a stale decision without claiming a public update", async () => {
   const { args } = setup({ matchedCount: 0 });
-  assert.match((await saveSuggestionDisposition(args)).error, /changed during review/);
+  assert.equal(
+    (await saveSuggestionDisposition(args)).error,
+    "The suggestion changed during review. Reload it before applying this decision.",
+  );
 });
