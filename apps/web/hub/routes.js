@@ -13,7 +13,7 @@
 const fs = require("fs");
 const zlib = require("zlib");
 const path = require("path");
-const { renderHubPage } = require("./shell");
+const { renderHubPage, renderHubNotice } = require("./shell");
 const library = require("./library");
 const tickets = require("./tickets");
 const keir = require("./keir");
@@ -82,8 +82,24 @@ async function handleHubRoute(req, res, url, ctx) {
     console.error("[hub]", url.pathname, e && e.message);
     if (res.headersSent) { try { res.end(); } catch { /* closed */ } return true; }
     ctx.addSecurityHeaders(res);
-    res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
-    res.end("Something went wrong loading this page. Try again in a moment.");
+    if (url.pathname.startsWith("/api/")) {
+      res.writeHead(500, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(req.method === "HEAD" ? "" : JSON.stringify({ error: "Could not load Hub data" }));
+      return true;
+    }
+    const embed = url.searchParams.get("embed") === "1";
+    if (embed) res.setHeader("X-Frame-Options", "SAMEORIGIN");
+    const page = renderHubNotice({
+      status: 500, embed, title: "Page error",
+      kicker: "Lakeside Ops", heading: "Something went wrong loading this page",
+      message: "The page could not be loaded right now. This is usually brief. Try the page again, or go back to the Library.",
+      actions: [
+        { label: "Try again", href: url.pathname + url.search, primary: true, top: embed },
+        ...(embed ? [] : [{ label: "Open library", href: "/library" }]),
+      ],
+    });
+    res.writeHead(500, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(req.method === "HEAD" ? "" : page);
     return true;
   }
 }
@@ -103,6 +119,7 @@ async function route(req, res, url, ctx) {
     return true;
   }
   const dirs = { publishedDir, legacyDir };
+  const loginHref = ctx.loginHref ? ctx.loginHref(req) : `/auth/game?next=${encodeURIComponent(`https://${req.headers.host}${url.pathname}${url.search}`)}`;
   const session = await resolveSession(req);
   // Junior Developers use the scoped development views in server.js.
   if (session?.role === "junior_dev") return false;
@@ -139,8 +156,9 @@ async function route(req, res, url, ctx) {
     res.setHeader("X-Frame-Options", "SAMEORIGIN");
     const csp = res.getHeader("Content-Security-Policy");
     if (csp) res.setHeader("Content-Security-Policy", `${csp} frame-ancestors 'self';`);
+    const body = req.method === "HEAD" ? "" : library.embedHtml(raw);
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-    res.end(req.method === "HEAD" ? "" : library.embedHtml(raw));
+    res.end(body);
     return true;
   }
 
@@ -148,8 +166,17 @@ async function route(req, res, url, ctx) {
   if (!isAdmin) {
     if (pathname.startsWith("/api/hub/")) return json(session ? 403 : 401, { error: session ? "Admin only" : "Sign in required" });
     if (pathname === "/library" || pathname.startsWith("/library/") || pathname === "/reports") {
-      if (!session) return redirect(`/auth/game?next=${encodeURIComponent(`https://${req.headers.host}${pathname}`)}`);
-      return send(403, "text/plain; charset=utf-8", "Ops is admin only.");
+      if (!session) return redirect(loginHref);
+      const page = renderHubNotice({
+        status: 403, title: "Admin access required", kicker: "Lakeside Ops · Access",
+        heading: "This area is for ops admins",
+        message: `You are signed in as ${session.email || session.role}. The Library and reports are limited to ops admin accounts.`,
+        actions: [
+          { label: "Switch account", href: loginHref, primary: true },
+          { label: "Back to home", href: "/" },
+        ],
+      });
+      return send(403, "text/html; charset=utf-8", page);
     }
     return false; // "/", "/tickets", shared report links, retired paths: existing handlers decide.
   }
@@ -202,7 +229,7 @@ async function route(req, res, url, ctx) {
   if (pathname === "/library") {
     const reports = library.loadReports(dirs);
     const docCount = await library.docCount(getDb, knowledgeStore);
-    const { extraCss, body } = library.makeLibraryBody({ reports, docCount });
+    const { extraCss, body } = library.makeLibraryBody({ reports, docCount, loginHref });
     return html(renderHubPage({ title: "Library", active: "library", extraCss, body }));
   }
 
@@ -218,7 +245,7 @@ async function route(req, res, url, ctx) {
     return html(renderHubPage({ title: doc.title && doc.title !== doc.name ? doc.title : doc.name, active: "library", extraCss, body }));
   }
 
-  if (slugMatch) {
+  if (slugMatch && url.searchParams.get("embed") !== "1") {
     const slug = slugMatch[1];
     const all = library.loadReports(dirs);
     const idx = all.findIndex((x) => x.id === slug);

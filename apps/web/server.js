@@ -43,6 +43,7 @@ const Database = require("better-sqlite3");
 const { LakesideAuthClient } = require("./lakeside-auth-client");
 const { loadConfig, getConfig } = require("./src/core/config");
 const { handleHubRoute } = require("./hub/routes");
+const { renderHubNotice } = require("./hub/shell");
 const { listStatusServices, getSsoHosts, getTenant, getPrimaryProject } = require("./src/services/projectRegistry");
 const { mcpPublicBase, primaryRepoDir, hermesHomeDir, resolveBinary } = require("./src/core/paths");
 const { isEnabled } = require("./src/services/featureFlags");
@@ -3220,40 +3221,123 @@ function buildPublishedReportLibrary() {
 }
 // Serve a published report by slug from disk (admin-only). Returns true if it
 // handled the request, false to fall through to built-in report routes.
-// 403 page for a published report that exists but is not public. Plain text
-// here left link recipients staring at a blank-looking page with only a console
-// 403 to go on, so this states the cause and the fix.
-function renderReportForbiddenPage(slug, signedIn, host) {
-  const e = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) =>
-    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  // safeNextUrl only accepts an absolute https URL on an allowlisted host, so
-  // a bare "/reports/<slug>" would be dropped and the deep link lost.
-  const next = encodeURIComponent(`https://${host}/reports/${slug}`);
-  const action = signedIn
-    ? `<p>You are signed in, but this report is admin-only. Ask an admin to publish it publicly
-         and the same link will start working for you.</p>`
-    : `<p><a class="btn" href="/auth/game?next=${e(next)}">Sign in</a> if you have an ops account.
-         Otherwise ask an admin to publish this report publicly.</p>`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Report not public — ${e(slug)}</title>
-<style>
-  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
-    background:#0b0f1a;color:#e2e8f0;font:16px/1.6 system-ui,-apple-system,Segoe UI,sans-serif}
-  main{max-width:34rem;padding:2rem}
-  h1{font-size:1.4rem;margin:0 0 .5rem}
-  code{background:#1e293b;padding:.1rem .35rem;border-radius:.25rem;font-size:.9em}
-  p{color:#94a3b8}
-  .btn{display:inline-block;margin-top:.25rem;padding:.5rem 1rem;border-radius:.5rem;
-    background:#6366f1;color:#fff;text-decoration:none;font-weight:600}
-  .btn:hover{background:#4f46e5}
-</style></head><body><main>
-<h1>This report is not public</h1>
-<p><code>${e(slug)}</code> exists, but it has not been published publicly, so it is only
-   viewable by ops admins.</p>
-${action}
-<p><a href="/reports" style="color:#818cf8">Back to reports</a></p>
-</main></body></html>`;
+// ─── Graceful report/page access notices ───────────────────────────
+// Every report denial, redirect and missing-file state uses one consistent
+// notice page (and an embed-aware variant for the Hub report viewer iframe).
+function reportIsEmbed(req) {
+  try { return new URL(req.url, "http://x").searchParams.get("embed") === "1"; } catch { return false; }
+}
+function reportTargetHref(req) {
+  const host = (req.headers.host || "").toLowerCase();
+  let pathname = "/", search = "";
+  try {
+    const u = new URL(req.url, "http://x");
+    pathname = u.pathname;
+    u.searchParams.delete("embed");
+    search = u.search;
+  } catch { /* keep root */ }
+  return `https://${host}${pathname}${search}`;
+}
+function sendReportNotice(req, res, opts) {
+  const embed = opts.embed !== undefined ? opts.embed : reportIsEmbed(req);
+  const page = renderHubNotice({ ...opts, embed });
+  if (!res.headersSent) {
+    addSecurityHeaders(res);
+    if (embed) res.setHeader("X-Frame-Options", "SAMEORIGIN");
+    res.writeHead(opts.status || 403, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+  }
+  res.end(req.method === "HEAD" ? "" : page);
+  return true;
+}
+function reportLoginHref(req) {
+  const signIn = `/auth/game?next=${encodeURIComponent(reportTargetHref(req))}`;
+  return AUTH_MODE === "sso" ? signIn : "/";
+}
+function sendReportHtml(req, res, html) {
+  addSecurityHeaders(res);
+  if (reportIsEmbed(req)) res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+  res.end(req.method === "HEAD" ? "" : html);
+  return true;
+}
+
+function sendReportFile(req, res, filename, message) {
+  let html;
+  try {
+    html = fs.readFileSync(path.join(__dirname, "reports", filename), "utf8");
+  } catch (error) {
+    return reportLoadFailed(req, res, { message });
+  }
+  return sendReportHtml(req, res, html);
+}
+
+function sendStandaloneReport(req, res, title, extraCss, body) {
+  const theme = `<script>try{var t=localStorage.getItem('ahd-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>`;
+  const doc = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(title)} · Lakeside Ops</title>${FONT_LINKS}${theme}<style>${BASE_CSS}${extraCss || ""}</style></head><body>${body}</body></html>`;
+  return sendReportHtml(req, res, doc);
+}
+function reportAccessDenied(req, res, session, opts = {}) {
+  const embed = reportIsEmbed(req);
+  const signIn = reportLoginHref(req);
+  if (!session && !embed) {
+    addSecurityHeaders(res);
+    res.writeHead(302, { Location: signIn, "Cache-Control": "no-store" });
+    res.end();
+    return true;
+  }
+  const signedIn = !!session;
+  const who = signedIn ? String(session.email || session.role || "your account") : "";
+  return sendReportNotice(req, res, {
+    status: 403, embed, title: opts.title || "Report access",
+    kicker: "Lakeside Ops · Reports",
+    heading: signedIn ? "This report is for ops admins" : "Sign in to view this report",
+    message: signedIn
+      ? `You are signed in as ${who}. ${opts.message || "This report is private to ops admin accounts."}`
+      : (opts.message || "This report has not been shared publicly. Sign in with an ops admin account to view it, or ask an admin to publish it for shared links."),
+    actions: signedIn
+      ? [{ label: "Switch account", href: signIn, primary: true, top: embed }, { label: "Back to home", href: "/", top: embed }]
+      : [{ label: "Sign in", href: signIn, primary: true, top: embed }, { label: "Back to home", href: "/", top: embed }],
+  });
+}
+function reportNotFound(req, res, opts = {}) {
+  const embed = reportIsEmbed(req);
+  return sendReportNotice(req, res, {
+    status: 404, embed, title: opts.title || "Report not found",
+    kicker: "Lakeside Ops · Reports",
+    heading: opts.heading || "That report isn't here",
+    message: opts.message || "It may have been renamed, removed, or never published. Check the Library for the current reports.",
+    actions: [
+      { label: "Open library", href: "/library", primary: true, top: embed },
+      { label: "Back to home", href: "/", top: embed },
+    ],
+  });
+}
+function reportLoadFailed(req, res, opts = {}) {
+  const embed = reportIsEmbed(req);
+  let retry = "/library";
+  try { const u = new URL(req.url, "http://x"); retry = u.pathname + u.search; } catch { /* library */ }
+  return sendReportNotice(req, res, {
+    status: opts.status || 500, embed, title: opts.title || "Report error",
+    kicker: "Lakeside Ops · Reports",
+    heading: opts.heading || "Could not open this report",
+    message: opts.message || "The report could not be read right now. Try again in a moment.",
+    actions: [
+      { label: "Try again", href: retry, primary: true, top: embed },
+      { label: "Open library", href: "/library", top: embed },
+    ],
+  });
+}
+function pageNotFound(req, res) {
+  const embed = reportIsEmbed(req);
+  return sendReportNotice(req, res, {
+    status: 404, embed, title: "Page not found", kicker: "Lakeside Ops",
+    heading: "That page isn't here",
+    message: "The address may be out of date or mistyped. Use the Library or the home page to find what you need.",
+    actions: [
+      { label: "Open library", href: "/library", primary: true, top: embed },
+      { label: "Back to home", href: "/", top: embed },
+    ],
+  });
 }
 
 function servePublishedReport(pathname, req, res, session) {
@@ -3269,15 +3353,7 @@ function servePublishedReport(pathname, req, res, session) {
   // Reports flagged `public: true` in the manifest are viewable without a session.
   const isPublic = readPublishedManifest().some((m2) => m2.slug === slug && m2.public === true);
   if (!isPublic && (!session || session.role !== "admin")) {
-    // A bare text/plain "Forbidden" reads as a broken page to anyone who was
-    // handed the link (advisors, playtesters): the only signal is a console
-    // 403. Serve a real page that says what happened and what to do about it.
-    const signedIn = !!session;
-    addSecurityHeaders(res);
-    res.writeHead(403, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-    const host = (req.headers.host || "").toLowerCase();
-    res.end(req.method === "HEAD" ? "" : renderReportForbiddenPage(slug, signedIn, host));
-    return true;
+    return reportAccessDenied(req, res, session, { title: slug });
   }
   addSecurityHeaders(res);
   res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
@@ -4242,7 +4318,7 @@ const server = http.createServer(async (req, res) => {
   // GET / — HTML dashboard
   // Ops hub: work board, library and ticket hub (hub/routes.js).
   if (await handleHubRoute(req, res, url, {
-    resolveSession, addSecurityHeaders, getDb, knowledgeStore, getConfig,
+    resolveSession, addSecurityHeaders, getDb, knowledgeStore, getConfig, loginHref: reportLoginHref,
     publishedDir: PUBLISHED_REPORTS_DIR, legacyDir: require("path").join(__dirname, "reports"),
     kanban: require("./kanban-store").sharedKanban, ticketStatus: kanbanTicketStatus,
   })) return;
@@ -4441,16 +4517,16 @@ const server = http.createServer(async (req, res) => {
   // GET /reports/extraction-capacity — live extraction-capacity remediation report (admin)
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/extraction-capacity") {
     const session = await resolveSession(req);
-    if (!canReadDeveloperView(session, pathname)) { addSecurityHeaders(res); res.writeHead(403, { "Content-Type": "text/plain" }); res.end("Forbidden"); return; }
+    if (!canReadDeveloperView(session, pathname)) return reportAccessDenied(req, res, session, { title: "Extraction capacity" });
     addSecurityHeaders(res);
     try {
       const audit = await computeExtractionAudit(await getDb());
       const { extraCss, body } = renderExtractionReport(audit);
-      res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-      res.end(req.method === "HEAD" ? "" : renderShell({ title: "Extraction Capacity", active: "/reports/extraction-capacity", role: session.role, extraCss, body }));
+      if (reportIsEmbed(req)) return sendStandaloneReport(req, res, "Extraction Capacity", extraCss, body);
+      return sendReportHtml(req, res, renderShell({ title: "Extraction Capacity", active: "/reports/extraction-capacity", role: session.role, extraCss, body }));
     } catch (e) {
-      res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-      res.end(renderShell({ title: "Extraction Capacity", role: session.role, body: `<div style="max-width:800px;margin:40px auto;padding:20px"><h1>Extraction Capacity</h1><p style="color:#ff8a8a">Audit failed: ${escHtml(e.message)}</p></div>` }));
+      console.error("[reports/extraction-capacity]", e.message);
+      return reportLoadFailed(req, res, { message: "The live extraction audit could not be computed right now. Try again in a moment." });
     }
     return;
   }
@@ -4684,7 +4760,18 @@ const server = http.createServer(async (req, res) => {
 
   // ─── COMMUNITY: TICKETS + SUGGESTIONS (admin) ──────────────────────
   const COMMUNITY_PAGE_SIZE = 25;
-  function denyHtml() { addSecurityHeaders(res); res.writeHead(403, { "Content-Type": "text/plain" }); res.end("Forbidden"); }
+  function denyHtml() {
+    const embed = reportIsEmbed(req);
+    return sendReportNotice(req, res, {
+      status: 403, embed, title: "Access required", kicker: "Lakeside Ops",
+      heading: "Ops access required",
+      message: "This page is for Lakeside Ops staff. Sign in with an account that has access, or switch accounts if you are already signed in.",
+      actions: [
+        { label: "Sign in or switch account", href: reportLoginHref(req), primary: true, top: embed },
+        { label: "Back to home", href: "/", top: embed },
+      ],
+    });
+  }
 
   // Annotate each list item with its triage assessment summary (complexity/risk/
   // recommendedAction) for the list-row badge. Cheap: one find() with a tight
@@ -5644,7 +5731,7 @@ const server = http.createServer(async (req, res) => {
   // GET /demographics — Demographics editor (admin only)
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/demographics") {
     const session = await resolveSession(req);
-    if (!session || session.role !== "admin") { addSecurityHeaders(res); res.writeHead(403, { "Content-Type": "text/plain" }); res.end("Forbidden"); return; }
+    if (!session || session.role !== "admin") return reportAccessDenied(req, res, session, { title: "Demographics editor", message: "The demographics editor is limited to ops admin accounts." });
     addSecurityHeaders(res);
     res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
     try {
@@ -7477,81 +7564,36 @@ const server = http.createServer(async (req, res) => {
   // GET /reports — Reports directory (admin only)
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports") {
     const session = await resolveSession(req);
-    if (!session || session.role !== "admin") { addSecurityHeaders(res); res.writeHead(403, { "Content-Type": "text/plain" }); res.end("Forbidden"); return; }
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "index.html"), "utf8");
-      res.end(html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load reports directory");
-    }
-    return;
+    if (!session || session.role !== "admin") return reportAccessDenied(req, res, session, { title: "Reports" });
+    return sendReportFile(req, res, "index.html", "The reports directory file could not be read.");
   }
 
   // GET /reports/election-post-mortem — Election post-mortem report (admin only)
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/election-post-mortem") {
     const session = await resolveSession(req);
-    if (!session || session.role !== "admin") { addSecurityHeaders(res); res.writeHead(403, { "Content-Type": "text/plain" }); res.end("Forbidden"); return; }
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "election-post-mortem.html"), "utf8");
-      res.end(html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load report");
-    }
-    return;
+    if (!session || session.role !== "admin") return reportAccessDenied(req, res, session, { title: "Election Post-Mortem" });
+    return sendReportFile(req, res, "election-post-mortem.html", "The Election Post-Mortem report file could not be read.");
   }
 
   // GET /reports/election-post-mortem-1992 — 1992 Election post-mortem report (admin only)
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/election-post-mortem-1992") {
     const session = await resolveSession(req);
-    if (!session || session.role !== "admin") { addSecurityHeaders(res); res.writeHead(403, { "Content-Type": "text/plain" }); res.end("Forbidden"); return; }
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "election-post-mortem-1992.html"), "utf8");
-      res.end(html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load report");
-    }
-    return;
+    if (!session || session.role !== "admin") return reportAccessDenied(req, res, session, { title: "1992 Election Post-Mortem" });
+    return sendReportFile(req, res, "election-post-mortem-1992.html", "The 1992 Election Post-Mortem report file could not be read.");
   }
 
   // GET /reports/sandbox-economy-audit — Sandbox economy audit report (admin only)
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/sandbox-economy-audit") {
     const session = await resolveSession(req);
-    if (!session || session.role !== "admin") { addSecurityHeaders(res); res.writeHead(403, { "Content-Type": "text/plain" }); res.end("Forbidden"); return; }
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "sandbox-economy-audit.html"), "utf8");
-      res.end(html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load report");
-    }
-    return;
+    if (!session || session.role !== "admin") return reportAccessDenied(req, res, session, { title: "Sandbox Economy Audit" });
+    return sendReportFile(req, res, "sandbox-economy-audit.html", "The Sandbox Economy Audit report file could not be read.");
   }
 
   // GET /reports/production-economy-audit — Production economy audit report (admin only)
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/production-economy-audit") {
     const session = await resolveSession(req);
-    if (!session || session.role !== "admin") { addSecurityHeaders(res); res.writeHead(403, { "Content-Type": "text/plain" }); res.end("Forbidden"); return; }
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "production-economy-audit.html"), "utf8");
-      res.end(html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load report");
-    }
-    return;
+    if (!session || session.role !== "admin") return reportAccessDenied(req, res, session, { title: "Production Economy Audit" });
+    return sendReportFile(req, res, "production-economy-audit.html", "The Production Economy Audit report file could not be read.");
   }
 
   // GET /reports/capacity-emergency-t833 — "The 240-Turn Fuse": emergency
@@ -7560,30 +7602,21 @@ const server = http.createServer(async (req, res) => {
   // auto-focus for stuck sectors, window/glut guardrail). Intentionally
   // UNAUTHENTICATED (owner request): static snapshot, no live data, no player PII.
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/capacity-emergency-t833") {
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "capacity-emergency-t833.html"), "utf8");
-      res.end(req.method === "HEAD" ? "" : html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load report");
-    }
-    return;
+    return sendReportFile(req, res, "capacity-emergency-t833.html", "The report file could not be read.");
   }
 
   // GET /reports/knowledge-synthesis — deep cross-source synthesis of the whole
   // knowledge pool (docs+skills+memory+suggestions+tickets+Discord themes). Admin.
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/knowledge-synthesis") {
     const session = await resolveSession(req);
-    if (!session || session.role !== "admin") return denyHtml();
+    if (!session || session.role !== "admin") return reportAccessDenied(req, res, session, { title: "Knowledge synthesis" });
     try {
       const body = fs.readFileSync(path.join(__dirname, "reports", "knowledge-synthesis.html"), "utf8");
+      if (reportIsEmbed(req)) return sendStandaloneReport(req, res, "Knowledge Synthesis", "", body);
       addSecurityHeaders(res);
-      res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-      res.end(req.method === "HEAD" ? "" : renderShell({ title: "Knowledge Synthesis", active: "/reports", role: session.role, extraCss: "", body }));
+      return sendReportHtml(req, res, renderShell({ title: "Knowledge Synthesis", active: "/reports", role: session.role, extraCss: "", body }));
     } catch (e) {
-      addSecurityHeaders(res); res.writeHead(500, { "Content-Type": "text/plain" }); res.end("Failed to load report");
+      return reportLoadFailed(req, res, { message: "The Knowledge Synthesis report file could not be read." });
     }
     return;
   }
@@ -7595,16 +7628,7 @@ const server = http.createServer(async (req, res) => {
   // Intentionally UNAUTHENTICATED (owner request, matches other market reports):
   // static snapshot of a sandbox clone, no live data, no player PII.
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/clearing-collapse-remediation-t879") {
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "clearing-collapse-remediation-t879.html"), "utf8");
-      res.end(req.method === "HEAD" ? "" : html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load report");
-    }
-    return;
+    return sendReportFile(req, res, "clearing-collapse-remediation-t879.html", "The report file could not be read.");
   }
 
   // GET /reports/market-clearing-impact-t836 — "What happens if we run the rest
@@ -7613,16 +7637,7 @@ const server = http.createServer(async (req, res) => {
   // Intentionally UNAUTHENTICATED (owner request): static snapshot, no live data,
   // no player PII — aggregate economy figures only.
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/market-clearing-impact-t836") {
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "market-clearing-impact-t836.html"), "utf8");
-      res.end(req.method === "HEAD" ? "" : html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load report");
-    }
-    return;
+    return sendReportFile(req, res, "market-clearing-impact-t836.html", "The report file could not be read.");
   }
 
   // GET /reports/market-growth-monetization-t858 — "Competitive Landscape, Growth
@@ -7630,16 +7645,7 @@ const server = http.createServer(async (req, res) => {
   // moat, untapped growth channels, and a no-P2W Patreon rebuild. Intentionally
   // UNAUTHENTICATED (owner request): static snapshot, no live data, no player PII.
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/market-growth-monetization-t858") {
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "market-growth-monetization-t858.html"), "utf8");
-      res.end(req.method === "HEAD" ? "" : html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load report");
-    }
-    return;
+    return sendReportFile(req, res, "market-growth-monetization-t858.html", "The report file could not be read.");
   }
 
   // GET /reports/healthcare-demand-collapse-t1048 — "The Sector That Can't Sell":
@@ -7647,16 +7653,7 @@ const server = http.createServer(async (req, res) => {
   // follow-up) + ranked repair plan. UNAUTHENTICATED like the other Public
   // reports: static snapshot, no live data, no player PII.
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/healthcare-demand-collapse-t1048") {
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "healthcare-demand-collapse-t1048.html"), "utf8");
-      res.end(req.method === "HEAD" ? "" : html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load report");
-    }
-    return;
+    return sendReportFile(req, res, "healthcare-demand-collapse-t1048.html", "The report file could not be read.");
   }
 
   // GET /reports/state-of-the-game-t856 — "State of the Game: Autopsy & Manifesto":
@@ -7664,16 +7661,7 @@ const server = http.createServer(async (req, res) => {
   // strategic proposals. Intentionally UNAUTHENTICATED (owner request): static
   // snapshot, no live data, no player PII.
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/state-of-the-game-t856") {
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "state-of-the-game-t856.html"), "utf8");
-      res.end(req.method === "HEAD" ? "" : html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load report");
-    }
-    return;
+    return sendReportFile(req, res, "state-of-the-game-t856.html", "The report file could not be read.");
   }
 
   // GET /reports/metrics-system-audit-t822 — "The Numbers Beneath the Numbers":
@@ -7681,16 +7669,7 @@ const server = http.createServer(async (req, res) => {
   // approval modifiers, prod DB health). Intentionally UNAUTHENTICATED (owner
   // request): static snapshot, no live data, no player PII.
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/metrics-system-audit-t822") {
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "metrics-system-audit-t822.html"), "utf8");
-      res.end(req.method === "HEAD" ? "" : html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load report");
-    }
-    return;
+    return sendReportFile(req, res, "metrics-system-audit-t822.html", "The report file could not be read.");
   }
 
   // GET /reports/sandbox-seed-audit-t101 — "The Reset Button Problem": sandbox
@@ -7699,16 +7678,7 @@ const server = http.createServer(async (req, res) => {
   // gate timeline). Intentionally UNAUTHENTICATED (owner request): static
   // snapshot, no live data, no player PII.
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/sandbox-seed-audit-t101") {
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "sandbox-seed-audit-t101.html"), "utf8");
-      res.end(req.method === "HEAD" ? "" : html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load report");
-    }
-    return;
+    return sendReportFile(req, res, "sandbox-seed-audit-t101.html", "The report file could not be read.");
   }
 
   // GET /reports/centralbank-forex-audit-t817 — "The Free-Money Machines":
@@ -7716,32 +7686,14 @@ const server = http.createServer(async (req, res) => {
   // Intentionally UNAUTHENTICATED (owner request): static snapshot, no live data,
   // no player PII.
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/centralbank-forex-audit-t817") {
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "centralbank-forex-audit-t817.html"), "utf8");
-      res.end(req.method === "HEAD" ? "" : html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load report");
-    }
-    return;
+    return sendReportFile(req, res, "centralbank-forex-audit-t817.html", "The report file could not be read.");
   }
 
   // GET /reports/brand-loyalty-plan — "Brand Loyalty & Premium Positioning":
   // handoff-ready implementation plan (v1 design locked with gameplay-advisors
   // 2026-07-06). Intentionally UNAUTHENTICATED: design spec, no live data, no PII.
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/brand-loyalty-plan") {
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "brand-loyalty-plan.html"), "utf8");
-      res.end(req.method === "HEAD" ? "" : html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load report");
-    }
-    return;
+    return sendReportFile(req, res, "brand-loyalty-plan.html", "The report file could not be read.");
   }
 
   // GET /reports/clearing-capital-live-t899 — "Clearing + Capital: the first
@@ -7750,16 +7702,7 @@ const server = http.createServer(async (req, res) => {
   // Intentionally UNAUTHENTICATED (owner request pattern): static snapshot,
   // aggregate figures only, no player PII.
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/clearing-capital-live-t899") {
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "clearing-capital-live-t899.html"), "utf8");
-      res.end(req.method === "HEAD" ? "" : html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load report");
-    }
-    return;
+    return sendReportFile(req, res, "clearing-capital-live-t899.html", "The report file could not be read.");
   }
 
   // GET /reports/political-systems-audit-t809 — "The Machinery of Winning":
@@ -7767,16 +7710,7 @@ const server = http.createServer(async (req, res) => {
   // Intentionally UNAUTHENTICATED (owner request): static snapshot, no live data,
   // no player PII.
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/political-systems-audit-t809") {
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "political-systems-audit-t809.html"), "utf8");
-      res.end(req.method === "HEAD" ? "" : html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load report");
-    }
-    return;
+    return sendReportFile(req, res, "political-systems-audit-t809.html", "The report file could not be read.");
   }
 
   // GET /reports/frontier-audit-2026-07 — adversarially-verified research audit of
@@ -7784,16 +7718,7 @@ const server = http.createServer(async (req, res) => {
   // ops stack, plus 3 new directions. Intentionally UNAUTHENTICATED (owner request):
   // static snapshot, no live data, no player PII.
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/frontier-audit-2026-07") {
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "frontier-audit-2026-07.html"), "utf8");
-      res.end(req.method === "HEAD" ? "" : html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load report");
-    }
-    return;
+    return sendReportFile(req, res, "frontier-audit-2026-07.html", "The report file could not be read.");
   }
 
   // GET /reports/commodity-structural-report-t806 — "Nothing Wants to Sell":
@@ -7801,16 +7726,7 @@ const server = http.createServer(async (req, res) => {
   // Intentionally UNAUTHENTICATED (owner request): static snapshot, no live data,
   // no player PII. Every other report route stays admin-gated.
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/commodity-structural-report-t806") {
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "commodity-structural-report-t806.html"), "utf8");
-      res.end(req.method === "HEAD" ? "" : html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load report");
-    }
-    return;
+    return sendReportFile(req, res, "commodity-structural-report-t806.html", "The report file could not be read.");
   }
 
   // GET /reports/market-realization-phase1-t831 — live-data assessment of Tier 1
@@ -7818,32 +7734,14 @@ const server = http.createServer(async (req, res) => {
   // Companion to the t806 structural report. Intentionally UNAUTHENTICATED
   // (owner request, matches t806): static snapshot, no live data, no player PII.
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/market-realization-phase1-t831") {
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "market-realization-phase1-t831.html"), "utf8");
-      res.end(req.method === "HEAD" ? "" : html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load report");
-    }
-    return;
+    return sendReportFile(req, res, "market-realization-phase1-t831.html", "The report file could not be read.");
   }
 
   // GET /reports/commodity-market-audit-t786 — Commodity market clinical audit.
   // Intentionally UNAUTHENTICATED (owner request): static snapshot, no live data,
   // no player PII. Every other report route stays admin-gated.
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/commodity-market-audit-t786") {
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "commodity-market-audit-t786.html"), "utf8");
-      res.end(html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load report");
-    }
-    return;
+    return sendReportFile(req, res, "commodity-market-audit-t786.html", "The report file could not be read.");
   }
 
   // GET /reports/sim-experiment-* — NPP headless-sim experiment reports (admin only).
@@ -7852,7 +7750,7 @@ const server = http.createServer(async (req, res) => {
   // Slug is strictly validated to sim-experiment-[a-z0-9-]+ — no path traversal.
   if ((req.method === "GET" || req.method === "HEAD") && /^\/reports\/sim-experiment-[a-z0-9-]+$/.test(pathname)) {
     const session = await resolveSession(req);
-    if (!session || session.role !== "admin") { addSecurityHeaders(res); res.writeHead(403, { "Content-Type": "text/plain" }); res.end("Forbidden"); return; }
+    if (!session || session.role !== "admin") return reportAccessDenied(req, res, session, { title: "Simulation experiment report" });
     const slug = pathname.slice("/reports/".length); // already regex-validated
     addSecurityHeaders(res);
     try {
@@ -7860,8 +7758,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
       res.end(req.method === "HEAD" ? "" : html);
     } catch (e) {
-      res.writeHead(404, { "Content-Type": "text/plain" });
-      res.end("Report not found");
+      return reportNotFound(req, res, { message: "That simulation experiment report has not been generated yet." });
     }
     return;
   }
@@ -7871,7 +7768,7 @@ const server = http.createServer(async (req, res) => {
   // replay-weekly-[0-9-]+ (date), no path traversal.
   if ((req.method === "GET" || req.method === "HEAD") && /^\/reports\/replay-weekly-[0-9-]+$/.test(pathname)) {
     const session = await resolveSession(req);
-    if (!session || session.role !== "admin") { addSecurityHeaders(res); res.writeHead(403, { "Content-Type": "text/plain" }); res.end("Forbidden"); return; }
+    if (!session || session.role !== "admin") return reportAccessDenied(req, res, session, { title: "Weekly replay report" });
     const slug = pathname.slice("/reports/".length);
     addSecurityHeaders(res);
     try {
@@ -7879,8 +7776,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
       res.end(req.method === "HEAD" ? "" : html);
     } catch (e) {
-      res.writeHead(404, { "Content-Type": "text/plain" });
-      res.end("Report not found");
+      return reportNotFound(req, res, { message: "That weekly replay report has not been generated yet." });
     }
     return;
   }
@@ -7889,16 +7785,7 @@ const server = http.createServer(async (req, res) => {
   // every seed value assumed wrong until verified. Static snapshot, no live
   // data, no player PII. Intentionally UNAUTHENTICATED (matches other reports).
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/reports/seed-1953-audit") {
-    addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    try {
-      const html = fs.readFileSync(path.join(__dirname, "reports", "seed-1953-audit.html"), "utf8");
-      res.end(req.method === "HEAD" ? "" : html);
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load report");
-    }
-    return;
+    return sendReportFile(req, res, "seed-1953-audit.html", "The report file could not be read.");
   }
 
   // Public stream contains event type and timestamp only. Clients fetch the
@@ -8516,13 +8403,19 @@ ${sourceContext}`;
     }
   }
 
-  // Auth check for all API routes
+  // Auth check for API routes and unmatched page requests
   const session = await resolveSession(req);
   if (!session) {
-    return json(res, 401, { error: "Unauthorized" });
+    if (pathname.startsWith("/api/") || !(req.method === "GET" || req.method === "HEAD")) return json(res, 401, { error: "Unauthorized" });
+    if (pathname === "/project-guide") return reportAccessDenied(req, res, null);
+    if (pathname.startsWith("/reports/")) return reportNotFound(req, res);
+    return pageNotFound(req, res);
   }
 
   if (session.role === "junior_dev" && !juniorDeveloperRequestAllowed(req.method, pathname)) {
+    if (!pathname.startsWith("/api/") && (req.method === "GET" || req.method === "HEAD")) {
+      return pathname.startsWith("/reports/") ? reportAccessDenied(req, res, session) : denyHtml();
+    }
     return json(res, 403, { error: "Junior Developer access is limited to development views" });
   }
 
@@ -8534,6 +8427,18 @@ ${sourceContext}`;
                            pathname === "/api/sandbox/branches" ||
                            pathname === "/api/logout" || pathname === "/api/me";
   if (isModerator && !moderatorAllowed) {
+    if (!pathname.startsWith("/api/") && (req.method === "GET" || req.method === "HEAD")) {
+      if (pathname.startsWith("/reports/")) return reportAccessDenied(req, res, session);
+      return sendReportNotice(req, res, {
+        status: 403, kicker: "Lakeside Ops · Access", title: "Admin access required",
+        heading: "This area is for ops admins",
+        message: `You are signed in as ${session.email || session.role}. This page is limited to ops admin accounts.`,
+        actions: [
+          { label: "Switch account", href: reportLoginHref(req), primary: true },
+          { label: "Back to home", href: "/" },
+        ],
+      });
+    }
     return json(res, 403, { error: "Moderators can only access the Q&A portal" });
   }
 
@@ -9733,15 +9638,13 @@ ${indexContext}${pinnedContext ? `\n\nThe user has PINNED these files — their 
   // GET /project-guide — Project guide reader page (admin only)
   if ((req.method === "GET" || req.method === "HEAD") && pathname === "/project-guide") {
     const session = await resolveSession(req);
-    if (!canReadDeveloperView(session, pathname)) { addSecurityHeaders(res); res.writeHead(403, { "Content-Type": "text/plain" }); res.end("Forbidden"); return; }
+    if (!canReadDeveloperView(session, pathname)) return reportAccessDenied(req, res, session, { title: "Project guide", message: "The project guide is limited to developer and ops accounts." });
     addSecurityHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
     try {
       const html = fs.readFileSync(path.join(__dirname, "pages", "project-guide.html"), "utf8");
-      res.end(html);
+      return sendReportHtml(req, res, html);
     } catch (e) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end("Failed to load project guide page");
+      return reportLoadFailed(req, res, { title: "Project guide", message: "The project guide file could not be read." });
     }
     return;
   }
@@ -9918,6 +9821,10 @@ ${truncatedDiff}
   }
 
   // 404
+  if (!pathname.startsWith("/api/") && (req.method === "GET" || req.method === "HEAD")) {
+    if (pathname.startsWith("/reports/")) return reportNotFound(req, res);
+    return pageNotFound(req, res);
+  }
   return json(res, 404, { error: "Not found" });
 });
 
