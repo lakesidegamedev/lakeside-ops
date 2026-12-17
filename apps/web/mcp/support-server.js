@@ -515,11 +515,12 @@ async function main() {
         ticket_only: z.boolean().optional().describe("Narrowing only. The exact text goes to the reporter's channel; the public receipt gets generic status text. Set by Keir's broker after a private reporter read. A server without this field drops it silently, so callers must check the schema first. Once used, every later update on the ticket is ticket-only."),
         message: z.string().min(1).max(1400),
         deliver: z.boolean().optional().default(false),
+        andy_message_id: z.string().min(17).max(22).optional().describe("Record a message already posted by Andy. The server verifies the author, ticket channel and exact text. Use with deliver:false so the message is sent once."),
         evidence: z.string().regex(/^[a-f0-9]{32}$/).optional().describe("Set by Keir's broker only: a chart or report link staged for this ticket's reply. Verified against the ticket and the evidence store; attached to the reply's first message."),
         update_key: z.string().regex(/^keir-[a-f0-9]{24}$/).optional().describe("Set by Keir's broker only: a stable key for an answer bound to staged evidence, so a retried call reuses the same update instead of posting twice."),
         reply_to: z.string().regex(/^\d{16,20}$/).optional().describe("Set by Keir's broker only: the request this reply answers. Used only after it is verified as a human message in this ticket's channel."),
       },
-      async ({ kind, number, update_kind, message: rawMessage, deliver, delivery_mode, evidence, ticket_only, update_key, reply_to }) => {
+      async ({ kind, number, update_kind, message: rawMessage, deliver, delivery_mode, evidence, ticket_only, update_key, reply_to, andy_message_id }) => {
         if (!auth || auth.scopes?.write !== true) return errorResult("write scope required — this token is read-only");
         // Discord and the receipt show text literally, so an escaped "&#39;" must never be stored.
         const message = decodeHtmlEntities(rawMessage);
@@ -527,6 +528,12 @@ async function main() {
         const key = { ticketNumber: number };
         const existing = await col.findOne(key);
         if (!existing) return errorResult(`ticket #${number} not found`);
+        let directReceipt;
+        if (andy_message_id) {
+          if (deliver || evidence || reply_to || update_key) return errorResult("Use an Andy delivery receipt by itself. It records an existing Discord message.");
+          directReceipt = await require("./support-delivery-gate").andyDeliveryReceipt(existing.discordChannelId, andy_message_id, rawMessage.trim());
+          if (!directReceipt) return errorResult("Discord could not verify Andy's message in this ticket channel.");
+        }
         // Ticket 1743 (2026-11-01): updates kept going to a ticket that staff
         // had merged and closed, and failed against a deleted channel. Say
         // where the conversation lives now instead of attempting the post.
@@ -544,7 +551,8 @@ async function main() {
         }
         const now = new Date();
         // Keir 11.1: stable for a broker-staged evidence answer, fresh otherwise.
-        const updateKey = require("../ticket-evidence-attach").supportUpdateKey(update_kind, update_key);
+        const updateKey = directReceipt ? `andy-discord:${andy_message_id}`
+          : require("../ticket-evidence-attach").supportUpdateKey(update_kind, update_key);
         // A staged private chart implies ticket-only even without the option.
         const narrow = require("../ticket-private-reply").isNarrowed({ ticket: existing, ticketOnly: ticket_only === true || Boolean(evidence) });
         const receiptUrl = existing.category === "investigation" ? null : ticketPublicUrl(number);
@@ -559,16 +567,18 @@ async function main() {
             await pr.savePrivateReply(db, existing, { key: updateKey, kind: update_kind, text: exact, deliveryMode: delivery_mode, now });
             await pr.markTicket(col, existing, now);
           }
-          await col.updateOne(key, {
+          const recordKey = directReceipt ? { ...key, "publicUpdates.key": { $ne: updateKey } } : key;
+          await col.updateOne(recordKey, {
             $push: {
               publicUpdates: {
                 key: updateKey,
                 kind: update_kind,
                 message: narrow ? require("../ticket-private-reply").genericMessage(update_kind) : exact,
                 ...(narrow ? { ticketOnly: true } : {}),
+                ...(directReceipt ? { deliveryMode: "reply" } : {}),
                 at: now,
                 receiptUrl: receiptUrl || null,
-                delivery: { status: "not_requested" },
+                delivery: directReceipt || { status: "not_requested" },
               },
             },
             $set: { updatedAt: now },
@@ -597,9 +607,9 @@ async function main() {
           number,
           updateKey,
           update_kind,
-          delivered: deliver,
+          delivered: Boolean(directReceipt) || deliver,
           ...(narrow ? { ticketOnly: true } : {}),
-          delivery: deliveryResult,
+          delivery: directReceipt ? { ...directReceipt, posted: true } : deliveryResult,
         });
       });
 

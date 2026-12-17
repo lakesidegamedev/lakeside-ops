@@ -296,14 +296,15 @@ test("retry and suppression: the stable key resumes one update; a replay never p
   } finally { d.restore(); }
 });
 
-test("support update keys: stable only for a broker evidence key, fresh otherwise", () => {
+test("support update keys use broker evidence or an existing Discord receipt, fresh otherwise", () => {
   assert.equal(supportUpdateKey("progress", "keir-0123456789abcdef01234567", 1), "progress:keir-0123456789abcdef01234567");
   assert.equal(supportUpdateKey("progress", "keir-0123456789abcdef01234567", 2), "progress:keir-0123456789abcdef01234567");
   assert.equal(supportUpdateKey("progress", undefined, 1), "progress:1");
   assert.notEqual(supportUpdateKey("progress", undefined, 1), supportUpdateKey("progress", undefined, 2));
   assert.equal(supportUpdateKey("progress", "progress:1", 5), "progress:5", "anything else is not a stable key");
   const src = fs.readFileSync(path.join(__dirname, "mcp/support-server.js"), "utf8");
-  assert.match(src, /const updateKey = require\("\.\.\/ticket-evidence-attach"\)\.supportUpdateKey\(update_kind, update_key\);/);
+  assert.ok(src.includes('require("../ticket-evidence-attach").supportUpdateKey(update_kind, update_key)'));
+  assert.ok(src.includes('directReceipt ? `andy-discord:${andy_message_id}`'));
 });
 
 test("links disabled: a link-only presentation is refused, the answer goes once as plain text, no site is named", async () => {
