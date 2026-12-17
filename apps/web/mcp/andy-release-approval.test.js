@@ -5,7 +5,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
-const { enqueueReleaseApproval, runReleaseApprovals } = require("./andy-release-approval");
+const { enqueueReleaseApproval, followPublishedRepair, runReleaseApprovals } = require("./andy-release-approval");
 
 const url = "https://github.com/lakesidegamedev/AHDGame/pull/9071";
 const origin = { channel: "100000000000000001", developer: "100000000000000002", message: "100000000000000003" };
@@ -103,4 +103,28 @@ test("merges a Developer's published revision when CI and the promotion allow it
   await run(105);
   assert.deepEqual(merges, [{ input: { url, head }, actor: origin.developer }]);
   assert.deepEqual(sent.at(-1).components, []);
+});
+
+test("keeps the existing release watch on a workspace repair of an authorized revision", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "andy-release-repair-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const before = "a".repeat(40);
+  const outside = "b".repeat(40);
+  const repaired = "c".repeat(40);
+  await enqueueReleaseApproval(url, origin, { dir, now: 100, publishedHead: before });
+  assert.equal((await followPublishedRepair(url, { previousHead: outside, head: repaired, dir, now: 101 })).status,
+    "watching_for_approval");
+  assert.equal((await followPublishedRepair(url, { previousHead: before, head: repaired, dir, now: 102 })).status,
+    "watching_for_merge");
+
+  const merges = [];
+  const run = candidate => runReleaseApprovals({
+    dir, now: 103, inspect: async () => candidate, report: assert.fail,
+    deliver: async (channel, body) => { assert.deepEqual(body.components, []); return card; },
+    merge: async (input, actor) => { merges.push({ input, actor }); return { status: "merged" }; }
+  });
+  await run({ status: "waiting_for_required_checks", head: repaired });
+  assert.equal(merges.length, 0);
+  await run({ status: "ready", head: repaired });
+  assert.deepEqual(merges, [{ input: { url, head: repaired }, actor: origin.developer }]);
 });
