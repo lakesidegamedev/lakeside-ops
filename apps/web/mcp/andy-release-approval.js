@@ -22,6 +22,11 @@ function snowflake(value) {
     [...value].every(character => character >= "0" && character <= "9");
 }
 
+function revision(value) {
+  return typeof value === "string" && value.length === 40 &&
+    [...value].every(character => "0123456789abcdef".includes(character));
+}
+
 async function save(file, value, create = false) {
   const temp = `${file}.${randomUUID()}.tmp`;
   await fs.writeFile(temp, JSON.stringify(value), { mode: 0o600, flag: "wx" });
@@ -39,8 +44,7 @@ async function enqueueReleaseApproval(url, origin, { dir = DIR, now = Date.now()
   const number = pullNumber(url);
   if (number === null || !snowflake(origin.channel) || !snowflake(origin.developer) ||
       (origin.message && !snowflake(origin.message))) throw new Error("Use an AHD PR and its verified developer origin");
-  if (publishedHead && (publishedHead.length !== 40 ||
-      [...publishedHead].some(character => !"0123456789abcdef".includes(character)))) {
+  if (publishedHead && !revision(publishedHead)) {
     throw new Error("Use the exact published PR revision");
   }
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
@@ -51,6 +55,37 @@ async function enqueueReleaseApproval(url, origin, { dir = DIR, now = Date.now()
   }, true);
   const entry = JSON.parse(await fs.readFile(file, "utf8"));
   return { status: publishedHead && entry.publishedHead === publishedHead ? "watching_for_merge" : "watching_for_approval", number };
+}
+
+function revisionReceipt(dir, number, head) {
+  return path.join(dir, `${number}-${head}.published`);
+}
+
+async function published(dir, entry, head) {
+  if (!revision(head)) return false;
+  if (entry.publishedHead === head) return true;
+  return fs.readFile(revisionReceipt(dir, entry.number, head), "utf8")
+    .then(raw => {
+      const receipt = JSON.parse(raw);
+      return receipt.head === head && receipt.originalHead === entry.publishedHead;
+    }).catch(error => {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    });
+}
+
+async function followPublishedRepair(url, { previousHead, head, dir = DIR, now = Date.now() }) {
+  const number = pullNumber(url);
+  if (!number || !revision(previousHead) || !revision(head)) throw new Error("Use an AHD PR and its exact revisions");
+  const entry = await fs.readFile(path.join(dir, `${number}.json`), "utf8").then(JSON.parse).catch(error => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!entry || entry.done || now >= entry.deadline) return { status: "not_registered", number };
+  if (!(await published(dir, entry, previousHead))) return { status: "watching_for_approval", number, head };
+  // Keep the publication receipt separate from the watch state Discord edits.
+  await save(revisionReceipt(dir, number, head), { head, originalHead: entry.publishedHead }, true);
+  return { status: "watching_for_merge", number, head };
 }
 
 function approvalPath(dir, number, head) {
@@ -134,7 +169,7 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, status, deliver,
         }
         if (candidate.status === "ready") {
           const { head, title } = candidate;
-          const canMergePublished = Boolean(head && head === entry.publishedHead);
+          const canMergePublished = await published(dir, entry, head);
           const developer = canMergePublished ? entry.requester : (await readClick(dir, entry, head, now))?.developer;
           if (!developer) {
             const detail = candidate.promotion
@@ -168,4 +203,4 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, status, deliver,
     }));
 }
 
-module.exports = { DIR, enqueueReleaseApproval, runReleaseApprovals };
+module.exports = { DIR, enqueueReleaseApproval, followPublishedRepair, runReleaseApprovals };
