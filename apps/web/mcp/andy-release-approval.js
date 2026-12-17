@@ -57,6 +57,14 @@ async function enqueueReleaseApproval(url, origin, { dir = DIR, now = Date.now()
   return { status: publishedHead && entry.publishedHead === publishedHead ? "watching_for_merge" : "watching_for_approval", number };
 }
 
+async function enqueueProductionApproval(number, channel, dir = DIR) {
+  if (!pullNumber(REPO + number) || !snowflake(channel)) throw new Error("Invalid production approval target");
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  await save(path.join(dir, `${number}.json`), {
+    number, channel, production: true, deadline: Number.MAX_SAFE_INTEGER
+  }, true);
+}
+
 function revisionReceipt(dir, number, head) {
   return path.join(dir, `${number}-${head}.published`);
 }
@@ -119,7 +127,8 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, status, deliver,
         async function update(phase, detail, { head, title, button = false, done = false, deadline = entry.deadline } = {}) {
           if (entry.phase === phase && entry.head === head) return;
           const components = button ? [{ type: 1, components: [{
-            type: 2, style: 3, label: "Approve and release", custom_id: `${BUTTON}:${entry.number}:${head}`
+            type: 2, style: 3, label: entry.production ? "Approve production release" : "Approve merge to development",
+            custom_id: `${BUTTON}:${entry.number}:${head}`
           }] }] : [];
           const body = {
             embeds: [{ title: `AHD #${entry.number}${title ? ` · ${title.slice(0, 170)}` : ""}`, url, description: detail }],
@@ -135,7 +144,7 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, status, deliver,
           await save(file, { ...entry, card, phase, head, done, deadline });
         }
 
-        const candidate = await inspect(url).catch(async error => {
+        const candidate = await inspect(url, entry.production === true).catch(async error => {
           if (now >= entry.deadline) {
             await update("unavailable", "Andy could not confirm the release status before the watch ended.", { done: true });
             return null;
@@ -150,7 +159,9 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, status, deliver,
           }
           if (entry.phase !== "shipping") {
             if (!entry.card) return save(file, { ...entry, phase: "shipping", deadline: now + WINDOW });
-            return update("shipping", "Merged. Andy is checking the live website and turn worker.", { deadline: now + WINDOW });
+            const detail = entry.production ? "Approved and merged. Andy is checking the live website and turn worker."
+              : "Merged to development. Production ships after a Developer approves the release batch.";
+            return update("shipping", detail, { deadline: now + WINDOW });
           }
           if (now >= entry.deadline) {
             return update("release_unconfirmed", "The website and turn worker still need a confirmed live result.", { done: true });
@@ -164,17 +175,23 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, status, deliver,
         if (candidate.status === "outside_release_card_scope") {
           return update("manual", "This change needs review and approval on GitHub.", { done: true });
         }
+        if (candidate.status === "manual_production_release") {
+          return update("manual_production", "This batch needs a Developer to check its files and plan any migration before releasing it. Andy is holding it here.", { head: candidate.head, title: candidate.title });
+        }
         if (now >= entry.deadline) {
           return update("expired", "Approval watch ended. Check the pull request for its current status.", { done: true });
         }
         if (candidate.status === "ready") {
           const { head, title } = candidate;
-          const canMergePublished = await published(dir, entry, head);
+          const canMergePublished = !entry.production && await published(dir, entry, head);
           const developer = canMergePublished ? entry.requester : (await readClick(dir, entry, head, now))?.developer;
           if (!developer) {
-            const detail = candidate.promotion
-              ? `Required checks passed. Any Developer can approve now. The merge waits for the [open promotion](${candidate.promotion}).`
-              : "Required checks passed. Any Developer can approve this fix for the live game.";
+            let detail = "Required checks passed. Any Developer can approve merging this change to development.";
+            if (entry.production) {
+              detail = `The staging batch passed its required checks. Approve revision \`${head.slice(0, 12)}\` to release it to the live website and turn worker.`;
+            } else if (candidate.promotion) {
+              detail += ` The merge waits for the [open staging promotion](${candidate.promotion}).`;
+            }
             return update("ready", detail, { head, title, button: true });
           }
           if (candidate.promotion) {
@@ -183,9 +200,11 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, status, deliver,
             }
             return;
           }
-          const result = await merge({ url, head }, developer);
+          const result = await merge({ url, head }, developer, entry.production === true);
           if (["merged", "already_merged"].includes(result.status)) {
-            return update("shipping", "Merged. Andy is checking the live website and turn worker.", {
+            const detail = entry.production ? "Approved and merged. Andy is checking the live website and turn worker."
+              : "Merged to development. Production ships after a Developer approves the release batch.";
+            return update("shipping", detail, {
               title, deadline: now + WINDOW
             });
           }
@@ -203,4 +222,4 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, status, deliver,
     }));
 }
 
-module.exports = { DIR, enqueueReleaseApproval, followPublishedRepair, runReleaseApprovals };
+module.exports = { DIR, enqueueProductionApproval, enqueueReleaseApproval, followPublishedRepair, runReleaseApprovals };

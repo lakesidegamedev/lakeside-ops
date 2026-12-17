@@ -91,6 +91,19 @@ test("holds on a missing required check or an open promotion", async () => {
   }
 });
 
+test("production card can only land the authorized canonical staging batch", async () => {
+  for (const [options, expected] of [
+    [{ headRef: "development", baseRef: "staging", files: [] }, "outside_release_card_scope"],
+    [{ headRef: "staging", baseRef: "main", files: [{ filename: "src/lib/migrations/registry.ts" }] }, "manual_production_release"],
+    [{ headRef: "staging", baseRef: "main", files: [] }, "merged"]
+  ]) {
+    const { merge, writes } = gitHub(options);
+    const result = await merge({ url, head }, { productionCard: true });
+    assert.equal(result.status, expected);
+    assert.deepEqual(writes, expected === "merged" ? [{ sha: head, merge_method: "merge" }] : []);
+  }
+});
+
 test("conditional merges can follow a local review while respecting the live required checks", async () => {
   const requestId = "222222222222222222";
   const { merge, writes } = gitHub({ reviewRequired: true, checks: validChecks.slice(1) });

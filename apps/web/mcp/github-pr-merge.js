@@ -324,7 +324,7 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
     return data;
   }
 
-  return async (input, { inspect = false, releaseCard = false } = {}) => {
+  return async (input, { inspect = false, releaseCard = false, productionCard = false } = {}) => {
     const { repo, number } = identify(input.url);
     if ((!inspect && !SHA.test(input.head)) || !isAllowedRepo(repo, organization, repositories)) {
       throw new Error("Use an allowed PR and its exact 40-character head");
@@ -340,11 +340,15 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
     if (pr.merged) {
       return { status: "already_merged", url: pr.html_url, head, merge_commit: pr.merge_commit_sha };
     }
-    if (releaseCard) {
+    const release = isAhdRelease(repo, pr);
+    if (releaseCard || productionCard) {
       const state = { url: pr.html_url, head, title: pr.title };
       if (pr.state === "closed") return { ...state, status: "closed" };
-      if (repo !== AHD || pr.base?.ref !== "development" || !pr.head?.ref?.startsWith("andy/") ||
-          pr.head?.repo?.full_name?.toLowerCase() !== AHD || !SHA.test(head)) {
+      const eligible = productionCard
+        ? release && pr.base?.ref === "main"
+        : repo === AHD && pr.base?.ref === "development" && pr.head?.ref?.startsWith("andy/") &&
+          pr.head?.repo?.full_name?.toLowerCase() === AHD;
+      if (!eligible || !SHA.test(head)) {
         return { ...state, status: "outside_release_card_scope" };
       }
       if (pr.draft || pr.labels?.some(label => label.name === "hold") || pr.mergeable !== true) {
@@ -353,7 +357,6 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
     }
     if (pr.state !== "open" || pr.draft) throw new Error("The PR must be open and ready for review");
     if (pr.mergeable === false) throw new Error("GitHub reports this PR has merge conflicts");
-    const release = isAhdRelease(repo, pr);
     if (release && authorization?.bulkAuthorized) {
       throw new Error("Release promotes (development -> staging -> main) must be authorized individually, not via a bulk merge");
     }
@@ -382,6 +385,9 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
     }
     if (releaseCard && (!filesComplete || isPromotionMerge(repo, pr.base.ref, fileList))) {
       return { status: "outside_release_card_scope", url: pr.html_url, head, title: pr.title };
+    }
+    if (productionCard && (!filesComplete || fileList.some(file => file?.filename === MIGRATION_REGISTRY))) {
+      return { status: "manual_production_release", url: pr.html_url, head, title: pr.title };
     }
     if (!release && isPromotionMerge(repo, pr.base.ref, fileList)) {
       authorization?.requireExplicitProposal?.();

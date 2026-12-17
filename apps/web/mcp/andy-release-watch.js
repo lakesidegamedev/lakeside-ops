@@ -7,7 +7,7 @@ const { z } = require("zod");
 const { createGitHubReview, createProductionStatus } = require("./github-pr-review");
 const { githubCredential, readCredentials } = require("./staff-github");
 const { runReleaseNudge } = require("./andy-release-nudge");
-const { runReleaseApprovals } = require("./andy-release-approval");
+const { enqueueProductionApproval, runReleaseApprovals } = require("./andy-release-approval");
 const { createGitHubMerge } = require("./github-pr-merge");
 
 const DIR = "/var/lib/hermes-staff/pr-release-watches";
@@ -96,6 +96,15 @@ async function runWatches({ dir = DIR, status, deliver, now = Date.now(), report
   }));
 }
 
+async function findProductionPull(token, request = fetch) {
+  const response = await request("https://api.github.com/repos/lakesidegamedev/AHDGame/pulls?state=open&base=main&head=lakesidegamedev%3Astaging&per_page=1", {
+    headers: { authorization: `Bearer ${token}`, "user-agent": "Lakeside Andy production release" },
+    signal: AbortSignal.timeout(8000), redirect: "error"
+  });
+  if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}`);
+  return (await response.json())[0]?.number;
+}
+
 async function main() {
   const credentials = readCredentials("discord.env");
   const review = createGitHubReview({ organization: "lakesidegamedev", productionStatus: createProductionStatus(SOCKET) });
@@ -111,23 +120,39 @@ async function main() {
     }
     return (await response.json()).id;
   }
-  const approvalMerge = developer => createGitHubMerge({
+  const approvalMerge = (developer, production) => createGitHubMerge({
     organization: "lakesidegamedev", token: githubCredential,
-    authorize: () => `Exact approval on Andy's Discord card by developer ${developer}`
+    authorize: () => production ? `Exact production approval by Discord Developer ${developer}`
+      : `Verified development merge authority from Discord Developer ${developer}`
   });
+  const developerChannel = process.env.ANDY_AHD_RELEASE_NUDGE_CHANNEL;
+  async function checkApprovals() {
+    if (developerChannel) {
+      try {
+        const number = await findProductionPull(await githubCredential());
+        if (number) await enqueueProductionApproval(number, developerChannel);
+      } catch (error) {
+        console.error(`Andy AHD production approval discovery: ${error.message}`);
+      }
+    }
+    function mode(production) {
+      return { releaseCard: !production, productionCard: production };
+    }
+    await runReleaseApprovals({
+      inspect: (url, production) => approvalMerge()({ url }, { inspect: true, ...mode(production) }),
+      merge: (input, developer, production) => approvalMerge(developer, production)(input, mode(production)),
+      status: review.release, deliver
+    });
+  }
   await Promise.all([
     runWatches({ status: review.release, deliver }),
-    runReleaseApprovals({
-      inspect: url => approvalMerge()({ url }, { inspect: true, releaseCard: true }),
-      merge: (input, developer) => approvalMerge(developer)(input, { releaseCard: true }),
-      status: review.release, deliver
-    }),
+    checkApprovals(),
     runReleaseNudge({
-      channel: process.env.ANDY_AHD_RELEASE_NUDGE_CHANNEL,
+      channel: developerChannel,
       stateFile: path.join(path.dirname(DIR), "ahd-release-nudge.json"), deliver
     }).catch(error => console.error(`Andy AHD release nudge: ${error.message}`))
   ]);
 }
 
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { enqueue, registerReleaseWatch, runWatches };
+module.exports = { enqueue, findProductionPull, registerReleaseWatch, runWatches };
