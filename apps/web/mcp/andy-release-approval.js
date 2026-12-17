@@ -35,16 +35,22 @@ async function save(file, value, create = false) {
   }
 }
 
-async function enqueueReleaseApproval(url, origin, { dir = DIR, now = Date.now() } = {}) {
+async function enqueueReleaseApproval(url, origin, { dir = DIR, now = Date.now(), publishedHead } = {}) {
   const number = pullNumber(url);
   if (number === null || !snowflake(origin.channel) || !snowflake(origin.developer) ||
       (origin.message && !snowflake(origin.message))) throw new Error("Use an AHD PR and its verified developer origin");
+  if (publishedHead && (publishedHead.length !== 40 ||
+      [...publishedHead].some(character => !"0123456789abcdef".includes(character)))) {
+    throw new Error("Use the exact published PR revision");
+  }
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-  await save(path.join(dir, `${number}.json`), {
+  const file = path.join(dir, `${number}.json`);
+  await save(file, {
     number, channel: origin.channel, requester: origin.developer, message: origin.thread ? undefined : origin.message,
-    deadline: now + WINDOW
+    deadline: now + WINDOW, publishedHead
   }, true);
-  return { status: "watching_for_approval", number };
+  const entry = JSON.parse(await fs.readFile(file, "utf8"));
+  return { status: publishedHead && entry.publishedHead === publishedHead ? "watching_for_merge" : "watching_for_approval", number };
 }
 
 function approvalPath(dir, number, head) {
@@ -128,23 +134,29 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, status, deliver,
         }
         if (candidate.status === "ready") {
           const { head, title } = candidate;
-          const click = await readClick(dir, entry, head, now);
-          if (!click) {
+          const canMergePublished = Boolean(head && head === entry.publishedHead);
+          const developer = canMergePublished ? entry.requester : (await readClick(dir, entry, head, now))?.developer;
+          if (!developer) {
             const detail = candidate.promotion
               ? `Required checks passed. Any Developer can approve now. The merge waits for the [open promotion](${candidate.promotion}).`
               : "Required checks passed. Any Developer can approve this fix for the live game.";
             return update("ready", detail, { head, title, button: true });
           }
-          if (candidate.promotion) return;
-          const result = await merge({ url, head }, click.developer);
+          if (candidate.promotion) {
+            if (canMergePublished) {
+              return update("queued", `Checks passed. Andy will merge this fix after the [open promotion](${candidate.promotion}).`, { head, title });
+            }
+            return;
+          }
+          const result = await merge({ url, head }, developer);
           if (["merged", "already_merged"].includes(result.status)) {
-            return update("shipping", "Approved and merged. Andy is checking the live website and turn worker.", {
+            return update("shipping", "Merged. Andy is checking the live website and turn worker.", {
               title, deadline: now + WINDOW
             });
           }
           return;
         }
-        if (entry.phase === "ready") {
+        if (entry.phase === "ready" || entry.phase === "queued") {
           const detail = entry.head !== candidate.head
             ? "The pull request changed. Andy is waiting for checks on the new revision."
             : "Andy is waiting until this pull request can merge.";

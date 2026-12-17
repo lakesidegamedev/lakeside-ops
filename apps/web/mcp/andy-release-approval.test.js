@@ -69,3 +69,38 @@ test("keeps one card through CI, a changed head, verified approval and the live 
   assert.equal(sent.filter(message => !message.existing).length, 1);
   assert.equal(sent.at(-1).body.embeds[0].description, "Live on the website and turn worker.");
 });
+
+test("merges a Developer's published revision when CI and the promotion allow it", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "andy-release-approval-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const head = "a".repeat(40);
+  const laterHead = "b".repeat(40);
+  const promotion = "https://github.com/lakesidegamedev/AHDGame/pull/9072";
+  const sent = [];
+  const merges = [];
+  let candidate = { status: "waiting_for_required_checks", head };
+  const run = now => runReleaseApprovals({
+    dir, now, inspect: async () => candidate, report: assert.fail,
+    deliver: async (channel, body) => { sent.push(body); return card; },
+    merge: async (input, actor) => { merges.push({ input, actor }); return { status: "merged" }; }
+  });
+
+  const tracked = await enqueueReleaseApproval(url, origin, { dir, now: 100, publishedHead: head });
+  assert.equal(tracked.status, "watching_for_merge");
+  const changed = await enqueueReleaseApproval(url, origin, { dir, now: 101, publishedHead: laterHead });
+  assert.equal(changed.status, "watching_for_approval");
+  await run(102);
+  candidate = { status: "ready", head: laterHead };
+  await run(103);
+  assert.equal(sent.at(-1).components[0].components[0].custom_id, `andy_release:9071:${laterHead}`);
+  assert.equal(merges.length, 0);
+
+  candidate = { status: "ready", head, promotion };
+  await run(104);
+  assert.deepEqual(sent.at(-1).components, []);
+  assert.equal(merges.length, 0);
+  candidate = { status: "ready", head };
+  await run(105);
+  assert.deepEqual(merges, [{ input: { url, head }, actor: origin.developer }]);
+  assert.deepEqual(sent.at(-1).components, []);
+});
