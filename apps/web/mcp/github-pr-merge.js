@@ -98,6 +98,60 @@ function isBulkMergeRequest(text) {
   return bulkTargets.some(target => normalized.includes(target));
 }
 
+function isReleaseApprovalRequest(text) {
+  const normalized = normalizeMergeText(text);
+  if (!normalized) return false;
+  const negations = [
+    "don't",
+    "dont",
+    "do not",
+    "never",
+    "hold",
+    "wait",
+    "not ready",
+    "cancel",
+    "stop",
+    "reject",
+    "block"
+  ];
+  if (negations.some(word => normalized.includes(word))) return false;
+  const directPhrases = [
+    "approve release",
+    "approve the release",
+    "approve prod",
+    "approve production",
+    "approve production release",
+    "approve prod release",
+    "approve staging",
+    "approve staging to main",
+    "approve batch",
+    "approve the batch",
+    "approve release batch",
+    "promote release",
+    "promote the release",
+    "promote to main",
+    "promote to prod",
+    "promote to production",
+    "promote staging",
+    "promote staging to main",
+    "ship release",
+    "ship the release",
+    "ship prod",
+    "ship production",
+    "ship staging",
+    "ship the batch",
+    "release it",
+    "merge release",
+    "merge the release",
+    "merge staging",
+    "merge staging to main",
+    "push to main",
+    "push release",
+    "push the release"
+  ];
+  return directPhrases.some(phrase => normalized === phrase || normalized.includes(phrase));
+}
+
 function namedApproval(text, primaryRepo) {
   const lines = text.split("\n").map(line => line.trim()).filter(Boolean);
   if (!lines.length) return null;
@@ -142,6 +196,17 @@ function replyTargets(text, primaryRepo) {
   return [...targets];
 }
 
+function replyEmbedTargets(reply, primaryRepo) {
+  const targets = new Set(replyTargets(reply.content, primaryRepo));
+  const embeds = Array.isArray(reply.embeds) ? reply.embeds : [];
+  for (const embed of embeds) {
+    for (const field of [embed?.url, embed?.title, embed?.description]) {
+      for (const target of replyTargets(field, primaryRepo)) targets.add(target);
+    }
+  }
+  return [...targets];
+}
+
 async function replyApproval(message, options) {
   const reply = message.referenced_message;
   if (reply?.author?.id !== options.botId || reply.channel_id !== message.channel_id) return null;
@@ -156,7 +221,7 @@ async function replyApproval(message, options) {
       if (explicit) return explicit;
     }
   }
-  const targets = replyTargets(reply.content, options.primaryRepo);
+  const targets = replyEmbedTargets(reply, options.primaryRepo);
   return targets.length === 1 ? { url: targets[0] } : null;
 }
 
@@ -200,6 +265,7 @@ function createDiscordMergeAuthorization({ botId, now = Date.now, verifyGrant, .
     let approvedHead;
     let explicitProposal = false;
     let bulkAuthorized = false;
+    let releaseApprovalOnly = false;
     if (writtenApproval) {
       ({ url: authorizedUrl, approvedHead } = writtenApproval);
     } else if (instruction) {
@@ -223,46 +289,115 @@ function createDiscordMergeAuthorization({ botId, now = Date.now, verifyGrant, .
     if (!authorizedUrl && !message.edited_timestamp && !message.message_snapshots?.length) {
       const lower = text.toLowerCase();
       const request = lower.startsWith("i need you to ") ? lower.slice("i need you to ".length) : lower;
-      const mergeReply = request === "merge it" || request === "merge it." ||
-        request === "merge it!" || request === "merge it please" || request.startsWith("merge it,");
-      if (mergeReply && !["don't", "do not", "wait", "hold"].some(word => request.includes(word))) {
+      const trimmedRequest = request.endsWith(".") || request.endsWith("!") ? request.slice(0, -1).trim() : request.trim();
+      const shortAffirmativeReplies = new Set([
+        "yes",
+        "approve",
+        "approved",
+        "approve it",
+        "approve release",
+        "approve the release",
+        "go ahead",
+        "merge it",
+        "merge it please",
+        "ship it",
+        "promote",
+        "promote it",
+        "release it",
+        "do it"
+      ]);
+      const mergeReply = shortAffirmativeReplies.has(trimmedRequest) || request.startsWith("merge it,");
+      if (mergeReply && !["don't", "dont", "do not", "wait", "hold", "never"].some(word => request.includes(word))) {
         const referenced = await replyApproval(message, { ...options, botId });
         if (referenced) ({ url: authorizedUrl, approvedHead } = referenced);
       }
     }
     if (!authorizedUrl) {
       const lower = text.toLowerCase();
-      const hasMergeIntent = ["merge", "megamerge", "ship it", "ship #", "ship pr", "ship all", "ship remaining", "land #", "land pr", "land it", "land all", "land remaining", "continue", "keep going", "go ahead", "do it"].some(verb => lower.includes(verb));
-      const hasNegation = ["don't merge", "dont merge", "do not merge", "never merge", "hold merge", "not ready to merge"].some(phrase => lower.includes(phrase));
+      const trimmed = text.trim();
+      const isQuestion = trimmed.endsWith("?");
+      const hasMergeIntent = [
+        "merge",
+        "megamerge",
+        "approve",
+        "promote",
+        "release",
+        "ship it",
+        "ship #",
+        "ship pr",
+        "ship all",
+        "ship remaining",
+        "ship release",
+        "ship the release",
+        "ship prod",
+        "ship production",
+        "ship staging",
+        "land #",
+        "land pr",
+        "land it",
+        "land all",
+        "land remaining",
+        "continue",
+        "keep going",
+        "go ahead",
+        "do it"
+      ].some(verb => lower.includes(verb));
+      const hasNegation = [
+        "don't merge",
+        "dont merge",
+        "do not merge",
+        "never merge",
+        "hold merge",
+        "not ready to merge",
+        "don't approve",
+        "dont approve",
+        "do not approve",
+        "never approve",
+        "don't promote",
+        "dont promote",
+        "do not promote",
+        "never promote",
+        "don't release",
+        "dont release",
+        "do not release",
+        "never release",
+        "hold release",
+        "not ready to release"
+      ].some(phrase => lower.includes(phrase));
       const quoted = [">", "“", '"', "`"].some(prefix => lower.startsWith(prefix));
       const descriptive = ["review this text:", "example:", "he said", "she said"].some(prefix => lower.startsWith(prefix));
-      if (hasMergeIntent && !hasNegation && !quoted && !descriptive) {
-        const targetInfo = identify(url);
-        const numStr = String(targetInfo.number);
-        const mentionsTarget = lower.includes(url.toLowerCase()) ||
-          lower.includes(`#${numStr}`) ||
-          lower.includes(`pull/${numStr}`) ||
-          lower.split(" ").some(tok => tok.replaceAll(",", "").replaceAll(".", "").replaceAll("!", "").replaceAll("?", "") === numStr);
-        if (mentionsTarget) {
+      if (!isQuestion && !hasNegation && !quoted && !descriptive) {
+        if (isReleaseApprovalRequest(text)) {
           authorizedUrl = url;
-        } else if (isBulkMergeRequest(text)) {
-          authorizedUrl = url;
-          bulkAuthorized = true;
-        } else if (origin.thread && options.discord) {
-          try {
-            const starter = await options.discord(`/channels/${origin.channel || options.channelId}/messages/${origin.thread}`);
-            const starterText = String(starter?.content || "");
-            const starterLower = starterText.toLowerCase();
-            if (starterLower.includes(url.toLowerCase()) ||
-                starterLower.includes(`#${numStr}`) ||
-                starterLower.includes(`pull/${numStr}`)) {
-              authorizedUrl = url;
-            } else if (isBulkMergeRequest(starterText)) {
-              authorizedUrl = url;
-              bulkAuthorized = true;
+          releaseApprovalOnly = true;
+        } else if (hasMergeIntent) {
+          const targetInfo = identify(url);
+          const numStr = String(targetInfo.number);
+          const mentionsTarget = lower.includes(url.toLowerCase()) ||
+            lower.includes(`#${numStr}`) ||
+            lower.includes(`pull/${numStr}`) ||
+            lower.split(" ").some(tok => tok.replaceAll(",", "").replaceAll(".", "").replaceAll("!", "").replaceAll("?", "") === numStr);
+          if (mentionsTarget) {
+            authorizedUrl = url;
+          } else if (isBulkMergeRequest(text)) {
+            authorizedUrl = url;
+            bulkAuthorized = true;
+          } else if (origin.thread && options.discord) {
+            try {
+              const starter = await options.discord(`/channels/${origin.channel || options.channelId}/messages/${origin.thread}`);
+              const starterText = String(starter?.content || "");
+              const starterLower = starterText.toLowerCase();
+              if (starterLower.includes(url.toLowerCase()) ||
+                  starterLower.includes(`#${numStr}`) ||
+                  starterLower.includes(`pull/${numStr}`)) {
+                authorizedUrl = url;
+              } else if (isBulkMergeRequest(starterText)) {
+                authorizedUrl = url;
+                bulkAuthorized = true;
+              }
+            } catch {
+              // Starter lookup failed; fall through to standard rejection.
             }
-          } catch {
-            // Starter lookup failed; fall through to standard rejection.
           }
         }
       }
@@ -284,6 +419,7 @@ function createDiscordMergeAuthorization({ botId, now = Date.now, verifyGrant, .
       pinHead,
       explicitProposal,
       bulkAuthorized,
+      releaseApprovalOnly,
       requireExplicitProposal() {
         if (!explicitProposal) {
           throw new Error("Promotion merges and workflow changes require a Developer reply to Andy's merge proposal");
@@ -360,6 +496,9 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
     if (release && authorization?.bulkAuthorized) {
       throw new Error("Release promotes (development -> staging -> main) must be authorized individually, not via a bulk merge");
     }
+    if (authorization?.releaseApprovalOnly && !release) {
+      throw new Error("A general release approval only authorizes an AHDGame release promote (development -> staging -> main)");
+    }
     if (repo === AHD && !release &&
         (pr.base.ref !== "development" || pr.head.ref === "staging" || pr.head.ref === "main")) {
       throw new Error("Andy merges AHDGame feature PRs into development, and release promotes development -> staging -> main");
@@ -383,11 +522,9 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
         }
       }
     }
+    const hasMigrations = fileList.some(file => file?.filename === MIGRATION_REGISTRY);
     if (releaseCard && (!filesComplete || isPromotionMerge(repo, pr.base.ref, fileList))) {
       return { status: "outside_release_card_scope", url: pr.html_url, head, title: pr.title };
-    }
-    if (productionCard && (!filesComplete || fileList.some(file => file?.filename === MIGRATION_REGISTRY))) {
-      return { status: "manual_production_release", url: pr.html_url, head, title: pr.title };
     }
     if (!release && isPromotionMerge(repo, pr.base.ref, fileList)) {
       authorization?.requireExplicitProposal?.();
@@ -423,7 +560,14 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
         return { status: "waiting_for_promotion", url: pr.html_url, head, promotion };
       }
     }
-    if (inspect) return { status: "ready", url: pr.html_url, head, title: pr.title };
+    if (inspect) {
+      const ready = { status: "ready", url: pr.html_url, head, title: pr.title };
+      if (productionCard) {
+        if (hasMigrations) ready.migrationsPending = true;
+        if (!filesComplete) ready.filesIncomplete = true;
+      }
+      return ready;
+    }
     let mergeError;
     try {
       const merged = await request(`${pull}/merge`, "PUT", { sha: head, merge_method: mergeMethod });
@@ -441,9 +585,12 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
     };
     if (release) {
       result.release = `${pr.head.ref} -> ${pr.base.ref}`;
-      if (pr.base.ref === "main" && fileList.some(file => file?.filename === MIGRATION_REGISTRY)) {
+      if (pr.base.ref === "main" && hasMigrations) {
         result.migrations_pending =
           "This release adds migration registry entries. Nothing runs them on deploy: tell #dev-bot a Developer must run them between turns after the prod deploy (promote runbook step 7).";
+      } else if (pr.base.ref === "main" && !filesComplete) {
+        result.migrations_pending =
+          "This release touched more files than GitHub returned; verify whether any migration registry entries need to run between turns after the prod deploy.";
       }
     }
     return result;

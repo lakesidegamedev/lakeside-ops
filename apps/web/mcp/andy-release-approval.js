@@ -189,6 +189,11 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, status, deliver,
             let detail = "Required checks passed. Any Developer can approve merging this change to development.";
             if (entry.production) {
               detail = `The staging batch passed its required checks. Approve revision \`${head.slice(0, 12)}\` to release it to the live website and turn worker.`;
+              if (candidate.migrationsPending) {
+                detail += " Includes migration registry entries; a Developer must run migrations between turns after deploy.";
+              } else if (candidate.filesIncomplete) {
+                detail += " Large batch; check whether any migrations need to run between turns after deploy.";
+              }
             } else if (candidate.promotion) {
               detail += ` The merge waits for the [open staging promotion](${candidate.promotion}).`;
             }
@@ -202,8 +207,11 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, status, deliver,
           }
           const result = await merge({ url, head }, developer, entry.production === true);
           if (["merged", "already_merged"].includes(result.status)) {
-            const detail = entry.production ? "Approved and merged. Andy is checking the live website and turn worker."
+            let detail = entry.production ? "Approved and merged. Andy is checking the live website and turn worker."
               : "Merged to development. Production ships after a Developer approves the release batch.";
+            if (entry.production && result.migrations_pending) {
+              detail += " Run the pending migrations between turns after deploy.";
+            }
             return update("shipping", detail, {
               title, deadline: now + WINDOW
             });

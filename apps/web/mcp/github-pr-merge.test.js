@@ -92,16 +92,25 @@ test("holds on a missing required check or an open promotion", async () => {
 });
 
 test("production card can only land the authorized canonical staging batch", async () => {
-  for (const [options, expected] of [
-    [{ headRef: "development", baseRef: "staging", files: [] }, "outside_release_card_scope"],
-    [{ headRef: "staging", baseRef: "main", files: [{ filename: "src/lib/migrations/registry.ts" }] }, "manual_production_release"],
-    [{ headRef: "staging", baseRef: "main", files: [] }, "merged"]
-  ]) {
-    const { merge, writes } = gitHub(options);
-    const result = await merge({ url, head }, { productionCard: true });
-    assert.equal(result.status, expected);
-    assert.deepEqual(writes, expected === "merged" ? [{ sha: head, merge_method: "merge" }] : []);
-  }
+  const nonMain = gitHub({ headRef: "development", baseRef: "staging", files: [] });
+  assert.equal((await nonMain.merge({ url, head }, { productionCard: true })).status, "outside_release_card_scope");
+  assert.deepEqual(nonMain.writes, []);
+
+  const withMigrations = gitHub({ headRef: "staging", baseRef: "main", files: [{ filename: "src/lib/migrations/registry.ts" }] });
+  const inspected = await withMigrations.merge({ url }, { inspect: true, productionCard: true });
+  assert.equal(inspected.status, "ready");
+  assert.equal(inspected.migrationsPending, true);
+  const mergedWithMigrations = await withMigrations.merge({ url, head }, { productionCard: true });
+  assert.equal(mergedWithMigrations.status, "merged");
+  assert.equal(typeof mergedWithMigrations.migrations_pending, "string");
+  assert.ok(mergedWithMigrations.migrations_pending.includes("migration registry"));
+  assert.deepEqual(withMigrations.writes, [{ sha: head, merge_method: "merge" }]);
+
+  const clean = gitHub({ headRef: "staging", baseRef: "main", files: [] });
+  const mergedClean = await clean.merge({ url, head }, { productionCard: true });
+  assert.equal(mergedClean.status, "merged");
+  assert.equal(mergedClean.migrations_pending, undefined);
+  assert.deepEqual(clean.writes, [{ sha: head, merge_method: "merge" }]);
 });
 
 test("conditional merges can follow a local review while respecting the live required checks", async () => {
@@ -223,10 +232,74 @@ test("named approval and slash approval work for verified developers", async () 
     assert.match((await authorize(input)).receipt, /Developer request/);
     await assert.rejects(authorize({ ...input, url: url.replace("42", "43") }), /does not authorize/);
   }
-  for (const content of ["Approve #42?", "Do not approve #42", "> /approve #42", "Approve #42 and #43"]) {
+  for (const content of ["Approve #42?", "Do not approve #42", "> /approve #42"]) {
     await assert.rejects(discord({ fields: { content } })(input), /does not authorize/);
   }
+  assert.ok((await discord({ fields: { content: "Approve #42 and #43" } })(input)).receipt.includes("Developer request"));
   await assert.rejects(discord({ fields: { content: "Approve #42" }, roles: [] })(input), /Developer role/);
+});
+
+test("accepts natural-language release approvals for AHD release promotes without requiring the PR number", async () => {
+  const input = { url, head, message_id: messageId };
+  for (const content of ["Approve release", "approve the release", "Promote to main", "ship the release", "Promote staging to main"]) {
+    const auth = await discord({ fields: { content } })(input);
+    assert.equal(auth.releaseApprovalOnly, true);
+    const prod = createGitHubMerge({
+      repositories: [repo], token: "fixture",
+      authorize: async () => auth,
+      async fetchImpl(target, options) {
+        const route = new URL(target);
+        if (route.pathname.endsWith("/check-runs")) return Response.json({ check_runs: validChecks });
+        if (route.pathname.includes("/rules/branches/")) return Response.json([]);
+        if (route.pathname.endsWith("/files")) return Response.json([]);
+        if (options.method === "PUT") return Response.json({ merged: true, sha: receipt });
+        return Response.json({
+          head: { sha: head, ref: "staging", repo: { full_name: repo } },
+          base: { ref: "main", sha: "a".repeat(40) }, merged: options.method !== "GET" ? true : false,
+          merge_commit_sha: receipt, html_url: url, state: "open", mergeable: true
+        });
+      }
+    });
+    const feature = createGitHubMerge({
+      repositories: [repo], token: "fixture",
+      authorize: async () => auth,
+      async fetchImpl(target) {
+        const route = new URL(target);
+        if (route.pathname.endsWith("/check-runs")) return Response.json({ check_runs: validChecks });
+        if (route.pathname.includes("/rules/branches/")) return Response.json([]);
+        return Response.json({
+          head: { sha: head, ref: "fix/loan", repo: { full_name: repo } },
+          base: { ref: "development", sha: "a".repeat(40) }, merged: false,
+          merge_commit_sha: null, html_url: url, state: "open", mergeable: true
+        });
+      }
+    });
+    assert.equal((await prod({ url, head, message_id: messageId }, { inspect: true })).status, "ready");
+    await assert.rejects(feature({ url, head, message_id: messageId }), error =>
+      error.message.includes("AHDGame release promote"));
+  }
+  for (const content of ["Approve release?", "Don't approve release", "> Approve release", "Hold release"]) {
+    await assert.rejects(discord({ fields: { content } })(input), error =>
+      error.message.includes("does not authorize"));
+  }
+});
+
+test("resolves affirmative replies to Andy release card embeds", async () => {
+  const cardMessage = {
+    author: { id: botId },
+    channel_id: channelId,
+    content: "",
+    embeds: [{ title: "AHD #42 · chore(release): promote staging to main", url, description: "Ready." }]
+  };
+  const input = { url, head, message_id: messageId };
+  for (const content of ["Approve", "Approve release", "Merge it", "Yes"]) {
+    const auth = await discord({ fields: { content, mentions: [], referenced_message: cardMessage } })(input);
+    assert.ok(auth.receipt.includes("Developer request"));
+  }
+  await assert.rejects(
+    discord({ fields: { content: "Approve", mentions: [], referenced_message: cardMessage } })({ ...input, url: url.replace("42", "43") }),
+    error => error.message.includes("does not authorize")
+  );
 });
 
 test("resolves merge it through the same developer's approval in the reply chain", async () => {

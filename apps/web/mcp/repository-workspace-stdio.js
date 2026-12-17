@@ -427,7 +427,7 @@ async function start() {
       if (access && config.repo.toLowerCase() === "lakesidegamedev/ahdgame" &&
           config.branch.startsWith("andy/") && (config.base === "development" || config.pullUrl === result.pull_request)) {
         try {
-          const publishedHead = config.origin.message || config.origin.grant ? result.commit : undefined;
+          const publishedHead = config.origin.message || config.origin.grant || config.origin.auto ? result.commit : undefined;
           const releaseApproval = config.pullUrl
             ? await followPublishedRepair(result.pull_request, { previousHead: config.head, head: result.commit })
             : await enqueueReleaseApproval(result.pull_request, config.origin, { publishedHead });

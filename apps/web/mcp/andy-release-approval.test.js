@@ -104,6 +104,33 @@ test("requests one separate approval for the checked production revision", async
   assert.deepEqual(merges, [{ input: { url, head }, actor: developer, production: true }]);
 });
 
+test("keeps the Approve production release button and warns when migrations are pending", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "andy-production-migrations-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await enqueueProductionApproval(9071, origin.channel, dir);
+  const head = "d".repeat(40);
+  const sent = [];
+  const merges = [];
+  const run = now => runReleaseApprovals({
+    dir, now, report: assert.fail,
+    inspect: async () => ({ status: "ready", head, title: "Production batch", migrationsPending: true }),
+    deliver: async (channel, body, existing) => { sent.push({ body, existing }); return card; },
+    merge: async (input, actor, production) => {
+      merges.push({ input, actor, production });
+      return { status: "merged", migrations_pending: "Run migrations between turns." };
+    }
+  });
+  await run(100);
+  assert.equal(sent[0].body.components[0].components[0].label, "Approve production release");
+  assert.ok(sent[0].body.embeds[0].description.includes("migration registry"));
+  await fs.writeFile(path.join(dir, `9071-${head}.click`), JSON.stringify({
+    card, channel: origin.channel, developer, at: 100
+  }));
+  await run(101);
+  assert.equal(merges.length, 1);
+  assert.ok(sent[1].body.embeds[0].description.includes("pending migrations"));
+});
+
 test("merges a Developer's published revision when CI and the promotion allow it", async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "andy-release-approval-"));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
