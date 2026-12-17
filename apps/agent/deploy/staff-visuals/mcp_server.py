@@ -483,7 +483,7 @@ RENDERERS = {
     "render_table": (Table, render_table, "Render a table with up to 8 columns and 30 rows as a PNG."),
     "render_map": (Map, render_map, "Plot labelled longitude/latitude points and optional outline polygons as a map PNG."),
     "render_preview": (Preview, None, "Capture standalone HTML or a local HTML page and selected assets from this channel's repository workspace. The browser runs offline. No live URLs."),
-    "inspect_page_layout": (LayoutInspection, None, "Render an allowlisted live AHDGame HTTPS URL or local workspace HTML at a specified viewport/DPR/mobile context, returning both a PNG screenshot (MEDIA line) and measured DOM overflow geometry (scrollWidth, clientWidth, overflowing elements)."),
+    "inspect_page_layout": (LayoutInspection, None, "Render an allowlisted live AHDGame HTTPS URL or local workspace HTML at a specified viewport/DPR/mobile context. Returns a screenshot (MEDIA line), DOM overflow geometry and, for live pages, the title and visible text."),
     "read_spillover_file": (SpilloverRead, None, "Read a large tool response that spilled to a Hermes cache spillover file, in bounded paginated slices."),
 }
 TOOLS = [
