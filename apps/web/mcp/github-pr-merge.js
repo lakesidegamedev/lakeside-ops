@@ -13,6 +13,7 @@ const AHD_CHECKS = ["verify", "dependency-review", "custom-rules"];
 const PROMOTION_BASES = new Set(["main", "master", "staging", "production", "release"]);
 const AHD_RELEASE_HOPS = new Set(["development->staging", "staging->main"]);
 const MIGRATION_REGISTRY = "src/lib/migrations/registry.ts";
+const STARTUP_MIGRATIONS = "src/lib/migrations/startupMigrations.ts";
 const MAX_FILE_PAGES = 30;
 
 function identify(url) {
@@ -522,7 +523,9 @@ function createGitHubMerge({ organization, repositories = [], token, authorize, 
         }
       }
     }
-    const hasMigrations = fileList.some(file => file?.filename === MIGRATION_REGISTRY);
+    const touchesRegistry = fileList.some(file => file?.filename === MIGRATION_REGISTRY);
+    const touchesStartup = fileList.some(file => file?.filename === STARTUP_MIGRATIONS);
+    const hasMigrations = touchesRegistry && !touchesStartup;
     if (releaseCard && (!filesComplete || isPromotionMerge(repo, pr.base.ref, fileList))) {
       return { status: "outside_release_card_scope", url: pr.html_url, head, title: pr.title };
     }

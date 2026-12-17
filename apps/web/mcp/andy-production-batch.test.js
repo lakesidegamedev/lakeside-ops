@@ -10,9 +10,14 @@ const greenChecks = ["verify", "dependency-review", "custom-rules"].map((name, i
   id: id + 1, name, status: "completed", conclusion: "success"
 }));
 
-test("inspectBatch reports ready with commit count and migration flag, or up_to_date", async () => {
+test("inspectBatch reports ready with commit summaries and distinguishes startup vs manual migrations", async () => {
   let files = [{ filename: "src/app.ts" }, { filename: "src/lib/migrations/registry.ts" }];
   let aheadBy = 3;
+  const commits = [
+    { commit: { message: "Merge pull request #9670 from lakesidegamedev/fix" } },
+    { commit: { message: "feat(politics): add House Apportionment Act (#9671)\n\nDetails" } },
+    { commit: { message: "perf(banking): index loan quotes (#9672)" } }
+  ];
   const promoter = createProductionBatchPromoter({
     token: "fixture",
     async fetchImpl(target) {
@@ -21,20 +26,30 @@ test("inspectBatch reports ready with commit count and migration flag, or up_to_
         return Response.json({ commit: { sha: devHead } });
       }
       if (route.endsWith("/compare/main...development")) {
-        return Response.json({ ahead_by: aheadBy, files });
+        return Response.json({ ahead_by: aheadBy, files, commits });
       }
       throw new Error("Unexpected route: " + route);
     }
   });
 
-  const ready = await promoter.inspectBatch();
-  assert.deepEqual(ready, {
+  const manual = await promoter.inspectBatch();
+  assert.deepEqual(manual, {
     status: "ready",
     head: devHead,
     commits: 3,
+    summaries: [
+      "feat(politics): add House Apportionment Act (#9671)",
+      "perf(banking): index loan quotes (#9672)"
+    ],
     migrationsPending: true,
+    startupMigrations: false,
     filesIncomplete: false
   });
+
+  files = [...files, { filename: "src/lib/migrations/startupMigrations.ts" }];
+  const startup = await promoter.inspectBatch();
+  assert.equal(startup.migrationsPending, false);
+  assert.equal(startup.startupMigrations, true);
 
   aheadBy = 0;
   files = [];

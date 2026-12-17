@@ -3,12 +3,35 @@
 const AHD_API = "https://api.github.com/repos/lakesidegamedev/AHDGame";
 const REQUIRED_CHECKS = ["verify", "dependency-review", "custom-rules"];
 const MIGRATION_REGISTRY = "src/lib/migrations/registry.ts";
+const STARTUP_MIGRATIONS = "src/lib/migrations/startupMigrations.ts";
+const MAX_SUMMARY_ITEMS = 6;
 const DEFAULT_HOP_WAIT_MS = 110_000;
 const DEFAULT_POLL_MS = 5_000;
 
 function isFullSha(value) {
   return typeof value === "string" && value.length === 40 &&
     [...value].every(ch => "0123456789abcdef".includes(ch));
+}
+
+function summarizeCommits(commits) {
+  if (!Array.isArray(commits)) return [];
+  const lines = [];
+  for (const item of commits) {
+    const firstLine = String(item?.commit?.message || "").split("\n")[0].trim();
+    if (!firstLine) continue;
+    if (firstLine.startsWith("Merge pull request ") || firstLine.startsWith("Merge branch ")) continue;
+    lines.push(firstLine.length > 110 ? firstLine.slice(0, 107) + "..." : firstLine);
+  }
+  return lines.slice(-MAX_SUMMARY_ITEMS);
+}
+
+function classifyMigrations(files) {
+  const touchesRegistry = files.some(file => file?.filename === MIGRATION_REGISTRY);
+  const touchesStartup = files.some(file => file?.filename === STARTUP_MIGRATIONS);
+  return {
+    migrationsPending: touchesRegistry && !touchesStartup,
+    startupMigrations: touchesRegistry && touchesStartup
+  };
 }
 
 function createProductionBatchPromoter({
@@ -129,13 +152,16 @@ function createProductionBatchPromoter({
     if (aheadBy <= 0 || !files.length || !isFullSha(head)) {
       return { status: "up_to_date" };
     }
-    const migrationsPending = files.some(file => file?.filename === MIGRATION_REGISTRY);
+    const { migrationsPending, startupMigrations } = classifyMigrations(files);
     const filesIncomplete = files.length >= 300;
+    const summaries = summarizeCommits(compare?.commits);
     return {
       status: "ready",
       head,
       commits: aheadBy,
+      summaries,
       migrationsPending,
+      startupMigrations,
       filesIncomplete
     };
   }
@@ -169,7 +195,7 @@ function createProductionBatchPromoter({
       }
       return { status: "failed", detail: "Staging had no remaining changes to promote to main." };
     }
-    const migrationsPending = stagingFiles.some(file => file?.filename === MIGRATION_REGISTRY);
+    const { migrationsPending } = classifyMigrations(stagingFiles);
     const pr2 = stagingMainPr
       ? await request(`/pulls/${stagingMainPr}`).catch(() => ensurePull("main", "staging", developer))
       : await ensurePull("main", "staging", developer);

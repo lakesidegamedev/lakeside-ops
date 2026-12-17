@@ -240,10 +240,18 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, inspectBatch, pr
             if (!click) {
               const count = batch.commits;
               let detail = `${count} commit${count === 1 ? "" : "s"} ready on development (\`${batch.head.slice(0, 12)}\`). One approval promotes development -> staging -> main and tracks the live deploy.`;
+              if (Array.isArray(batch.summaries) && batch.summaries.length) {
+                detail += "\n" + batch.summaries.map(item => `- ${item}`).join("\n");
+                if (count > batch.summaries.length) {
+                  detail += `\n- ...and ${count - batch.summaries.length} more`;
+                }
+              }
               if (batch.migrationsPending) {
-                detail += " Includes migration registry entries; a Developer must run migrations between turns after deploy.";
+                detail += "\nIncludes manual migration registry entries; a Developer must run them between turns after deploy.";
+              } else if (batch.startupMigrations) {
+                detail += "\nIncludes startup migrations (run automatically on deploy).";
               } else if (batch.filesIncomplete) {
-                detail += " Large batch; check whether any migrations need to run between turns after deploy.";
+                detail += "\nLarge batch; check whether any manual migrations need to run between turns after deploy.";
               }
               return updateBatch("ready", detail, { head: batch.head, button: true });
             }
