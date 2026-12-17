@@ -426,7 +426,8 @@ async function start() {
       checkpointPublish(config, result, files, subject);
       if (access && config.repo.toLowerCase() === "lakesidegamedev/ahdgame" && config.base === "development") {
         try {
-          const releaseApproval = await enqueueReleaseApproval(result.pull_request, config.origin);
+          const publishedHead = config.origin.message || config.origin.grant ? result.commit : undefined;
+          const releaseApproval = await enqueueReleaseApproval(result.pull_request, config.origin, { publishedHead });
           return { ...result, release_approval: releaseApproval };
         } catch (error) {
           return { ...result, release_approval: { status: "not_registered", error: error.message } };
