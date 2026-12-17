@@ -5,7 +5,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
-const { enqueueProductionApproval, enqueueReleaseApproval, followPublishedRepair, runReleaseApprovals } = require("./andy-release-approval");
+const { enqueueBatchProductionApproval, enqueueProductionApproval, enqueueReleaseApproval, followPublishedRepair, isBatchProductionActive, runReleaseApprovals } = require("./andy-release-approval");
 
 const url = "https://github.com/lakesidegamedev/AHDGame/pull/9071";
 const origin = { channel: "100000000000000001", developer: "100000000000000002", message: "100000000000000003" };
@@ -129,6 +129,63 @@ test("keeps the Approve production release button and warns when migrations are 
   await run(101);
   assert.equal(merges.length, 1);
   assert.ok(sent[1].body.embeds[0].description.includes("pending migrations"));
+});
+
+test("one batch approval covers development -> staging -> main and resets cleanly for the next batch", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "andy-batch-release-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await enqueueBatchProductionApproval(origin.channel, { dir });
+
+  const firstHead = "a".repeat(40);
+  const secondHead = "b".repeat(40);
+  let batchState = { status: "ready", head: firstHead, commits: 2, migrationsPending: false };
+  let promoteResult = { status: "waiting", devStagingPr: 501, detail: "Waiting for checks on development -> staging (#501)." };
+  let released = { status: "not_live_on_both" };
+  const sent = [];
+  const promoteCalls = [];
+
+  const run = now => runReleaseApprovals({
+    dir, now, report: assert.fail,
+    inspectBatch: async () => batchState,
+    promoteBatch: async args => { promoteCalls.push(args); return promoteResult; },
+    status: async () => released,
+    deliver: async (channel, body, existing) => { sent.push({ body, existing }); return existing || card; }
+  });
+
+  await run(100);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].body.components[0].components[0].custom_id, `andy_release:0:${firstHead}`);
+  assert.equal(await isBatchProductionActive(dir), false);
+
+  batchState = { status: "ready", head: secondHead, commits: 3, migrationsPending: false };
+  await run(101);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].existing, card);
+  assert.equal(sent[1].body.components[0].components[0].custom_id, `andy_release:0:${secondHead}`);
+
+  await fs.writeFile(path.join(dir, `0-${secondHead}.click`), JSON.stringify({
+    card, channel: origin.channel, developer, at: 102
+  }));
+  await run(103);
+  assert.equal(promoteCalls.length, 1);
+  assert.equal(await isBatchProductionActive(dir), true);
+  assert.deepEqual(sent.at(-1).body.components, []);
+
+  promoteResult = { status: "merged", stagingMainPr: 502, migrationsPending: true };
+  await run(104);
+  assert.equal(promoteCalls.length, 2);
+  assert.equal(promoteCalls[1].devStagingPr, 501);
+  assert.ok(sent.at(-1).body.embeds[0].description.includes("Approved and merged (#502)"));
+  assert.ok(sent.at(-1).body.embeds[0].description.includes("pending migrations"));
+
+  released = { status: "live" };
+  await run(105);
+  assert.equal(sent.at(-1).body.embeds[0].description, "Live on the website and turn worker.");
+  assert.equal(await isBatchProductionActive(dir), false);
+
+  const nextBatch = await enqueueBatchProductionApproval(origin.channel, { dir });
+  assert.equal(nextBatch.number, 0);
+  assert.equal(nextBatch.card, undefined);
 });
 
 test("merges a Developer's published revision when CI and the promotion allow it", async t => {

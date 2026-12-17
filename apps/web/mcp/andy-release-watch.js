@@ -7,7 +7,8 @@ const { z } = require("zod");
 const { createGitHubReview, createProductionStatus } = require("./github-pr-review");
 const { githubCredential, readCredentials } = require("./staff-github");
 const { runReleaseNudge } = require("./andy-release-nudge");
-const { enqueueProductionApproval, runReleaseApprovals } = require("./andy-release-approval");
+const { enqueueBatchProductionApproval, enqueueProductionApproval, isBatchProductionActive, runReleaseApprovals } = require("./andy-release-approval");
+const { createProductionBatchPromoter } = require("./andy-production-batch");
 const { createGitHubMerge } = require("./github-pr-merge");
 
 const DIR = "/var/lib/hermes-staff/pr-release-watches";
@@ -126,11 +127,22 @@ async function main() {
       : `Verified development merge authority from Discord Developer ${developer}`
   });
   const developerChannel = process.env.ANDY_AHD_RELEASE_NUDGE_CHANNEL;
+  const batchPromoter = createProductionBatchPromoter({ token: githubCredential });
   async function checkApprovals() {
     if (developerChannel) {
       try {
-        const number = await findProductionPull(await githubCredential());
-        if (number) await enqueueProductionApproval(number, developerChannel);
+        const batchActive = await isBatchProductionActive();
+        if (!batchActive) {
+          const number = await findProductionPull(await githubCredential());
+          if (number) {
+            await enqueueProductionApproval(number, developerChannel);
+          } else {
+            const batch = await batchPromoter.inspectBatch();
+            if (batch.status === "ready") {
+              await enqueueBatchProductionApproval(developerChannel);
+            }
+          }
+        }
       } catch (error) {
         console.error(`Andy AHD production approval discovery: ${error.message}`);
       }
@@ -141,6 +153,8 @@ async function main() {
     await runReleaseApprovals({
       inspect: (url, production) => approvalMerge()({ url }, { inspect: true, ...mode(production) }),
       merge: (input, developer, production) => approvalMerge(developer, production)(input, mode(production)),
+      inspectBatch: batchPromoter.inspectBatch,
+      promoteBatch: batchPromoter.promoteBatch,
       status: review.release, deliver
     });
   }

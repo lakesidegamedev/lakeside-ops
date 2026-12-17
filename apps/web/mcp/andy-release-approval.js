@@ -65,6 +65,43 @@ async function enqueueProductionApproval(number, channel, dir = DIR) {
   }, true);
 }
 
+async function enqueueBatchProductionApproval(channel, { dir = DIR } = {}) {
+  if (!snowflake(channel)) throw new Error("Invalid production approval channel");
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  const file = path.join(dir, "0.json");
+  const existing = await fs.readFile(file, "utf8").then(JSON.parse).catch(error => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (existing && !existing.done) return existing;
+  if (existing?.done) {
+    const names = await fs.readdir(dir).catch(() => []);
+    await Promise.all(
+      names.filter(name => name.startsWith("0-") && name.endsWith(".click"))
+        .map(name => fs.rm(path.join(dir, name), { force: true }))
+    );
+    await fs.rm(file, { force: true });
+  }
+  const fresh = {
+    number: 0,
+    batch: true,
+    batchId: randomUUID().slice(0, 12),
+    channel,
+    production: true,
+    deadline: Number.MAX_SAFE_INTEGER
+  };
+  await save(file, fresh, true);
+  return fresh;
+}
+
+async function isBatchProductionActive(dir = DIR) {
+  const existing = await fs.readFile(path.join(dir, "0.json"), "utf8").then(JSON.parse).catch(error => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  return Boolean(existing && !existing.done && (existing.phase === "promoting" || existing.phase === "shipping"));
+}
+
 function revisionReceipt(dir, number, head) {
   return path.join(dir, `${number}-${head}.published`);
 }
@@ -112,17 +149,115 @@ async function readClick(dir, entry, head, now) {
   return click;
 }
 
-async function runReleaseApprovals({ dir = DIR, inspect, merge, status, deliver, now = Date.now(), report = console.error }) {
+async function runReleaseApprovals({ dir = DIR, inspect, merge, inspectBatch, promoteBatch, status, deliver, now = Date.now(), report = console.error }) {
   const names = await fs.readdir(dir).catch(error => {
     if (error.code === "ENOENT") return [];
     throw error;
   });
-  await Promise.all(names.filter(name => name.endsWith(".json") && pullNumber(REPO + name.slice(0, -5)))
+  await Promise.all(names.filter(name => name.endsWith(".json") && (name === "0.json" || pullNumber(REPO + name.slice(0, -5))))
     .map(async name => {
       try {
         const file = path.join(dir, name);
-        const entry = JSON.parse(await fs.readFile(file, "utf8"));
+        let entry = JSON.parse(await fs.readFile(file, "utf8"));
         if (entry.done) return;
+
+        if (entry.batch === true) {
+          if (!inspectBatch || !promoteBatch) return;
+          const compareUrl = "https://github.com/lakesidegamedev/AHDGame/compare/main...development";
+          async function updateBatch(phase, detail, { head = entry.head, url = compareUrl, button = false, done = false, extra = {} } = {}) {
+            if (entry.phase === phase && entry.head === head && entry.detail === detail && !Object.keys(extra).length) return;
+            const components = button ? [{ type: 1, components: [{
+              type: 2, style: 3, label: "Approve production release",
+              custom_id: `${BUTTON}:0:${head}`
+            }] }] : [];
+            const body = {
+              embeds: [{ title: "AHD production release · development -> main", url, description: detail }],
+              components, allowed_mentions: { parse: [], replied_user: false }
+            };
+            if (!entry.card) {
+              body.nonce = `andy-batch-${entry.batchId || "0"}`;
+              body.enforce_nonce = true;
+            }
+            const card = await deliver(entry.channel, body, entry.card);
+            if (!snowflake(card)) throw new Error("Discord did not confirm the approval card ID");
+            entry = { ...entry, ...extra, card, phase, head, detail, done };
+            await save(file, entry);
+          }
+
+          async function handlePromotionResult(result) {
+            if (result.status === "merged") {
+              let detail = `Approved and merged (#${result.stagingMainPr}). Andy is checking the live website and turn worker.`;
+              if (result.migrationsPending) {
+                detail += " Run the pending migrations between turns after deploy.";
+              }
+              return updateBatch("shipping", detail, {
+                url: REPO + result.stagingMainPr,
+                extra: { shippingPr: result.stagingMainPr, deadline: now + WINDOW }
+              });
+            }
+            if (result.status === "waiting") {
+              return updateBatch("promoting", result.detail, {
+                extra: {
+                  devStagingPr: result.devStagingPr ?? entry.devStagingPr,
+                  stagingMainPr: result.stagingMainPr ?? entry.stagingMainPr
+                }
+              });
+            }
+            if (result.status === "head_changed") {
+              return updateBatch("stale", "New commits landed on development before staging merged. Re-approve the latest revision when ready.", { done: true });
+            }
+            return updateBatch("failed", result.detail || "Promotion could not complete. Check GitHub for details.", { done: true });
+          }
+
+          if (entry.phase === "shipping" && entry.shippingPr) {
+            const released = await status(REPO + entry.shippingPr);
+            if (released.status === "live") {
+              return updateBatch("live", "Live on the website and turn worker.", { url: REPO + entry.shippingPr, done: true });
+            }
+            if (now >= entry.deadline) {
+              return updateBatch("release_unconfirmed", "The website and turn worker still need a confirmed live result.", { url: REPO + entry.shippingPr, done: true });
+            }
+            return;
+          }
+
+          if (entry.phase === "promoting" && entry.approvedHead && entry.approvedBy) {
+            const result = await promoteBatch({
+              head: entry.approvedHead,
+              developer: entry.approvedBy,
+              devStagingPr: entry.devStagingPr,
+              stagingMainPr: entry.stagingMainPr
+            });
+            return handlePromotionResult(result);
+          }
+
+          const batch = await inspectBatch();
+          if (batch.status === "up_to_date") {
+            if (entry.card) return updateBatch("live", "Already on main.", { done: true });
+            return save(file, { ...entry, done: true });
+          }
+          if (batch.status === "ready") {
+            const click = await readClick(dir, entry, batch.head, now);
+            if (!click) {
+              const count = batch.commits;
+              let detail = `${count} commit${count === 1 ? "" : "s"} ready on development (\`${batch.head.slice(0, 12)}\`). One approval promotes development -> staging -> main and tracks the live deploy.`;
+              if (batch.migrationsPending) {
+                detail += " Includes migration registry entries; a Developer must run migrations between turns after deploy.";
+              } else if (batch.filesIncomplete) {
+                detail += " Large batch; check whether any migrations need to run between turns after deploy.";
+              }
+              return updateBatch("ready", detail, { head: batch.head, button: true });
+            }
+            await updateBatch(
+              "promoting",
+              `Approved. Promoting development -> staging -> main for \`${batch.head.slice(0, 12)}\`...`,
+              { head: batch.head, button: false, extra: { approvedHead: batch.head, approvedBy: click.developer } }
+            );
+            const result = await promoteBatch({ head: batch.head, developer: click.developer });
+            return handlePromotionResult(result);
+          }
+          return;
+        }
+
         const url = REPO + entry.number;
         async function update(phase, detail, { head, title, button = false, done = false, deadline = entry.deadline } = {}) {
           if (entry.phase === phase && entry.head === head) return;
@@ -230,4 +365,4 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, status, deliver,
     }));
 }
 
-module.exports = { DIR, enqueueProductionApproval, enqueueReleaseApproval, followPublishedRepair, runReleaseApprovals };
+module.exports = { DIR, enqueueBatchProductionApproval, enqueueProductionApproval, enqueueReleaseApproval, followPublishedRepair, isBatchProductionActive, runReleaseApprovals };
