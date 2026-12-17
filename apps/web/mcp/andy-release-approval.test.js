@@ -5,7 +5,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
-const { enqueueReleaseApproval, followPublishedRepair, runReleaseApprovals } = require("./andy-release-approval");
+const { enqueueProductionApproval, enqueueReleaseApproval, followPublishedRepair, runReleaseApprovals } = require("./andy-release-approval");
 
 const url = "https://github.com/lakesidegamedev/AHDGame/pull/9071";
 const origin = { channel: "100000000000000001", developer: "100000000000000002", message: "100000000000000003" };
@@ -53,7 +53,7 @@ test("keeps one card through CI, a changed head, verified approval and the live 
   const promotion = "https://github.com/lakesidegamedev/AHDGame/pull/9072";
   candidate = { status: "ready", head, title: "Sector prices", promotion };
   await run(112);
-  assert.ok(sent.at(-1).body.embeds[0].description.includes("Any Developer can approve now"));
+  assert.ok(sent.at(-1).body.embeds[0].description.includes("approve merging this change to development"));
   await click(head, origin.developer);
   await run(113);
   assert.equal(merges.length, 0);
@@ -61,13 +61,47 @@ test("keeps one card through CI, a changed head, verified approval and the live 
   await run(114);
   await run(115);
   assert.deepEqual(merges, [{ input: { url, head }, actor: origin.developer }]);
-  assert.ok(sent.at(-1).body.embeds[0].description.includes("checking the live website and turn worker"));
+  assert.ok(sent.at(-1).body.embeds[0].description.includes("Merged to development"));
   released = { status: "live" };
   await run(116);
   await run(117);
   assert.equal(sent.length, 5);
   assert.equal(sent.filter(message => !message.existing).length, 1);
   assert.equal(sent.at(-1).body.embeds[0].description, "Live on the website and turn worker.");
+});
+
+test("requests one separate approval for the checked production revision", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "andy-production-approval-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await enqueueProductionApproval(9071, origin.channel, dir);
+  await enqueueProductionApproval(9071, origin.channel, dir);
+  const firstHead = "a".repeat(40);
+  const head = "b".repeat(40);
+  let candidate = { status: "ready", head: firstHead, title: "Production batch" };
+  const sent = [];
+  const merges = [];
+  const run = now => runReleaseApprovals({
+    dir, now, report: assert.fail,
+    inspect: async (target, production) => { assert.equal(production, true); return candidate; },
+    deliver: async (channel, body, existing) => { sent.push({ body, existing }); return card; },
+    merge: async (input, actor, production) => {
+      merges.push({ input, actor, production }); return { status: "merged" };
+    }
+  });
+  const click = revision => fs.writeFile(path.join(dir, `9071-${revision}.click`), JSON.stringify({
+    card, channel: origin.channel, developer, at: 100
+  }));
+  await run(100);
+  assert.equal(sent[0].body.components[0].components[0].label, "Approve production release");
+  assert.deepEqual(merges, []);
+  await click(firstHead);
+  candidate = { ...candidate, head };
+  await run(101);
+  assert.equal(sent[1].existing, card);
+  assert.deepEqual(merges, []);
+  await click(head);
+  await run(102);
+  assert.deepEqual(merges, [{ input: { url, head }, actor: developer, production: true }]);
 });
 
 test("merges a Developer's published revision when CI and the promotion allow it", async t => {
