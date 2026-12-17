@@ -15,8 +15,8 @@ const policy = [
   "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'"
 ].join("; ");
 
-async function measureLayout(page) {
-  return page.evaluate(() => {
+async function measureLayout(page, includePageText) {
+  return page.evaluate(includePageText => {
     const pick = el => {
       if (!el) return null;
       const r = el.getBoundingClientRect();
@@ -54,6 +54,10 @@ async function measureLayout(page) {
     }
     return {
       url: location.href,
+      ...(includePageText && {
+        pageTitle: document.title.slice(0, 200),
+        visibleText: (document.querySelector("main") ?? document.body)?.innerText.trim().slice(0, 4000) || ""
+      }),
       innerWidth: window.innerWidth,
       clientWidth: vw,
       docScrollWidth: document.documentElement.scrollWidth,
@@ -64,7 +68,7 @@ async function measureLayout(page) {
       unclippedOverflowCount: unclipped.length,
       topOverflowingElements: unclipped
     };
-  });
+  }, includePageText);
 }
 
 async function main() {
@@ -144,7 +148,7 @@ async function main() {
     }).catch(() => {});
     if (settle_ms) await page.waitForTimeout(settle_ms);
     if (isInspect) {
-      metrics = await measureLayout(page);
+      metrics = await measureLayout(page, isLive);
       metrics.pageErrors = pageErrors.slice(0, 10);
     } else {
       const hasInvalidSvg = await page.evaluate(() => {
