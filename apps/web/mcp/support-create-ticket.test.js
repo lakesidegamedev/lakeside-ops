@@ -191,6 +191,43 @@ describe("incident tickets", () => {
     } finally { h.restore(); }
   });
 
+  it("retains category staff roles and Andy Burnham when zero prior ticket channels exist", async () => {
+    const h = createHarness();
+    const prevFetch = global.fetch;
+    global.fetch = async (url, init = {}) => {
+      const target = new URL(url);
+      if (target.hostname === "discord.com" && target.pathname === "/api/v10/guilds/1465445442987888743/channels" && !init.method) {
+        return response([{
+          id: "1483979826967744534",
+          name: "Tickets",
+          type: 4,
+          permission_overwrites: [
+            { id: "1465445442987888743", type: 0, allow: "0", deny: "1024" },
+            { id: "1483975767703552111", type: 0, allow: "3072", deny: "0" },
+            { id: "1470571508689535188", type: 0, allow: "68608", deny: "0" },
+            { id: "1579255494751686809", type: 1, allow: "68608", deny: "0" },
+            { id: "unrelated-user", type: 1, allow: "68608", deny: "0" },
+          ],
+        }]);
+      }
+      return prevFetch(url, init);
+    };
+    try {
+      const out = await h.run({ source_channel_id: undefined });
+      assert.ok(!out.isError, out.content?.[0]?.text);
+      const created = h.calls.find((c) => c.method === "POST" && c.url.endsWith("/guilds/1465445442987888743/channels"));
+      const ow = created.body.permission_overwrites;
+      assert.ok(ow.some((o) => o.id === "1470571508689535188" && o.type === 0));
+      assert.ok(ow.some((o) => o.id === "1483975767703552111" && o.type === 0));
+      assert.ok(ow.some((o) => o.id === "1579255494751686809" && o.type === 1));
+      assert.ok(ow.some((o) => o.id === "reporter-id" && o.type === 1));
+      assert.equal(ow.some((o) => o.id === "unrelated-user"), false);
+    } finally {
+      global.fetch = prevFetch;
+      h.restore();
+    }
+  });
+
   it("still requires a reporter for a player ticket", async () => {
     const h = createHarness();
     try {
