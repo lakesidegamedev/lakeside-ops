@@ -214,7 +214,7 @@ async function decorateList(result, reader, opts) {
 }
 
 async function decorateBrief(brief, reader, opts) {
-  const sections = ["mine", "blocked", "now", "next"];
+  const sections = ["mine", "ready", "blocked", "now", "next"];
   const out = { ...brief };
   const all = sections.flatMap((k) => brief[k] || []);
   const decorated = await decorateItems(all.map((l) => ({ ...l, tickets: l.tickets || [], assigned_to: l.owner, github: l.github ? { repo: l.github } : null, activity: l.activity ? "no recent activity" : null, stale_reason: l.activity || null })), reader, opts);
