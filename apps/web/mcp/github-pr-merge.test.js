@@ -170,11 +170,25 @@ const botId = "333333333333333333";
 const roleId = "444444444444444444";
 const authorId = "555555555555555555";
 
-function discord({ fields = {}, roles = [roleId], previous, clock = () => now, extraMessages = {} } = {}) {
+function discord({ fields = {}, roles = [roleId], previous, clock = () => now, extraMessages = {},
+  thread, threadHistory = [] } = {}) {
   return createDiscordMergeAuthorization({
     guildId, channelId, botId, roleId, primaryRepo: repo, now: clock,
     async discord(route) {
-      if (route.startsWith("/guilds/")) return { user: { id: authorId }, roles };
+      if (route.startsWith("/guilds/")) {
+        if (route.endsWith("/threads/active")) return { threads: thread ? [thread] : [] };
+        return { user: { id: authorId }, roles };
+      }
+      if (thread && route === `/channels/${channelId}/messages/${messageId}`) {
+        throw new Error("Unknown Message");
+      }
+      if (thread && route === `/channels/${thread.id}/messages/${messageId}`) {
+        return {
+          id: messageId, channel_id: thread.id, author: { id: authorId }, mentions: [],
+          content: `<@${botId}> please merge PR #42`, ...fields
+        };
+      }
+      if (thread && route === `/channels/${thread.id}/messages?limit=50`) return threadHistory;
       if (route.includes("?before=")) return previous ? [previous] : [];
       for (const [id, msg] of Object.entries(extraMessages)) {
         if (route.endsWith(`/messages/${id}`)) return msg;
@@ -300,6 +314,37 @@ test("resolves affirmative replies to Andy release card embeds", async () => {
     discord({ fields: { content: "Approve", mentions: [], referenced_message: cardMessage } })({ ...input, url: url.replace("42", "43") }),
     error => error.message.includes("does not authorize")
   );
+});
+
+test("accepts a natural Get it merged reply to Andy's PR status message", async () => {
+  const status = { author: { id: botId }, channel_id: channelId,
+    content: `PR [#42](<${url}>) is ready. Reply merge #42 when checks pass.` };
+  const fields = { content: "Get it merged", mentions: [], referenced_message: status };
+  const input = { url, head, message_id: messageId };
+  assert.match((await discord({ fields })(input)).receipt, /Developer request/);
+  await assert.rejects(discord({ fields })({ ...input, url: url.replace("42", "43") }),
+    error => error.message.includes("does not authorize"));
+});
+
+test("resolves Get it merged from the unique PR in Andy's thread context", async () => {
+  const threadId = (BigInt(messageId) - 5n).toString();
+  const thread = { id: threadId, parent_id: channelId, owner_id: botId };
+  const threadHistory = [
+    { id: messageId, channel_id: threadId, author: { id: authorId }, content: "Get it merged" },
+    { id: (BigInt(messageId) - 1n).toString(), channel_id: threadId, author: { id: botId },
+      content: `PR [#42](<${url}>) passed CI and is waiting for the merge.`, embeds: [] }
+  ];
+  const fields = { content: "Get it merged", mentions: [] };
+  const input = { url, head, message_id: messageId };
+  assert.match((await discord({ fields, thread, threadHistory })(input)).receipt, /Developer request/);
+  await assert.rejects(discord({ fields, thread, threadHistory })({ ...input, url: url.replace("42", "43") }),
+    error => error.message.includes("does not authorize"));
+});
+
+test("still rejects Get it merged when no PR can be resolved from context", async () => {
+  const fields = { content: "Get it merged" };
+  await assert.rejects(discord({ fields })({ url, head, message_id: messageId }),
+    error => error.message.includes("does not authorize"));
 });
 
 test("resolves merge it through the same developer's approval in the reply chain", async () => {

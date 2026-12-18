@@ -48,4 +48,4 @@ async function workTarget(message, { botId, primaryRepo, discord }) {
   return unique.length === 1 ? unique[0] : null;
 }
 
-module.exports = { requestText, workTarget, isFinishMerge };
+module.exports = { requestText, workTarget, isFinishMerge, pullTargets };
