@@ -340,4 +340,38 @@ describe("kanban MCP tools", () => {
     assert.equal(added.o.lane, "now");
     assert.equal((await w.kanban_add({ product: "zzz", title: "x" })).m.includes("unknown product"), true);
   });
+
+  it("brief surfaces ready unowned work without alerts or monitors", () => {
+    k.add({ product: "ahd", title: "Low inbox task", lane: "inbox", impact: "low" }, { actor: "claude" });
+    const hi = k.add({ product: "ahd", title: "High priority capability", lane: "inbox", impact: "high", kind: "capability" }, { actor: "claude" });
+    k.add({ product: "ahd", title: "Transient alert noise", lane: "inbox", impact: "high", alert_key: "unit-failed:x" }, { actor: "backup-alert" });
+    k.add({ product: "ahd", title: "Always-on monitor", lane: "inbox", impact: "high", kind: "monitor" }, { actor: "keir" });
+    const brief = k.brief({ product: "ahd" });
+    assert.equal(brief.ready[0].id, hi.id);
+    assert.equal(brief.ready.some((c) => c.title === "Transient alert noise"), false);
+    assert.equal(brief.ready.some((c) => c.title === "Always-on monitor"), false);
+  });
+
+  it("maintain moves released unowned Next cards to inbox and expires stale alerts/inbox", () => {
+    const released = k.add({ product: "ahd", title: "Abandoned partial work", start: true }, { actor: "codex" });
+    const alert = k.add({ product: "ahd", title: "Old alert", lane: "inbox", alert_key: "unit-failed:old" }, { actor: "backup-alert" });
+    const proj = k.add({ product: "ahd", title: "Long-lived project", lane: "inbox", class: "project" }, { actor: "claude" });
+    const staleInbox = k.add({ product: "ahd", title: "Old local note", lane: "inbox" }, { actor: "claude" });
+    days(4);
+    k.maintain();
+    assert.equal(k.get(released.id).lane, "next");
+    assert.equal(k.get(released.id).assigned_to, null);
+    days(4);
+    k.maintain();
+    assert.equal(k.get(released.id).lane, "inbox");
+    days(7);
+    k.maintain();
+    assert.equal(k.get(alert.id).lane, "done");
+    assert.equal(k.get(proj.id).lane, "inbox");
+    assert.equal(k.get(staleInbox.id).lane, "inbox");
+    days(16);
+    k.maintain();
+    assert.equal(k.get(staleInbox.id).lane, "done");
+    assert.equal(k.get(proj.id).lane, "inbox");
+  });
 });

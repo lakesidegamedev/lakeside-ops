@@ -80,6 +80,7 @@ function buildBoard(store) {
       github: it.github ? { n: it.github.number, url: it.github.url, repo: it.github.repo } : null,
       evidence: it.evidence_url || null, by: ownerName(created.get(it.id)), source: it.source,
       area: it.area || "", cls: it.class || "", parent: it.parent_id || null,
+      alert: it.alert ? it.alert.key : null,
       kids: kids.has(it.id) ? { open: kids.get(it.id).open, done: kids.get(it.id).done } : null,
       tickets: it.tickets || [], ticketRole: it.ticket_role || null, closesWithTicket: Boolean(it.closes_with_ticket),
       // The assignee of a Now card has reported nothing for a day.
@@ -100,11 +101,12 @@ function buildBoard(store) {
     else if (it.lane === "next") next.push(c);
   }
   const byQuiet = (a, b) => (a.quietDays ?? 0) - (b.quietDays ?? 0);
+  const impactRank = (c) => (c.impact === "high" ? 0 : c.impact === "medium" ? 1 : 2);
   progress.sort(byQuiet);
   blocked.sort((a, b) => (b.quietDays ?? 0) - (a.quietDays ?? 0));
-  next.sort((a, b) => b.lastAt - a.lastAt);
-  inbox.sort((a, b) => b.lastAt - a.lastAt);
-  backlog.sort((a, b) => b.lastAt - a.lastAt);
+  next.sort((a, b) => (Boolean(b.owner) - Boolean(a.owner)) || (impactRank(a) - impactRank(b)) || (b.lastAt - a.lastAt));
+  inbox.sort((a, b) => (Boolean(a.alert) - Boolean(b.alert)) || (impactRank(a) - impactRank(b)) || (b.lastAt - a.lastAt));
+  backlog.sort((a, b) => (impactRank(a) - impactRank(b)) || (b.lastAt - a.lastAt));
   const stuck = progress.filter((c) => (c.quietDays ?? 0) >= QUIET_DAYS);
   return {
     at: now, quietDays: QUIET_DAYS,
@@ -205,11 +207,17 @@ const BOARD_CSS = `
 .grp2{display:flex;align-items:center;gap:7px;padding:6px 2px 0;font-size:11.5px;font-weight:550;color:var(--text-2)}
 .grp2 .av{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:9px;font-weight:650;background:var(--surface-3);border:1px solid var(--border-2)}
 .grp2 .n{margin-left:auto;font-size:11px;color:var(--text-3)}
-.wb-list .r2{display:grid;grid-template-columns:auto minmax(0,1fr) auto 70px;gap:10px;align-items:center;padding:8px 14px;border-top:1px solid var(--border);font-size:12.5px;cursor:pointer}
+.wb-list .r2{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto 70px;gap:10px;align-items:center;padding:8px 14px;border-top:1px solid var(--border);font-size:12.5px;cursor:pointer}
 .wb-list .r2:hover{background:rgb(var(--ink)/.022)}
 .wb-list .r2 b{font-weight:520;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wb-list .r2 span.d{color:var(--text-3);font-size:11px;text-align:right}
-.wb-sum{display:flex;flex-wrap:wrap;gap:5px;padding:0 14px 10px}
+.wb-list .r2 .r-act{display:inline-flex;gap:4px}
+.wb-list .r2 .r-btn{height:22px;padding:0 8px;border:1px solid var(--border);border-radius:5px;background:var(--surface);color:var(--text-2);font-size:11px;cursor:pointer}
+.wb-list .r2 .r-btn:hover{border-color:var(--border-2);color:var(--text);background:var(--surface-2)}
+.wb-sum{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:0 14px 10px}
+.wb-tabs{display:inline-flex;gap:4px;margin-right:8px}
+.wb-tabs button{height:22px;padding:0 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg-1);color:var(--text-2);font-size:11px;cursor:pointer}
+.wb-tabs button.on{background:var(--surface-3);color:var(--text);border-color:var(--border-2)}
 dialog.wb-dlg{width:min(720px,94vw);max-height:86vh;border:1px solid var(--border-2);border-radius:var(--r-lg);background:var(--surface);color:var(--text);padding:0;box-shadow:var(--e3)}
 dialog.wb-dlg::backdrop{background:rgba(0,0,0,.55)}
 .dlg-h{display:flex;gap:10px;align-items:flex-start;padding:14px 16px;border-bottom:1px solid var(--border)}
@@ -243,7 +251,7 @@ function makeBoardBody(board) {
 <div id="wbAttnWrap"></div>
 <div class="wb-cols">
 <section class="col"><div class="col-h" data-lane="now"><h2>${icon("activity", { size: 14 })}In progress</h2><span class="count" id="cProgress"></span><span class="hint">grouped by who holds it</span></div><div class="col-b" id="lProgress"></div></section>
-<section class="col"><div class="col-h" data-lane="next"><h2>${icon("arrow-right", { size: 14 })}Next</h2><span class="count" id="cNext"></span><span class="hint">committed</span></div><div class="col-b" id="lNext"></div></section>
+<section class="col"><div class="col-h" data-lane="next"><h2>${icon("arrow-right", { size: 14 })}Next</h2><span class="count" id="cNext"></span><span class="hint">owned first, then ready</span></div><div class="col-b" id="lNext"></div></section>
 <section class="col"><div class="col-h" data-lane="blocked"><h2>${icon("alert-triangle", { size: 14 })}Blocked</h2><span class="count" id="cBlocked"></span><span class="hint">oldest first</span></div><div class="col-b" id="lBlocked"></div></section>
 <section class="col"><div class="col-h" data-lane="done"><h2>${icon("check-circle", { size: 14 })}Done</h2><span class="count" id="cDone"></span><span class="hint">last 7 days</span></div><div class="col-b" id="lDone"></div></section>
 </div>
@@ -263,7 +271,7 @@ function setHtml(el,h){el.innerHTML=h}
 var B=JSON.parse(document.getElementById('wbData').textContent);var $=function(id){return document.getElementById(id)};
 var PC={'a-house-divided':'#f85149','corporate-warfare':'#d29922','margin-of-victory':'#58a6ff','metroforge':'#3fb950','grand-century':'#a371f7','verdigris':'#2dd4bf','foreshore':'#f472b6','lakeside-mcp':'#4cc2d4'};
 var PN={};B.products.forEach(function(p){PN[p.slug]=p.name});
-var st={product:'',q:'',cls:'',area:''};var CC={project:'#a371f7',issue:'#f85149',idea:'#d29922'};
+var st={product:'',q:'',cls:'',area:'',inboxTab:'work'};var CC={project:'#a371f7',issue:'#f85149',idea:'#d29922'};
 function areaName(c){var t=B.areas[c.product]||{};return t[c.area]||''}try{st.product=localStorage.getItem('wb-product')||''}catch(e){}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function rel(t){if(!t)return'';var s=Math.round((Date.now()-t)/1000);if(s<60)return'just now';if(s<3600)return Math.round(s/60)+'m ago';if(s<86400)return Math.round(s/3600)+'h ago';return Math.round(s/86400)+'d ago'}
@@ -280,11 +288,15 @@ function tix(c){if(!c.ticketStatus||!c.ticketStatus.length)return'';return'<div 
 function card(c,extra){var q=c.lane==='now'&&(c.quietDays>=B.quietDays||c.noActivity);var cls='kc2'+(extra?' '+extra:'')+(q?' quiet':'')+(c.ticketWarning?' hot':'');
 var when=c.lane==='now'&&c.noActivity?'<span style="color:var(--amber)" title="'+esc(c.activityNote||'')+'">no recent activity</span>':q?'<span style="color:var(--amber)">quiet '+esc(c.quietDays)+'d</span>':'<span>'+rel(c.lane==='done'?c.closedAt:c.lastAt)+'</span>';
 return'<button class="'+cls+'" type="button" data-id="'+esc(c.id)+'" style="--pc:'+(PC[c.product]||'#8b949e')+'" title="'+esc(c.progress||c.title)+'"><div class="top">'+(st.product?'':'<span class="pd" title="'+esc(PN[c.product]||'')+'"></span>')+badgeArea(c)+'<span style="flex:1"></span>'+badgeCls(c)+'</div><div class="tt">'+esc(c.title)+'</div>'+tix(c)+(c.kids?steps(c):track(c))+'<div class="ft">'+(c.owner?'<span class="who"><span class="av">'+esc(ini(c.owner))+'</span>'+esc(c.owner)+'</span>':'<span>Unassigned</span>')+'<span class="sp"></span>'+(c.github?'<span class="gh">#'+esc(c.github.n)+'</span>':'')+when+'</div></button>'}
-function row(c){return'<div class="r2" data-id="'+esc(c.id)+'">'+badgeArea(c,true)+'<b>'+esc(c.title)+'</b>'+badgeCls(c)+'<span class="d">'+rel(c.lastAt)+'</span></div>'}
+function row(c){return'<div class="r2" data-id="'+esc(c.id)+'">'+badgeArea(c,true)+'<b>'+esc(c.title)+'</b>'+(c.alert?'<span class="bdg" style="--bc:#d29922">Alert</span>':badgeCls(c))+'<span class="r-act"><button class="r-btn" type="button" data-qmove="'+esc(c.id)+'" data-qlane="next" title="Move to Next">Next</button><button class="r-btn" type="button" data-qmove="'+esc(c.id)+'" data-qlane="done" title="Mark done">Done</button></span><span class="d">'+rel(c.lastAt)+'</span></div>'}
 function byArea(a){var g={},order=[];a.forEach(function(c){var k=c.area&&UI.area[c.area]?c.product+':'+c.area:'_'+c.product;if(!g[k]){g[k]=[];order.push(k)}g[k].push(c)});order.sort(function(x,y){return g[y].length-g[x].length});
 return order.map(function(k){var c0=g[k][0],a=UI.area[c0.area],n=areaName(c0)||PN[c0.product]||'Other';return'<div class="ah" style="--ac:'+(a?a.color:'#8b949e')+'"><span class="ai">'+(a?a.svg:'')+'</span>'+esc(n)+'<span class="n">'+esc(g[k].length)+'</span></div>'+g[k].map(function(c){return card(c)}).join('')}).join('')}
-function summary(a){var g={};a.forEach(function(c){var n=areaName(c)||'Other';g[n]=g[n]||{n:0,c:c};g[n].n++});return'<div class="wb-sum">'+Object.keys(g).sort(function(x,y){return g[y].n-g[x].n}).map(function(n){var a=UI.area[g[n].c.area];return'<span class="bdg" style="--bc:'+(a?a.color:'#8b949e')+'">'+(a?a.svg:'')+esc(n)+' '+esc(g[n].n)+'</span>'}).join('')+'</div>'}
+function summary(a,tabs){var g={};a.forEach(function(c){var n=areaName(c)||'Other';g[n]=g[n]||{n:0,c:c};g[n].n++});return'<div class="wb-sum">'+(tabs||'')+Object.keys(g).sort(function(x,y){return g[y].n-g[x].n}).map(function(n){var a=UI.area[g[n].c.area];return'<span class="bdg" style="--bc:'+(a?a.color:'#8b949e')+'">'+(a?a.svg:'')+esc(n)+' '+esc(g[n].n)+'</span>'}).join('')+'</div>'}
 function list(arr,id,empty){var a=arr.filter(ok);setHtml($(id),a.length?byArea(a):'<div class="wb-empty">'+empty+'</div>');return a.length}
+function renderNext(arr){var a=arr.filter(ok),owned=a.filter(function(c){return c.owner}),open=a.filter(function(c){return !c.owner});
+var h='';if(owned.length)h+='<div class="grp2">Committed<span class="n">'+esc(owned.length)+'</span></div>'+byArea(owned);
+if(open.length)h+='<div class="grp2">Ready to pick up<span class="n">'+esc(open.length)+'</span></div>'+byArea(open);
+setHtml($('lNext'),h||'<div class="wb-empty">Nothing queued.</div>');return a.length}
 function render(){
 var as=$('wbArea'),seen={},opts='<option value="">All areas</option>';Object.keys(B.areas).forEach(function(p){if(st.product&&p!==st.product)return;var t=B.areas[p];Object.keys(t).forEach(function(k){if(seen[k])return;seen[k]=1;opts+='<option value="'+esc(k)+'">'+esc(t[k])+'</option>'})});setHtml(as,opts);as.value=st.area;
 document.querySelectorAll('#wbCls button').forEach(function(b){b.classList.toggle('on',(b.getAttribute('data-c')||'')===st.cls)});
@@ -303,9 +315,12 @@ var prog=B.progress.filter(function(c){return ok(c)&&!(c.quietDays>=B.quietDays|
 var names=Object.keys(groups).sort(function(a,b){return groups[b].length-groups[a].length});
 setHtml($('lProgress'),names.length?names.map(function(n){return'<div class="grp2"><span class="av">'+esc(ini(n))+'</span>'+esc(n)+'<span class="n">'+esc(groups[n].length)+'</span></div>'+groups[n].map(function(c){return card(c)}).join('')}).join(''):'<div class="wb-empty">Nothing in progress.</div>');
 $('cProgress').textContent=prog.length;
-$('cNext').textContent=list(B.next,'lNext','Nothing queued.');$('cBlocked').textContent=list(B.blocked,'lBlocked','Nothing blocked.');$('cDone').textContent=list(B.done,'lDone','Nothing shipped this week yet.');
+$('cNext').textContent=renderNext(B.next);$('cBlocked').textContent=list(B.blocked,'lBlocked','Nothing blocked.');$('cDone').textContent=list(B.done,'lDone','Nothing shipped this week yet.');
 var ib=B.inbox.filter(ok),bl=B.backlog.filter(ok);$('cInbox').textContent=ib.length;$('cBacklog').textContent=bl.length;
-setHtml($('lInbox'),ib.length?summary(ib)+ib.slice(0,300).map(row).join(''):'<div class="wb-empty">Inbox is empty.</div>');setHtml($('lBacklog'),bl.length?summary(bl)+bl.slice(0,300).map(row).join(''):'<div class="wb-empty">Backlog is empty.</div>')}
+var ibWork=ib.filter(function(c){return !c.alert}),ibAlerts=ib.filter(function(c){return c.alert});
+var ibShown=st.inboxTab==='alerts'?ibAlerts:st.inboxTab==='work'?ibWork:ib;
+var ibTabs='<span class="wb-tabs"><button type="button" class="'+(st.inboxTab==='work'?'on':'')+'" data-ibtab="work">Work ('+esc(ibWork.length)+')</button><button type="button" class="'+(st.inboxTab==='alerts'?'on':'')+'" data-ibtab="alerts">Alerts ('+esc(ibAlerts.length)+')</button><button type="button" class="'+(st.inboxTab==='all'?'on':'')+'" data-ibtab="all">All ('+esc(ib.length)+')</button></span>';
+setHtml($('lInbox'),ib.length?summary(ibShown,ibTabs)+(ibShown.length?ibShown.slice(0,300).map(row).join(''):'<div class="wb-empty">Nothing in this tab.</div>'):'<div class="wb-empty">Inbox is empty.</div>');setHtml($('lBacklog'),bl.length?summary(bl)+bl.slice(0,300).map(row).join(''):'<div class="wb-empty">Backlog is empty.</div>')}
 render();
 $('wbCls').addEventListener('click',function(e){var b=e.target.closest('button');if(b){st.cls=b.getAttribute('data-c')||'';render()}});
 $('wbArea').addEventListener('change',function(){st.area=this.value;render()});
@@ -326,7 +341,7 @@ function err(e){$('dErr').textContent=e.message}
 dlg.querySelectorAll('[data-lane]').forEach(function(b){b.onclick=function(){api('POST','/api/kanban/items/'+it.id,{lane:b.getAttribute('data-lane')}).then(function(){dlg.close();reload()}).catch(err)}});
 dlg.querySelector('[data-release]').onclick=function(){api('POST','/api/kanban/items/'+it.id,{lane:'next',assigned_to:''}).then(function(){dlg.close();reload()}).catch(err)};
 dlg.querySelector('[data-note]').onclick=function(){var v=$('dNote').value.trim();if(!v)return;api('POST','/api/kanban/items/'+it.id+'/report',{event:'progress',summary:v}).then(function(){dlg.close();reload()}).catch(err)}}).catch(function(e){dlg.innerHTML='<div class="dlg-b"><div class="wb-err">'+esc(e.message)+'</div></div>'})}
-document.addEventListener('click',function(e){var o=e.target.closest('[data-open]');if(o){e.preventDefault();openCard(o.getAttribute('data-open'));return}var c=e.target.closest('[data-id]');if(c&&!dlg.contains(c))openCard(c.getAttribute('data-id'))});
+document.addEventListener('click',function(e){var ibt=e.target.closest('[data-ibtab]');if(ibt){e.stopPropagation();st.inboxTab=ibt.getAttribute('data-ibtab');render();return}var qm=e.target.closest('[data-qmove]');if(qm){e.stopPropagation();qm.disabled=true;api('POST','/api/kanban/items/'+qm.getAttribute('data-qmove'),{lane:qm.getAttribute('data-qlane')}).then(function(){reload()}).catch(function(){qm.disabled=false});return}var o=e.target.closest('[data-open]');if(o){e.preventDefault();openCard(o.getAttribute('data-open'));return}var c=e.target.closest('[data-id]');if(c&&!dlg.contains(c))openCard(c.getAttribute('data-id'))});
 dlg.addEventListener('click',function(e){if(e.target===dlg)dlg.close()});
 $('wbAdd').addEventListener('click',function(){setHtml(dlg,'<div class="dlg-h"><h3 style="flex:1">Add a card</h3><button class="hub-icon-btn" type="button" data-close>✕</button></div><div class="dlg-b"><div class="form"><label class="wide">Title<input id="aT" maxlength="300"></label><label>Product<select id="aP">'+B.products.map(function(p){return'<option value="'+esc(p.slug)+'"'+(p.slug===st.product?' selected':'')+'>'+esc(p.name)+'</option>'}).join('')+'</select></label><label>Lane<select id="aL"><option value="inbox">Inbox</option><option value="next">Next</option><option value="now">In progress</option><option value="backlog">Backlog</option><option value="blocked">Blocked</option></select></label><label>Impact<select id="aI"><option>medium</option><option>high</option><option>low</option></select></label><label class="wide">Detail<textarea id="aD"></textarea></label></div><div class="wb-err" id="aE"></div></div><div class="dlg-f"><span class="sp"></span><button class="hub-btn" type="button" id="aGo">Add</button></div>');dlg.showModal();
 dlg.querySelector('[data-close]').onclick=function(){dlg.close()};
