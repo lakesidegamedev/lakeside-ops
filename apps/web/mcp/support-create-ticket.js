@@ -20,6 +20,7 @@
 const GUILD_ID = process.env.AHD_GUILD_ID || "1465445442987888743";
 const TICKET_CATEGORY_ID = process.env.AHD_TICKET_CATEGORY_ID || "1483979826967744534";
 const PING_ROLE_ID = process.env.AHD_TICKET_PING_ROLE_ID || "1470571508689535188";
+const ANDY_BOT_ID = process.env.AHD_ANDY_BOT_USER_ID || "1579255494751686809";
 const GAME_API = process.env.AHD_GAME_API_URL || "https://ahousedividedgame.com";
 const API = "https://discord.com/api/v10";
 
@@ -173,6 +174,44 @@ async function findGuildMember(discordUserId, send = discord) {
  * incident and for an openedVia source such as the website form; those
  * tickets get Claim/Close only, without the page and platform controls.
  */
+function buildTicketChannelOverwrites({
+  guildId = GUILD_ID,
+  pingRoleId = PING_ROLE_ID,
+  andyBotId = ANDY_BOT_ID,
+  category = null,
+  template = null,
+  botId,
+  reporterId = null,
+  botAllow = "11280",
+  reporterAllow = "68608",
+}) {
+  const byId = new Map();
+  for (const list of [category?.permission_overwrites || [], template?.permission_overwrites || []]) {
+    for (const o of list) {
+      if (o.type === 0 || o.id === botId || (andyBotId && o.id === andyBotId)) {
+        byId.set(o.id, {
+          id: o.id,
+          type: o.type,
+          allow: String(o.allow ?? "0"),
+          deny: String(o.deny ?? "0"),
+        });
+      }
+    }
+  }
+  const everyone = byId.get(guildId);
+  if (everyone) {
+    everyone.allow = String(BigInt(everyone.allow || 0) & ~1024n);
+    everyone.deny = String(BigInt(everyone.deny || 0) | 1024n);
+  } else {
+    byId.set(guildId, { id: guildId, type: 0, allow: "0", deny: "1024" });
+  }
+  if (!byId.has(botId)) byId.set(botId, { id: botId, type: 1, allow: botAllow, deny: "0" });
+  if (pingRoleId && !byId.has(pingRoleId)) byId.set(pingRoleId, { id: pingRoleId, type: 0, allow: "68608", deny: "0" });
+  if (andyBotId && !byId.has(andyBotId)) byId.set(andyBotId, { id: andyBotId, type: 1, allow: "68608", deny: "0" });
+  if (reporterId && !byId.has(reporterId)) byId.set(reporterId, { id: reporterId, type: 1, allow: reporterAllow, deny: "0" });
+  return Array.from(byId.values());
+}
+
 async function createSupportTicket({
   discordUserId, category = "bug", title, description, platform, imageUrls, sourceChannelId,
   ticketPublicUrl, openedVia, channelLabel, extraFields = [],
@@ -208,13 +247,17 @@ async function createSupportTicket({
   if (!Number.isSafeInteger(number) || number <= (ticketChannels[0]?.number || 0)) throw new TicketCreateError("Invalid ticket number reservation; no channel was created", { stage: "reserve" });
 
   const template = ticketChannels[0];
-  const overwrites = template
-    ? template.permission_overwrites.filter((o) => o.type === 0 || o.id === me.id)
-    : [{ id: GUILD_ID, type: 0, allow: "0", deny: "1024" }];
-  if (!overwrites.some((o) => o.id === GUILD_ID)) overwrites.push({ id: GUILD_ID, type: 0, allow: "0", deny: "1024" });
-  if (!overwrites.some((o) => o.id === me.id)) overwrites.push({ id: me.id, type: 1, allow: "11280", deny: "0" });
-  const reporterAllow = template?.permission_overwrites.find((o) => o.type === 1 && o.id !== me.id)?.allow || "68608";
-  if (!botReporter) overwrites.push({ id: discordUserId, type: 1, allow: reporterAllow, deny: "0" });
+  const categoryObject = channels.find((c) => c.id === TICKET_CATEGORY_ID && c.type === 4);
+  const reporterAllow = (template?.permission_overwrites || []).find(
+    (o) => o.type === 1 && o.id !== me.id && o.id !== ANDY_BOT_ID,
+  )?.allow || "68608";
+  const overwrites = buildTicketChannelOverwrites({
+    category: categoryObject,
+    template,
+    botId: me.id,
+    reporterId: botReporter ? null : discordUserId,
+    reporterAllow,
+  });
 
   const channel = await discord(`/guilds/${GUILD_ID}/channels`, {
     method: "POST",
@@ -370,5 +413,5 @@ function registerCreateTicket(server, { auth, Tickets, z, jsonResult, errorResul
 
 module.exports = {
   registerCreateTicket, createSupportTicket, findGuildMemberByUsername, findGuildMember, TicketCreateError,
-  sendWithRetry, ticketPageCandidate, discord, CATEGORY, GUILD_ID, channelSlug,
+  sendWithRetry, ticketPageCandidate, discord, CATEGORY, GUILD_ID, channelSlug, buildTicketChannelOverwrites,
 };
