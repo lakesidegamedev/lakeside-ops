@@ -1,7 +1,8 @@
 "use strict";
 
-// Read-only Sentry API client and response shaping for the sentry MCP server.
+// Sentry client and response shaping for the sentry MCP server.
 // Pure functions and an injectable fetch so tests run on fixtures, no token.
+// The read client is GET-only; write calls use a separate token on the server.
 // Players only ever see the first 8 characters of an event id ("Ref: 584ffe8b").
 // Never return email, IP or username: user is reduced to its id.
 
@@ -13,16 +14,23 @@ class SentryError extends Error {
 
 function createClient({ token, org = "lakeside-games", fetchImpl = globalThis.fetch, base = API } = {}) {
   if (!token) throw new SentryError("SENTRY_AUTH_TOKEN is not set", 500);
-  async function request(path, params = {}) {
+  async function request(path, params = {}, options = {}) {
     const url = new URL(base + path);
     for (const [k, v] of Object.entries(params)) {
       if (v == null) continue;
       for (const item of Array.isArray(v) ? v : [v]) url.searchParams.append(k, String(item));
     }
+    const method = options.method || "GET";
+    const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
+    const init = { method, headers };
+    if (options.body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(options.body);
+    }
     let res;
-    try { res = await fetchImpl(url, { headers: { Authorization: `Bearer ${token}`, Accept: "application/json" } }); }
+    try { res = await fetchImpl(url, init); }
     catch (e) { throw new SentryError(`Sentry unreachable: ${e.message}`, 502); }
-    if (res.status === 401) throw new SentryError("Sentry rejected the token (401). The read token is invalid or expired.", 401);
+    if (res.status === 401) throw new SentryError("Sentry rejected the token (401). The token is invalid or expired.", 401);
     if (res.status === 403) throw new SentryError("Sentry token lacks permission for this call (403).", 403);
     if (res.status === 404) throw new SentryError("Not found in Sentry (404).", 404);
     if (res.status === 429) {
@@ -33,6 +41,7 @@ function createClient({ token, org = "lakeside-games", fetchImpl = globalThis.fe
     return res;
   }
   async function get(path, params) { return (await request(path, params)).json(); }
+  async function put(path, body) { return (await request(path, {}, { method: "PUT", body })).json(); }
   // Sentry paginates with a Link header; the next page is the rel="next" entry with results="true".
   async function getPaged(path, params) {
     const res = await request(path, params);
@@ -54,7 +63,7 @@ function createClient({ token, org = "lakeside-games", fetchImpl = globalThis.fe
       return id;
     });
   }
-  return { org, get, getPaged, projectIds };
+  return { org, get, getPaged, put, projectIds };
 }
 
 const iso = v => (v ? String(v) : null);
@@ -167,6 +176,54 @@ async function lookupEvent(client, ref, { statsPeriod = "14d", maxPages = 10, pr
   return { found: false, scanned, note: `No event starting ${prefix} in the last ${statsPeriod}. Try a longer statsPeriod.` };
 }
 
+async function resolveIssue(client, id) {
+  const requested = String(id || "").trim();
+  if (!requested) throw new SentryError("Give one Sentry issue id or short id.", 400);
+  const issue = await client.put(`/organizations/${client.org}/issues/${encodeURIComponent(requested)}/`, { status: "resolved" });
+  return {
+    requested,
+    id: issue && issue.id != null ? String(issue.id) : null,
+    shortId: issue && issue.shortId ? String(issue.shortId) : requested,
+    status: issue && issue.status ? String(issue.status) : "resolved",
+    title: issue && issue.title ? String(issue.title) : null,
+    permalink: issue && issue.permalink ? String(issue.permalink) : null,
+  };
+}
+
+async function resolveIssues(client, ids, { concurrency = 4 } = {}) {
+  const list = [];
+  for (const raw of Array.isArray(ids) ? ids : [ids]) {
+    const clean = String(raw || "").trim();
+    if (clean && !list.includes(clean)) list.push(clean);
+  }
+  if (!list.length) throw new SentryError("Give at least one Sentry issue id or short id.", 400);
+  if (list.length > 200) throw new SentryError("Too many issue ids (max 200 per call).", 400);
+  const results = new Array(list.length);
+  let next = 0;
+  const workers = Math.min(Math.max(Number(concurrency) || 1, 1), list.length);
+  async function worker() {
+    while (next < list.length) {
+      const slot = next++;
+      const requested = list[slot];
+      try { results[slot] = { ok: true, ...(await resolveIssue(client, requested)) }; }
+      catch (e) {
+        results[slot] = {
+          ok: false, requested,
+          error: e instanceof SentryError ? e.message : `Unexpected error: ${e.message}`,
+          status: e && e.status ? e.status : null,
+        };
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: workers }, worker));
+  return {
+    requested: list.length,
+    resolved: results.filter(r => r.ok).length,
+    failed: results.filter(r => !r.ok).length,
+    results,
+  };
+}
+
 async function newSince(client, { since, project, limit = 50 }) {
   const t = new Date(since);
   if (Number.isNaN(t.getTime())) throw new SentryError("since must be an ISO timestamp.", 400);
@@ -217,4 +274,4 @@ async function playerErrors(client, { userId, characterId, page, around, windowM
   };
 }
 
-module.exports = { describeCrumb, playerQuery, windowFor, playerErrors, SentryError, createClient, shapeIssue, shapeEvent, normaliseRef, matchEventPrefix, listIssues, getIssue, lookupEvent, newSince };
+module.exports = { describeCrumb, playerQuery, windowFor, playerErrors, SentryError, createClient, shapeIssue, shapeEvent, normaliseRef, matchEventPrefix, listIssues, getIssue, lookupEvent, newSince, resolveIssue, resolveIssues };
