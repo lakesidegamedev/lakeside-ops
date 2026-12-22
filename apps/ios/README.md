@@ -99,14 +99,14 @@ The release uses the existing Lakeside Ops TestFlight app record and bundle iden
 
 The same Xcode project contains an `Andy` scheme for the standalone iPhone
 app. It is a separate app target and bundle identifier (`net.lakesidegames.andy`)
-that will talk to the owner API in `andy/docs/app-api.md`.
+that talks to the owner API in `andy/docs/app-api.md`.
 
-The first target is the app shell: Chat, Activity and You, with fixture data
-for design review and UI tests. It uses Liquid Glass on iOS 26 and an
-`ultraThinMaterial` fallback on iOS 17 to 25. The connect screen validates an
-HTTPS address and a pairing code, but does not pretend to pair until the app
-service exists. Launch with `--uitest-fixtures`, or tap **Preview the app
-shell** in a Debug build, to see the sample data.
+The app pairs with an Andy server using a one-time code, keeps its device token
+in Keychain, and loads live conversations, streamed replies, Activity runs and
+exact approvals. Chat, Activity and You use the Liquid Glass look on iOS 26 and
+an `ultraThinMaterial` fallback on iOS 17 to 25. Launch with
+`--uitest-fixtures`, or tap **Preview the app shell** in a Debug build, to use
+the fixture data instead of a server.
 
 ```sh
 xcodegen generate

@@ -128,7 +128,9 @@ struct AndySettingsView: View {
             .navigationTitle("You")
             .navigationBarTitleDisplayMode(.large)
             .confirmationDialog("Sign out of this device?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-                Button("Sign out", role: .destructive) { store.disconnect() }
+                Button("Sign out", role: .destructive) {
+                    Task { await store.disconnect() }
+                }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("You will need a new pairing code to connect this device again.")

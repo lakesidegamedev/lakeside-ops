@@ -116,53 +116,81 @@ struct AndyChatView: View {
     }
 
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("Message Andy", text: $draft, axis: .vertical)
-                .font(.body)
-                .foregroundStyle(AndyTheme.text)
-                .lineLimit(1...5)
-                .focused($composing)
-                .padding(.leading, 6)
+        VStack(spacing: 6) {
+            if let error = store.lastError {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(AndyTheme.warning)
+                        .accessibilityHidden(true)
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(AndyTheme.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button {
+                        store.clearError()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(AndyTheme.muted)
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss error")
+                }
+                .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .accessibilityIdentifier("andy-composer")
-            if let run = store.currentRun, run.status.isActive {
-                Button {
-                    store.stop(runID: run.id)
-                    composing = false
-                } label: {
-                    Image(systemName: "stop.fill")
-                        .font(.footnote.weight(.bold))
-                        .foregroundStyle(AndyTheme.onAccent)
-                        .frame(width: 40, height: 40)
-                        .background(AndyTheme.accent, in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Stop Andy")
-                .accessibilityIdentifier("andy-stop")
-            } else {
-                Button {
-                    submit()
-                } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.callout.weight(.bold))
-                        .foregroundStyle(AndyTheme.onAccent)
-                        .frame(width: 40, height: 40)
-                        .background(
-                            draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? AndyTheme.raised : AndyTheme.accent,
-                            in: Circle()
-                        )
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .accessibilityLabel("Send message")
-                .accessibilityIdentifier("andy-send")
+                .background(AndyTheme.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .accessibilityIdentifier("andy-error")
             }
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField("Message Andy", text: $draft, axis: .vertical)
+                    .font(.body)
+                    .foregroundStyle(AndyTheme.text)
+                    .lineLimit(1...5)
+                    .focused($composing)
+                    .padding(.leading, 6)
+                    .padding(.vertical, 8)
+                    .accessibilityIdentifier("andy-composer")
+                if let run = store.currentRun, run.status.isActive {
+                    Button {
+                        store.stop(runID: run.id)
+                        composing = false
+                    } label: {
+                        Image(systemName: "stop.fill")
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(AndyTheme.onAccent)
+                            .frame(width: 40, height: 40)
+                            .background(AndyTheme.accent, in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Stop Andy")
+                    .accessibilityIdentifier("andy-stop")
+                } else {
+                    Button {
+                        submit()
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.callout.weight(.bold))
+                            .foregroundStyle(AndyTheme.onAccent)
+                            .frame(width: 40, height: 40)
+                            .background(
+                                draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? AndyTheme.raised : AndyTheme.accent,
+                                in: Circle()
+                            )
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("Send message")
+                    .accessibilityIdentifier("andy-send")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .andyGlass(radius: 24)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .andyGlass(radius: 24)
         .padding(.horizontal, 10)
         .padding(.bottom, 8)
     }

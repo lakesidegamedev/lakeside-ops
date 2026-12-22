@@ -5,7 +5,19 @@ struct AndyRootView: View {
 
     var body: some View {
         Group {
-            if store.connected {
+            if store.restoring {
+                ZStack {
+                    AndyAmbientBackground()
+                    VStack(spacing: 16) {
+                        AndyMark(size: 64)
+                        ProgressView()
+                            .tint(AndyTheme.accent)
+                        Text("Reconnecting to Andy")
+                            .font(.callout)
+                            .foregroundStyle(AndyTheme.muted)
+                    }
+                }
+            } else if store.connected {
                 ZStack {
                     AndyAmbientBackground()
                     VStack(spacing: 0) {
@@ -29,5 +41,6 @@ struct AndyRootView: View {
                 AndyConnectView()
             }
         }
+        .task { await store.restore() }
     }
 }

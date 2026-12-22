@@ -87,10 +87,55 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertTrue(store.connectError?.contains("HTTPS") == true)
     }
 
-    func testConnectNeverPretendsToPairBeforeTheServiceExists() async {
+    func testConnectRequiresPairingCode() async {
         let store = AndyStore()
-        await store.connect(server: "https://andy.example", code: "ABCD-EFGH")
+        await store.connect(server: "https://andy.example", code: "   ")
         XCTAssertFalse(store.connected)
-        XCTAssertTrue(store.connectError?.contains("not connected yet") == true)
+        XCTAssertTrue(store.connectError?.contains("pairing code") == true)
+    }
+
+    func testWireMapsServerPayloads() throws {
+        let threadJSON = try JSONValue.parse(#"{"id":"thr_01","title":"Release check","preview":"Worker pending.","createdAt":"2026-12-22T09:00:00.000Z","updatedAt":"2026-12-22T09:02:00.000Z","archived":false,"pendingApprovalCount":1,"activeRunId":"run_01"}"#)
+        let thread = try XCTUnwrap(AndyWire.thread(threadJSON))
+        XCTAssertEqual(thread.id, "thr_01")
+        XCTAssertEqual(thread.pendingApprovalCount, 1)
+        XCTAssertEqual(thread.activeRunID, "run_01")
+
+        let messageJSON = try JSONValue.parse(#"{"id":"msg_01","threadId":"thr_01","role":"owner","text":"Which part is live?","createdAt":"2026-12-22T09:00:00.000Z","runId":"run_01","status":"final","attachments":[]}"#)
+        let message = try XCTUnwrap(AndyWire.message(messageJSON))
+        XCTAssertEqual(message.role, .owner)
+        XCTAssertEqual(message.status, .final)
+        XCTAssertEqual(message.runID, "run_01")
+
+        let approvalJSON = try JSONValue.parse(#"{"id":"apr_01","runId":"run_01","threadId":"thr_01","revision":"1","title":"Approve?","summary":"Exact action.","choices":[{"id":"approve","label":"Approve","style":"primary","requiresUnlock":true},{"id":"reject","label":"Reject","style":"destructive","requiresUnlock":false}],"status":"pending","createdAt":"2026-12-22T09:00:00.000Z","expiresAt":null}"#)
+        let approval = try XCTUnwrap(AndyWire.approval(approvalJSON))
+        XCTAssertEqual(approval.revision, 1)
+        XCTAssertEqual(approval.choices.map(\.id), ["approve", "reject"])
+
+        let runJSON: JSONValue = .object([
+            "id": .string("run_01"),
+            "threadId": .string("thr_01"),
+            "threadTitle": .string("Release check"),
+            "status": .string("waiting"),
+            "title": .string("Check the release"),
+            "startedAt": .string("2026-12-22T09:00:00.000Z"),
+            "updatedAt": .string("2026-12-22T09:02:00.000Z"),
+            "endedAt": .null,
+            "resultMessageId": .null,
+            "error": .null,
+            "progress": .array([
+                .object([
+                    "id": .string("step_01"),
+                    "label": .string("Waiting for your decision"),
+                    "state": .string("running"),
+                    "updatedAt": .string("2026-12-22T09:02:00.000Z")
+                ])
+            ]),
+            "approval": approvalJSON
+        ])
+        let run = try XCTUnwrap(AndyWire.run(runJSON))
+        XCTAssertEqual(run.status, .waiting)
+        XCTAssertEqual(run.approval?.id, "apr_01")
+        XCTAssertEqual(run.progress.first?.state, .running)
     }
 }
