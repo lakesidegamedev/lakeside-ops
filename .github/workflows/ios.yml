@@ -54,7 +54,7 @@ jobs:
     defaults:
       run:
         working-directory: apps/ios
-    timeout-minutes: 80
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
       - name: Install project generator
@@ -69,16 +69,12 @@ jobs:
         env:
           OPS_TEST_SCOPE: ${{ inputs.test_scope || 'full' }}
         run: bash scripts/simulator.sh LakesideOps
-      - name: Build and test Andy shell on iPhone simulator
-        run: bash scripts/simulator.sh Andy
       - name: Export simulator screenshots
         if: always()
         run: |
-          for scheme in LakesideOps Andy; do
-            if [ -d "build/$scheme.xcresult" ]; then
-              xcrun xcresulttool export attachments --path "build/$scheme.xcresult" --output-path "build/$scheme-screenshots"
-            fi
-          done
+          if [ -d build/LakesideOps.xcresult ]; then
+            xcrun xcresulttool export attachments --path build/LakesideOps.xcresult --output-path build/LakesideOps-screenshots
+          fi
       - name: Save screenshots and test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -87,6 +83,40 @@ jobs:
           path: |
             apps/ios/build/LakesideOps.xcresult
             apps/ios/build/LakesideOps-screenshots
+          if-no-files-found: warn
+
+  andy-simulator:
+    needs: changes
+    if: ${{ needs.changes.outputs.run == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.skip_simulator) }}
+    runs-on: macos-26
+    defaults:
+      run:
+        working-directory: apps/ios
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install project generator
+        run: brew install xcodegen
+      - name: Test shared protocols
+        run: swift test --package-path Core
+      - name: Generate project and icons
+        run: |
+          swift scripts/icons.swift
+          xcodegen generate
+      - name: Build and test Andy shell on iPhone simulator
+        run: bash scripts/simulator.sh Andy
+      - name: Export Andy simulator screenshots
+        if: always()
+        run: |
+          if [ -d build/Andy.xcresult ]; then
+            xcrun xcresulttool export attachments --path build/Andy.xcresult --output-path build/Andy-screenshots
+          fi
+      - name: Save Andy screenshots and test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Andy-simulator
+          path: |
             apps/ios/build/Andy.xcresult
             apps/ios/build/Andy-screenshots
           if-no-files-found: warn

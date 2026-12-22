@@ -53,7 +53,7 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons["andy-thread-thr_brief"].waitForExistence(timeout: 5))
         app.buttons["andy-thread-thr_brief"].tap()
 
-        let composer = app.textFields["andy-composer"]
+        let composer = app.descendants(matching: .any).matching(identifier: "andy-composer").firstMatch
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         composer.tap()
         composer.typeText("What changed?")
