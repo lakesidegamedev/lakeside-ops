@@ -93,7 +93,16 @@ follow redirects. Access is restricted server-side.
 
 Open Chat to continue your private conversation. On a configured studio server, the owner’s Keir can read its guardian, work in an isolated copy of Lakeside Ops, and look up an earlier exchange after a restart. The Keir menu opens Connected games. The Inbox holds decisions and links to individual tickets. A ticket shows who has it, its worker’s activity and directions, and the handback control. Settings offers light and OLED black appearances and per-device notification quiet hours.
 
-The release uses the existing Lakeside Ops TestFlight app record and bundle identifier. After uploading, run **TestFlight status** with the exact marketing version and workflow build number to verify Apple has assigned the build to an internal group with testers.
+The release uses the existing Lakeside Ops TestFlight app record and bundle identifier.
+Andy uses its own `net.lakesidegames.andy` app record. If that record does not exist
+in App Store Connect, `apple.py` registers the bundle identifier and the release
+job stops after the verified archive with a notice to create the app record once
+in App Store Connect. After that, set `release_target` to `andy` (the default) and
+run the workflow.
+
+After uploading, run **TestFlight status** with the exact scheme, marketing
+version and workflow build number to verify Apple has assigned the build to an
+internal group with testers.
 
 ## Andy app target
 
@@ -129,10 +138,11 @@ a server.
 ## Releases
 
 GitHub Actions builds and tests every pull request on a macOS runner. A manual
-run of **Lakeside Ops iOS** with `release` checked signs the app and uploads it
-to TestFlight using the repository's App Store Connect secrets
-(`APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_KEY_CONTENT`,
-`APPLE_DEVELOPMENT_TEAM`). Signing output is filtered before it reaches the log.
+run of **Lakeside Ops iOS** with `release` checked signs the selected
+`release_target` app and uploads it to TestFlight using the repository's App
+Store Connect secrets (`APPLE_API_ISSUER`, `APPLE_API_KEY`,
+`APPLE_API_KEY_CONTENT`, `APPLE_DEVELOPMENT_TEAM`). Signing output is filtered
+before it reaches the log.
 
 ## License
 

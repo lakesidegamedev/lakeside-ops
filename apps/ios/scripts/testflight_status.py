@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Print Lakeside Ops TestFlight builds and their processing and beta state.
+"""Print Andy or Lakeside Ops TestFlight builds and their processing and beta state.
 Prints build numbers and states only: no tester names, emails or team ids."""
 import importlib.util
 import os
@@ -12,14 +12,21 @@ spec = importlib.util.spec_from_file_location("apple", Path(__file__).with_name(
 apple = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(apple)
 
-BUNDLE = "net.lakesidegames.ops"
+TARGETS = {
+    "andy": ("Andy", "net.lakesidegames.andy"),
+    "lakesideops": ("Lakeside Ops", "net.lakesidegames.ops"),
+}
 
 
 def main():
     wait = int(float(os.environ.get("WAIT_MINUTES", "0")) * 60)
-    apps = apple.api("apps?" + urllib.parse.urlencode({"filter[bundleId]": BUNDLE}))["data"]
+    scheme = os.environ.get("SCHEME", "andy").strip().lower()
+    if scheme not in TARGETS:
+        sys.exit("Unknown TestFlight scheme: " + scheme)
+    label, bundle = TARGETS[scheme]
+    apps = apple.api("apps?" + urllib.parse.urlencode({"filter[bundleId]": bundle}))["data"]
     if len(apps) != 1:
-        sys.exit(f"{BUNDLE}: app record missing or ambiguous")
+        sys.exit(f"{bundle}: app record missing or ambiguous")
     app_id = apps[0]["id"]
     expected = os.environ.get("EXPECTED_BUILD", "").strip()
     marketing_version = os.environ.get("EXPECTED_VERSION", "").strip()
@@ -47,7 +54,7 @@ def main():
                             continue
                         testers = apple.api(f"betaGroups/{group['id']}/betaTesters?limit=1")["data"]
                         if testers:
-                            print(f"Lakeside Ops {marketing} build {number}: VALID, IN_BETA_TESTING, assigned to an internal group with testers.")
+                            print(f"{label} {marketing} build {number}: VALID, IN_BETA_TESTING, assigned to an internal group with testers.")
                             return
             if time.time() >= deadline:
                 sys.exit(f"Apple has not confirmed internal availability of {marketing_version} build {expected} yet.")
@@ -58,7 +65,7 @@ def main():
             break
         time.sleep(30)
     for marketing, build, state, internal, uploaded in rows:
-        print(f"Lakeside Ops {marketing} build {build}: {state}, internal testing {internal}, uploaded {uploaded}")
+        print(f"{label} {marketing} build {build}: {state}, internal testing {internal}, uploaded {uploaded}")
 
 
 if __name__ == "__main__":

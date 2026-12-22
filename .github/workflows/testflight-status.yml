@@ -3,6 +3,11 @@ name: TestFlight status
 on:
   workflow_dispatch:
     inputs:
+      scheme:
+        description: App to inspect
+        type: choice
+        options: [andy, lakesideops]
+        default: andy
       expected_build:
         description: Verify this exact build is available to an internal group with testers
         type: string
@@ -32,6 +37,7 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY_CONTENT }}
+          SCHEME: ${{ inputs.scheme || 'andy' }}
           EXPECTED_BUILD: ${{ inputs.expected_build }}
           EXPECTED_VERSION: ${{ inputs.expected_version }}
           WAIT_MINUTES: ${{ inputs.wait_minutes }}

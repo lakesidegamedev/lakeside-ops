@@ -10,6 +10,11 @@ on:
         description: Build a signed archive and upload it to TestFlight
         type: boolean
         default: false
+      release_target:
+        description: App to archive and upload
+        type: choice
+        options: [andy, lakesideops, both]
+        default: andy
       skip_simulator:
         description: Skip simulator tests (only for code that already passed them)
         type: boolean
@@ -122,8 +127,8 @@ jobs:
           if-no-files-found: warn
 
   testflight:
-    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.release && (needs.simulator.result == 'success' || needs.simulator.result == 'skipped') }}
-    needs: simulator
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.release && ((inputs.release_target == 'andy' && (needs.andy-simulator.result == 'success' || needs.andy-simulator.result == 'skipped')) || (inputs.release_target == 'lakesideops' && (needs.simulator.result == 'success' || needs.simulator.result == 'skipped')) || (inputs.release_target == 'both' && (needs.simulator.result == 'success' || needs.simulator.result == 'skipped') && (needs.andy-simulator.result == 'success' || needs.andy-simulator.result == 'skipped'))) }}
+    needs: [simulator, andy-simulator]
     runs-on: macos-26
     defaults:
       run:
@@ -145,13 +150,14 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY_CONTENT }}
           APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+          RELEASE_TARGET: ${{ inputs.release_target || 'andy' }}
         run: bash scripts/release.sh
       - name: Save crash symbols
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: LakesideOps-release-symbols
-          path: apps/ios/build/LakesideOps.xcarchive/dSYMs
+          name: ios-release-symbols
+          path: apps/ios/build/*.xcarchive/dSYMs
           if-no-files-found: ignore
       - name: Save release status
         if: always()
