@@ -13,7 +13,7 @@ apple = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(apple)
 
 TARGETS = {
-    "andy": ("Andy", "net.lakesidegames.andy"),
+    "andy": ("Andy", "net.lakesidegames.ops"),
     "lakesideops": ("Lakeside Ops", "net.lakesidegames.ops"),
 }
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check capabilities and the embedded extension in the actual built application."""
+import os
 import plistlib
 import sys
 from pathlib import Path
@@ -11,7 +12,8 @@ with (app / 'Info.plist').open('rb') as file:
 
 if scheme == 'Andy':
     assert info.get('CFBundleDisplayName') == 'Andy', 'Andy display name missing'
-    assert info.get('CFBundleIdentifier') == 'net.lakesidegames.andy', 'Andy bundle identifier changed'
+    expected_bundle = os.environ.get('EXPECTED_BUNDLE_ID', 'net.lakesidegames.andy')
+    assert info.get('CFBundleIdentifier') == expected_bundle, 'Andy bundle identifier changed'
     schemes = {
         row
         for item in info.get('CFBundleURLTypes', [])

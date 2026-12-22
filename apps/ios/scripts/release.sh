@@ -18,9 +18,8 @@ trap 'rm -f "$APPLE_API_KEY_PATH"' EXIT
 python3 scripts/apple.py
 auth=(-allowProvisioningUpdates -authenticationKeyPath "$APPLE_API_KEY_PATH" -authenticationKeyID "$APPLE_API_KEY" -authenticationKeyIssuerID "$APPLE_API_ISSUER")
 case "${RELEASE_TARGET:-andy}" in
-  andy) schemes=(Andy) ;;
-  lakesideops) schemes=(LakesideOps) ;;
-  both) schemes=(Andy LakesideOps) ;;
+  andy) schemes=(Andy); RELEASE_BUNDLE_ID="net.lakesidegames.ops" ;;
+  lakesideops) schemes=(LakesideOps); RELEASE_BUNDLE_ID="net.lakesidegames.ops" ;;
   *) echo "Unknown release target: ${RELEASE_TARGET:-}" >&2; exit 2 ;;
 esac
 for scheme in "${schemes[@]}"; do
@@ -42,8 +41,8 @@ for scheme in "${schemes[@]}"; do
   else
     xcodebuild archive -project LakesideOps.xcodeproj -scheme "$scheme" -configuration Release \
       -destination 'generic/platform=iOS' -archivePath "build/$scheme.xcarchive" \
-      CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER:-1}" CODE_SIGNING_ALLOWED=NO
-    python3 scripts/verify-native.py "build/$scheme.xcarchive/Products/Applications/$scheme.app" "$scheme"
+      CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER:-1}" PRODUCT_BUNDLE_IDENTIFIER="$RELEASE_BUNDLE_ID" CODE_SIGNING_ALLOWED=NO
+    EXPECTED_BUNDLE_ID="$RELEASE_BUNDLE_ID" python3 scripts/verify-native.py "build/$scheme.xcarchive/Products/Applications/$scheme.app" "$scheme"
   fi
   app_id=$(python3 -c 'import json,sys; print(next(x["appId"] or "" for x in json.load(open("build/release-status.json")) if x["scheme"] == sys.argv[1]))' "$scheme")
   if [ -z "$app_id" ]; then

@@ -13,7 +13,7 @@ on:
       release_target:
         description: App to archive and upload
         type: choice
-        options: [andy, lakesideops, both]
+        options: [andy, lakesideops]
         default: andy
       skip_simulator:
         description: Skip simulator tests (only for code that already passed them)
@@ -127,7 +127,7 @@ jobs:
           if-no-files-found: warn
 
   testflight:
-    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.release && ((inputs.release_target == 'andy' && (needs.andy-simulator.result == 'success' || needs.andy-simulator.result == 'skipped')) || (inputs.release_target == 'lakesideops' && (needs.simulator.result == 'success' || needs.simulator.result == 'skipped')) || (inputs.release_target == 'both' && (needs.simulator.result == 'success' || needs.simulator.result == 'skipped') && (needs.andy-simulator.result == 'success' || needs.andy-simulator.result == 'skipped'))) }}
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.release && ((inputs.release_target == 'andy' && (needs.andy-simulator.result == 'success' || needs.andy-simulator.result == 'skipped')) || (inputs.release_target == 'lakesideops' && (needs.simulator.result == 'success' || needs.simulator.result == 'skipped'))) }}
     needs: [simulator, andy-simulator]
     runs-on: macos-26
     defaults:

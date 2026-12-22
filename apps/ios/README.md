@@ -93,12 +93,12 @@ follow redirects. Access is restricted server-side.
 
 Open Chat to continue your private conversation. On a configured studio server, the owner’s Keir can read its guardian, work in an isolated copy of Lakeside Ops, and look up an earlier exchange after a restart. The Keir menu opens Connected games. The Inbox holds decisions and links to individual tickets. A ticket shows who has it, its worker’s activity and directions, and the handback control. Settings offers light and OLED black appearances and per-device notification quiet hours.
 
-The release uses the existing Lakeside Ops TestFlight app record and bundle identifier.
-Andy uses its own `net.lakesidegames.andy` app record. If that record does not exist
-in App Store Connect, `apple.py` registers the bundle identifier and the release
-job stops after the verified archive with a notice to create the app record once
-in App Store Connect. After that, set `release_target` to `andy` (the default) and
-run the workflow.
+The release uses the existing Lakeside Ops TestFlight app record and bundle
+identifier (`net.lakesidegames.ops`). The Andy target ships as a replacement
+build to that same TestFlight record with the release bundle identifier
+`net.lakesidegames.ops`, while local simulator builds remain
+`net.lakesidegames.andy`. Set `release_target` to `andy` (the default) and run
+the workflow.
 
 After uploading, run **TestFlight status** with the exact scheme, marketing
 version and workflow build number to verify Apple has assigned the build to an
