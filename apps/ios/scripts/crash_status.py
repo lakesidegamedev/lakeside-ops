@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read TestFlight crash feedback without publishing tester identity or raw logs."""
 import importlib.util
+import os
 import json
 from pathlib import Path
 import re
