@@ -13,7 +13,7 @@ struct AndyChatView: View {
                 header
                 conversation
             }
-            .andyScreen()
+            .andyScreen(background: false)
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 composer
@@ -90,7 +90,7 @@ struct AndyChatView: View {
                     }
 
                     if let run = store.currentRun {
-                        if let approval = run.approval {
+                        if let approval = run.approval, approval.status == .pending {
                             AndyApprovalCard(approval: approval)
                                 .id("approval-\(approval.id)")
                         }
@@ -111,7 +111,6 @@ struct AndyChatView: View {
             .onAppear { scrollToEnd(proxy, animated: false) }
             .onChange(of: store.currentMessages.count) { _, _ in scrollToEnd(proxy) }
             .onChange(of: store.currentRun?.status) { _, _ in scrollToEnd(proxy) }
-            .onChange(of: store.currentRun?.approval?.status) { _, _ in scrollToEnd(proxy) }
             .onChange(of: store.selectedThreadID) { _, _ in scrollToEnd(proxy, animated: false) }
         }
     }

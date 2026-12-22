@@ -124,7 +124,7 @@ struct AndySettingsView: View {
                 }
                 .padding(16)
             }
-            .andyScreen()
+            .andyScreen(background: false)
             .navigationTitle("You")
             .navigationBarTitleDisplayMode(.large)
             .confirmationDialog("Sign out of this device?", isPresented: $confirmSignOut, titleVisibility: .visible) {

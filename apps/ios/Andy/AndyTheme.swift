@@ -144,8 +144,13 @@ extension View {
         modifier(AndyCardModifier(radius: radius))
     }
 
-    func andyScreen() -> some View {
-        background(AndyAmbientBackground())
+    func andyScreen(background: Bool = true) -> some View {
+        self
+            .background {
+                if background {
+                    AndyAmbientBackground()
+                }
+            }
             .foregroundStyle(AndyTheme.text)
             .toolbarBackground(.hidden, for: .navigationBar)
     }

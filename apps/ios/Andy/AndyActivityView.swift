@@ -46,13 +46,12 @@ struct AndyActivityView: View {
                                     AndyApprovalCard(approval: approval, compact: true)
                                 }
                             }
-                            .accessibilityIdentifier("andy-run-\(run.id)")
                         }
                     }
                 }
                 .padding(16)
             }
-            .andyScreen()
+            .andyScreen(background: false)
             .navigationTitle("Activity")
             .navigationBarTitleDisplayMode(.large)
         }

@@ -36,14 +36,11 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Preview data. No server is connected."].exists)
     }
 
-    func testApprovingTheVisibleDecisionUpdatesTheCard() {
+    func testApprovingTheVisibleDecisionProducesTheReply() {
         let app = fixtureApp()
         theApproveButton(in: app).tap()
-        let status = app.staticTexts["andy-approval-status"].firstMatch
-        XCTAssertTrue(status.waitForExistence(timeout: 5))
-        let approved = NSPredicate(format: "label == %@", "Approved")
-        expectation(for: approved, evaluatedWith: status)
-        waitForExpectations(timeout: 5)
+        let reply = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Approved. I will carry out that exact step")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
     }
 
     func testSendingInAFreeConversationShowsTheReply() {
@@ -53,8 +50,10 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons["andy-thread-thr_brief"].waitForExistence(timeout: 5))
         app.buttons["andy-thread-thr_brief"].tap()
 
-        let composer = app.descendants(matching: .any).matching(identifier: "andy-composer").firstMatch
+        let composer = app.textFields["andy-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: composer)
+        waitForExpectations(timeout: 5)
         composer.tap()
         composer.typeText("What changed?")
         app.buttons["andy-send"].tap()
