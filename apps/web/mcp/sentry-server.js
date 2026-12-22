@@ -1,8 +1,10 @@
-// Sentry MCP — read-only view of A House Divided's client and server errors in
+// Sentry MCP: view and resolve A House Divided's client and server errors in
 // Sentry.io (org lakeside-games). Replaces the retired GlitchTip MCP.
 // Streamable HTTP + the shared agent bearer token, loopback only.
 //   node mcp/sentry-server.js   (default 127.0.0.1:9740)
-// SENTRY_AUTH_TOKEN comes from the unit's EnvironmentFile, never from a tool argument.
+// SENTRY_AUTH_TOKEN (read) and SENTRY_WRITE_TOKEN (resolve) come from the
+// unit's EnvironmentFile, never from a tool argument. Resolve also requires a
+// write-scoped agent bearer token.
 require("dotenv").config({ quiet: true, path: require("path").join(__dirname, "..", ".env") });
 const { z } = require("zod");
 const { McpServer } = require("@modelcontextprotocol/sdk/server/mcp.js");
@@ -21,8 +23,8 @@ function errorResult(e) {
 }
 const run = fn => async args => { try { return jsonResult(await fn(args)); } catch (e) { return errorResult(e); } };
 
-function buildServerFor(client) {
-  const server = new McpServer({ name: "ops-sentry", version: "1.0.0" });
+function buildServerFor(client, { writeClient = null, canWrite = false } = {}) {
+  const server = new McpServer({ name: "ops-sentry", version: "1.2.0" });
   const project = z.string().optional().describe("project slug, e.g. a-house-divided; omit for all projects");
   server.tool("sentry_issues",
     "Unresolved Sentry issues for A House Divided (client and server). Filter by project, Sentry search query, and period. Returns id, shortId, title, culprit, count, userCount, firstSeen, lastSeen, permalink.",
@@ -56,17 +58,40 @@ function buildServerFor(client) {
     "Unresolved issues first seen after a timestamp. For watchers: pass the last check time.",
     { since: z.string().describe("ISO timestamp"), project, limit: z.number().int().min(1).max(100).optional().default(50) },
     run(args => sentry.newSince(client, args).then(issues => ({ since: args.since, count: issues.length, issues }))));
+  server.tool("sentry_resolve",
+    "Resolve (archive) one or more Sentry issues. Pass an issue id or short id such as A-HOUSE-DIVIDED-8K or KEIR-17, or a batch in ids. Each issue is marked resolved individually; failures do not undo successful ones. Requires a write-scoped agent token and the server write credential.",
+    { id: z.string().optional().describe("one issue id or short id, e.g. A-HOUSE-DIVIDED-8K"),
+      ids: z.array(z.string()).max(200).optional().describe("multiple issue ids or short ids, max 200") },
+    async ({ id, ids }) => {
+      if (!canWrite) return errorResult(new sentry.SentryError("write scope required: this token is read-only", 403));
+      if (!writeClient) return errorResult(new sentry.SentryError("Sentry write token is not configured on this server", 503));
+      const requested = [];
+      for (const raw of [id, ...(Array.isArray(ids) ? ids : [])]) {
+        const clean = String(raw || "").trim();
+        if (clean && !requested.includes(clean)) requested.push(clean);
+      }
+      if (!requested.length) return errorResult(new sentry.SentryError("Give an issue id or short id, or a non-empty ids list.", 400));
+      try { return jsonResult(await sentry.resolveIssues(writeClient, requested, { concurrency: 4 })); }
+      catch (e) { return errorResult(e); }
+    });
   return server;
 }
 
 async function main() {
   if (!process.env.SENTRY_AUTH_TOKEN) { console.error("[sentry-mcp] SENTRY_AUTH_TOKEN is not set"); process.exit(1); }
+  const writeToken = String(process.env.SENTRY_WRITE_TOKEN || "").trim();
+  if (!writeToken) console.warn("[sentry-mcp] SENTRY_WRITE_TOKEN is not set; sentry_resolve is unavailable");
   const db = await store.getDb(process.env.MONGODB_URI);
   await tokens.ensureIndexes(db);
   const client = sentry.createClient({ token: process.env.SENTRY_AUTH_TOKEN, org: ORG });
+  const writeClient = writeToken ? sentry.createClient({ token: writeToken, org: ORG }) : null;
   createServer({
-    name: "sentry-mcp", version: "1.0.0", port: PORT, bind: "127.0.0.1",
-    authorize: req => tokens.validate(db, req.headers.authorization), buildServer: () => buildServerFor(client),
+    name: "sentry-mcp", version: "1.2.0", port: PORT, bind: "127.0.0.1",
+    authorize: req => tokens.validate(db, req.headers.authorization),
+    buildServer: identity => buildServerFor(client, {
+      writeClient,
+      canWrite: Boolean(identity === true || (identity && identity.scopes && identity.scopes.write === true)),
+    }),
   });
 }
 if (require.main === module) main().catch(e => { console.error("[sentry-mcp] fatal:", e.message); process.exit(1); });
