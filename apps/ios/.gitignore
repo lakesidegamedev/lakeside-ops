@@ -3,6 +3,7 @@ Core/.swiftpm/
 LakesideOps.xcodeproj/
 build/
 Ops/Assets.xcassets/
+Andy/Assets.xcassets/
 *.xcresult
 project.local.yml
 

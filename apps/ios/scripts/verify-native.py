@@ -5,8 +5,23 @@ import sys
 from pathlib import Path
 
 app = Path(sys.argv[1])
+scheme = sys.argv[2] if len(sys.argv) > 2 else 'LakesideOps'
 with (app / 'Info.plist').open('rb') as file:
     info = plistlib.load(file)
+
+if scheme == 'Andy':
+    assert info.get('CFBundleDisplayName') == 'Andy', 'Andy display name missing'
+    assert info.get('CFBundleIdentifier') == 'net.lakesidegames.andy', 'Andy bundle identifier changed'
+    schemes = {
+        row
+        for item in info.get('CFBundleURLTypes', [])
+        for row in item.get('CFBundleURLSchemes', [])
+    }
+    assert 'andy' in schemes, 'Andy URL scheme missing'
+    assert not list((app / 'PlugIns').glob('*.appex')), 'Andy should not bundle the studio widget'
+    print('Verified Andy display name, bundle identifier and deep-link scheme.')
+    sys.exit(0)
+
 assert info.get('NSSupportsLiveActivities') is True, 'Live Activities capability missing'
 assert any('lakesideops' in row.get('CFBundleURLSchemes', []) for row in info.get('CFBundleURLTypes', [])), 'Widget URL scheme missing'
 extensions = list((app / 'PlugIns').glob('*.appex'))
