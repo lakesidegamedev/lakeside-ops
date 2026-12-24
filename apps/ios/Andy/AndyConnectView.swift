@@ -31,7 +31,7 @@ struct AndyConnectView: View {
 
                     VStack(alignment: .leading, spacing: 16) {
                         fieldLabel("Server")
-                        TextField("https://andy.example.com", text: $server)
+                        TextField("Server address", text: $server, prompt: Text("https://andy.example.com").foregroundColor(AndyTheme.muted))
                             .keyboardType(.URL)
                             .textContentType(.URL)
                             .textInputAutocapitalization(.never)
@@ -43,7 +43,7 @@ struct AndyConnectView: View {
                             .accessibilityIdentifier("andy-server")
 
                         fieldLabel("Pairing code")
-                        TextField("ABCD-EFGH", text: $code)
+                        TextField("Pairing code", text: $code, prompt: Text("ABCD-EFGH").foregroundColor(AndyTheme.muted))
                             .textContentType(.oneTimeCode)
                             .textInputAutocapitalization(.characters)
                             .autocorrectionDisabled()

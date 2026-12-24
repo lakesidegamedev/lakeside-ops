@@ -517,7 +517,9 @@ private struct AndyThreadsSheet: View {
                 }
                 .padding(16)
             }
-            .andyScreen()
+            .andyScreen(background: true)
+            .toolbarBackground(AndyTheme.background, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .navigationTitle("Conversations")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -536,5 +538,6 @@ private struct AndyThreadsSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .presentationBackground(AndyTheme.background)
     }
 }

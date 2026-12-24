@@ -155,7 +155,9 @@ struct AndyAlertsSheet: View {
                 }
                 .padding(16)
             }
-            .andyScreen(background: false)
+            .andyScreen(background: true)
+            .toolbarBackground(AndyTheme.background, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .navigationTitle("Alerts")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -166,5 +168,6 @@ struct AndyAlertsSheet: View {
             .task { await store.refreshAlerts() }
         }
         .presentationDetents([.medium, .large])
+        .presentationBackground(AndyTheme.background)
     }
 }
