@@ -187,9 +187,9 @@ struct AndyShimmerText: View {
     }
 
     private func gradient(phase: Double, width: CGFloat) -> LinearGradient {
-        let start = CGFloat(phase) * period - period
-        let tiles = max(1, Int(((width - start) / period).rounded(.up)))
-        let span = CGFloat(tiles) * period
+        let start = CGFloat(phase) * Self.period - Self.period
+        let tiles = max(1, Int(((width - start) / Self.period).rounded(.up)))
+        let span = CGFloat(tiles) * Self.period
         var stops: [Gradient.Stop] = []
         for index in 0..<tiles {
             let base = CGFloat(index) / CGFloat(tiles)
