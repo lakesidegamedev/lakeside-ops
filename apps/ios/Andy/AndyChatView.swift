@@ -2,8 +2,8 @@ import SwiftUI
 
 struct AndyChatView: View {
     @EnvironmentObject private var store: AndyStore
-    @State private var draft = ""
     @State private var showThreads = false
+    @State private var showAlerts = false
     @FocusState private var composing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -11,6 +11,7 @@ struct AndyChatView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 header
+                alertChip
                 conversation
             }
             .andyScreen(background: false)
@@ -22,32 +23,69 @@ struct AndyChatView: View {
                 AndyThreadsSheet()
                     .environmentObject(store)
             }
+            .sheet(isPresented: $showAlerts) {
+                AndyAlertsSheet()
+                    .environmentObject(store)
+            }
+            .onChange(of: store.focusComposerToken) { _, _ in
+                store.selectedTab = .chat
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    composing = true
+                }
+            }
         }
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
-            AndyMark(size: 44)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Andy")
-                    .font(.system(.largeTitle, design: .rounded).weight(.bold))
-                    .foregroundStyle(AndyTheme.text)
-                Text(store.connection?.isPreview == true ? "Preview data" : "Staff assistant")
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(AndyTheme.muted)
-                    .accessibilityIdentifier("andy-connection-mode")
+        HStack(spacing: 10) {
+            headerButton(symbol: "line.3.horizontal", label: "Conversations", identifier: "andy-threads") {
+                showThreads = true
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: 4)
+            HStack(spacing: 8) {
+                AndyMark(size: 32)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Andy")
+                        .font(.system(.headline, design: .rounded).weight(.bold))
+                        .foregroundStyle(AndyTheme.text)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(headerStatusColor)
+                            .frame(width: 6, height: 6)
+                            .accessibilityHidden(true)
+                        Text(headerStatusText)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(headerStatusColor == AndyTheme.muted ? AndyTheme.muted : headerStatusColor)
+                            .lineLimit(1)
+                            .accessibilityIdentifier("andy-connection-mode")
+                    }
+                }
+            }
+            Spacer(minLength: 4)
             headerButton(symbol: "square.and.pencil", label: "New conversation", identifier: "andy-new-chat") {
                 store.createThread()
             }
-            headerButton(symbol: "list.bullet", label: "Conversations", identifier: "andy-threads") {
-                showThreads = true
-            }
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
+    }
+
+    private var headerStatusText: String {
+        if store.connection?.isPreview == true { return "Preview data" }
+        if store.needsYouCount > 0 {
+            return store.needsYouCount == 1 ? "Needs your decision" : "\(store.needsYouCount) decisions need you"
+        }
+        if let run = store.currentRun, run.status == .running || run.status == .queued || run.status == .stopping {
+            return run.progress.last(where: { $0.state == .running })?.label ?? "Working on it"
+        }
+        return "Andy is ready"
+    }
+
+    private var headerStatusColor: Color {
+        if store.needsYouCount > 0 { return AndyTheme.warning }
+        if store.runningCount > 0 { return AndyTheme.healthy }
+        return AndyTheme.muted
     }
 
     private func headerButton(symbol: String, label: String, identifier: String, action: @escaping () -> Void) -> some View {
@@ -55,9 +93,10 @@ struct AndyChatView: View {
             Image(systemName: symbol)
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(AndyTheme.text)
-                .frame(width: 44, height: 44)
-                .background(AndyTheme.card.opacity(0.72), in: Circle())
-                .overlay(Circle().strokeBorder(AndyTheme.border.opacity(0.45), lineWidth: 0.75))
+                .frame(width: 42, height: 42)
+                .background(AndyTheme.surface, in: Circle())
+                .overlay(Circle().strokeBorder(AndyTheme.border.opacity(0.75), lineWidth: 0.75))
+                .shadow(color: AndyTheme.shadow, radius: 6, x: 0, y: 2)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -65,28 +104,65 @@ struct AndyChatView: View {
         .accessibilityIdentifier(identifier)
     }
 
+    @ViewBuilder private var alertChip: some View {
+        if store.alertCount > 0 {
+            HStack {
+                Spacer(minLength: 0)
+                Button {
+                    showAlerts = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "bell.badge.fill")
+                            .font(.caption.weight(.semibold))
+                            .accessibilityHidden(true)
+                        Text(store.alertCount == 1 ? "1 active alert" : "\(store.alertCount) active alerts")
+                            .font(.caption.weight(.semibold))
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.bold))
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(AndyTheme.warning)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(AndyTheme.warning.opacity(0.10), in: Capsule())
+                    .overlay(Capsule().strokeBorder(AndyTheme.warning.opacity(0.25), lineWidth: 0.75))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(store.alertCount) active alerts. Open alerts.")
+                .accessibilityIdentifier("andy-alert-chip")
+                Spacer(minLength: 0)
+            }
+            .padding(.bottom, 6)
+        }
+    }
+
+    private var visibleMessages: [AndyMessage] {
+        store.currentMessages.filter { !($0.status == .streaming && $0.text.isEmpty) }
+    }
+
+    private var timelineRows: [TimelineRow] {
+        let visible = visibleMessages
+        return visible.enumerated().map { index, message in
+            TimelineRow(message: message, previous: index > 0 ? visible[index - 1] : nil)
+        }
+    }
+
     private var conversation: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    if let thread = store.currentThread, !thread.title.isEmpty, thread.title != "New conversation" {
-                        Text(thread.title)
-                            .font(.caption.weight(.semibold))
-                            .textCase(.uppercase)
-                            .tracking(0.7)
-                            .foregroundStyle(AndyTheme.muted)
-                            .padding(.top, 4)
-                            .accessibilityAddTraits(.isHeader)
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    if visibleMessages.isEmpty && store.currentRun == nil {
+                        AndyChatEmptyState { prompt in
+                            Task { await store.send(prompt) }
+                        }
                     }
 
-                    let visible = store.currentMessages.filter { !($0.status == .streaming && $0.text.isEmpty) }
-                    if visible.isEmpty && store.currentRun == nil {
-                        AndyChatEmptyState()
-                    }
-
-                    ForEach(visible) { message in
-                        AndyMessageRow(message: message)
-                            .id(message.id)
+                    ForEach(timelineRows) { row in
+                        if AndyTimeMark.shows(row.message, after: row.previous) {
+                            AndyTimeMark(date: row.message.at)
+                        }
+                        AndyMessageRow(message: row.message)
+                            .id("msg-\(row.message.id)")
                     }
 
                     if let run = store.currentRun {
@@ -95,7 +171,7 @@ struct AndyChatView: View {
                                 .id("approval-\(approval.id)")
                         }
                         if run.status == .running || run.status == .queued || run.status == .stopping {
-                            AndyWorkingRow(run: run)
+                            AndyWorkingCard(run: run)
                                 .id("working-\(run.id)")
                         }
                     }
@@ -105,6 +181,7 @@ struct AndyChatView: View {
                         .id("andy-chat-end")
                 }
                 .padding(.horizontal, 16)
+                .padding(.top, 4)
                 .padding(.bottom, 12)
             }
             .scrollDismissesKeyboard(.interactively)
@@ -116,42 +193,33 @@ struct AndyChatView: View {
     }
 
     private var composer: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 8) {
             if let error = store.lastError {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(AndyTheme.warning)
-                        .accessibilityHidden(true)
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(AndyTheme.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 4)
-                    Button {
-                        store.clearError()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(AndyTheme.muted)
-                            .frame(width: 28, height: 28)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Dismiss error")
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(AndyTheme.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .accessibilityIdentifier("andy-error")
+                errorBanner(error)
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField("Message Andy", text: $draft, axis: .vertical)
+            HStack(alignment: .bottom, spacing: 2) {
+                Button {
+                    store.createThread()
+                    composing = false
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(AndyTheme.muted)
+                        .frame(width: 42, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("New conversation")
+                .accessibilityIdentifier("andy-composer-new")
+
+                TextField("Message Andy", text: $store.draft, axis: .vertical)
                     .font(.body)
                     .foregroundStyle(AndyTheme.text)
-                    .lineLimit(1...5)
+                    .lineLimit(1...6)
                     .focused($composing)
-                    .padding(.leading, 6)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 12)
                     .accessibilityIdentifier("andy-composer")
+
                 if let run = store.currentRun, run.status.isActive {
                     Button {
                         store.stop(runID: run.id)
@@ -160,45 +228,73 @@ struct AndyChatView: View {
                         Image(systemName: "stop.fill")
                             .font(.footnote.weight(.bold))
                             .foregroundStyle(AndyTheme.onAccent)
-                            .frame(width: 40, height: 40)
+                            .frame(width: 38, height: 38)
                             .background(AndyTheme.accent, in: Circle())
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
+                    .frame(width: 44, height: 44)
                     .accessibilityLabel("Stop Andy")
                     .accessibilityIdentifier("andy-stop")
                 } else {
+                    let empty = store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     Button {
                         submit()
                     } label: {
                         Image(systemName: "arrow.up")
                             .font(.callout.weight(.bold))
-                            .foregroundStyle(AndyTheme.onAccent)
-                            .frame(width: 40, height: 40)
-                            .background(
-                                draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? AndyTheme.raised : AndyTheme.accent,
-                                in: Circle()
-                            )
+                            .foregroundStyle(empty ? AndyTheme.muted : AndyTheme.onAccent)
+                            .frame(width: 38, height: 38)
+                            .background(empty ? AndyTheme.raised : AndyTheme.accent, in: Circle())
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .frame(width: 44, height: 44)
+                    .disabled(empty)
                     .accessibilityLabel("Send message")
                     .accessibilityIdentifier("andy-send")
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .andyGlass(radius: 24)
+            .padding(.horizontal, 4)
+            .frame(minHeight: 48)
+            .andyGlass(radius: 25)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .padding(.bottom, 8)
     }
 
+    private func errorBanner(_ error: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(AndyTheme.warning)
+                .accessibilityHidden(true)
+            Text(error)
+                .font(.caption)
+                .foregroundStyle(AndyTheme.text)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button {
+                store.clearError()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(AndyTheme.muted)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss error")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(AndyTheme.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .accessibilityIdentifier("andy-error")
+    }
+
     private func submit() {
-        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = store.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, store.currentRun == nil else { return }
-        draft = ""
+        store.draft = ""
         composing = false
         Task { await store.send(trimmed) }
     }
@@ -213,22 +309,58 @@ struct AndyChatView: View {
     }
 }
 
+private struct TimelineRow: Identifiable {
+    let message: AndyMessage
+    let previous: AndyMessage?
+    var id: String { message.id }
+}
+
 private struct AndyChatEmptyState: View {
+    let onPrompt: (String) -> Void
+
     var body: some View {
         VStack(spacing: 14) {
-            AndyMark(size: 56)
-            Text("Ask Andy anything")
-                .font(.system(.title3, design: .rounded).weight(.bold))
+            AndyMark(size: 62)
+            Text("How can I help?")
+                .font(.system(.title2, design: .rounded).weight(.bold))
                 .foregroundStyle(AndyTheme.text)
-            Text("Andy can check live services, trace a problem, or prepare a fix. Anything that needs your approval appears here first.")
+            Text("Ask Andy about live services, tickets, releases or anything in the studio.")
                 .font(.callout)
                 .foregroundStyle(AndyTheme.muted)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 8) {
+                suggestion("What needs attention today?", icon: "sparkles", identifier: "andy-suggest-attention")
+                suggestion("Status on all our tickets?", icon: "ticket", identifier: "andy-suggest-tickets")
+            }
+            .padding(.top, 6)
         }
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, 24)
+        .padding(.horizontal, 18)
         .padding(.top, 46)
+    }
+
+    private func suggestion(_ text: String, icon: String, identifier: String) -> some View {
+        Button {
+            onPrompt(text)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AndyTheme.accent)
+                    .frame(width: 28, height: 28)
+                    .background(AndyTheme.accent.opacity(0.10), in: Circle())
+                Text(text)
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(AndyTheme.text)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .frame(maxWidth: 360, minHeight: 46)
+            .andyCard(radius: 16)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
     }
 }
 
@@ -239,83 +371,55 @@ private struct AndyMessageRow: View {
         if message.role == .owner {
             HStack {
                 Spacer(minLength: 46)
-                VStack(alignment: .trailing, spacing: 4) {
-                    Text(message.text)
-                        .font(.callout)
-                        .foregroundStyle(AndyTheme.onAccent)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(
-                            LinearGradient(
-                                colors: [AndyTheme.accent, AndyTheme.selection],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        )
-                        .textSelection(.enabled)
-                    Text(AndyFormat.time(message.at))
-                        .font(.caption2)
-                        .foregroundStyle(AndyTheme.muted)
-                        .padding(.trailing, 4)
-                }
+                Text(message.text)
+                    .font(.callout)
+                    .foregroundStyle(AndyTheme.ownerInk)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(
+                        AndyTheme.ownerBubble,
+                        in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    )
+                    .textSelection(.enabled)
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("You said: \(message.text)")
         } else {
-            HStack(alignment: .top, spacing: 9) {
-                AndyMark(size: 28)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(attributed(message.text))
+            HStack(alignment: .top, spacing: 0) {
+                VStack(alignment: .leading, spacing: 5) {
+                    AndyMarkdown(text: message.text, streaming: message.status == .streaming)
                         .font(.callout)
                         .foregroundStyle(AndyTheme.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 10)
-                        .background(AndyTheme.card.opacity(0.9), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .background(
+                            AndyTheme.assistantBubble,
+                            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
                                 .strokeBorder(
-                                    message.status == .failed ? AndyTheme.danger.opacity(0.35) : AndyTheme.border.opacity(0.38),
+                                    message.status == .failed ? AndyTheme.danger.opacity(0.4) : Color.clear,
                                     lineWidth: 0.75
                                 )
                         )
-                    HStack(spacing: 6) {
-                        Text("Andy")
+                    if message.status == .failed || message.status == .cancelled {
+                        Text(message.status == .failed ? "Could not finish" : "Stopped")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(AndyTheme.muted)
-                        Text(AndyFormat.time(message.at))
-                            .font(.caption2)
-                            .foregroundStyle(AndyTheme.muted)
-                        if message.status == .failed {
-                            Text("Failed")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(AndyTheme.danger)
-                        } else if message.status == .cancelled {
-                            Text("Stopped")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(AndyTheme.muted)
-                        }
+                            .foregroundStyle(message.status == .failed ? AndyTheme.danger : AndyTheme.muted)
+                            .padding(.leading, 8)
                     }
-                    .padding(.leading, 4)
                 }
-                Spacer(minLength: 16)
+                Spacer(minLength: 28)
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Andy said: \(message.text)")
         }
     }
-
-    private func attributed(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text)) ?? AttributedString(text)
-    }
 }
 
-private struct AndyWorkingRow: View {
+private struct AndyWorkingCard: View {
     let run: AndyRun
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulsing = false
 
     private var label: String {
         if let step = run.progress.last(where: { $0.state == .running }) {
@@ -325,17 +429,15 @@ private struct AndyWorkingRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            ProgressView()
-                .controlSize(.small)
-                .tint(AndyTheme.accent)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(label)
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(AndyTheme.text)
-                    .opacity(pulsing && !reduceMotion ? 0.62 : 1)
-                Text("Andy is working. Use the stop button to cancel.")
+        HStack(alignment: .center, spacing: 10) {
+            AndySpinner(tint: AndyTheme.accent, size: 18)
+                .frame(width: 34, height: 34)
+                .background(AndyTheme.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                AndyShimmerText(text: label)
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(2)
+                Text("Andy is working. Tap stop to cancel.")
                     .font(.caption)
                     .foregroundStyle(AndyTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -344,15 +446,10 @@ private struct AndyWorkingRow: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .andyCard(radius: 16)
+        .andyCard(radius: 20)
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("Andy is working: \(label)")
         .accessibilityIdentifier("andy-working")
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
-                pulsing = true
-            }
-        }
     }
 }
 
@@ -369,41 +466,47 @@ private struct AndyThreadsSheet: View {
                             store.openThread(thread.id)
                             dismiss()
                         } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Text(thread.title)
-                                        .font(.callout.weight(.semibold))
-                                        .foregroundStyle(AndyTheme.text)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 8)
-                                    if thread.pendingApprovalCount > 0 {
-                                        Text("\(thread.pendingApprovalCount) needs you")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(AndyTheme.warning)
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 3)
-                                            .background(AndyTheme.warning.opacity(0.12), in: Capsule())
+                            HStack(alignment: .top, spacing: 11) {
+                                AndyMark(size: 34)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                        Text(thread.title)
+                                            .font(.callout.weight(.semibold))
+                                            .foregroundStyle(AndyTheme.text)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 8)
+                                        Text(AndyFormat.relative(thread.updatedAt))
+                                            .font(.caption2)
+                                            .foregroundStyle(AndyTheme.muted)
                                     }
-                                    Text(AndyFormat.relative(thread.updatedAt))
-                                        .font(.caption2)
+                                    Text(thread.preview)
+                                        .font(.caption)
                                         .foregroundStyle(AndyTheme.muted)
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                    if thread.pendingApprovalCount > 0 {
+                                        Label(
+                                            thread.pendingApprovalCount == 1 ? "1 decision needs you" : "\(thread.pendingApprovalCount) decisions need you",
+                                            systemImage: "hand.raised.fill"
+                                        )
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(AndyTheme.warning)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3)
+                                        .background(AndyTheme.warning.opacity(0.12), in: Capsule())
+                                    }
                                 }
-                                Text(thread.preview)
-                                    .font(.caption)
-                                    .foregroundStyle(AndyTheme.muted)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
                             }
                             .padding(14)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(
-                                thread.id == store.selectedThreadID ? AndyTheme.selection.opacity(0.14) : AndyTheme.card.opacity(0.88),
+                                thread.id == store.selectedThreadID ? AndyTheme.accentSoft : AndyTheme.surface,
                                 in: RoundedRectangle(cornerRadius: 18, style: .continuous)
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                                     .strokeBorder(
-                                        thread.id == store.selectedThreadID ? AndyTheme.selection.opacity(0.38) : AndyTheme.border.opacity(0.4),
+                                        thread.id == store.selectedThreadID ? AndyTheme.accent.opacity(0.35) : AndyTheme.border.opacity(0.7),
                                         lineWidth: 0.75
                                     )
                             )
@@ -432,5 +535,6 @@ private struct AndyThreadsSheet: View {
                 }
             }
         }
+        .presentationDetents([.medium, .large])
     }
 }

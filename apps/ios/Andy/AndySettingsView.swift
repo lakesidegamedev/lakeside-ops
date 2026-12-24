@@ -3,6 +3,8 @@ import SwiftUI
 enum AndyAppearance: String, CaseIterable, Identifiable {
     case system, light, dark
 
+    static let defaultValue = AndyAppearance.light.rawValue
+
     var id: String { rawValue }
 
     var title: String {
@@ -24,8 +26,9 @@ enum AndyAppearance: String, CaseIterable, Identifiable {
 
 struct AndySettingsView: View {
     @EnvironmentObject private var store: AndyStore
-    @AppStorage("andy-appearance") private var appearance = AndyAppearance.system.rawValue
+    @AppStorage("andy-appearance") private var appearance = AndyAppearance.defaultValue
     @AppStorage("andy-notify-approvals") private var notifyApprovals = true
+    @AppStorage("andy-notify-alerts") private var notifyAlerts = true
     @AppStorage("andy-notify-replies") private var notifyReplies = true
     @State private var confirmSignOut = false
 
@@ -33,17 +36,26 @@ struct AndySettingsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("You")
+                            .font(.system(.largeTitle, design: .rounded).weight(.bold))
+                            .foregroundStyle(AndyTheme.text)
+                        Text("Connection, alerts and appearance")
+                            .font(.footnote)
+                            .foregroundStyle(AndyTheme.muted)
+                    }
+
                     profileHeader
 
                     settingsSection("Connection") {
                         if let connection = store.connection {
                             infoRow("Server", connection.host)
-                            Divider().overlay(AndyTheme.hairline.opacity(0.6))
+                            Divider().overlay(AndyTheme.hairline.opacity(0.8))
                             infoRow("Device", connection.deviceName)
-                            Divider().overlay(AndyTheme.hairline.opacity(0.6))
+                            Divider().overlay(AndyTheme.hairline.opacity(0.8))
                             infoRow("API", "v\(connection.apiVersion)")
                             if connection.isPreview {
-                                Divider().overlay(AndyTheme.hairline.opacity(0.6))
+                                Divider().overlay(AndyTheme.hairline.opacity(0.8))
                                 HStack(spacing: 8) {
                                     Image(systemName: "sparkles")
                                         .foregroundStyle(AndyTheme.warning)
@@ -68,16 +80,24 @@ struct AndySettingsView: View {
                             isOn: $notifyApprovals,
                             identifier: "andy-pref-approvals"
                         )
-                        Divider().overlay(AndyTheme.hairline.opacity(0.6))
+                        Divider().overlay(AndyTheme.hairline.opacity(0.8))
+                        toggleRow(
+                            title: "Alerts",
+                            detail: "Production changes, failing deploys and stuck releases.",
+                            isOn: $notifyAlerts,
+                            identifier: "andy-pref-alerts"
+                        )
+                        Divider().overlay(AndyTheme.hairline.opacity(0.8))
                         toggleRow(
                             title: "Replies",
                             detail: "Tell me when an answer is ready.",
                             isOn: $notifyReplies,
                             identifier: "andy-pref-replies"
                         )
-                        Text("Push registration starts when the Andy app service is connected.")
+                        Text("Push registration starts when the Andy app service enables it.")
                             .font(.caption2)
                             .foregroundStyle(AndyTheme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     settingsSection("Appearance") {
@@ -88,14 +108,17 @@ struct AndySettingsView: View {
                         }
                         .pickerStyle(.segmented)
                         .accessibilityIdentifier("andy-appearance")
+                        Text("Light is the default. Dark uses true black for OLED screens.")
+                            .font(.caption2)
+                            .foregroundStyle(AndyTheme.muted)
                     }
 
                     settingsSection("About") {
                         infoRow("Version", Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0")
-                        Divider().overlay(AndyTheme.hairline.opacity(0.6))
+                        Divider().overlay(AndyTheme.hairline.opacity(0.8))
                         infoRow("App API", "v1")
-                        Divider().overlay(AndyTheme.hairline.opacity(0.6))
-                        Text("Approvals apply only to the exact step Andy already offered. Andy never starts a new action from a phone approval.")
+                        Divider().overlay(AndyTheme.hairline.opacity(0.8))
+                        Text("Approvals apply only to the exact action and revision Andy already offered. Alerts link to the same evidence used in #dev-bot.")
                             .font(.caption)
                             .foregroundStyle(AndyTheme.muted)
                             .fixedSize(horizontal: false, vertical: true)
@@ -122,11 +145,12 @@ struct AndySettingsView: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("andy-sign-out")
                 }
-                .padding(16)
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 18)
             }
             .andyScreen(background: false)
-            .navigationTitle("You")
-            .navigationBarTitleDisplayMode(.large)
+            .toolbar(.hidden, for: .navigationBar)
             .confirmationDialog("Sign out of this device?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) {
                     Task { await store.disconnect() }
@@ -140,8 +164,8 @@ struct AndySettingsView: View {
 
     private var profileHeader: some View {
         HStack(spacing: 14) {
-            AndyMark(size: 54)
-            VStack(alignment: .leading, spacing: 3) {
+            AndyMark(size: 56)
+            VStack(alignment: .leading, spacing: 4) {
                 Text("Andy")
                     .font(.system(.title2, design: .rounded).weight(.bold))
                     .foregroundStyle(AndyTheme.text)
@@ -149,12 +173,20 @@ struct AndySettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(AndyTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(store.connected ? AndyTheme.healthy : AndyTheme.muted)
+                        .frame(width: 6, height: 6)
+                    Text(store.connection?.isPreview == true ? "Preview mode" : (store.connected ? "Connected" : "Not connected"))
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(AndyTheme.muted)
+                }
             }
             Spacer(minLength: 0)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .andyGlass(radius: 24)
+        .andyCard(radius: 24)
     }
 
     private func settingsSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {

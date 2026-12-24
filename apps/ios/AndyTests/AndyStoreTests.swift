@@ -19,6 +19,29 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertEqual(store.runningCount, 1)
         XCTAssertEqual(store.filteredRuns(.needsYou).map(\.id), ["run_waiting"])
         XCTAssertEqual(store.connection?.isPreview, true)
+        XCTAssertEqual(store.alertCount, 2)
+        let approval = store.currentRun?.approval
+        XCTAssertEqual(approval?.smart.kindLabel, "Release")
+        XCTAssertEqual(approval?.smart.primaryActionLabel, "Approve merge")
+        XCTAssertEqual(approval?.targetURL?.absoluteString, "https://github.com/lakesidegamedev/example/pull/1234")
+    }
+
+    func testDismissingAnAlertRemovesItFromTheActiveList() async {
+        let store = fixtures()
+        let first = try! XCTUnwrap(store.activeAlerts.first)
+        await store.dismissAlert(id: first.id)
+        XCTAssertEqual(store.alertCount, 1)
+        XCTAssertFalse(store.activeAlerts.contains { $0.id == first.id })
+    }
+
+    func testAskAndyStartsAFreshConversationWhenCurrentThreadIsBusy() {
+        let store = fixtures()
+        let original = store.selectedThreadID
+        store.askAndy(prompt: "Investigate Sentry group AHD-123")
+        XCTAssertEqual(store.selectedTab, .chat)
+        XCTAssertNotEqual(store.selectedThreadID, original)
+        XCTAssertEqual(store.draft, "Investigate Sentry group AHD-123")
+        XCTAssertNil(store.currentRun)
     }
 
     func testSendingInAFreeThreadFinishesWithAnAndyReply() async {
@@ -138,5 +161,13 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertEqual(run.status, .waiting)
         XCTAssertEqual(run.approval?.id, "apr_01")
         XCTAssertEqual(run.progress.first?.state, .running)
+
+        let alertJSON = try JSONValue.parse(#"{"id":"al_01","kind":"sentry","severity":"critical","title":"New Sentry group","summary":"A fatal group has 7 events.","targetLabel":"AHD-123","targetUrl":"https://lakeside-games.sentry.io/issues/123/","actionLabel":"Open in Sentry","actionUrl":"https://lakeside-games.sentry.io/issues/123/","prompt":"Investigate AHD-123.","source":"sentry","createdAt":"2026-12-22T09:00:00.000Z","updatedAt":"2026-12-22T09:01:00.000Z","dismissedAt":null}"#)
+        let alert = try XCTUnwrap(AndyWire.alert(alertJSON))
+        XCTAssertEqual(alert.id, "al_01")
+        XCTAssertEqual(alert.severity, .critical)
+        XCTAssertEqual(alert.kindTitle, "Sentry")
+        XCTAssertEqual(alert.actionURL?.absoluteString, "https://lakeside-games.sentry.io/issues/123/")
+        XCTAssertNil(alert.dismissedAt)
     }
 }

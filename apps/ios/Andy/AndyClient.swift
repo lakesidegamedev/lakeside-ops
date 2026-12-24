@@ -273,6 +273,25 @@ final class AndyAPIClient {
         )
     }
 
+    func alerts(status: String = "active", limit: Int = 50) async throws -> JSONValue {
+        try await send(
+            makeRequest(path: "/app/v1/alerts", query: ["status": status, "limit": String(limit)])
+        )
+    }
+
+    func dismissAlert(alertID: String) async throws -> JSONValue {
+        guard !alertID.isEmpty, alertID.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else {
+            throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid alert.", retryable: false)
+        }
+        return try await send(
+            makeRequest(
+                path: "/app/v1/alerts/\(alertID)/dismiss",
+                method: "POST",
+                idempotencyKey: UUID().uuidString
+            )
+        )
+    }
+
     func runEvents(runID: String) -> AsyncThrowingStream<AndyServerEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
@@ -448,6 +467,35 @@ enum AndyWire {
             errorMessage: nonempty(value["error"]["message"]),
             progress: value["progress"].array.compactMap { Self.step($0) },
             approval: value["approval"].object.isEmpty ? nil : Self.approval(value["approval"])
+        )
+    }
+
+    static func httpsURL(_ value: JSONValue) -> URL? {
+        let text = value.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: text), url.scheme?.lowercased() == "https", url.host != nil else { return nil }
+        return url
+    }
+
+    static func alert(_ value: JSONValue) -> AndyAlert? {
+        let id = value["id"].string
+        let title = value["title"].string
+        guard !id.isEmpty, !title.isEmpty else { return nil }
+        let created = date(value["createdAt"]) ?? Date()
+        return AndyAlert(
+            id: id,
+            kind: value["kind"].string,
+            severity: AndyAlertSeverity(wire: value["severity"].string),
+            title: title,
+            summary: value["summary"].string,
+            targetLabel: nonempty(value["targetLabel"]),
+            targetURL: httpsURL(value["targetUrl"]),
+            actionLabel: nonempty(value["actionLabel"]),
+            actionURL: httpsURL(value["actionUrl"]),
+            prompt: nonempty(value["prompt"]),
+            source: nonempty(value["source"]),
+            createdAt: created,
+            updatedAt: date(value["updatedAt"]) ?? created,
+            dismissedAt: date(value["dismissedAt"])
         )
     }
 }

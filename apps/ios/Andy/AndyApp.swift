@@ -3,7 +3,7 @@ import SwiftUI
 @main
 struct AndyApp: App {
     @StateObject private var store: AndyStore
-    @AppStorage("andy-appearance") private var appearance = AndyAppearance.system.rawValue
+    @AppStorage("andy-appearance") private var appearance = AndyAppearance.defaultValue
 
     init() {
         let arguments = ProcessInfo.processInfo.arguments

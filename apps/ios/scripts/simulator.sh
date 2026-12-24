@@ -10,8 +10,9 @@ case "$scheme" in
 esac
 simulator_id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(v["udid"] for k,vs in sorted(d["devices"].items(), reverse=True) if "iOS" in k for v in vs if v["name"].startswith("iPhone")))')
 # Simulator-only ad hoc entitlements let the sign-in test exercise real Keychain storage.
-retry_args=(-parallel-testing-enabled NO -retry-tests-on-failure -test-iterations 3)
+retry_args=(-parallel-testing-enabled NO)
 if [[ "$scheme" == "LakesideOps" ]]; then
+retry_args+=(-retry-tests-on-failure -test-iterations 3)
 test_args=(test)
 case "${OPS_TEST_SCOPE:-full}" in
   full) ;;

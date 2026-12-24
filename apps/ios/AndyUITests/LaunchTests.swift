@@ -36,6 +36,15 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Preview data. No server is connected."].exists)
     }
 
+    func testFixturesExposeSmartAlerts() {
+        let app = fixtureApp()
+        let chip = app.buttons["andy-alert-chip"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        chip.tap()
+        XCTAssertTrue(app.staticTexts["New Sentry group: Checkout timeout"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["andy-alert-ask"].exists)
+    }
+
     func testApprovingTheVisibleDecisionProducesTheReply() {
         let app = fixtureApp()
         theApproveButton(in: app).tap()

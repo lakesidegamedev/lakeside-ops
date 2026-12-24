@@ -1,5 +1,9 @@
 import SwiftUI
+import UIKit
 
+/// Andy's visual system. Light is the default: an off-white canvas, white
+/// cards, soft blue owner bubbles and calm grey assistant bubbles. Dark uses
+/// true black for OLED with small grey steps for raised surfaces.
 enum AndyTheme {
     static func adaptive(_ dark: UInt32, _ light: UInt32) -> Color {
         Color(uiColor: UIColor { traits in
@@ -13,51 +17,49 @@ enum AndyTheme {
         })
     }
 
-    static let backgroundTop = adaptive(0x0D0F1C, 0xF7F8FD)
-    static let backgroundBottom = adaptive(0x131628, 0xEDF0F9)
-    static let card = adaptive(0x1B1E31, 0xFFFFFF)
-    static let raised = adaptive(0x252A44, 0xEEF1F9)
-    static let border = adaptive(0x343A5C, 0xD8DDEB)
-    static let hairline = adaptive(0x2C3150, 0xE1E5F0)
-    static let text = adaptive(0xF1F3FA, 0x171A2B)
-    static let muted = adaptive(0x9CA2BA, 0x646B84)
-    static let accent = adaptive(0x8F99FF, 0x4F46E5)
-    static let selection = adaptive(0xA5B4FC, 0x4338CA)
-    static let onAccent = adaptive(0x0B0D18, 0xFFFFFF)
-    static let healthy = adaptive(0x34D399, 0x16A34A)
-    static let warning = adaptive(0xFBBF24, 0xB45309)
-    static let danger = adaptive(0xF87171, 0xDC2626)
+    static func lightOnly(_ hex: UInt32, alpha: CGFloat) -> Color {
+        Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? .clear
+                : UIColor(
+                    red: CGFloat((hex >> 16) & 255) / 255,
+                    green: CGFloat((hex >> 8) & 255) / 255,
+                    blue: CGFloat(hex & 255) / 255,
+                    alpha: alpha
+                )
+        })
+    }
+
+    static let background = adaptive(0x000000, 0xF8F9FC)
+    static let surface = adaptive(0x111113, 0xFFFFFF)
+    static let raised = adaptive(0x1C1C1E, 0xEEF1F7)
+    static let border = adaptive(0x2A2A2D, 0xE3E7EE)
+    static let hairline = adaptive(0x242428, 0xE7EAF0)
+    static let text = adaptive(0xF2F4F7, 0x16181D)
+    static let muted = adaptive(0x8E8E93, 0x5F6B7A)
+    static let accent = adaptive(0x38BDF8, 0x0284C7)
+    static let accentSoft = adaptive(0x102534, 0xE0F2FE)
+    static let selection = adaptive(0x38BDF8, 0x0284C7)
+    static let onAccent = adaptive(0x06222F, 0xFFFFFF)
+    static let healthy = adaptive(0x21C8A0, 0x0D9488)
+    static let warning = adaptive(0xE3BA88, 0xB26A12)
+    static let danger = adaptive(0xF08A8A, 0xC0392B)
+    static let assistantBubble = adaptive(0x1C1C1E, 0xF0F2F7)
+    static let ownerBubble = adaptive(0x18344E, 0xD6E8FF)
+    static let ownerInk = adaptive(0xEAF6FF, 0x0F2740)
+    static let shadow = lightOnly(0x1B2A3C, alpha: 0.07)
 }
 
 struct AndyAmbientBackground: View {
     var body: some View {
-        GeometryReader { geometry in
-            ZStack {
-                LinearGradient(
-                    colors: [AndyTheme.backgroundTop, AndyTheme.backgroundBottom],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                RadialGradient(
-                    colors: [Color(red: 0.36, green: 0.39, blue: 0.98).opacity(0.34), .clear],
-                    center: .topLeading,
-                    startRadius: 12,
-                    endRadius: max(geometry.size.width * 0.95, 320)
-                )
-                RadialGradient(
-                    colors: [Color(red: 0.08, green: 0.72, blue: 0.74).opacity(0.18), .clear],
-                    center: .bottomTrailing,
-                    startRadius: 12,
-                    endRadius: max(geometry.size.width * 0.9, 300)
-                )
-                RadialGradient(
-                    colors: [Color(red: 0.52, green: 0.29, blue: 0.97).opacity(0.18), .clear],
-                    center: UnitPoint(x: 0.15, y: 0.78),
-                    startRadius: 12,
-                    endRadius: max(geometry.size.width * 0.8, 280)
-                )
-            }
-            .ignoresSafeArea()
+        ZStack {
+            AndyTheme.background
+            RadialGradient(
+                colors: [AndyTheme.accent.opacity(0.10), .clear],
+                center: .top,
+                startRadius: 10,
+                endRadius: 380
+            )
         }
         .ignoresSafeArea()
         .accessibilityHidden(true)
@@ -73,23 +75,133 @@ struct AndyMark: View {
                 .fill(
                     LinearGradient(
                         colors: [
-                            Color(red: 0.32, green: 0.35, blue: 0.96),
-                            Color(red: 0.22, green: 0.74, blue: 0.88)
+                            Color(red: 0.19, green: 0.55, blue: 0.96),
+                            Color(red: 0.14, green: 0.78, blue: 0.72)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
                 )
             Circle()
-                .strokeBorder(Color.white.opacity(0.38), lineWidth: max(1, size * 0.035))
+                .strokeBorder(Color.white.opacity(0.30), lineWidth: max(0.8, size * 0.03))
             Text("A")
-                .font(.system(size: size * 0.46, weight: .bold, design: .rounded))
+                .font(.system(size: size * 0.45, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
                 .offset(y: -size * 0.01)
         }
         .frame(width: size, height: size)
-        .shadow(color: AndyTheme.accent.opacity(0.35), radius: size * 0.16, x: 0, y: size * 0.06)
+        .shadow(color: AndyTheme.accent.opacity(0.22), radius: size * 0.14, x: 0, y: size * 0.05)
         .accessibilityHidden(true)
+    }
+}
+
+enum AndyMotion {
+    static let frozen = ProcessInfo.processInfo.arguments.contains("--uitest-fixtures")
+        || ProcessInfo.processInfo.arguments.contains("--fixtures")
+    static let frozenPhase: Double = 0.6
+
+    static func phase(_ date: Date, period: Double) -> Double {
+        if frozen { return frozenPhase }
+        return (date.timeIntervalSinceReferenceDate / period).truncatingRemainder(dividingBy: 1)
+    }
+}
+
+struct AndySpinner: View {
+    var tint: Color = AndyTheme.accent
+    var size: CGFloat = 16
+    @State private var onScreen = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
+    static let duration: Double = 1.2
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || AndyMotion.frozen || !onScreen || scenePhase != .active)) { context in
+            let phase = AndyMotion.phase(context.date, period: Self.duration)
+            Canvas { canvas, area in
+                let side = min(area.width, area.height)
+                let center = CGPoint(x: area.width / 2, y: area.height / 2)
+                let length = side * 0.25
+                let thickness = max(1.4, side * 0.09)
+                let radius = side * 0.34
+                for index in 0..<12 {
+                    let opacity: Double
+                    if reduceMotion {
+                        opacity = 0.55
+                    } else {
+                        var progress = phase - Double(index) / 12
+                        progress -= progress.rounded(.down)
+                        opacity = 1 - 0.85 * progress
+                    }
+                    let angle = Double(index) * .pi / 6
+                    var bar = canvas
+                    bar.translateBy(x: center.x, y: center.y)
+                    bar.rotate(by: .radians(angle))
+                    let rect = CGRect(x: radius - length / 2, y: -thickness / 2, width: length, height: thickness)
+                    bar.fill(Path(roundedRect: rect, cornerRadius: thickness / 2), with: .color(tint.opacity(opacity)))
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .onAppear { onScreen = true }
+        .onDisappear { onScreen = false }
+        .accessibilityHidden(true)
+    }
+}
+
+struct AndyShimmerText: View {
+    let text: String
+    var full: Color = AndyTheme.text
+    var dim: Color = AndyTheme.muted
+    var active = true
+    @State private var width: CGFloat = 0
+    @State private var onScreen = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
+    static let period: CGFloat = 220
+    static let duration: Double = 2.2
+
+    var body: some View {
+        if !active || reduceMotion {
+            Text(text).foregroundStyle(dim)
+        } else {
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: AndyMotion.frozen || !onScreen || scenePhase != .active)) { context in
+                Text(text).foregroundStyle(style(AndyMotion.phase(context.date, period: Self.duration)))
+            }
+            .background {
+                GeometryReader { geometry in
+                    Color.clear
+                        .onAppear { width = geometry.size.width }
+                        .onChange(of: geometry.size.width) { _, next in width = next }
+                }
+            }
+            .onAppear { onScreen = true }
+            .onDisappear { onScreen = false }
+        }
+    }
+
+    private func style(_ phase: Double) -> AnyShapeStyle {
+        guard width >= 1 else { return AnyShapeStyle(dim) }
+        return AnyShapeStyle(gradient(phase: phase, width: width))
+    }
+
+    private func gradient(phase: Double, width: CGFloat) -> LinearGradient {
+        let start = CGFloat(phase) * period - period
+        let tiles = max(1, Int(((width - start) / period).rounded(.up)))
+        let span = CGFloat(tiles) * period
+        var stops: [Gradient.Stop] = []
+        for index in 0..<tiles {
+            let base = CGFloat(index) / CGFloat(tiles)
+            stops.append(Gradient.Stop(color: dim, location: base))
+            stops.append(Gradient.Stop(color: full, location: base + 0.5 / CGFloat(tiles)))
+        }
+        stops.append(Gradient.Stop(color: dim, location: 1))
+        return LinearGradient(
+            stops: stops,
+            startPoint: UnitPoint(x: start / width, y: 0.5),
+            endPoint: UnitPoint(x: (start + span) / width, y: 0.5)
+        )
     }
 }
 
@@ -99,29 +211,18 @@ private struct AndyGlassModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        if #available(iOS 26.0, *) {
-            if reduceTransparency {
-                content
-                    .background(AndyTheme.card, in: shape)
-                    .clipShape(shape)
-                    .overlay(shape.strokeBorder(AndyTheme.border.opacity(0.65), lineWidth: 0.75))
-            } else {
-                // One Liquid Glass layer. Stacking glass or shadows on top
-                // turns the surface milky and doubles the edges.
-                content
-                    .clipShape(shape)
-                    .glassEffect(.regular, in: shape)
-            }
-        } else {
-            content
-                .background {
-                    shape.fill(AndyTheme.card.opacity(reduceTransparency ? 0.98 : 0.58))
+        content
+            .background {
+                if reduceTransparency {
+                    shape.fill(AndyTheme.surface)
+                } else {
+                    shape.fill(AndyTheme.surface.opacity(0.94))
                         .background(.ultraThinMaterial, in: shape)
                 }
-                .clipShape(shape)
-                .overlay(shape.strokeBorder(AndyTheme.border.opacity(0.55), lineWidth: 0.75))
-                .shadow(color: Color.black.opacity(0.18), radius: 16, x: 0, y: 6)
-        }
+            }
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(AndyTheme.border.opacity(0.75), lineWidth: 0.75))
+            .shadow(color: AndyTheme.shadow, radius: 14, x: 0, y: 4)
     }
 }
 
@@ -130,8 +231,9 @@ private struct AndyCardModifier: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
-            .background(AndyTheme.card.opacity(0.88), in: shape)
-            .overlay(shape.strokeBorder(AndyTheme.border.opacity(0.42), lineWidth: 0.75))
+            .background(AndyTheme.surface, in: shape)
+            .overlay(shape.strokeBorder(AndyTheme.border.opacity(0.7), lineWidth: 0.75))
+            .shadow(color: AndyTheme.shadow, radius: 8, x: 0, y: 2)
     }
 }
 
@@ -184,7 +286,7 @@ struct AndyStatusPill: View {
         .foregroundStyle(status.color)
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
-        .background(status.color.opacity(0.13), in: Capsule())
+        .background(status.color.opacity(0.12), in: Capsule())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Status: \(status.title)")
     }

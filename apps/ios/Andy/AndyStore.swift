@@ -9,12 +9,15 @@ final class AndyStore: ObservableObject {
     @Published var threads: [AndyThread] = []
     @Published var messages: [String: [AndyMessage]] = [:]
     @Published var runs: [AndyRun] = []
+    @Published var alerts: [AndyAlert] = []
     @Published var selectedThreadID: String?
     @Published var selectedTab: AndyTab = .chat
     @Published var connectError: String?
     @Published var pairing = false
     @Published var restoring = false
     @Published var lastError: String?
+    @Published var draft = ""
+    @Published var focusComposerToken = 0
 
     private(set) var fixtureMode = false
     var simulateLatency = true
@@ -44,12 +47,15 @@ final class AndyStore: ObservableObject {
     private func applyMe(_ value: JSONValue, fallbackHost: String) {
         let server = value["server"]
         let device = value["device"]
+        let capabilities = value["capabilities"]
+        let alertsCapability = capabilities["alerts"]
         connection = AndyConnection(
             serverName: nonempty(server["name"]) ?? "Andy",
             host: fallbackHost,
             deviceName: nonempty(device["name"]) ?? "iPhone",
             apiVersion: Int(server["apiVersion"].number ?? 1),
-            isPreview: false
+            isPreview: false,
+            alertsEnabled: alertsCapability == .null ? true : alertsCapability.bool
         )
     }
 
@@ -65,8 +71,10 @@ final class AndyStore: ObservableObject {
         threads = []
         messages = [:]
         runs = []
+        alerts = []
         selectedThreadID = nil
         selectedTab = .chat
+        draft = ""
         fixtureMode = false
         restoring = false
     }
@@ -101,6 +109,12 @@ final class AndyStore: ObservableObject {
             return approval
         }
     }
+
+    var activeAlerts: [AndyAlert] {
+        alerts.filter { $0.dismissedAt == nil }
+    }
+
+    var alertCount: Int { activeAlerts.count }
 
     var needsYouCount: Int { pendingApprovals.count }
 
@@ -204,8 +218,10 @@ final class AndyStore: ObservableObject {
         threads = []
         messages = [:]
         runs = []
+        alerts = []
         selectedThreadID = nil
         selectedTab = .chat
+        draft = ""
     }
 
     func createThread() {
@@ -435,19 +451,19 @@ final class AndyStore: ObservableObject {
         }
     }
 
-    func respond(approvalID: String, choiceID: String) async {
+    @discardableResult
+    func respond(approvalID: String, choiceID: String) async -> Bool {
         if fixtureMode {
-            await respondFixture(approvalID: approvalID, choiceID: choiceID)
-        } else {
-            await respondLive(approvalID: approvalID, choiceID: choiceID)
+            return await respondFixture(approvalID: approvalID, choiceID: choiceID)
         }
+        return await respondLive(approvalID: approvalID, choiceID: choiceID)
     }
 
-    private func respondFixture(approvalID: String, choiceID: String) async {
+    private func respondFixture(approvalID: String, choiceID: String) async -> Bool {
         guard let runIndex = runs.firstIndex(where: { $0.approval?.id == approvalID }),
               var approval = runs[runIndex].approval,
               approval.status == .pending,
-              let choice = approval.choices.first(where: { $0.id == choiceID }) else { return }
+              let choice = approval.choices.first(where: { $0.id == choiceID }) else { return false }
         let now = Date()
         let threadID = runs[runIndex].threadID
         approval.revision += 1
@@ -466,7 +482,7 @@ final class AndyStore: ObservableObject {
             }
             _ = appendMessage("Understood. I will not take that step.", threadID: threadID, at: now)
             refreshThreadSummary(threadID)
-            return
+            return true
         }
 
         var updated = approval
@@ -506,13 +522,14 @@ final class AndyStore: ObservableObject {
         } else {
             await completeApprovalRun(runID: runID, threadID: threadID, messageID: replyID)
         }
+        return true
     }
 
-    private func respondLive(approvalID: String, choiceID: String) async {
+    private func respondLive(approvalID: String, choiceID: String) async -> Bool {
         guard let client,
               let run = runs.first(where: { $0.approval?.id == approvalID }),
               let approval = run.approval,
-              approval.status == .pending else { return }
+              approval.status == .pending else { return false }
         lastError = nil
         do {
             let value = try await client.respondApproval(
@@ -521,7 +538,7 @@ final class AndyStore: ObservableObject {
                 expectedRevision: String(approval.revision)
             )
             guard let updated = AndyWire.approval(value["approval"]),
-                  let index = runs.firstIndex(where: { $0.id == updated.runID }) else { return }
+                  let index = runs.firstIndex(where: { $0.id == updated.runID }) else { return false }
             runs[index].approval = updated
             runs[index].updatedAt = Date()
             if runs[index].status == .waiting { runs[index].status = .running }
@@ -530,9 +547,64 @@ final class AndyStore: ObservableObject {
             if runTasks[updated.runID] == nil {
                 followLiveRun(runID: updated.runID, threadID: threadID)
             }
+            return true
         } catch let error as AndyAPIError where error.status == 409 {
             await refreshLiveRun(runID: run.id, threadID: run.threadID)
             lastError = error.message
+            return false
+        } catch {
+            failLive(error)
+            return false
+        }
+    }
+
+    func askAndy(prompt: String) {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        selectedTab = .chat
+        let busy = currentRun != nil || activeRun(in: selectedThreadID ?? "") != nil
+        if selectedThreadID == nil || busy {
+            if fixtureMode {
+                createFixtureThread()
+                draft = trimmed
+                focusComposerToken += 1
+            } else {
+                Task { [weak self] in
+                    guard let self else { return }
+                    _ = await self.createLiveThread(title: "New conversation", select: true)
+                    self.draft = trimmed
+                    self.focusComposerToken += 1
+                }
+            }
+        } else {
+            draft = trimmed
+            focusComposerToken += 1
+        }
+    }
+
+    func refreshAlerts() async {
+        guard connected, !fixtureMode, connection?.alertsEnabled != false, let client else { return }
+        do {
+            let value = try await client.alerts(status: "active", limit: 50)
+            alerts = value["items"].array.compactMap(AndyWire.alert)
+        } catch let error as AndyAPIError where error.status == 404 {
+            return
+        } catch let error as AndyAPIError where error.status == 401 {
+            failLive(error)
+        } catch {
+            return
+        }
+    }
+
+    func dismissAlert(id: String) async {
+        if fixtureMode {
+            alerts.removeAll { $0.id == id }
+            return
+        }
+        guard let client else { return }
+        do {
+            _ = try await client.dismissAlert(alertID: id)
+            alerts.removeAll { $0.id == id }
         } catch {
             failLive(error)
         }
@@ -633,6 +705,7 @@ final class AndyStore: ObservableObject {
 
     private func loadInitial() async {
         await refreshLiveOverview()
+        await refreshAlerts()
         if let selectedThreadID {
             await loadMessages(selectedThreadID)
         }
@@ -1108,6 +1181,41 @@ final class AndyStore: ObservableObject {
                     AndyProgressStep(id: "step_deploy_1", label: "Checking the live worker build", state: .failed, at: ago(minutes: 56))
                 ],
                 approval: nil
+            )
+        ]
+
+        alerts = [
+            AndyAlert(
+                id: "al_sentry_fixture",
+                kind: "sentry",
+                severity: .critical,
+                title: "New Sentry group: Checkout timeout",
+                summary: "Fatal group AHD-123 has 7 events in the last hour. Most affected players never reach the payment step.",
+                targetLabel: "AHD-123",
+                targetURL: URL(string: "https://lakeside-games.sentry.io/issues/123/"),
+                actionLabel: "Open in Sentry",
+                actionURL: URL(string: "https://lakeside-games.sentry.io/issues/123/"),
+                prompt: "Investigate Sentry group AHD-123 (Checkout timeout) and report the cause.",
+                source: "sentry",
+                createdAt: ago(minutes: 12),
+                updatedAt: ago(minutes: 12),
+                dismissedAt: nil
+            ),
+            AndyAlert(
+                id: "al_promote_fixture",
+                kind: "promote",
+                severity: .warning,
+                title: "Stuck promote: development -> main",
+                summary: "PR #1234 has waited 22m after required checks passed with a migration change. A developer needs to approve the release batch.",
+                targetLabel: "PR #1234",
+                targetURL: URL(string: "https://github.com/lakesidegamedev/AHDGame/pull/1234"),
+                actionLabel: "Open PR",
+                actionURL: URL(string: "https://github.com/lakesidegamedev/AHDGame/pull/1234"),
+                prompt: "Diagnose stuck promote PR #1234 at a1b2c3d4 and report what still blocks the release.",
+                source: "staff_proactive",
+                createdAt: ago(minutes: 22),
+                updatedAt: ago(minutes: 5),
+                dismissedAt: nil
             )
         ]
 

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AndyRootView: View {
     @EnvironmentObject private var store: AndyStore
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
@@ -33,7 +34,7 @@ struct AndyRootView: View {
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         AndyDock(selection: $store.selectedTab)
-                            .padding(.horizontal, 10)
+                            .padding(.horizontal, 12)
                             .padding(.bottom, 8)
                     }
                 }
@@ -42,5 +43,12 @@ struct AndyRootView: View {
             }
         }
         .task { await store.restore() }
+        .task(id: "\(scenePhase)-\(store.connected)") {
+            guard scenePhase == .active, store.connected, !store.fixtureMode else { return }
+            while !Task.isCancelled {
+                await store.refreshAlerts()
+                try? await Task.sleep(for: .seconds(25))
+            }
+        }
     }
 }

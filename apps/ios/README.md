@@ -111,11 +111,13 @@ app. It is a separate app target and bundle identifier (`net.lakesidegames.andy`
 that talks to the owner API in `andy/docs/app-api.md`.
 
 The app pairs with an Andy server using a one-time code, keeps its device token
-in Keychain, and loads live conversations, streamed replies, Activity runs and
-exact approvals. Chat, Activity and You use the Liquid Glass look on iOS 26 and
-an `ultraThinMaterial` fallback on iOS 17 to 25. Launch with
-`--uitest-fixtures`, or tap **Preview the app shell** in a Debug build, to use
-the fixture data instead of a server.
+in Keychain, and loads live conversations, streamed replies, Activity runs,
+smart approvals and actionable production alerts. Chat, Activity and You use a
+light, rounded Gemini/Muse-style layout with an OLED black option, a clean
+floating composer and dock, and block-aware Markdown. Approvals show the exact
+question, pinned scope and safe choices; alerts carry the evidence, one action
+or an Ask Andy draft. Launch with `--uitest-fixtures`, or tap **Preview the app
+shell** in a Debug build, to use the fixture data instead of a server.
 
 ```sh
 xcodegen generate
