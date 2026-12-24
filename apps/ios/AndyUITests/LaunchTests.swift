@@ -19,6 +19,7 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.textFields["andy-server"].exists)
         XCTAssertTrue(app.textFields["andy-pairing-code"].exists)
         XCTAssertTrue(app.buttons["andy-connect"].exists)
+        attach("connect", app: app)
     }
 
     func testPreviewOpensChatActivityAndYou() {
@@ -43,6 +44,27 @@ final class LaunchTests: XCTestCase {
         chip.tap()
         XCTAssertTrue(app.staticTexts["New Sentry group: Checkout timeout"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["andy-alert-ask"].exists)
+    }
+
+    func testCapturePreviewScreens() {
+        let app = fixtureApp()
+        XCTAssertTrue(app.staticTexts["andy-connection-mode"].waitForExistence(timeout: 5))
+        attach("chat", app: app)
+
+        XCTAssertTrue(app.buttons["andy-alert-chip"].exists)
+        app.buttons["andy-alert-chip"].tap()
+        XCTAssertTrue(app.staticTexts["New Sentry group: Checkout timeout"].waitForExistence(timeout: 5))
+        attach("alerts", app: app)
+        app.buttons["Done"].firstMatch.tap()
+
+        XCTAssertTrue(app.buttons["andy-dock-activity"].waitForExistence(timeout: 5))
+        app.buttons["andy-dock-activity"].tap()
+        XCTAssertTrue(app.staticTexts["andy-run-title-run_running"].waitForExistence(timeout: 5))
+        attach("activity", app: app)
+
+        app.buttons["andy-dock-settings"].tap()
+        XCTAssertTrue(app.staticTexts["andy-settings-connection"].waitForExistence(timeout: 5))
+        attach("settings", app: app)
     }
 
     func testApprovingTheVisibleDecisionProducesTheReply() {
@@ -76,5 +98,12 @@ final class LaunchTests: XCTestCase {
         if !button.isHittable { app.swipeUp() }
         XCTAssertTrue(button.isHittable)
         return button
+    }
+
+    private func attach(_ name: String, app: XCUIApplication) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 }
