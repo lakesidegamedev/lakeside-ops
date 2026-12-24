@@ -54,6 +54,48 @@ function fakeFetch(map) {
   };
 }
 
+test("resolveIssue PUTs status resolved and returns the issue receipt", async () => {
+  const calls = [];
+  const c = s.createClient({ token: "write-token", fetchImpl: async (url, init) => {
+    calls.push({ url: String(url), init });
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({
+      id: 7893282855, shortId: "A-HOUSE-DIVIDED-8K", status: "resolved", title: "Module.eL", permalink: "https://lakeside-games.sentry.io/issues/7893282855/",
+    }) };
+  } });
+  const out = await s.resolveIssue(c, "A-HOUSE-DIVIDED-8K");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://sentry.io/api/0/organizations/lakeside-games/issues/A-HOUSE-DIVIDED-8K/");
+  assert.equal(calls[0].init.method, "PUT");
+  assert.equal(calls[0].init.headers.Authorization, "Bearer write-token");
+  assert.equal(calls[0].init.headers["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(calls[0].init.body), { status: "resolved" });
+  assert.deepEqual(out, {
+    requested: "A-HOUSE-DIVIDED-8K", id: "7893282855", shortId: "A-HOUSE-DIVIDED-8K",
+    status: "resolved", title: "Module.eL", permalink: "https://lakeside-games.sentry.io/issues/7893282855/",
+  });
+});
+
+test("resolveIssues dedupes, preserves order and reports per-issue failures", async () => {
+  const seen = [];
+  const c = s.createClient({ token: "write-token", fetchImpl: async (url, init) => {
+    seen.push(String(url));
+    if (String(url).includes("BAD-ID")) return { ok: false, status: 404, headers: { get: () => null }, json: async () => ({}) };
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ id: "1", shortId: String(url).split("/").slice(-2)[0], status: "resolved", title: "t" }) };
+  } });
+  const out = await s.resolveIssues(c, ["A-HOUSE-DIVIDED-8K", " A-HOUSE-DIVIDED-8K ", "A-HOUSE-DIVIDED-59", "BAD-ID"], { concurrency: 2 });
+  assert.equal(out.requested, 3);
+  assert.equal(out.resolved, 2);
+  assert.equal(out.failed, 1);
+  assert.equal(seen.length, 3, "duplicate ids collapse to one request");
+  assert.deepEqual(out.results.map(r => r.requested), ["A-HOUSE-DIVIDED-8K", "A-HOUSE-DIVIDED-59", "BAD-ID"]);
+  assert.equal(out.results[0].ok, true);
+  assert.equal(out.results[2].ok, false);
+  assert.match(out.results[2].error, /404/);
+  assert.equal(out.results[2].status, 404);
+  await assert.rejects(() => s.resolveIssues(c, []), /at least one/);
+  await assert.rejects(() => s.resolveIssues(c, Array.from({ length: 201 }, (_, i) => `ID-${i}`)), /max 200/);
+});
+
 test("client maps 401 and 429 to clear errors", async () => {
   const c401 = s.createClient({ token: "t", fetchImpl: fakeFetch(() => ({ status: 401 })) });
   await assert.rejects(() => c401.get("/x"), /401/);

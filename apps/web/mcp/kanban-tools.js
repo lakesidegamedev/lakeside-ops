@@ -51,10 +51,10 @@ function registerKanbanTools(server, { auth, jsonResult, errorResult, store = sh
 
   server.tool(
     "kanban_brief",
-    "Start here. Short brief: the board rules, your own open cards (pass actor), cards released for going quiet, blocked, in progress, next, shipped in 3 days, monitor heartbeats and recent progress.",
+    "Start here. Compact brief: rules, your own open cards (pass actor), ready unowned work to pick up, released cards, blocked, in progress, next, shipped in 3 days, monitors and recent progress.",
     {
       product: z.string().optional().describe(`${PRODUCT_HELP} Omit for every product.`),
-      limit: z.number().int().min(1).max(50).optional().default(10),
+      limit: z.number().int().min(1).max(50).optional().default(8),
       actor: ACTOR,
     },
     async ({ product, limit, actor }) => guarded((k) => decorateBrief(k.brief({ product, limit, actor }), ticketStatus)),

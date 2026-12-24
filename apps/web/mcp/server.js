@@ -311,8 +311,8 @@ async function main() {
       "Hybrid (semantic + keyword + exact symbol) retrieval over the indexed A House Divided codebase, engineering docs, and player wiki: the index the Ask service answers from. Returns the chunks that would reach an answer model (path, part, source kind, revision, score, text) plus the file list. Ground a code or mechanics question here before reading files by hand; pass subQueries for a multi-part question.",
       {
         question: z.string().describe("Natural-language question, or a symbol or file name"),
-        topK: z.number().int().min(1).max(24).optional().default(8),
-        maxChars: z.number().int().min(2000).max(120000).optional().default(30000)
+        topK: z.number().int().min(1).max(24).optional().default(4),
+        maxChars: z.number().int().min(2000).max(120000).optional().default(10000)
           .describe("Character budget for returned chunk text; chunks that do not fit are dropped, as in Ask"),
         claimType: z.enum(["mechanic", "intent", "player_help", "general"]).optional()
           .describe("Which source kind wins conflicts (code for mechanics, docs for intent, wiki for player help); inferred from the question when omitted"),
@@ -347,8 +347,8 @@ async function main() {
       "Exact-match lookup in the Ask code index for literal symbols, phrases, and paths named in the question (constants, function names, file names). Cheaper and stricter than code_search; use it when you already know the identifier.",
       {
         question: z.string().describe("Text containing the identifiers, phrases, or paths to match literally"),
-        limit: z.number().int().min(1).max(20).optional().default(8),
-        maxChars: z.number().int().min(2000).max(60000).optional().default(18000),
+        limit: z.number().int().min(1).max(20).optional().default(3),
+        maxChars: z.number().int().min(2000).max(60000).optional().default(10000),
         source: z.enum(["dev", "prod"]).optional().default("dev").describe("dev (development branch, default) or prod (main)"),
       },
       async ({ question, limit, maxChars, source }) => {
@@ -367,7 +367,7 @@ async function main() {
       "Read one indexed source file from the Ask code index by repository path (the `path` a code_search hit reports), reassembled from its chunks in order. Use after code_search to see the whole file rather than the retrieved slice. Code files only; secrets and key material are never indexed.",
       {
         path: z.string().describe("Repository-relative path, e.g. src/lib/turn/billLifecycle/configs/us.ts"),
-        maxChars: z.number().int().min(2000).max(120000).optional().default(40000),
+        maxChars: z.number().int().min(2000).max(120000).optional().default(16000),
         source: z.enum(["dev", "prod"]).optional().default("dev").describe("dev (development branch, default) or prod (main)"),
       },
       async ({ path: filePath, maxChars, source }) => {

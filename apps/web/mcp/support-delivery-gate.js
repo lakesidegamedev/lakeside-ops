@@ -26,4 +26,29 @@ function deliveryRefusal(ticket, number) {
 // and posts nothing new. A same-status call is still a deliberate correction.
 const keepsPriorReceipt = (ticket, prior, status) => Boolean(prior && ticket && ticket.status === "resolved" && status === "closed");
 
-module.exports = { channelGone, deliveryRefusal, keepsPriorReceipt };
+const ANDY_DISCORD_ID = "1579255494751686809";
+
+function snowflake(value) {
+  return typeof value === "string" && value.length >= 17 && value.length <= 22 &&
+    [...value].every(character => character >= "0" && character <= "9");
+}
+
+async function andyDeliveryReceipt(channel, id, text, { token = process.env.DISCORD_BOT_TOKEN, request = fetch } = {}) {
+  if (!token || !snowflake(channel) || !snowflake(id)) return null;
+  try {
+    const response = await request(`https://discord.com/api/v10/channels/${channel}/messages/${id}`, {
+      headers: { authorization: `Bot ${token}` }, signal: AbortSignal.timeout(8000), redirect: "error"
+    });
+    if (!response.ok) return null;
+    const message = await response.json();
+    if (message.id !== id || message.channel_id !== channel || message.author?.id !== ANDY_DISCORD_ID ||
+        !message.author.bot || message.webhook_id || message.content !== text) return null;
+    const postedAt = new Date(message.timestamp);
+    if (!Number.isFinite(postedAt.getTime())) return null;
+    return { status: "posted", via: "andy-discord", messageId: id, channelId: channel, postedAt };
+  } catch {
+    return null;
+  }
+}
+
+module.exports = { andyDeliveryReceipt, channelGone, deliveryRefusal, keepsPriorReceipt };

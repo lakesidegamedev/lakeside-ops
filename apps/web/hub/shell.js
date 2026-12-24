@@ -52,7 +52,7 @@ const HUB_TOKENS = `
   --surface:#111317;--surface-2:#161a1f;--surface-3:#1c2127;
   --glass-1:rgb(var(--ink)/.02);--glass-2:rgb(var(--ink)/.04);--glass-3:rgb(var(--ink)/.07);--glass-hover:rgb(var(--ink)/.05);
   --border:rgb(var(--ink)/.07);--border-2:rgb(var(--ink)/.12);--border-3:rgb(var(--ink)/.2);
-  --text:#eceef1;--text-2:#a3aab3;--text-3:#6c747e;
+  --text:#eceef1;--text-2:#a3aab3;--text-3:#7e8792;
   --accent:#4cc2d4;--accent-2:#7dd3e0;--accent-soft:rgba(76,194,212,.12);--accent-hover:#7dd3e0;--on-accent:#04262c;
   --green:#3fb950;--green-soft:rgba(63,185,80,.12);--amber:#d29922;--amber-soft:rgba(210,153,34,.12);
   --red:#f85149;--red-soft:rgba(248,81,73,.12);--blue:#58a6ff;--purple:#a371f7;--pink:#f472b6;
@@ -60,7 +60,7 @@ const HUB_TOKENS = `
   --pill-mix:white;
   --e1:0 1px 0 rgb(var(--ink)/.03) inset;--e2:0 1px 0 rgb(var(--ink)/.03) inset,0 8px 24px -12px rgba(0,0,0,.5);--e3:0 24px 60px -20px rgba(0,0,0,.7);
   --hi:0 1px 0 rgb(var(--ink)/.03) inset;--shadow-sm:none;--shadow:var(--e2);
-  --ring:0 0 0 2px var(--bg-0),0 0 0 4px rgba(76,194,212,.45);
+  --ring:0 0 0 2px var(--bg-0),0 0 0 4px color-mix(in srgb,var(--accent) 45%,transparent);
   --font:'Geist',ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;
   --mono:'Geist Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
   --r-xs:5px;--r-sm:6px;--r-md:9px;--r-lg:12px;--r-xl:16px;--r-full:999px;
@@ -72,7 +72,7 @@ const HUB_TOKENS = `
   --bg-0:#f6f7f9;--bg-1:#eef0f3;--bg:#f6f7f9;
   --surface:#ffffff;--surface-2:#f4f6f8;--surface-3:#e9ecf0;
   --border:rgb(var(--ink)/.09);--border-2:rgb(var(--ink)/.15);--border-3:rgb(var(--ink)/.26);
-  --text:#0f1419;--text-2:#4a5462;--text-3:#7e8895;
+  --text:#0f1419;--text-2:#4a5462;--text-3:#67727f;
   --accent:#0b8597;--accent-2:#0a6f7e;--accent-soft:rgba(11,133,151,.1);--accent-hover:#0a6f7e;--on-accent:#fff;
   --green:#1a7f37;--amber:#9a6700;--red:#cf222e;--blue:#0969da;--purple:#8250df;--pink:#bf3989;
   --pill-mix:black;
@@ -89,7 +89,7 @@ html{-webkit-text-size-adjust:100%}
 body.hub{margin:0;font:400 13px/1.5 var(--font);background:var(--bg-0);color:var(--text);letter-spacing:-.006em;-webkit-font-smoothing:antialiased;min-height:100vh;padding-top:var(--hub-h)}
 body.hub a{color:inherit;text-decoration:none}
 body.hub button,body.hub input,body.hub select{font:inherit;color:inherit}
-body.hub ::selection{background:rgba(76,194,212,.24)}
+body.hub ::selection{background:color-mix(in srgb,var(--accent) 26%,transparent)}
 body.hub :focus-visible{outline:none;box-shadow:var(--ring);border-radius:var(--r-sm)}
 body.hub ::-webkit-scrollbar{width:10px;height:10px}
 body.hub ::-webkit-scrollbar-thumb{background:rgb(var(--ink)/.1);border-radius:999px;border:2px solid transparent;background-clip:padding-box}
@@ -274,4 +274,54 @@ ${HUB_JS}
 </body></html>`;
 }
 
-module.exports = { VIEWS, viewFor, HUB_CSS, HUB_JS, HUB_H, renderHubBar, renderHubPage, esc, FONTS };
+// Standalone notice used for sign-in redirects, access denials, missing pages
+// and load errors. Rendered both as a normal page and inside the report viewer
+// iframe (embed=true), so it never leaves a raw "Forbidden" or JSON fragment.
+const NOTICE_CSS = `
+html,body{margin:0;min-height:100%;background:var(--bg-0);color:var(--text)}
+body{min-height:100vh;display:grid;place-items:center;padding:24px;font:400 13px/1.5 var(--font);letter-spacing:-.006em;-webkit-font-smoothing:antialiased}
+body.embed{padding:16px}
+.n-page{width:min(460px,100%);background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);padding:26px 26px 22px;box-shadow:var(--e2)}
+body.embed .n-page{width:min(390px,100%);box-shadow:none;padding:22px 22px 18px}
+.n-brand{display:flex;align-items:center;gap:8px;margin-bottom:22px;font-size:13px;font-weight:450;color:var(--text)}
+.n-brand img{width:22px;height:22px;border-radius:5px;display:block}
+.n-brand b{font-weight:620;color:var(--accent)}
+.n-kicker{font:650 10px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin-bottom:9px}
+.n-page h1{margin:0 0 8px;font-size:22px;font-weight:600;letter-spacing:-.03em;line-height:1.2;color:var(--text)}
+body.embed .n-page h1{font-size:19px}
+.n-page p{margin:0;color:var(--text-2);font-size:13px;line-height:1.65;max-width:46ch}
+.n-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+.n-btn{display:inline-flex;align-items:center;justify-content:center;height:34px;padding:0 14px;border-radius:var(--r-sm);border:1px solid var(--border-2);background:var(--surface-2);color:var(--text);font:600 12.5px var(--font);text-decoration:none;transition:background var(--t),border-color var(--t)}
+.n-btn:hover{background:var(--surface-3);border-color:var(--border-3);color:var(--text)}
+.n-btn.primary{background:var(--accent);border-color:transparent;color:var(--on-accent)}
+.n-btn.primary:hover{background:var(--accent-2);color:var(--on-accent)}
+.n-btn:focus-visible{outline:none;box-shadow:var(--ring)}
+.n-foot{margin-top:18px;padding-top:13px;border-top:1px solid var(--border);font-size:11.5px;line-height:1.55;color:var(--text-3)}
+.n-foot a{color:var(--text-2);text-decoration:none}
+.n-foot a:hover{color:var(--text)}
+@media(prefers-reduced-motion:reduce){.n-btn{transition:none}}
+`;
+
+function renderHubNotice({ status = 403, kicker = "Lakeside Ops", title = "", heading = "", message = "", actions = [], footer = "", embed = false } = {}) {
+  const safe = (v) => esc(v);
+  const actionHtml = actions.map((a) => {
+    const cls = a.primary ? "n-btn primary" : "n-btn";
+    const target = a.top ? ' target="_top"' : "";
+    return `<a class="${cls}" href="${safe(a.href || "#")}"${target}>${safe(a.label || "Continue")}</a>`;
+  }).join("");
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${safe(title || heading || "Lakeside Ops")} · Lakeside Ops</title>${THEME_HEAD}
+<style>${TOKENS_CSS}${HUB_TOKENS}${NOTICE_CSS}</style></head>
+<body class="${embed ? "embed" : ""}">
+<main class="n-page" role="main" data-status="${Number(status) || 403}">
+  <div class="n-brand"><img src="/ops-mark.svg" alt="">Lakeside <b>Ops</b></div>
+  <div class="n-kicker">${safe(kicker)}</div>
+  <h1>${safe(heading || "Something went wrong")}</h1>
+  <p>${safe(message)}</p>
+  ${actionHtml ? `<div class="n-actions">${actionHtml}</div>` : ""}
+  ${footer ? `<div class="n-foot">${footer}</div>` : ""}
+</main>
+</body></html>`;
+}
+
+module.exports = { VIEWS, viewFor, HUB_CSS, HUB_JS, HUB_H, HUB_TOKENS, renderHubBar, renderHubPage, renderHubNotice, esc, FONTS };

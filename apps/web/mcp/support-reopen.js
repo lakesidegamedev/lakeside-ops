@@ -1,20 +1,21 @@
 "use strict";
 const crypto = require("node:crypto");
 const tracker = require("./support-tracker");
-const { discord, CATEGORY, channelSlug } = require("./support-create-ticket");
+const { discord, CATEGORY, channelSlug, buildTicketChannelOverwrites } = require("./support-create-ticket");
 const GUILD = process.env.AHD_GUILD_ID || "1465445442987888743";
 const CATEGORY_ID = process.env.AHD_TICKET_CATEGORY_ID || "1483979826967744534";
 const terminal = (status) => ["closed", "resolved", "rejected", "wont_fix"].includes(status);
 const locks = new Set();
 
 function privatePermissions(category, botId, reporterId) {
-  const rows = (category.permission_overwrites || []).filter((o) => o.type === 0 || o.id === botId).map(({ id, type, allow, deny }) => ({ id, type, allow, deny }));
-  const everyone = rows.find((o) => o.id === GUILD);
-  if (everyone) { everyone.allow = String(BigInt(everyone.allow || 0) & ~1024n); everyone.deny = String(BigInt(everyone.deny || 0) | 1024n); }
-  else rows.push({ id: GUILD, type: 0, allow: "0", deny: "1024" });
-  if (!rows.some((o) => o.id === botId)) rows.push({ id: botId, type: 1, allow: "101392", deny: "0" });
-  rows.push({ id: reporterId, type: 1, allow: "101376", deny: "0" });
-  return rows;
+  return buildTicketChannelOverwrites({
+    guildId: GUILD,
+    category,
+    botId,
+    reporterId,
+    botAllow: "101392",
+    reporterAllow: "101376",
+  });
 }
 
 async function reopenTicket({ Tickets, number, receiptId, reason, by, ticketPublicUrl, discordImpl = discord, now = () => new Date() }) {

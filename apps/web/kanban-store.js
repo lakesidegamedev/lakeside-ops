@@ -42,10 +42,13 @@ const LANES = [...OPEN_LANES, "done"];
 const IMPACTS = ["high", "medium", "low"];
 const REPORT_EVENTS = ["started", "progress", "blocked", "decision_requested", "completed"];
 const STALE_DAYS = 5;
-// Board hygiene (owner, 2026-11-03, from the kanban audit).
+// Board hygiene (owner, 2026-11-03, updated 2026-12-18).
 const RELEASE_DAYS = 3;     // Now cards with no update for this long go back to Next
 const EXPIRE_DAYS = 90;     // untouched local backlog cards close as expired
 const INBOX_AFTER_DAYS = 1; // unassigned, untouched Next cards fall back to Inbox
+const NEXT_UNOWNED_DAYS = 3; // released/unowned Next cards quiet this long fall back to Inbox
+const ALERT_EXPIRE_DAYS = 14; // untouched alert cards in inbox/backlog close as expired
+const INBOX_EXPIRE_DAYS = 30; // untouched non-project local inbox cards close as expired
 const WIP_CAP = Number(process.env.KANBAN_WIP_CAP || 3);
 const WIP_EXEMPT = /^(keir|system|github-sync)\b/;
 const MONITOR_EVENT_EVERY_MS = 60 * 60_000;
@@ -1041,11 +1044,12 @@ function openKanban(dbPath = defaultDbPath(), { now = () => new Date() } = {}) {
   }
 
   // What an agent (or person) needs at the start of work, short: your own
-  // cards, what was released for going quiet, what is blocked, what is in
-  // progress, what is next, and what shipped. Monitors are one line each.
+  // cards, what is ready to pick up, what is blocked, what is in progress,
+  // and what shipped. Monitors are one line each.
   function brief({ product, limit = 10, actor = null } = {}) {
     const slug = product ? resolveProduct(product) : null;
     const me = normalizeActor(actor);
+    const compactLimit = Math.min(limit, 5);
     const pick = (opts) => list({ ...opts, product: slug || undefined, include_monitors: false, limit }).items.map(line);
     const line = (it) => ({ id: it.id, title: it.title, product: it.product, lane: it.lane, owner: it.assigned_to, impact: it.impact,
       age_days: it.age_days, stale: it.stale, ...(it.activity ? { activity: it.stale_reason } : {}), progress: looksLikeJson(it.progress_summary) ? "" : String(it.progress_summary || "").slice(0, 160), github: it.github ? `${it.github.repo}#${it.github.number}` : null,
@@ -1055,10 +1059,17 @@ function openKanban(dbPath = defaultDbPath(), { now = () => new Date() } = {}) {
     const stamp = iso();
     const scoped = slug ? "AND e.product = ?" : "";
     const sp = slug ? [slug] : [];
+    const readyRows = db.prepare(`SELECT * FROM kanban_items
+      WHERE lane IN ('next', 'inbox') AND kind != 'monitor' AND alert_key IS NULL AND (assigned_to IS NULL OR assigned_to = '')
+      ${slug ? "AND product = ?" : ""}
+      ORDER BY CASE impact WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,
+        CASE lane WHEN 'next' THEN 0 ELSE 1 END, updated_at DESC
+      LIMIT ?`).all(...sp, Math.min(limit, 8));
+    const ready = readyRows.map((row) => line(present(row)));
     return {
       scope: slug || "all products",
       generated_at: stamp,
-      rules: `Add with start:true before you write code, with your actor (Now means someone is on it). Name the source a card comes from: ticket (a card stays open as a follow-up when its ticket closes; send ticket_role own only for a card that is purely the ticket's status or question, which then closes with it), pull_request (set still_owed if work remains after the merge), alert_key for monitors. Automatic counts are not cards: see mcp_capability_requests. A Now card with no progress for ${ACTIVITY_HOURS} hours goes back to Next, unassigned. Send actor as your name (claude, codex, keir, muse, deepseek), with :session if several run at once. Cap: ${WIP_CAP} cards in progress per actor. Cards quiet ${RELEASE_DAYS} days go back to Next automatically. completed needs evidence_url or no_evidence_reason. Ask the owner in chat, never in a card.`,
+      rules: `Check ready first and claim matching work instead of duplicating it. Add with start:true (plus actor) only for multi-step or queued work; skip the board for trivial fixes under 15 minutes. Link ticket (ticket_role own only if purely the ticket), pull_request (with still_owed if post-merge work remains), or alert_key so cards close automatically. Cap: ${WIP_CAP} cards in progress per actor; quiet ${ACTIVITY_HOURS}h/${RELEASE_DAYS}d cards release to Next. Ask the owner in chat, never in a card.`,
       lanes: laneHealth(slug),
       counts: {
         now: count("lane = 'now'"), next: count("lane = 'next'"), blocked: count("lane = 'blocked'"),
@@ -1066,26 +1077,28 @@ function openKanban(dbPath = defaultDbPath(), { now = () => new Date() } = {}) {
         shipped_3d: count("lane = 'done' AND closed_at >= ?", since3),
       },
       ...(me ? { mine: list({ assigned_to: me, product: slug || undefined, include_monitors: false, limit }).items.filter((it) => it.lane !== "done").map(line) } : {}),
+      ready,
       released: db.prepare(`SELECT e.item_id AS id, i.title, e.summary, e.created_at FROM kanban_events e JOIN kanban_items i ON i.id = e.item_id
-        WHERE e.event_type = 'released' AND e.created_at >= ? ${scoped} ORDER BY e.created_at DESC LIMIT ?`).all(since3, ...sp, limit),
+        WHERE e.event_type = 'released' AND e.created_at >= ? ${scoped} ORDER BY e.created_at DESC LIMIT ?`).all(since3, ...sp, compactLimit),
       blocked: pick({ lane: "blocked" }),
       now: pick({ lane: "now" }),
       next: pick({ lane: "next" }),
-      shipped: db.prepare(`SELECT id, title, product, evidence_url, closed_at FROM kanban_items WHERE lane = 'done' AND closed_at >= ? ${slug ? "AND product = ?" : ""} ORDER BY closed_at DESC LIMIT ?`).all(since3, ...sp, limit),
+      shipped: db.prepare(`SELECT id, title, product, evidence_url, closed_at FROM kanban_items WHERE lane = 'done' AND closed_at >= ? ${slug ? "AND product = ?" : ""} ORDER BY closed_at DESC LIMIT ?`).all(since3, ...sp, compactLimit),
       monitors: db.prepare("SELECT id, title, last_progress_at FROM kanban_items WHERE kind = 'monitor' AND lane != 'done' ORDER BY title").all()
         .map((m) => ({ id: m.id, title: m.title, last_heartbeat: m.last_progress_at })),
       recent: db.prepare(`SELECT e.item_id, i.title, e.product, e.event_type, e.actor, e.summary, e.evidence_url, e.created_at
         FROM kanban_events e LEFT JOIN kanban_items i ON i.id = e.item_id
         WHERE e.event_type IN ('started','progress','blocked','completed','released') AND (i.kind IS NULL OR i.kind != 'monitor') ${scoped}
-        ORDER BY e.created_at DESC, e.id DESC LIMIT ?`).all(...sp, limit)
+        ORDER BY e.created_at DESC, e.id DESC LIMIT ?`).all(...sp, compactLimit)
         .map((e) => ({ ...e, summary: looksLikeJson(e.summary) ? "" : String(e.summary || "").slice(0, 200) })),
     };
   }
 
   // Daily hygiene, safe to run often: release quiet Now cards, move unowned
-  // untouched Next cards to the inbox, expire long-untouched local backlog,
+  // Next cards to the inbox, expire stale alerts and untouched local backlog/inbox,
   // and fold kind synonyms into the fixed vocabulary.
-  function maintain({ releaseDays = RELEASE_DAYS, expireDays = EXPIRE_DAYS, inboxAfterDays = INBOX_AFTER_DAYS } = {}) {
+  function maintain({ releaseDays = RELEASE_DAYS, expireDays = EXPIRE_DAYS, inboxAfterDays = INBOX_AFTER_DAYS,
+    releasedInboxDays = NEXT_UNOWNED_DAYS, alertExpireDays = ALERT_EXPIRE_DAYS, inboxExpireDays = INBOX_EXPIRE_DAYS } = {}) {
     const at = now().getTime();
     const stamp = iso();
     const before = (days) => new Date(at - days * DAY_MS).toISOString();
@@ -1105,10 +1118,25 @@ function openKanban(dbPath = defaultDbPath(), { now = () => new Date() } = {}) {
         out.released += 1;
       }
       const touched = "SELECT 1 FROM kanban_events e WHERE e.item_id = kanban_items.id AND e.event_type IN ('started','progress','blocked','completed','released')";
-      for (const row of db.prepare(`SELECT id, product FROM kanban_items WHERE lane = 'next' AND (assigned_to IS NULL OR assigned_to = '') AND created_at < ? AND NOT EXISTS (${touched})`).all(before(inboxAfterDays))) {
-        db.prepare("UPDATE kanban_items SET lane = 'inbox' WHERE id = ?").run(row.id);
+      for (const row of db.prepare(`SELECT id, product FROM kanban_items WHERE lane = 'next' AND kind != 'monitor' AND (assigned_to IS NULL OR assigned_to = '') AND created_at < ? AND NOT EXISTS (${touched})`).all(before(inboxAfterDays))) {
+        db.prepare("UPDATE kanban_items SET lane = 'inbox', updated_at = ? WHERE id = ?").run(stamp, row.id);
         logEvent({ item_id: row.id, product: row.product, event_type: "moved", actor: "system", summary: "lane next -> inbox (no owner, never picked up)", created_at: stamp });
         out.inboxed += 1;
+      }
+      for (const row of db.prepare(`SELECT id, product FROM kanban_items WHERE lane = 'next' AND kind != 'monitor' AND (assigned_to IS NULL OR assigned_to = '') AND updated_at < ? AND EXISTS (${touched})`).all(before(releasedInboxDays))) {
+        db.prepare("UPDATE kanban_items SET lane = 'inbox', updated_at = ? WHERE id = ?").run(stamp, row.id);
+        logEvent({ item_id: row.id, product: row.product, event_type: "moved", actor: "system", summary: `lane next -> inbox (unowned and quiet for ${releasedInboxDays}+ days)`, created_at: stamp });
+        out.inboxed += 1;
+      }
+      for (const row of db.prepare("SELECT id, product FROM kanban_items WHERE lane IN ('inbox', 'backlog') AND kind != 'monitor' AND alert_key IS NOT NULL AND updated_at < ?").all(before(alertExpireDays))) {
+        db.prepare("UPDATE kanban_items SET lane = 'done', closed_at = ?, updated_at = ? WHERE id = ?").run(stamp, stamp, row.id);
+        logEvent({ item_id: row.id, product: row.product, event_type: "expired", actor: "system", summary: `Alert untouched for ${alertExpireDays}+ days; closed. Reopen by moving it to a lane.`, created_at: stamp });
+        out.expired += 1;
+      }
+      for (const row of db.prepare("SELECT id, product FROM kanban_items WHERE lane = 'inbox' AND source = 'local' AND alert_key IS NULL AND kind != 'monitor' AND (class IS NULL OR class != 'project') AND (assigned_to IS NULL OR assigned_to = '') AND updated_at < ?").all(before(inboxExpireDays))) {
+        db.prepare("UPDATE kanban_items SET lane = 'done', closed_at = ?, updated_at = ? WHERE id = ?").run(stamp, stamp, row.id);
+        logEvent({ item_id: row.id, product: row.product, event_type: "expired", actor: "system", summary: `Inbox card untouched for ${inboxExpireDays}+ days; closed. Reopen by moving it to a lane.`, created_at: stamp });
+        out.expired += 1;
       }
       for (const row of db.prepare("SELECT id, product FROM kanban_items WHERE lane = 'backlog' AND source = 'local' AND updated_at < ?").all(before(expireDays))) {
         db.prepare("UPDATE kanban_items SET lane = 'done', closed_at = ?, updated_at = ? WHERE id = ?").run(stamp, stamp, row.id);

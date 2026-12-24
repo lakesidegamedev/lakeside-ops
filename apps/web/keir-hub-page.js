@@ -86,7 +86,8 @@ const CSS = `
 
 /* chart */
 .kh-chart{position:relative;padding:4px 18px 4px}
-.kh-chart svg{width:100%;height:210px;display:block;overflow:visible}
+.kh-chart svg{width:100%;height:210px;display:block;overflow:visible;font-family:var(--font)}
+.kh-chart svg text{font-variant-numeric:tabular-nums;pointer-events:none}
 .kh-chart .bar{transform-box:fill-box;transform-origin:50% 100%;transition:opacity .18s}
 .kh-chart.grow .bar{animation:khGrow .7s var(--kh-ease) both;animation-delay:calc(var(--i) * 18ms)}
 @keyframes khGrow{from{transform:scaleY(0)}to{transform:scaleY(1)}}
@@ -415,8 +416,8 @@ const chip=r=>r?'<span class="kh-chip"><span class="sw" style="background:var(--
 const st=s=>'<span class="kh-st '+esc(s)+'">'+(ICON[s]||ICON.queued)+esc(s[0].toUpperCase()+s.slice(1))+'</span>';
 const go='<svg class="go" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 3.5L10.5 8 6 12.5"/></svg>';
 function tween(el,to,fmt){const from=+el.dataset.v||0;el.dataset.v=to;if(!first&&!reduce&&isFinite(to)&&Math.round(to)!==Math.round(from))bump(el,to-from);if(reduce||from===to||!isFinite(to)){el.textContent=fmt(to);return}const t0=performance.now(),d=650;(function f(t){const p=Math.min(1,(t-t0)/d),e=1-Math.pow(1-p,3);el.textContent=fmt(from+(to-from)*e);if(p<1)requestAnimationFrame(f)})(t0)}
-function spark(vals,color){const w=200,h=26,max=Math.max(1,...vals);const pts=vals.map((v,i)=>[i*(w/(vals.length-1||1)),h-2-(v/max)*(h-4)]);const d=pts.map((p,i)=>(i?'L':'M')+p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ');
-  return '<svg class="spark" viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none"><path d="'+d+' L'+w+','+h+' L0,'+h+' Z" fill="'+color+'" opacity=".12"/><path d="'+d+'" fill="none" stroke="'+color+'" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>'}
+function spark(vals,color){const w=200,h=26,n=vals.length,max=Math.max(1,...vals),total=vals.reduce((a,v)=>a+(v||0),0);const pts=vals.map((v,i)=>[n>1?i*(w/(n-1)):w/2,h-2-((v||0)/max)*(h-4)]);const d=pts.map((p,i)=>(i?'L':'M')+p[0].toFixed(1)+','+p[1].toFixed(1)).join(' '),last=pts[pts.length-1]||[w,h-2],base=h-1;
+  return '<svg class="spark" viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none" role="img" aria-label="Activations per hour, last 24 hours: '+total.toLocaleString()+' total"><line x1="0" y1="'+base+'" x2="'+w+'" y2="'+base+'" stroke="'+color+'" stroke-opacity=".22" vector-effect="non-scaling-stroke"/><path d="'+d+' L'+last[0].toFixed(1)+','+h+' L0,'+h+' Z" fill="'+color+'" opacity=".12"/><path d="'+d+'" fill="none" stroke="'+color+'" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/><circle cx="'+last[0].toFixed(1)+'" cy="'+last[1].toFixed(1)+'" r="2.2" fill="'+color+'" stroke="var(--surface)" stroke-width="1.2" vector-effect="non-scaling-stroke"/></svg>'}
 function hero(s){const k=s.kpis,act=s.activity;const tot=act.map(b=>RUN.concat(['other']).reduce((a,r)=>a+(b[r]||0),0));
   const mixW=[['running',k.running,'var(--st-good)'],['queued',k.queued,'var(--accent)'],['waiting',k.waiting,'var(--text-3)'],['blocked',k.blocked,'var(--st-crit)']];
   const el=$('#kh-hero');if(!el.dataset.built){el.dataset.built=1;setHtml(el,
@@ -441,22 +442,25 @@ function chart(b){const el=$('#kh-chart');
   const tot=RUN.concat(['other']).map(r=>[r,b.reduce((a,x)=>a+(x[r]||0),0)]);
   setHtml($('#kh-legend'),tot.filter(t=>t[1]>0||t[0]!=='other').map(t=>'<span><i style="background:var(--run-'+t[0]+')"></i>'+RL[t[0]]+' <em>'+t[1]+'</em></span>').join('')+'<span class="kh-muted">'+b.reduce((a,x)=>a+x.failed,0)+' not ok</span>');
   if(table){setHtml(el,'<div class="kh-rows">'+b.slice().reverse().filter(x=>RUN.some(r=>x[r])).map(x=>'<div class="kh-row" style="grid-template-columns:90px repeat(4,1fr) 80px;cursor:default"><b>'+new Date(x.at).toLocaleTimeString([], {hour:'numeric'})+'</b>'+RUN.map(r=>'<span>'+chip(r)+' '+(x[r]||0)+'</span>').join('')+'<span class="kh-muted">'+x.failed+' not ok</span></div>').join('')+'</div>');return}
-  const W=1000,H=210,pl=30,pb=22,pt=10,iw=W-pl,ih=H-pb-pt,n=b.length,bw=iw/n,gap=Math.max(3,bw*.26);
-  const sums=b.map(x=>RUN.concat(['other']).reduce((a,r)=>a+(x[r]||0),0));const max=Math.max(4,...sums);const nice=Math.ceil(max/4)*4;const y=v=>pt+ih-(v/nice)*ih;
-  let g='';for(const t of [0,nice/2,nice]){g+='<line x1="'+pl+'" x2="'+W+'" y1="'+y(t)+'" y2="'+y(t)+'" stroke="var(--text)" stroke-opacity=".07"/><text x="'+(pl-8)+'" y="'+(y(t)+4)+'" text-anchor="end" font-size="11" fill="var(--text-3)">'+t+'</text>'}
+  if(!b.length){setHtml(el,'<div class="kh-pb kh-empty">No activations recorded in the last 24 hours.</div>');return}
+  const W=1000,H=210,pl=44,pb=22,pt=12,iw=W-pl,ih=H-pb-pt,n=b.length,bw=iw/n,gap=Math.max(3,bw*.26);
+  const sums=b.map(x=>RUN.concat(['other']).reduce((a,r)=>a+(x[r]||0),0));const max=Math.max(1,...sums),raw=max/4,mag=Math.pow(10,Math.floor(Math.log10(raw))),norm=raw/mag,step=Math.max(1,(norm<=1?1:norm<=2?2:norm<=2.5?2.5:norm<=5?5:10)*mag),nice=Math.ceil(max/step)*step;const y=v=>pt+ih-(v/nice)*ih;const fmt=v=>Number.isInteger(v)?v.toLocaleString():v.toFixed(1);
+  let g='';for(let t=0;t<=nice+1e-9;t+=step){const major=t===0;g+='<line x1="'+pl+'" x2="'+W+'" y1="'+y(t)+'" y2="'+y(t)+'" stroke="var(--text)" stroke-opacity="'+(major?.16:.07)+'"/><text x="'+(pl-8)+'" y="'+(y(t)+4)+'" text-anchor="end" font-size="11" fill="var(--text-3)">'+fmt(t)+'</text>'}
+  const avg=sums.reduce((a,v)=>a+v,0)/n,avgTxt=avg>=10?avg.toFixed(0):avg>=1?avg.toFixed(1):avg.toFixed(2);
+  if(avg>0&&avg<nice)g+='<line x1="'+pl+'" x2="'+W+'" y1="'+y(avg)+'" y2="'+y(avg)+'" stroke="var(--accent)" stroke-opacity=".5" stroke-dasharray="4 5"/><text x="'+(W-2)+'" y="'+(y(avg)-5)+'" text-anchor="end" font-size="11" fill="var(--accent)">avg '+avgTxt+'/h</text>';
   b.forEach((x,i)=>{const x0=pl+i*bw+gap/2,w=bw-gap;let acc=0;let col='<g class="col" data-i="'+i+'"><rect class="band" x="'+(pl+i*bw)+'" y="'+pt+'" width="'+bw+'" height="'+ih+'" rx="6"/>';
     const segs=RUN.concat(['other']).filter(r=>x[r]);const r4=Math.min(4,w/2);
     segs.forEach((r,j)=>{const v=x[r],top=j===segs.length-1;const y1=y(acc+v),y0=y(acc);acc+=v;const h=Math.max(0,y0-y1-(top?0:2));
       col+=top?'<path class="bar" style="--i:'+i+'" fill="var(--run-'+r+')" d="M'+x0+','+(y1+h)+' V'+(y1+Math.min(r4,h))+' Q'+x0+','+y1+' '+(x0+r4)+','+y1+' H'+(x0+w-r4)+' Q'+(x0+w)+','+y1+' '+(x0+w)+','+(y1+Math.min(r4,h))+' V'+(y1+h)+' Z"/>'
         :'<rect class="bar" style="--i:'+i+'" fill="var(--run-'+r+')" x="'+x0+'" y="'+(y1+2)+'" width="'+w+'" height="'+h+'"/>'});
-    if(i%3===0)col+='<text x="'+(x0+w/2)+'" y="'+(H-4)+'" text-anchor="middle" font-size="11" fill="var(--text-3)">'+new Date(x.at).toLocaleTimeString([], {hour:'numeric'})+'</text>';
+    if(i%6===0||i===n-1)col+='<text x="'+(x0+w/2)+'" y="'+(H-4)+'" text-anchor="middle" font-size="11" fill="var(--text-3)">'+new Date(x.at).toLocaleTimeString([], {hour:'numeric'})+'</text>';
     g+=col+'</g>'});
-  setHtml(el,'<svg viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none" role="img" aria-label="Activations per hour by runner, last 24 hours">'+g+'</svg><div class="kh-tip" id="kh-tip"></div>');
+  setHtml(el,'<svg viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none" role="img" aria-label="Activations per hour by runner, last 24 hours. '+sums.reduce((a,v)=>a+v,0)+' total, '+avgTxt+' average per hour.">'+g+'</svg><div class="kh-tip" id="kh-tip"></div>');
   if(first&&!reduce){el.classList.add('grow');setTimeout(()=>el.classList.remove('grow'),1400)}
   const svg=el.querySelector('svg'),tip=$('#kh-tip');
   svg.addEventListener('mousemove',e=>{const c=e.target.closest('.col');svg.querySelectorAll('.col.hot').forEach(x=>x!==c&&x.classList.remove('hot'));if(!c){svg.classList.remove('hovering');tip.classList.remove('on');return}
     c.classList.add('hot');svg.classList.add('hovering');const x=b[+c.dataset.i],t=sums[+c.dataset.i];
-    setHtml(tip,'<b>'+new Date(x.at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})+' · '+t+' activation'+(t===1?'':'s')+'</b>'+RUN.concat(['other']).filter(r=>x[r]).map(r=>'<div><span><i style="display:inline-block;width:8px;height:8px;border-radius:2.5px;background:var(--run-'+r+')"></i>'+RL[r]+'</span><span>'+x[r]+'</span></div>').join('')+(x.failed?'<div><span>Not ok</span><span>'+x.failed+'</span></div>':'')+(t?'<div><span>Average</span><span>'+dur(x.ms/t)+'</span></div>':''));
+    setHtml(tip,'<b>'+new Date(x.at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})+' · '+t+' activation'+(t===1?'':'s')+'</b>'+RUN.concat(['other']).filter(r=>x[r]).map(r=>'<div><span><i style="display:inline-block;width:8px;height:8px;border-radius:2.5px;background:var(--run-'+r+')"></i>'+RL[r]+'</span><span>'+x[r]+'</span></div>').join('')+(x.failed?'<div><span>Not ok</span><span>'+x.failed+'</span></div>':'')+(t?'<div><span>Average duration</span><span>'+dur(x.ms/t)+'</span></div>':''));
     const box=el.getBoundingClientRect();tip.style.left=Math.min(box.width-190,Math.max(0,e.clientX-box.left+14))+'px';tip.style.top=Math.max(0,e.clientY-box.top-30)+'px';tip.classList.add('on')});
   svg.addEventListener('mouseleave',()=>{svg.classList.remove('hovering');svg.querySelectorAll('.col.hot').forEach(x=>x.classList.remove('hot'));tip.classList.remove('on')});
 }
