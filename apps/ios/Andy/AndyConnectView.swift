@@ -31,29 +31,27 @@ struct AndyConnectView: View {
 
                     VStack(alignment: .leading, spacing: 16) {
                         fieldLabel("Server")
-                        field {
-                            TextField("https://andy.example.com", text: $server)
-                                .keyboardType(.URL)
-                                .textContentType(.URL)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .focused($focused, equals: .server)
-                                .submitLabel(.next)
-                                .onSubmit { focused = .code }
-                                .accessibilityIdentifier("andy-server")
-                        }
+                        TextField("https://andy.example.com", text: $server)
+                            .keyboardType(.URL)
+                            .textContentType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .focused($focused, equals: .server)
+                            .submitLabel(.next)
+                            .onSubmit { focused = .code }
+                            .andyField()
+                            .accessibilityIdentifier("andy-server")
 
                         fieldLabel("Pairing code")
-                        field {
-                            TextField("ABCD-EFGH", text: $code)
-                                .textContentType(.oneTimeCode)
-                                .textInputAutocapitalization(.characters)
-                                .autocorrectionDisabled()
-                                .focused($focused, equals: .code)
-                                .submitLabel(.go)
-                                .onSubmit { connect() }
-                                .accessibilityIdentifier("andy-pairing-code")
-                        }
+                        TextField("ABCD-EFGH", text: $code)
+                            .textContentType(.oneTimeCode)
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled()
+                            .focused($focused, equals: .code)
+                            .submitLabel(.go)
+                            .onSubmit { connect() }
+                            .andyField()
+                            .accessibilityIdentifier("andy-pairing-code")
 
                         if let error = store.connectError {
                             Label(error, systemImage: "exclamationmark.triangle.fill")
@@ -122,19 +120,6 @@ struct AndyConnectView: View {
         .foregroundStyle(AndyTheme.text)
     }
 
-    private func field<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        content()
-            .font(.body)
-            .foregroundStyle(AndyTheme.text)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 48)
-            .background(AndyTheme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(AndyTheme.border.opacity(0.55), lineWidth: 0.75)
-            )
-    }
-
     private func fieldLabel(_ text: String) -> some View {
         Text(text)
             .font(.caption.weight(.semibold))
@@ -151,5 +136,26 @@ struct AndyConnectView: View {
             await store.connect(server: server, code: code)
             busy = false
         }
+    }
+}
+
+private struct AndyFieldModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.body)
+            .foregroundStyle(AndyTheme.text)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 48)
+            .background(AndyTheme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(AndyTheme.border.opacity(0.55), lineWidth: 0.75)
+            )
+    }
+}
+
+private extension View {
+    func andyField() -> some View {
+        modifier(AndyFieldModifier())
     }
 }

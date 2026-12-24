@@ -55,7 +55,7 @@ struct AndyChatView: View {
                             .accessibilityHidden(true)
                         Text(headerStatusText)
                             .font(.caption2.weight(.medium))
-                            .foregroundStyle(headerStatusColor == AndyTheme.muted ? AndyTheme.muted : headerStatusColor)
+                            .foregroundStyle(headerStatusColor)
                             .lineLimit(1)
                             .accessibilityIdentifier("andy-connection-mode")
                     }
