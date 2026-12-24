@@ -19,6 +19,10 @@ on:
         description: Skip simulator tests (only for code that already passed them)
         type: boolean
         default: false
+      skip_lakeside_simulator:
+        description: Skip the Lakeside Ops simulator suite (Andy-only checks)
+        type: boolean
+        default: false
       test_scope:
         description: Simulator suite to run before signing the exact checkout
         type: choice
@@ -54,7 +58,7 @@ jobs:
 
   simulator:
     needs: changes
-    if: ${{ needs.changes.outputs.run == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.skip_simulator) }}
+    if: ${{ needs.changes.outputs.run == 'true' && !(github.event_name == 'workflow_dispatch' && (inputs.skip_simulator || inputs.skip_lakeside_simulator)) }}
     runs-on: macos-26
     defaults:
       run:
