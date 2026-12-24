@@ -179,7 +179,7 @@ struct AndyApproval: Identifiable, Equatable {
             return url
         }
         let parts = raw.split(separator: "#")
-        guard parts.count == 2, let number = Int(parts[1]), number > 0 else { return nil }
+        guard parts.count == 2, let number = Int(String(parts[1])), number > 0 else { return nil }
         let repo = String(parts[0])
         guard repo.contains("/"), !repo.contains(" "), let url = URL(string: "https://github.com/\(repo)/pull/\(number)") else { return nil }
         return url
