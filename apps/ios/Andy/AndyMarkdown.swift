@@ -130,7 +130,10 @@ struct AndyTimeMark: View {
 
     private var label: String {
         let seconds = Date().timeIntervalSince(date)
-        if seconds >= 0, seconds < 18 * 3600 {
+        if seconds >= -15, seconds < 60 {
+            return "Just now"
+        }
+        if seconds >= 60, seconds < 18 * 3600 {
             let formatter = RelativeDateTimeFormatter()
             formatter.unitsStyle = .full
             return formatter.localizedString(for: date, relativeTo: Date())

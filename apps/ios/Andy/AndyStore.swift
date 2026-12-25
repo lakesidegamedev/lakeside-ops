@@ -596,6 +596,30 @@ final class AndyStore: ObservableObject {
         }
     }
 
+    func refreshRuns() async {
+        guard connected, !fixtureMode, let client else { return }
+        do {
+            let runsValue = try await client.runs(status: "recent", limit: 50)
+            let fetched = runsValue["items"].array.compactMap(AndyWire.run)
+            for run in fetched {
+                if let existing = runs.first(where: { $0.id == run.id }),
+                   existing.status.isActive,
+                   runTasks[run.id] != nil,
+                   run.status.isActive {
+                    continue
+                }
+                upsertRun(run)
+            }
+            for thread in threads {
+                refreshThreadSummary(thread.id)
+            }
+        } catch let error as AndyAPIError where error.status == 401 {
+            failLive(error)
+        } catch {
+            return
+        }
+    }
+
     func dismissAlert(id: String) async {
         if fixtureMode {
             alerts.removeAll { $0.id == id }
@@ -782,13 +806,13 @@ final class AndyStore: ObservableObject {
         messages[threadID] = list
     }
 
-    private func ensureStreamingMessage(messageID: String, threadID: String, runID: String) {
+    private func ensureStreamingMessage(messageID: String, threadID: String, runID: String, at: Date = Date()) {
         var list = messages[threadID] ?? []
         if let index = list.firstIndex(where: { $0.id == messageID }) {
             list[index].runID = runID
             list[index].status = .streaming
         } else {
-            list.append(AndyMessage(id: messageID, role: .andy, text: "", at: Date(), status: .streaming, runID: runID))
+            list.append(AndyMessage(id: messageID, role: .andy, text: "", at: at, status: .streaming, runID: runID))
         }
         messages[threadID] = list
     }
@@ -856,27 +880,27 @@ final class AndyStore: ObservableObject {
 
     private func applyLiveEvent(_ event: AndyServerEvent, runID: String, threadID: String) {
         let data = event.data
-        let now = Date()
+        let eventAt = AndyWire.date(data["at"]) ?? Date()
         switch event.name {
         case "run.started":
             if let index = runs.firstIndex(where: { $0.id == runID }) {
                 if runs[index].status == .queued { runs[index].status = .running }
-                runs[index].updatedAt = now
+                runs[index].updatedAt = eventAt
             }
             refreshThreadSummary(threadID)
         case "message.started":
             guard let messageID = nonempty(data["messageId"]) else { break }
             streamingMessageIDs[runID] = messageID
-            ensureStreamingMessage(messageID: messageID, threadID: threadID, runID: runID)
+            ensureStreamingMessage(messageID: messageID, threadID: threadID, runID: runID, at: eventAt)
         case "message.delta":
             guard let delta = nonempty(data["delta"]) else { break }
             guard let messageID = nonempty(data["messageId"]) ?? streamingMessageIDs[runID] else { break }
             streamingMessageIDs[runID] = messageID
-            ensureStreamingMessage(messageID: messageID, threadID: threadID, runID: runID)
+            ensureStreamingMessage(messageID: messageID, threadID: threadID, runID: runID, at: eventAt)
             if var list = messages[threadID], let index = list.firstIndex(where: { $0.id == messageID }) {
                 list[index].text += delta
                 list[index].status = .streaming
-                list[index].at = now
+                list[index].at = eventAt
                 messages[threadID] = list
             }
         case "message.completed":
@@ -886,12 +910,12 @@ final class AndyStore: ObservableObject {
             if var list = messages[threadID], let index = list.firstIndex(where: { $0.id == messageID }) {
                 list[index].text = text
                 list[index].status = status
-                list[index].at = now
+                list[index].at = eventAt
                 list[index].runID = runID
                 messages[threadID] = list
             } else {
                 messages[threadID, default: []].append(
-                    AndyMessage(id: messageID, role: .andy, text: text, at: now, status: status, runID: runID)
+                    AndyMessage(id: messageID, role: .andy, text: text, at: eventAt, status: status, runID: runID)
                 )
             }
             streamingMessageIDs[runID] = nil
@@ -906,14 +930,14 @@ final class AndyStore: ObservableObject {
                     runs[index].progress = Array(runs[index].progress.suffix(10))
                 }
             }
-            runs[index].updatedAt = now
+            runs[index].updatedAt = eventAt
         case "approval.requested":
             guard let approval = AndyWire.approval(data["approval"]),
                   let index = runs.firstIndex(where: { $0.id == runID }) else { break }
             runs[index].approval = approval
             runs[index].status = .waiting
-            runs[index].updatedAt = now
-            touchThread(threadID, at: now)
+            runs[index].updatedAt = eventAt
+            touchThread(threadID, at: eventAt)
             refreshThreadSummary(threadID)
         case "approval.resolved":
             guard let approvalID = nonempty(data["approvalId"]),
@@ -929,34 +953,34 @@ final class AndyStore: ObservableObject {
             if runs[index].status == .waiting && (status == .approved || status == .rejected) {
                 runs[index].status = .running
             }
-            runs[index].updatedAt = now
+            runs[index].updatedAt = eventAt
             refreshThreadSummary(threadID)
         case "run.completed":
             guard let index = runs.firstIndex(where: { $0.id == runID }) else { break }
             runs[index].status = .done
-            runs[index].endedAt = now
-            runs[index].updatedAt = now
+            runs[index].endedAt = eventAt
+            runs[index].updatedAt = eventAt
             runs[index].errorMessage = nil
             if let messageID = nonempty(data["messageId"]) { runs[index].resultMessageID = messageID }
             if runs[index].approval?.status == .pending { runs[index].approval?.status = .withdrawn }
-            touchThread(threadID, at: now)
+            touchThread(threadID, at: eventAt)
             refreshThreadSummary(threadID)
         case "run.failed":
             guard let index = runs.firstIndex(where: { $0.id == runID }) else { break }
             runs[index].status = .failed
-            runs[index].endedAt = now
-            runs[index].updatedAt = now
+            runs[index].endedAt = eventAt
+            runs[index].updatedAt = eventAt
             runs[index].errorMessage = nonempty(data["error"]["message"]) ?? "Andy could not finish this run."
             if runs[index].approval?.status == .pending { runs[index].approval?.status = .withdrawn }
-            touchThread(threadID, at: now)
+            touchThread(threadID, at: eventAt)
             refreshThreadSummary(threadID)
         case "run.cancelled":
             guard let index = runs.firstIndex(where: { $0.id == runID }) else { break }
             runs[index].status = .cancelled
-            runs[index].endedAt = now
-            runs[index].updatedAt = now
+            runs[index].endedAt = eventAt
+            runs[index].updatedAt = eventAt
             if runs[index].approval?.status == .pending { runs[index].approval?.status = .withdrawn }
-            touchThread(threadID, at: now)
+            touchThread(threadID, at: eventAt)
             refreshThreadSummary(threadID)
         default:
             break

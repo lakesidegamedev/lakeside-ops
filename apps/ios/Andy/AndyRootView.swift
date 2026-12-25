@@ -47,6 +47,7 @@ struct AndyRootView: View {
             guard scenePhase == .active, store.connected, !store.fixtureMode else { return }
             while !Task.isCancelled {
                 await store.refreshAlerts()
+                await store.refreshRuns()
                 try? await Task.sleep(for: .seconds(25))
             }
         }

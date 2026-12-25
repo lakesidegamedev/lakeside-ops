@@ -161,7 +161,16 @@ struct AndyChatView: View {
                         if AndyTimeMark.shows(row.message, after: row.previous) {
                             AndyTimeMark(date: row.message.at)
                         }
-                        AndyMessageRow(message: row.message)
+                        AndyMessageRow(
+                            message: row.message,
+                            canContinue: store.currentRun == nil
+                                && row.message.id == visibleMessages.last?.id
+                                && row.message.status == .failed
+                                && !row.message.text.isEmpty,
+                            onContinue: {
+                                Task { await store.send("Continue from where you left off.") }
+                            }
+                        )
                             .id("msg-\(row.message.id)")
                     }
 
@@ -366,6 +375,8 @@ private struct AndyChatEmptyState: View {
 
 private struct AndyMessageRow: View {
     let message: AndyMessage
+    var canContinue: Bool = false
+    var onContinue: (() -> Void)? = nil
 
     var body: some View {
         if message.role == .owner {
@@ -404,10 +415,22 @@ private struct AndyMessageRow: View {
                                 )
                         )
                     if message.status == .failed || message.status == .cancelled {
-                        Text(message.status == .failed ? "Could not finish" : "Stopped")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(message.status == .failed ? AndyTheme.danger : AndyTheme.muted)
-                            .padding(.leading, 8)
+                        HStack(spacing: 10) {
+                            Text(message.status == .failed ? "Could not finish" : "Stopped")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(message.status == .failed ? AndyTheme.danger : AndyTheme.muted)
+                            if canContinue, let onContinue {
+                                Button("Continue", action: onContinue)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(AndyTheme.accent)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(AndyTheme.accent.opacity(0.12), in: Capsule())
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("andy-continue-run")
+                            }
+                        }
+                        .padding(.leading, 8)
                     }
                 }
                 Spacer(minLength: 28)
