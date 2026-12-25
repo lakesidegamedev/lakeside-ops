@@ -18,6 +18,10 @@ final class AndyStore: ObservableObject {
     @Published var lastError: String?
     @Published var draft = ""
     @Published var focusComposerToken = 0
+    @Published var desktopSession: AndyDesktopSession?
+    @Published var desktopLoading = false
+    @Published var desktopError: String?
+    @Published var desktopReloadToken = 0
 
     private(set) var fixtureMode = false
     var simulateLatency = true
@@ -75,6 +79,9 @@ final class AndyStore: ObservableObject {
         selectedThreadID = nil
         selectedTab = .chat
         draft = ""
+        desktopSession = nil
+        desktopLoading = false
+        desktopError = nil
         fixtureMode = false
         restoring = false
     }
@@ -631,6 +638,45 @@ final class AndyStore: ObservableObject {
             alerts.removeAll { $0.id == id }
         } catch {
             failLive(error)
+        }
+    }
+
+    func loadDesktopSession(force: Bool = false) async {
+        if fixtureMode {
+            desktopError = nil
+            desktopLoading = false
+            return
+        }
+        if !force, let existing = desktopSession {
+            if let expiresAt = existing.expiresAt {
+                if expiresAt.timeIntervalSinceNow > 600 { return }
+            } else {
+                return
+            }
+        }
+        guard let client else {
+            desktopError = "Connect to Andy first to open the live desktop."
+            return
+        }
+        desktopLoading = true
+        desktopError = nil
+        do {
+            let value = try await client.desktopLink(ttlSeconds: 86400)
+            guard let session = AndyWire.desktopSession(value) else {
+                desktopError = "Andy returned an invalid desktop link."
+                desktopLoading = false
+                return
+            }
+            desktopSession = session
+            desktopReloadToken += 1
+            desktopLoading = false
+        } catch {
+            desktopLoading = false
+            if let api = error as? AndyAPIError, api.status == 401 {
+                failLive(api)
+            } else {
+                desktopError = message(for: error)
+            }
         }
     }
 

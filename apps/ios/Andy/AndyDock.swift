@@ -34,6 +34,7 @@ struct AndyDock: View {
                 Text(tab.title)
                     .font(.footnote.weight(.semibold))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 if tab == .activity && store.needsYouCount > 0 {
                     Text("\(store.needsYouCount)")
                         .font(.caption2.weight(.bold))

@@ -169,5 +169,21 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertEqual(alert.kindTitle, "Sentry")
         XCTAssertEqual(alert.actionURL?.absoluteString, "https://lakeside-games.sentry.io/issues/123/")
         XCTAssertNil(alert.dismissedAt)
+
+        let desktopJSON = try JSONValue.parse(#"{"url":"https://andy.lakesidegames.net/desktop/?token=1798267484.abc","expiresAt":"2026-12-26T06:44:44.000Z"}"#)
+        let desktop = try XCTUnwrap(AndyWire.desktopSession(desktopJSON))
+        XCTAssertEqual(desktop.url.host, "andy.lakesidegames.net")
+        XCTAssertNotNil(desktop.expiresAt)
+
+        let insecureDesktop = try JSONValue.parse(#"{"url":"http://andy.lakesidegames.net/desktop/?token=abc"}"#)
+        XCTAssertNil(AndyWire.desktopSession(insecureDesktop))
+    }
+
+    func testDesktopTabLoadsCleanlyInFixtureMode() async {
+        let store = fixtures()
+        store.selectedTab = .desktop
+        await store.loadDesktopSession()
+        XCTAssertNil(store.desktopError)
+        XCTAssertFalse(store.desktopLoading)
     }
 }

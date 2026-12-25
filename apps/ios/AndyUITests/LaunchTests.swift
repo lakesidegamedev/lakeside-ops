@@ -26,8 +26,13 @@ final class LaunchTests: XCTestCase {
         let app = fixtureApp()
         XCTAssertTrue(app.staticTexts["andy-connection-mode"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["andy-dock-chat"].exists)
+        XCTAssertTrue(app.buttons["andy-dock-desktop"].exists)
         XCTAssertTrue(app.buttons["andy-dock-activity"].exists)
         XCTAssertTrue(app.buttons["andy-dock-settings"].exists)
+
+        app.buttons["andy-dock-desktop"].tap()
+        XCTAssertTrue(app.staticTexts["andy-desktop-title"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Andy's Live Desktop"].exists)
 
         app.buttons["andy-dock-activity"].tap()
         XCTAssertTrue(app.staticTexts["andy-run-title-run_running"].waitForExistence(timeout: 5))
@@ -56,6 +61,11 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["New Sentry group: Checkout timeout"].waitForExistence(timeout: 5))
         attach("alerts", app: app)
         app.buttons["Done"].firstMatch.tap()
+
+        XCTAssertTrue(app.buttons["andy-dock-desktop"].waitForExistence(timeout: 5))
+        app.buttons["andy-dock-desktop"].tap()
+        XCTAssertTrue(app.staticTexts["andy-desktop-title"].waitForExistence(timeout: 5))
+        attach("desktop", app: app)
 
         XCTAssertTrue(app.buttons["andy-dock-activity"].waitForExistence(timeout: 5))
         app.buttons["andy-dock-activity"].tap()

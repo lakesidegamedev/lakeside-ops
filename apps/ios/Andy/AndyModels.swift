@@ -3,13 +3,14 @@ import SwiftUI
 import LakesideCore
 
 enum AndyTab: String, CaseIterable, Identifiable, Hashable {
-    case chat, activity, settings
+    case chat, desktop, activity, settings
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .chat: return "Chat"
+        case .desktop: return "Screen"
         case .activity: return "Activity"
         case .settings: return "You"
         }
@@ -18,10 +19,16 @@ enum AndyTab: String, CaseIterable, Identifiable, Hashable {
     var symbol: String {
         switch self {
         case .chat: return "bubble.left.and.bubble.right.fill"
+        case .desktop: return "display"
         case .activity: return "waveform.path.ecg"
         case .settings: return "person.crop.circle"
         }
     }
+}
+
+struct AndyDesktopSession: Equatable {
+    let url: URL
+    let expiresAt: Date?
 }
 
 enum AndyMessageRole: Equatable {

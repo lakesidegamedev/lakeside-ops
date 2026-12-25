@@ -26,6 +26,8 @@ struct AndyRootView: View {
                             switch store.selectedTab {
                             case .chat:
                                 AndyChatView()
+                            case .desktop:
+                                AndyDesktopView()
                             case .activity:
                                 AndyActivityView()
                             case .settings:

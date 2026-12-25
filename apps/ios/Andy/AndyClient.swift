@@ -292,6 +292,16 @@ final class AndyAPIClient {
         )
     }
 
+    func desktopLink(ttlSeconds: Int = 86400) async throws -> JSONValue {
+        try await send(
+            makeRequest(
+                path: "/app/v1/desktop/link",
+                method: "POST",
+                body: ["ttlSeconds": .number(Double(ttlSeconds))]
+            )
+        )
+    }
+
     func runEvents(runID: String) -> AsyncThrowingStream<AndyServerEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
@@ -355,6 +365,14 @@ enum AndyWire {
         let plain = ISO8601DateFormatter()
         plain.formatOptions = [.withInternetDateTime]
         return plain.date(from: text)
+    }
+
+    static func desktopSession(_ value: JSONValue) -> AndyDesktopSession? {
+        guard let raw = nonempty(value["url"]),
+              raw.lowercased().hasPrefix("https://"),
+              let url = URL(string: raw),
+              url.host != nil else { return nil }
+        return AndyDesktopSession(url: url, expiresAt: date(value["expiresAt"]))
     }
 
     static func thread(_ value: JSONValue) -> AndyThread? {
