@@ -3,6 +3,11 @@ name: TestFlight status
 on:
   workflow_dispatch:
     inputs:
+      scheme:
+        description: App to inspect
+        type: choice
+        options: [andy, lakesideops]
+        default: andy
       expected_build:
         description: Verify this exact build is available to an internal group with testers
         type: string
@@ -32,6 +37,7 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY_CONTENT }}
+          SCHEME: ${{ inputs.scheme || 'andy' }}
           EXPECTED_BUILD: ${{ inputs.expected_build }}
           EXPECTED_VERSION: ${{ inputs.expected_version }}
           WAIT_MINUTES: ${{ inputs.wait_minutes }}
@@ -47,6 +53,7 @@ jobs:
           k = c.encode() if c.startswith('-----BEGIN PRIVATE KEY-----') else base64.b64decode(''.join(c.split()), validate=True)
           Path(os.environ['APPLE_API_KEY_PATH']).write_bytes(k)
           PY
+          python3 scripts/apple.py
           python3 scripts/testflight_status.py | tee -a "$GITHUB_STEP_SUMMARY"
           python3 scripts/crash_status.py
           rm -f "$APPLE_API_KEY_PATH"

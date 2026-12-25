@@ -64,7 +64,11 @@ def prepare():
     if not widgets:
         api("bundleIds", {"data": {"type": "bundleIds", "attributes": {"identifier": widget_bundle, "name": "Keir Widgets", "platform": "IOS"}}})
     status = []
-    for scheme, name, bundle in [("LakesideOps", "Lakeside Ops", "net.lakesidegames.ops")]:
+    targets = [
+        ("Andy", "Andy", "net.lakesidegames.ops"),
+        ("LakesideOps", "Lakeside Ops", "net.lakesidegames.ops"),
+    ]
+    for scheme, name, bundle in targets:
         identifiers = api("bundleIds?" + urllib.parse.urlencode({"filter[identifier]": bundle}))["data"]
         if not identifiers:
             api("bundleIds", {"data": {"type": "bundleIds", "attributes": {"identifier": bundle, "name": name, "platform": "IOS"}}})

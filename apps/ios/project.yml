@@ -84,6 +84,45 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: net.lakesidegames.ops.sessiontests
+  Andy:
+    type: application
+    platform: iOS
+    sources: [Andy]
+    dependencies:
+      - package: LakesideCore
+    info:
+      path: Generated/Andy-Info.plist
+      properties:
+        CFBundleDisplayName: Andy
+        CFBundleURLTypes:
+          - CFBundleURLName: net.lakesidegames.andy
+            CFBundleURLSchemes: [andy]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.lakesidegames.andy
+        MARKETING_VERSION: '2.11.0'
+        CURRENT_PROJECT_VERSION: '1'
+        INFOPLIST_KEY_CFBundleDisplayName: Andy
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  AndyTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [AndyTests]
+    dependencies:
+      - target: Andy
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.lakesidegames.andy.tests
+  AndyUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [AndyUITests]
+    dependencies:
+      - target: Andy
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.lakesidegames.andy.uitests
+        TEST_TARGET_NAME: Andy
 schemes:
   LakesideOps:
     build:
@@ -91,3 +130,9 @@ schemes:
         LakesideOps: all
     test:
       targets: [OpsUITests, OpsSessionTests]
+  Andy:
+    build:
+      targets:
+        Andy: all
+    test:
+      targets: [AndyUITests, AndyTests]

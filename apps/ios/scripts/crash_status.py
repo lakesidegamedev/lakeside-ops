@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read TestFlight crash feedback without publishing tester identity or raw logs."""
 import importlib.util
+import os
 import json
 from pathlib import Path
 import re
@@ -9,11 +10,19 @@ import urllib.parse
 spec = importlib.util.spec_from_file_location("apple", Path(__file__).with_name("apple.py"))
 apple = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(apple)
-apps = apple.api("apps?" + urllib.parse.urlencode({"filter[bundleId]": "net.lakesidegames.ops"}))["data"]
+TARGETS = {
+    "andy": ("Andy", "net.lakesidegames.ops"),
+    "lakesideops": ("Lakeside Ops", "net.lakesidegames.ops"),
+}
+scheme = os.environ.get("SCHEME", "andy").strip().lower()
+if scheme not in TARGETS:
+    raise SystemExit("Unknown crash feedback scheme: " + scheme)
+label, bundle = TARGETS[scheme]
+apps = apple.api("apps?" + urllib.parse.urlencode({"filter[bundleId]": bundle}))["data"]
 if len(apps) != 1:
-    raise SystemExit("Ops app record unavailable")
+    raise SystemExit(f"{bundle}: app record unavailable")
 crashes = apple.api(f"apps/{apps[0]['id']}/betaFeedbackCrashSubmissions?limit=5")["data"]
-print(f"Recent Ops crash submissions: {len(crashes)}")
+print(f"Recent {label} crash submissions: {len(crashes)}")
 for crash in crashes:
     a = crash.get("attributes", {})
     # Comments, emails, tester IDs and device identifiers stay out of Actions logs.

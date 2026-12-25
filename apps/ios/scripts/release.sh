@@ -17,7 +17,11 @@ PY
 trap 'rm -f "$APPLE_API_KEY_PATH"' EXIT
 python3 scripts/apple.py
 auth=(-allowProvisioningUpdates -authenticationKeyPath "$APPLE_API_KEY_PATH" -authenticationKeyID "$APPLE_API_KEY" -authenticationKeyIssuerID "$APPLE_API_ISSUER")
-schemes=(LakesideOps)
+case "${RELEASE_TARGET:-andy}" in
+  andy) schemes=(Andy); RELEASE_BUNDLE_ID="net.lakesidegames.ops" ;;
+  lakesideops) schemes=(LakesideOps); RELEASE_BUNDLE_ID="net.lakesidegames.ops" ;;
+  *) echo "Unknown release target: ${RELEASE_TARGET:-}" >&2; exit 2 ;;
+esac
 for scheme in "${schemes[@]}"; do
   if [ "$scheme" = LakesideOps ]; then
     # Unsigned archive, then an ad hoc signature applied with codesign so the app
@@ -37,7 +41,8 @@ for scheme in "${schemes[@]}"; do
   else
     xcodebuild archive -project LakesideOps.xcodeproj -scheme "$scheme" -configuration Release \
       -destination 'generic/platform=iOS' -archivePath "build/$scheme.xcarchive" \
-      CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER:-1}" CODE_SIGNING_ALLOWED=NO
+      CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER:-1}" PRODUCT_BUNDLE_IDENTIFIER="$RELEASE_BUNDLE_ID" CODE_SIGNING_ALLOWED=NO
+    EXPECTED_BUNDLE_ID="$RELEASE_BUNDLE_ID" python3 scripts/verify-native.py "build/$scheme.xcarchive/Products/Applications/$scheme.app" "$scheme"
   fi
   app_id=$(python3 -c 'import json,sys; print(next(x["appId"] or "" for x in json.load(open("build/release-status.json")) if x["scheme"] == sys.argv[1]))' "$scheme")
   if [ -z "$app_id" ]; then
@@ -56,12 +61,15 @@ PY
     python3 scripts/private-apple-command.py xcodebuild -exportArchive -archivePath "build/$scheme.xcarchive" \
       -exportOptionsPlist "build/$scheme-$destination.plist" -exportPath "build/$scheme-$destination" "${auth[@]}"
     if [ "$destination" = export ]; then
-      # The distribution-signed app must still carry push before it is uploaded.
+      # Lakeside Ops must still carry production push after signing. Andy has
+      # no push entitlement yet; only verify its signed bundle exists.
       ipa=$(find "build/$scheme-export" -name '*.ipa' -print -quit)
       rm -rf build/ipa-check && mkdir -p build/ipa-check && unzip -q "$ipa" -d build/ipa-check
-      signed=$(codesign -d --entitlements - --xml build/ipa-check/Payload/*.app 2>/dev/null | plutil -extract aps-environment raw -o - - 2>/dev/null || true)
-      if [ "$signed" != production ]; then echo "::error::exported $scheme is missing aps-environment" >&2; exit 1; fi
-      echo "$scheme exported aps-environment: $signed"
+      if [ "$scheme" = LakesideOps ]; then
+        signed=$(codesign -d --entitlements - --xml build/ipa-check/Payload/*.app 2>/dev/null | plutil -extract aps-environment raw -o - - 2>/dev/null || true)
+        if [ "$signed" != production ]; then echo "::error::exported $scheme is missing aps-environment" >&2; exit 1; fi
+        echo "$scheme exported aps-environment: $signed"
+      fi
       rm -rf build/ipa-check "build/$scheme-export"
     fi
   done

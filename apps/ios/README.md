@@ -93,7 +93,36 @@ follow redirects. Access is restricted server-side.
 
 Open Chat to continue your private conversation. On a configured studio server, the owner’s Keir can read its guardian, work in an isolated copy of Lakeside Ops, and look up an earlier exchange after a restart. The Keir menu opens Connected games. The Inbox holds decisions and links to individual tickets. A ticket shows who has it, its worker’s activity and directions, and the handback control. Settings offers light and OLED black appearances and per-device notification quiet hours.
 
-The release uses the existing Lakeside Ops TestFlight app record and bundle identifier. After uploading, run **TestFlight status** with the exact marketing version and workflow build number to verify Apple has assigned the build to an internal group with testers.
+The release uses the existing Lakeside Ops TestFlight app record and bundle
+identifier (`net.lakesidegames.ops`). The Andy target ships as a replacement
+build to that same TestFlight record with the release bundle identifier
+`net.lakesidegames.ops`, while local simulator builds remain
+`net.lakesidegames.andy`. Set `release_target` to `andy` (the default) and run
+the workflow.
+
+After uploading, run **TestFlight status** with the exact scheme, marketing
+version and workflow build number to verify Apple has assigned the build to an
+internal group with testers.
+
+## Andy app target
+
+The same Xcode project contains an `Andy` scheme for the standalone iPhone
+app. It is a separate app target and bundle identifier (`net.lakesidegames.andy`)
+that talks to the owner API in `andy/docs/app-api.md`.
+
+The app pairs with an Andy server using a one-time code, keeps its device token
+in Keychain, and loads live conversations, streamed replies, Activity runs,
+smart approvals and actionable production alerts. Chat, Activity and You use a
+light, rounded Gemini/Muse-style layout with an OLED black option, a clean
+floating composer and dock, and block-aware Markdown. Approvals show the exact
+question, pinned scope and safe choices; alerts carry the evidence, one action
+or an Ask Andy draft. Launch with `--uitest-fixtures`, or tap **Preview the app
+shell** in a Debug build, to use the fixture data instead of a server.
+
+```sh
+xcodegen generate
+bash scripts/simulator.sh Andy
+```
 
 ## Building
 
@@ -111,10 +140,11 @@ a server.
 ## Releases
 
 GitHub Actions builds and tests every pull request on a macOS runner. A manual
-run of **Lakeside Ops iOS** with `release` checked signs the app and uploads it
-to TestFlight using the repository's App Store Connect secrets
-(`APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_KEY_CONTENT`,
-`APPLE_DEVELOPMENT_TEAM`). Signing output is filtered before it reaches the log.
+run of **Lakeside Ops iOS** with `release` checked signs the selected
+`release_target` app and uploads it to TestFlight using the repository's App
+Store Connect secrets (`APPLE_API_ISSUER`, `APPLE_API_KEY`,
+`APPLE_API_KEY_CONTENT`, `APPLE_DEVELOPMENT_TEAM`). Signing output is filtered
+before it reaches the log.
 
 ## License
 
