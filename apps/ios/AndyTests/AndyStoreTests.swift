@@ -186,4 +186,15 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertNil(store.desktopError)
         XCTAssertFalse(store.desktopLoading)
     }
+
+    func testRunLookupMatchesMessageRunID() async {
+        let store = fixtures()
+        store.openThread("thr_brief")
+        await store.send("What changed?")
+        let last = try? XCTUnwrap(store.currentMessages.last)
+        let linked = last.flatMap { store.run(for: $0) }
+        XCTAssertNotNil(linked)
+        XCTAssertEqual(linked?.status, .done)
+        XCTAssertFalse(linked?.progress.isEmpty ?? true)
+    }
 }

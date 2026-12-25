@@ -35,8 +35,8 @@ enum AndyTheme {
     static let raised = adaptive(0x1C1C1E, 0xEEF1F7)
     static let border = adaptive(0x2A2A2D, 0xE3E7EE)
     static let hairline = adaptive(0x242428, 0xE7EAF0)
-    static let text = adaptive(0xF2F4F7, 0x16181D)
-    static let muted = adaptive(0x8E8E93, 0x5F6B7A)
+    static let text = adaptive(0xF5F7FA, 0x12151C)
+    static let muted = adaptive(0x9095A0, 0x626E7E)
     static let accent = adaptive(0x38BDF8, 0x0284C7)
     static let accentSoft = adaptive(0x102534, 0xE0F2FE)
     static let selection = adaptive(0x38BDF8, 0x0284C7)
@@ -44,10 +44,27 @@ enum AndyTheme {
     static let healthy = adaptive(0x21C8A0, 0x0D9488)
     static let warning = adaptive(0xE3BA88, 0xB26A12)
     static let danger = adaptive(0xF08A8A, 0xC0392B)
-    static let assistantBubble = adaptive(0x1C1C1E, 0xF0F2F7)
-    static let ownerBubble = adaptive(0x18344E, 0xD6E8FF)
-    static let ownerInk = adaptive(0xEAF6FF, 0x0F2740)
-    static let shadow = lightOnly(0x1B2A3C, alpha: 0.07)
+    static let assistantBubble = adaptive(0x18181B, 0xF1F4F9)
+    static let ownerBubble = adaptive(0x143350, 0xDCEBFF)
+    static let ownerInk = adaptive(0xEEF8FF, 0x0D243C)
+    static let shadow = lightOnly(0x1B2A3C, alpha: 0.06)
+}
+
+enum AndyHaptics {
+    static func light() {
+        guard !AndyMotion.frozen else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    static func medium() {
+        guard !AndyMotion.frozen else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
+    static func success() {
+        guard !AndyMotion.frozen else { return }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
 }
 
 struct AndyAmbientBackground: View {
@@ -277,8 +294,12 @@ struct AndyStatusPill: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: status.symbol)
-                .font(.caption2.weight(.semibold))
+            if status == .running || status == .queued {
+                AndySpinner(tint: status.color, size: 11)
+            } else {
+                Image(systemName: status.symbol)
+                    .font(.caption2.weight(.semibold))
+            }
             Text(status.title)
                 .font(.caption.weight(.semibold))
                 .lineLimit(1)
@@ -289,5 +310,109 @@ struct AndyStatusPill: View {
         .background(status.color.opacity(0.12), in: Capsule())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Status: \(status.title)")
+    }
+}
+
+/// Graceful, compact vertical tool-call trace shared between inline Chat
+/// loading, completed Chat replies, and Activity run cards.
+struct AndyToolTraceView: View {
+    let steps: [AndyProgressStep]
+    var maxCollapsed: Int = 4
+    var showGuide: Bool = true
+    @State private var expanded = false
+
+    private var visibleSteps: [AndyProgressStep] {
+        if expanded || steps.count <= maxCollapsed {
+            return steps
+        }
+        return Array(steps.suffix(maxCollapsed))
+    }
+
+    private var hiddenCount: Int {
+        max(0, steps.count - visibleSteps.count)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if hiddenCount > 0 {
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) { expanded = true }
+                } label: {
+                    Text("Show \(hiddenCount) earlier \(hiddenCount == 1 ? "step" : "steps")")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(AndyTheme.muted)
+                }
+                .buttonStyle(.plain)
+            } else if expanded && steps.count > maxCollapsed {
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) { expanded = false }
+                } label: {
+                    Text("Hide earlier steps")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(AndyTheme.muted)
+                }
+                .buttonStyle(.plain)
+            }
+
+            ForEach(visibleSteps) { step in
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    stepIcon(for: step.state)
+                        .frame(width: 13, alignment: .center)
+                        .accessibilityHidden(true)
+                    Text(step.label)
+                        .font(.caption)
+                        .foregroundStyle(step.state == .running ? AndyTheme.text : AndyTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(step.label), \(stepLabel(step.state))")
+            }
+        }
+        .padding(.leading, showGuide ? 12 : 0)
+        .overlay(alignment: .leading) {
+            if showGuide {
+                Capsule()
+                    .fill(AndyTheme.border.opacity(0.75))
+                    .frame(width: 1.5)
+                    .padding(.vertical, 2)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func stepIcon(for state: AndyStepState) -> some View {
+        switch state {
+        case .running:
+            Circle()
+                .fill(AndyTheme.accent)
+                .frame(width: 5.5, height: 5.5)
+        case .done:
+            Image(systemName: "checkmark")
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(AndyTheme.healthy.opacity(0.85))
+        case .failed:
+            Image(systemName: "exclamationmark")
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(AndyTheme.danger)
+        case .stopped:
+            Image(systemName: "minus")
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(AndyTheme.muted)
+        case .pending:
+            Circle()
+                .strokeBorder(AndyTheme.muted.opacity(0.6), lineWidth: 1.2)
+                .frame(width: 5.5, height: 5.5)
+        }
+    }
+
+    private func stepLabel(_ state: AndyStepState) -> String {
+        switch state {
+        case .pending: return "pending"
+        case .running: return "in progress"
+        case .done: return "done"
+        case .failed: return "failed"
+        case .stopped: return "stopped"
+        }
     }
 }

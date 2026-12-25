@@ -235,55 +235,54 @@ private struct AndyRunCard: View {
     let run: AndyRun
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: run.status.symbol)
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(run.status.color)
-                    .frame(width: 34, height: 34)
-                    .background(run.status.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(run.title)
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(AndyTheme.text)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("andy-run-title-\(run.id)")
-                    Text(run.threadTitle)
-                        .font(.caption)
-                        .foregroundStyle(AndyTheme.muted)
-                        .lineLimit(1)
+        VStack(alignment: .leading, spacing: 11) {
+            Button {
+                if store.threads.contains(where: { $0.id == run.threadID }) {
+                    AndyHaptics.light()
+                    store.openThread(run.threadID)
                 }
-                Spacer(minLength: 8)
-                VStack(alignment: .trailing, spacing: 4) {
-                    AndyStatusPill(status: run.status)
-                    Text(AndyFormat.relative(run.updatedAt))
-                        .font(.caption2)
-                        .foregroundStyle(AndyTheme.muted)
-                }
-            }
-
-            if !run.progress.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(run.progress) { step in
-                        HStack(alignment: .top, spacing: 7) {
-                            Image(systemName: step.state.symbol)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(step.state.color)
-                                .frame(width: 16)
-                                .accessibilityHidden(true)
-                            Text(step.label)
-                                .font(.caption)
-                                .foregroundStyle(step.state == .running ? AndyTheme.text : AndyTheme.muted)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 0)
+            } label: {
+                HStack(alignment: .top, spacing: 10) {
+                    Group {
+                        if run.status == .running || run.status == .queued {
+                            AndySpinner(tint: run.status.color, size: 15)
+                        } else {
+                            Image(systemName: run.status.symbol)
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(run.status.color)
                         }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel("\(step.label), \(stepAccessibility(step.state))")
+                    }
+                    .frame(width: 34, height: 34)
+                    .background(run.status.color.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(run.title)
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(AndyTheme.text)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("andy-run-title-\(run.id)")
+                        Text(run.threadTitle)
+                            .font(.caption)
+                            .foregroundStyle(AndyTheme.muted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    VStack(alignment: .trailing, spacing: 4) {
+                        AndyStatusPill(status: run.status)
+                        Text(AndyFormat.relative(run.updatedAt))
+                            .font(.caption2)
+                            .foregroundStyle(AndyTheme.muted)
                     }
                 }
-                .padding(.leading, 2)
+            }
+            .buttonStyle(.plain)
+
+            if !run.progress.isEmpty {
+                AndyToolTraceView(steps: run.progress, maxCollapsed: 5, showGuide: true)
+                    .padding(.leading, 8)
             }
 
             if let error = run.errorMessage, !error.isEmpty {
@@ -297,6 +296,7 @@ private struct AndyRunCard: View {
                 HStack {
                     Spacer()
                     Button {
+                        AndyHaptics.medium()
                         store.stop(runID: run.id)
                     } label: {
                         Label(run.status == .stopping ? "Stopping" : "Stop run", systemImage: "stop.fill")
@@ -315,15 +315,5 @@ private struct AndyRunCard: View {
         .padding(15)
         .frame(maxWidth: .infinity, alignment: .leading)
         .andyCard(radius: 20)
-    }
-
-    private func stepAccessibility(_ state: AndyStepState) -> String {
-        switch state {
-        case .pending: return "pending"
-        case .running: return "in progress"
-        case .done: return "done"
-        case .failed: return "failed"
-        case .stopped: return "stopped"
-        }
     }
 }

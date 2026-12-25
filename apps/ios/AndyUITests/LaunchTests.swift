@@ -56,6 +56,13 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["andy-connection-mode"].waitForExistence(timeout: 5))
         attach("chat", app: app)
 
+        XCTAssertTrue(app.buttons["andy-threads"].exists)
+        app.buttons["andy-threads"].tap()
+        XCTAssertTrue(app.buttons["andy-thread-thr_turn"].waitForExistence(timeout: 5))
+        app.buttons["andy-thread-thr_turn"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["andy-working"].waitForExistence(timeout: 5))
+        attach("chat-working", app: app)
+
         XCTAssertTrue(app.buttons["andy-alert-chip"].exists)
         app.buttons["andy-alert-chip"].tap()
         XCTAssertTrue(app.staticTexts["New Sentry group: Checkout timeout"].waitForExistence(timeout: 5))

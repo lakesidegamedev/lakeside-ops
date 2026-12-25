@@ -301,6 +301,11 @@ final class AndyStore: ObservableObject {
         runs.first { $0.threadID == threadID && $0.status.isActive }
     }
 
+    func run(for message: AndyMessage) -> AndyRun? {
+        guard let runID = message.runID else { return nil }
+        return runs.first { $0.id == runID }
+    }
+
     func filteredRuns(_ filter: AndyActivityFilter) -> [AndyRun] {
         let sorted = runs.sorted { $0.updatedAt > $1.updatedAt }
         switch filter {
@@ -378,16 +383,80 @@ final class AndyStore: ObservableObject {
         guard let threadID else { return }
         guard activeRun(in: threadID) == nil else { return }
         lastError = nil
+
+        // Optimistic insertion eliminates round-trip dead air after tapping Send.
+        let now = Date()
+        serial += 1
+        let optimisticOwnerID = "msg_pending_\(serial)"
+        let optimisticRunID = "run_pending_\(serial)"
+        let optimisticStepID = "step_opt_\(serial)"
+        let threadTitle = threads.first(where: { $0.id == threadID })?.title ?? "New conversation"
+        let optimisticOwner = AndyMessage(
+            id: optimisticOwnerID,
+            role: .owner,
+            text: trimmed,
+            at: now,
+            status: .final,
+            runID: optimisticRunID
+        )
+        var initialList = messages[threadID] ?? []
+        initialList.append(optimisticOwner)
+        messages[threadID] = initialList
+
+        let optimisticRun = AndyRun(
+            id: optimisticRunID,
+            threadID: threadID,
+            threadTitle: threadTitle,
+            status: .queued,
+            title: String(trimmed.prefix(80)),
+            startedAt: now,
+            updatedAt: now,
+            endedAt: nil,
+            resultMessageID: nil,
+            errorMessage: nil,
+            progress: [
+                AndyProgressStep(id: optimisticStepID, label: "Thinking", state: .running, at: now)
+            ],
+            approval: nil
+        )
+        upsertRun(optimisticRun)
+        if let threadIndex = threads.firstIndex(where: { $0.id == threadID }) {
+            if threads[threadIndex].title == "New conversation" || threads[threadIndex].title.isEmpty {
+                threads[threadIndex].title = String(trimmed.prefix(60))
+            }
+            threads[threadIndex].preview = String(trimmed.prefix(120))
+            threads[threadIndex].updatedAt = now
+        }
+        refreshThreadSummary(threadID)
+
         do {
             let response = try await activeClient.sendMessage(threadID: threadID, text: trimmed)
             guard let owner = AndyWire.message(response["message"]),
-                  let run = AndyWire.run(response["run"]) else {
+                  var run = AndyWire.run(response["run"]) else {
+                rollbackOptimisticSend(
+                    threadID: threadID,
+                    ownerID: optimisticOwnerID,
+                    runID: optimisticRunID,
+                    restoreDraft: trimmed
+                )
                 lastError = "Andy returned an unexpected response."
                 return
             }
             var list = messages[threadID] ?? []
-            if !list.contains(where: { $0.id == owner.id }) { list.append(owner) }
+            if let idx = list.firstIndex(where: { $0.id == optimisticOwnerID }) {
+                list[idx] = owner
+            } else if !list.contains(where: { $0.id == owner.id }) {
+                list.append(owner)
+            }
             messages[threadID] = list
+
+            let wasStopping = runs.first(where: { $0.id == optimisticRunID })?.status == .stopping
+            runs.removeAll { $0.id == optimisticRunID }
+            if run.progress.isEmpty && run.status.isActive {
+                run.progress = [
+                    AndyProgressStep(id: optimisticStepID, label: "Thinking", state: .running, at: now)
+                ]
+            }
             upsertRun(run)
             if let threadIndex = threads.firstIndex(where: { $0.id == threadID }) {
                 if threads[threadIndex].title == "New conversation" || threads[threadIndex].title.isEmpty {
@@ -398,9 +467,30 @@ final class AndyStore: ObservableObject {
             }
             refreshThreadSummary(threadID)
             followLiveRun(runID: run.id, threadID: threadID)
+            if wasStopping {
+                await stopLive(runID: run.id)
+            }
         } catch {
+            rollbackOptimisticSend(
+                threadID: threadID,
+                ownerID: optimisticOwnerID,
+                runID: optimisticRunID,
+                restoreDraft: trimmed
+            )
             failLive(error)
         }
+    }
+
+    private func rollbackOptimisticSend(threadID: String, ownerID: String, runID: String, restoreDraft: String) {
+        if var list = messages[threadID] {
+            list.removeAll { $0.id == ownerID }
+            messages[threadID] = list
+        }
+        runs.removeAll { $0.id == runID }
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            draft = restoreDraft
+        }
+        refreshThreadSummary(threadID)
     }
 
     func stop(runID: String) {
@@ -441,6 +531,13 @@ final class AndyStore: ObservableObject {
     }
 
     private func stopLive(runID: String) async {
+        if runID.hasPrefix("run_pending_") {
+            if let index = runs.firstIndex(where: { $0.id == runID }) {
+                runs[index].status = .stopping
+                runs[index].updatedAt = Date()
+            }
+            return
+        }
         guard let client else { return }
         lastError = nil
         do {
@@ -968,12 +1065,13 @@ final class AndyStore: ObservableObject {
         case "run.progress":
             guard let step = AndyWire.step(data["step"]),
                   let index = runs.firstIndex(where: { $0.id == runID }) else { break }
+            runs[index].progress.removeAll { $0.id.hasPrefix("step_opt_") }
             if let stepIndex = runs[index].progress.firstIndex(where: { $0.id == step.id }) {
                 runs[index].progress[stepIndex] = step
             } else {
                 runs[index].progress.append(step)
-                if runs[index].progress.count > 10 {
-                    runs[index].progress = Array(runs[index].progress.suffix(10))
+                if runs[index].progress.count > 16 {
+                    runs[index].progress = Array(runs[index].progress.suffix(16))
                 }
             }
             runs[index].updatedAt = eventAt

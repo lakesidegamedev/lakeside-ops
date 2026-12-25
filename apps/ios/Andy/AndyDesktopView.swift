@@ -226,7 +226,10 @@ struct AndyDesktopView: View {
     }
 
     private func quickChip(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            AndyHaptics.light()
+            action()
+        } label: {
             HStack(spacing: 6) {
                 Image(systemName: symbol)
                     .font(.caption.weight(.semibold))

@@ -25,14 +25,15 @@ struct AndyDock: View {
     private func tabButton(_ tab: AndyTab) -> some View {
         let selected = selection == tab
         return Button {
+            if selection != tab { AndyHaptics.light() }
             selection = tab
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Image(systemName: tab.symbol)
-                    .font(.callout.weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
                     .accessibilityHidden(true)
                 Text(tab.title)
-                    .font(.footnote.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 if tab == .activity && store.needsYouCount > 0 {
@@ -46,12 +47,12 @@ struct AndyDock: View {
                 }
             }
             .foregroundStyle(selected ? AndyTheme.accent : AndyTheme.muted)
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: 42)
             .padding(.horizontal, 4)
             .background {
                 if selected {
                     Capsule()
-                        .fill(AndyTheme.accent.opacity(0.11))
+                        .fill(AndyTheme.accent.opacity(0.12))
                         .matchedGeometryEffect(id: "andy-dock-pill", in: pill)
                 }
             }
