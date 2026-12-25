@@ -54,13 +54,24 @@ final class LaunchTests: XCTestCase {
     func testCapturePreviewScreens() {
         let app = fixtureApp()
         XCTAssertTrue(app.staticTexts["andy-connection-mode"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["andy-copy-msg"].exists)
+        XCTAssertTrue(app.buttons["andy-chat-subthread-thr_worker_sub"].exists)
         attach("chat", app: app)
+
+        XCTAssertTrue(app.buttons["andy-slash-button"].exists)
+        app.buttons["andy-slash-button"].tap()
+        XCTAssertTrue(app.buttons["andy-slash-goal"].waitForExistence(timeout: 5))
+        attach("slash-palette", app: app)
+        app.buttons["andy-slash-button"].tap()
 
         XCTAssertTrue(app.buttons["andy-threads"].exists)
         app.buttons["andy-threads"].tap()
         XCTAssertTrue(app.buttons["andy-thread-thr_turn"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["andy-thread-thr_worker_sub"].exists)
+        attach("sidebar", app: app)
         app.buttons["andy-thread-thr_turn"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["andy-working"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["andy-goal-banner"].waitForExistence(timeout: 5))
         attach("chat-working", app: app)
 
         XCTAssertTrue(app.buttons["andy-alert-chip"].exists)

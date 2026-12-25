@@ -1,31 +1,61 @@
 import SwiftUI
+import UIKit
 
 struct AndyChatView: View {
     @EnvironmentObject private var store: AndyStore
-    @State private var showThreads = false
+    @State private var showSidebar = false
     @State private var showAlerts = false
+    @State private var showNewSubThread = false
+    @State private var subThreadTitle = ""
+    @State private var subThreadCopyHistory = false
+    @State private var subThreadPrompt = ""
     @FocusState private var composing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                header
-                alertChip
-                conversation
-            }
-            .andyScreen(background: false)
-            .toolbar(.hidden, for: .navigationBar)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                composer
-            }
-            .sheet(isPresented: $showThreads) {
-                AndyThreadsSheet()
+            ZStack(alignment: .leading) {
+                VStack(spacing: 0) {
+                    header
+                    threadLinksBar
+                    goalBanner
+                    alertChip
+                    conversation
+                }
+                .andyScreen(background: false)
+                .toolbar(.hidden, for: .navigationBar)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    composerArea
+                }
+
+                if showSidebar {
+                    Color.black.opacity(0.32)
+                        .ignoresSafeArea()
+                        .onTapGesture { closeSidebar() }
+                        .transition(.opacity)
+                        .zIndex(1)
+
+                    AndyThreadsSidebar(
+                        onClose: { closeSidebar() },
+                        onNewSubThread: {
+                            subThreadTitle = ""
+                            subThreadCopyHistory = false
+                            subThreadPrompt = ""
+                            showNewSubThread = true
+                        }
+                    )
                     .environmentObject(store)
+                    .transition(.move(edge: .leading))
+                    .zIndex(2)
+                }
             }
+            .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.88), value: showSidebar)
             .sheet(isPresented: $showAlerts) {
                 AndyAlertsSheet()
                     .environmentObject(store)
+            }
+            .sheet(isPresented: $showNewSubThread) {
+                newSubThreadSheet
             }
             .onChange(of: store.focusComposerToken) { _, _ in
                 store.selectedTab = .chat
@@ -36,20 +66,42 @@ struct AndyChatView: View {
         }
     }
 
+    private func openSidebar() {
+        composing = false
+        showSidebar = true
+    }
+
+    private func closeSidebar() {
+        showSidebar = false
+    }
+
+    // MARK: - Header
+
     private var header: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 headerButton(symbol: "line.3.horizontal", label: "Conversations", identifier: "andy-threads") {
                     AndyHaptics.light()
-                    showThreads = true
+                    openSidebar()
                 }
                 Spacer(minLength: 4)
                 HStack(spacing: 9) {
                     AndyMark(size: 30)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Andy")
-                            .font(.system(.headline, design: .rounded).weight(.bold))
-                            .foregroundStyle(AndyTheme.text)
+                        HStack(spacing: 6) {
+                            Text("Andy")
+                                .font(.system(.headline, design: .rounded).weight(.bold))
+                                .foregroundStyle(AndyTheme.text)
+                            if let badge = store.currentThread?.shortModelBadge {
+                                Text(badge)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(AndyTheme.accent)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(AndyTheme.accent.opacity(0.11), in: Capsule())
+                                    .lineLimit(1)
+                            }
+                        }
                         HStack(spacing: 5) {
                             Circle()
                                 .fill(headerStatusColor)
@@ -88,12 +140,16 @@ struct AndyChatView: View {
             if run.status == .stopping { return "Stopping" }
             return run.progress.last(where: { $0.state == .running })?.label ?? "Working on it"
         }
+        if let goal = store.currentThread?.goal, goal.status == .active {
+            return "Goal Mode · Turn \(goal.turnsUsed)/\(goal.maxTurns)"
+        }
         return "Ready"
     }
 
     private var headerStatusColor: Color {
         if store.needsYouCount > 0 { return AndyTheme.warning }
         if store.runningCount > 0 { return AndyTheme.healthy }
+        if store.currentThread?.goal?.status == .active { return AndyTheme.accent }
         return AndyTheme.muted
     }
 
@@ -111,6 +167,128 @@ struct AndyChatView: View {
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
     }
+
+    // MARK: - Multi-Issue Thread Strip in Chat
+
+    @ViewBuilder private var threadLinksBar: some View {
+        if let thread = store.currentThread {
+            let parent = store.parentThread(of: thread)
+            let children = store.childThreads(of: thread.id)
+            if parent != nil || !children.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        if let parent {
+                            Button {
+                                AndyHaptics.light()
+                                store.openThread(parent.id)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "arrow.uturn.left")
+                                        .font(.caption2.weight(.bold))
+                                    Text(parent.title)
+                                        .font(.caption.weight(.semibold))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(AndyTheme.accent)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(AndyTheme.accent.opacity(0.10), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("andy-parent-thread-link")
+                        }
+
+                        ForEach(children) { child in
+                            Button {
+                                AndyHaptics.light()
+                                store.openThread(child.id)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    if child.activeRunID != nil {
+                                        AndySpinner(tint: AndyTheme.accent, size: 10)
+                                    } else {
+                                        Image(systemName: "arrow.triangle.branch")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(AndyTheme.muted)
+                                    }
+                                    Text(child.title)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(AndyTheme.text)
+                                        .lineLimit(1)
+                                    if child.pendingApprovalCount > 0 {
+                                        Text("\(child.pendingApprovalCount)")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundStyle(AndyTheme.warning)
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(AndyTheme.surface, in: Capsule())
+                                .overlay(Capsule().strokeBorder(AndyTheme.border.opacity(0.75), lineWidth: 0.75))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("andy-chat-subthread-\(child.id)")
+                        }
+
+                        Button {
+                            AndyHaptics.light()
+                            subThreadTitle = ""
+                            subThreadCopyHistory = false
+                            subThreadPrompt = ""
+                            showNewSubThread = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "plus")
+                                    .font(.caption2.weight(.bold))
+                                Text("Thread")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(AndyTheme.muted)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(AndyTheme.raised, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("andy-chat-new-subthread")
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 7)
+                }
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(AndyTheme.hairline.opacity(0.55))
+                        .frame(height: 0.5)
+                }
+            }
+        }
+    }
+
+    // MARK: - Goal Mode Banner
+
+    @ViewBuilder private var goalBanner: some View {
+        if let goal = store.currentThread?.goal {
+            AndyGoalBanner(
+                goal: goal,
+                onPauseResume: {
+                    AndyHaptics.light()
+                    let cmd = goal.status == .active ? "/goal pause" : "/goal resume"
+                    Task { await store.runCommand(cmd) }
+                },
+                onAddCriterion: {
+                    store.draft = "/subgoal "
+                    composing = true
+                },
+                onClear: {
+                    AndyHaptics.light()
+                    Task { await store.runCommand("/goal clear") }
+                }
+            )
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+        }
+    }
+
+    // MARK: - Alert Chip
 
     @ViewBuilder private var alertChip: some View {
         if store.alertCount > 0 {
@@ -145,6 +323,8 @@ struct AndyChatView: View {
             .padding(.bottom, 2)
         }
     }
+
+    // MARK: - Conversation
 
     private var visibleMessages: [AndyMessage] {
         store.currentMessages.filter { !($0.status == .streaming && $0.text.isEmpty) }
@@ -198,6 +378,13 @@ struct AndyChatView: View {
                             onContinue: {
                                 AndyHaptics.light()
                                 Task { await store.send("Continue from where you left off.") }
+                            },
+                            onBranch: {
+                                AndyHaptics.light()
+                                subThreadTitle = ""
+                                subThreadCopyHistory = true
+                                subThreadPrompt = ""
+                                showNewSubThread = true
                             }
                         )
                         .id("msg-\(row.message.id)")
@@ -229,85 +416,150 @@ struct AndyChatView: View {
         }
     }
 
-    private var composer: some View {
+    // MARK: - Slash Palette + Composer
+
+    private var slashQuery: String? {
+        let trimmed = store.draft.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasPrefix("/") else { return nil }
+        return String(trimmed.dropFirst())
+    }
+
+    private var composerArea: some View {
         VStack(spacing: 8) {
+            if let toast = store.statusToast {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(AndyTheme.healthy)
+                    Text(toast)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(AndyTheme.text)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .andyGlass(radius: 16)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+
             if let error = store.lastError {
                 errorBanner(error)
             }
-            HStack(alignment: .bottom, spacing: 2) {
-                Button {
-                    AndyHaptics.light()
-                    store.createThread()
-                    composing = false
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(AndyTheme.muted)
-                        .frame(width: 40, height: 42)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("New conversation")
-                .accessibilityIdentifier("andy-composer-new")
 
-                TextField("Message Andy", text: $store.draft, axis: .vertical)
-                    .font(.body)
-                    .foregroundStyle(AndyTheme.text)
-                    .lineLimit(1...6)
-                    .focused($composing)
-                    .padding(.vertical, 11)
-                    .accessibilityIdentifier("andy-composer")
-
-                if let run = store.currentRun, run.status.isActive {
-                    Button {
-                        AndyHaptics.medium()
-                        store.stop(runID: run.id)
+            if let query = slashQuery {
+                AndySlashPalette(
+                    commands: store.commands,
+                    query: query,
+                    isBusy: store.currentRun?.status.isActive == true,
+                    onPickCommand: { cmd in
+                        AndyHaptics.light()
+                        if cmd.instant && cmd.argHint.isEmpty && cmd.choices.isEmpty {
+                            store.draft = ""
+                            composing = false
+                            Task { await store.runCommand("/\(cmd.name)") }
+                        } else {
+                            store.draft = "/\(cmd.name) "
+                            composing = true
+                        }
+                    },
+                    onPickChoice: { cmd, choice in
+                        AndyHaptics.light()
+                        store.draft = ""
                         composing = false
-                    } label: {
-                        Image(systemName: "stop.fill")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(AndyTheme.onAccent)
-                            .frame(width: 36, height: 36)
-                            .background(AndyTheme.accent, in: Circle())
-                            .contentShape(Circle())
+                        Task { await store.runCommand("/\(cmd.name) \(choice)") }
                     }
-                    .buttonStyle(.plain)
-                    .frame(width: 42, height: 42)
-                    .accessibilityLabel("Stop Andy")
-                    .accessibilityIdentifier("andy-stop")
-                } else {
-                    let empty = store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    Button {
-                        submit()
-                    } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(empty ? AndyTheme.muted : AndyTheme.onAccent)
-                            .frame(width: 36, height: 36)
-                            .background(empty ? AndyTheme.raised : AndyTheme.accent, in: Circle())
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .frame(width: 42, height: 42)
-                    .disabled(empty)
-                    .accessibilityLabel("Send message")
-                    .accessibilityIdentifier("andy-send")
-                }
+                )
             }
-            .padding(.horizontal, 4)
-            .frame(minHeight: 46)
-            .andyGlass(radius: 24)
-            .overlay(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .strokeBorder(
-                        composing ? AndyTheme.accent.opacity(0.45) : Color.clear,
-                        lineWidth: 1
-                    )
-            )
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: composing)
+
+            composer
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
+    }
+
+    private var composer: some View {
+        let trimmed = store.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isActiveRun = store.currentRun?.status.isActive == true
+        let canSendSlashWhileBusy = isActiveRun && trimmed.hasPrefix("/")
+        return HStack(alignment: .bottom, spacing: 2) {
+            Button {
+                AndyHaptics.light()
+                if store.draft.trimmingCharacters(in: .whitespaces).hasPrefix("/") {
+                    store.draft = ""
+                } else {
+                    store.draft = "/"
+                    composing = true
+                }
+            } label: {
+                Text("/")
+                    .font(.system(.callout, design: .monospaced).weight(.bold))
+                    .foregroundStyle(slashQuery != nil ? AndyTheme.accent : AndyTheme.muted)
+                    .frame(width: 38, height: 42)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Slash commands")
+            .accessibilityIdentifier("andy-slash-button")
+
+            TextField(
+                isActiveRun ? "Type /steer or /command…" : "Message Andy or type /",
+                text: $store.draft,
+                axis: .vertical
+            )
+            .font(.body)
+            .foregroundStyle(AndyTheme.text)
+            .lineLimit(1...6)
+            .focused($composing)
+            .padding(.vertical, 11)
+            .accessibilityIdentifier("andy-composer")
+
+            if let run = store.currentRun, run.status.isActive, !canSendSlashWhileBusy {
+                Button {
+                    AndyHaptics.medium()
+                    store.stop(runID: run.id)
+                    composing = false
+                } label: {
+                    Image(systemName: "stop.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(AndyTheme.onAccent)
+                        .frame(width: 36, height: 36)
+                        .background(AndyTheme.accent, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .frame(width: 42, height: 42)
+                .accessibilityLabel("Stop Andy")
+                .accessibilityIdentifier("andy-stop")
+            } else {
+                let empty = trimmed.isEmpty
+                Button {
+                    submit()
+                } label: {
+                    Image(systemName: canSendSlashWhileBusy ? "arrow.triangle.turn.up.right.diamond.fill" : "arrow.up")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(empty ? AndyTheme.muted : AndyTheme.onAccent)
+                        .frame(width: 36, height: 36)
+                        .background(empty ? AndyTheme.raised : AndyTheme.accent, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .frame(width: 42, height: 42)
+                .disabled(empty)
+                .accessibilityLabel(canSendSlashWhileBusy ? "Run slash command" : "Send message")
+                .accessibilityIdentifier("andy-send")
+            }
+        }
+        .padding(.horizontal, 4)
+        .frame(minHeight: 46)
+        .andyGlass(radius: 24)
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(
+                    composing ? AndyTheme.accent.opacity(0.45) : Color.clear,
+                    lineWidth: 1
+                )
+        )
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: composing)
     }
 
     private func errorBanner(_ error: String) -> some View {
@@ -338,9 +590,54 @@ struct AndyChatView: View {
         .accessibilityIdentifier("andy-error")
     }
 
+    private var newSubThreadSheet: some View {
+        NavigationStack {
+            Form {
+                Section("Issue / Sub-Thread Title") {
+                    TextField("e.g. Worker retry timeout", text: $subThreadTitle)
+                        .accessibilityIdentifier("andy-subthread-title-field")
+                }
+                Section("Context") {
+                    Toggle("Copy conversation history (Fork)", isOn: $subThreadCopyHistory)
+                }
+                Section("First message (optional)") {
+                    TextField("Ask Andy to start right away…", text: $subThreadPrompt, axis: .vertical)
+                        .lineLimit(2...5)
+                }
+            }
+            .navigationTitle("New Sub-Thread")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { showNewSubThread = false }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Create") {
+                        guard let parentID = store.selectedThreadID else { return }
+                        let title = subThreadTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let prompt = subThreadPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let copy = subThreadCopyHistory
+                        showNewSubThread = false
+                        Task {
+                            await store.createSubThread(
+                                from: parentID,
+                                title: title.isEmpty ? (copy ? "Branched thread" : "New sub-thread") : title,
+                                copyHistory: copy,
+                                prompt: prompt.isEmpty ? nil : prompt
+                            )
+                        }
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+
     private func submit() {
         let trimmed = store.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, store.currentRun == nil else { return }
+        guard !trimmed.isEmpty else { return }
+        if !trimmed.hasPrefix("/"), store.currentRun != nil { return }
         AndyHaptics.light()
         store.draft = ""
         composing = false
@@ -363,6 +660,223 @@ private struct TimelineRow: Identifiable {
     var id: String { message.id }
 }
 
+// MARK: - Goal Mode Banner
+
+private struct AndyGoalBanner: View {
+    let goal: AndyGoal
+    let onPauseResume: () -> Void
+    let onAddCriterion: () -> Void
+    let onClear: () -> Void
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: "target")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(goal.status.color)
+                Text("GOAL MODE")
+                    .font(.caption2.weight(.bold))
+                    .tracking(0.5)
+                    .foregroundStyle(goal.status.color)
+                Text("· Turn \(goal.turnsUsed)/\(goal.maxTurns)")
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(AndyTheme.muted)
+                Spacer(minLength: 4)
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) { expanded.toggle() }
+                } label: {
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(AndyTheme.muted)
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+            }
+
+            Text(goal.objective)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(AndyTheme.text)
+                .lineLimit(expanded ? nil : 2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if expanded {
+                if !goal.subgoals.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(goal.subgoals) { item in
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
+                                    .font(.caption2)
+                                    .foregroundStyle(item.done ? AndyTheme.healthy : AndyTheme.muted)
+                                Text(item.text)
+                                    .font(.caption)
+                                    .foregroundStyle(item.done ? AndyTheme.muted : AndyTheme.text)
+                                    .strikethrough(item.done)
+                            }
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+
+                HStack(spacing: 8) {
+                    if goal.status == .active || goal.status == .paused {
+                        Button(action: onPauseResume) {
+                            Label(goal.status == .active ? "Pause" : "Resume", systemImage: goal.status == .active ? "pause.fill" : "play.fill")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(AndyTheme.accent)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(AndyTheme.accent.opacity(0.11), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Button(action: onAddCriterion) {
+                        Label("Criterion", systemImage: "plus")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(AndyTheme.text)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(AndyTheme.raised, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    Spacer(minLength: 4)
+                    Button("Clear", action: onClear)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AndyTheme.muted)
+                        .buttonStyle(.plain)
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(goal.status.color.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(goal.status.color.opacity(0.24), lineWidth: 0.75)
+        )
+        .accessibilityIdentifier("andy-goal-banner")
+    }
+}
+
+// MARK: - Native Slash Command Palette
+
+private struct AndySlashPalette: View {
+    let commands: [AndySlashCommand]
+    let query: String
+    let isBusy: Bool
+    let onPickCommand: (AndySlashCommand) -> Void
+    let onPickChoice: (AndySlashCommand, String) -> Void
+
+    private var parsed: (head: String, hasSpace: Bool, argFilter: String) {
+        if let idx = query.firstIndex(of: " ") {
+            let head = String(query[..<idx]).lowercased()
+            let arg = String(query[query.index(after: idx)...]).trimmingCharacters(in: .whitespaces).lowercased()
+            return (head, true, arg)
+        }
+        return (query.lowercased(), false, "")
+    }
+
+    private var filtered: [AndySlashCommand] {
+        let p = parsed
+        let list = commands.filter { cmd in
+            if isBusy && !cmd.worksWhileBusy { return false }
+            if p.head.isEmpty { return true }
+            if p.hasSpace { return cmd.name == p.head }
+            return cmd.name.contains(p.head) || cmd.category.lowercased().contains(p.head) || cmd.description.lowercased().contains(p.head)
+        }
+        return Array(list.prefix(8))
+    }
+
+    var body: some View {
+        if !filtered.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                if parsed.hasSpace, let exact = filtered.first, !exact.choices.isEmpty {
+                    let matchingChoices = exact.choices.filter {
+                        parsed.argFilter.isEmpty || $0.lowercased().contains(parsed.argFilter)
+                    }
+                    if !matchingChoices.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(matchingChoices, id: \.self) { choice in
+                                    Button {
+                                        onPickChoice(exact, choice)
+                                    } label: {
+                                        Text(choice)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(AndyTheme.accent)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 6)
+                                            .background(AndyTheme.accent.opacity(0.11), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                        }
+                    }
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(filtered) { cmd in
+                                Button {
+                                    onPickCommand(cmd)
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: cmd.icon)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(AndyTheme.accent)
+                                            .frame(width: 26, height: 26)
+                                            .background(AndyTheme.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            HStack(spacing: 6) {
+                                                Text("/\(cmd.name)")
+                                                    .font(.subheadline.weight(.semibold))
+                                                    .foregroundStyle(AndyTheme.text)
+                                                if !cmd.argHint.isEmpty {
+                                                    Text(cmd.argHint)
+                                                        .font(.caption2)
+                                                        .foregroundStyle(AndyTheme.muted)
+                                                        .lineLimit(1)
+                                                }
+                                            }
+                                            Text(cmd.description)
+                                                .font(.caption2)
+                                                .foregroundStyle(AndyTheme.muted)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer(minLength: 4)
+                                        Text(cmd.category)
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(AndyTheme.muted)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(AndyTheme.raised, in: Capsule())
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 7)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("andy-slash-\(cmd.name)")
+                            }
+                        }
+                        .padding(.vertical, 5)
+                    }
+                    .frame(maxHeight: 240)
+                }
+            }
+            .andyGlass(radius: 18)
+            .accessibilityIdentifier("andy-slash-palette")
+        }
+    }
+}
+
+// MARK: - Empty State
+
 private struct AndyChatEmptyState: View {
     let onPrompt: (String) -> Void
 
@@ -372,15 +886,15 @@ private struct AndyChatEmptyState: View {
             Text("How can I help?")
                 .font(.system(.title2, design: .rounded).weight(.bold))
                 .foregroundStyle(AndyTheme.text)
-            Text("Ask Andy about live services, tickets, releases, or open the live desktop.")
+            Text("Ask Andy anything, type / for native commands, or launch Goal Mode.")
                 .font(.callout)
                 .foregroundStyle(AndyTheme.muted)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 8) {
                 suggestion("What needs attention today?", icon: "sparkles", identifier: "andy-suggest-attention")
-                suggestion("Status on all our tickets?", icon: "ticket", identifier: "andy-suggest-tickets")
-                suggestion("Screenshot the live desktop", icon: "display", identifier: "andy-suggest-desktop")
+                suggestion("/tickets", icon: "ticket", identifier: "andy-suggest-tickets")
+                suggestion("/desktop", icon: "display", identifier: "andy-suggest-desktop")
             }
             .padding(.top, 8)
         }
@@ -416,12 +930,16 @@ private struct AndyChatEmptyState: View {
     }
 }
 
+// MARK: - Message Row with Easy Copy + Branch
+
 private struct AndyMessageRow: View {
     let message: AndyMessage
     var completedSteps: [AndyProgressStep] = []
     var canContinue: Bool = false
     var onContinue: (() -> Void)? = nil
+    var onBranch: (() -> Void)? = nil
     @State private var showToolTrace = false
+    @State private var copied = false
 
     var body: some View {
         if message.role == .owner {
@@ -437,6 +955,18 @@ private struct AndyMessageRow: View {
                         in: RoundedRectangle(cornerRadius: 20, style: .continuous)
                     )
                     .textSelection(.enabled)
+                    .contextMenu {
+                        Button {
+                            copyMessage()
+                        } label: {
+                            Label("Copy", systemImage: "doc.on.doc")
+                        }
+                        if let onBranch {
+                            Button(action: onBranch) {
+                                Label("Branch into sub-thread", systemImage: "arrow.triangle.branch")
+                            }
+                        }
+                    }
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("You said: \(message.text)")
@@ -472,29 +1002,85 @@ private struct AndyMessageRow: View {
                     }
                 }
                 .padding(.horizontal, 2)
+                .contextMenu {
+                    Button {
+                        copyMessage()
+                    } label: {
+                        Label("Copy reply", systemImage: "doc.on.doc")
+                    }
+                    if let onBranch {
+                        Button(action: onBranch) {
+                            Label("Branch into sub-thread", systemImage: "arrow.triangle.branch")
+                        }
+                    }
+                }
 
-                if message.status == .failed || message.status == .cancelled {
-                    HStack(spacing: 10) {
-                        Text(message.status == .failed ? "Could not finish" : "Stopped")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(message.status == .failed ? AndyTheme.danger : AndyTheme.muted)
+                if message.status != .streaming && !message.text.isEmpty {
+                    HStack(spacing: 12) {
+                        Button {
+                            copyMessage()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                                    .font(.caption2.weight(.semibold))
+                                Text(copied ? "Copied" : "Copy")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .foregroundStyle(copied ? AndyTheme.healthy : AndyTheme.muted)
+                            .padding(.vertical, 3)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("andy-copy-msg")
+
+                        if let onBranch {
+                            Button(action: onBranch) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "arrow.triangle.branch")
+                                        .font(.caption2.weight(.semibold))
+                                    Text("Thread")
+                                        .font(.caption2.weight(.semibold))
+                                }
+                                .foregroundStyle(AndyTheme.muted)
+                                .padding(.vertical, 3)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("andy-branch-msg")
+                        }
+
+                        if message.status == .failed || message.status == .cancelled {
+                            Text(message.status == .failed ? "Could not finish" : "Stopped")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(message.status == .failed ? AndyTheme.danger : AndyTheme.muted)
+                        }
+
                         if canContinue, let onContinue {
                             Button("Continue", action: onContinue)
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(AndyTheme.accent)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3)
                                 .background(AndyTheme.accent.opacity(0.12), in: Capsule())
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("andy-continue-run")
                         }
+
+                        Spacer(minLength: 0)
                     }
                     .padding(.leading, message.status == .failed ? 12 : 2)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .contain)
             .accessibilityLabel("Andy said: \(message.text)")
+        }
+    }
+
+    private func copyMessage() {
+        UIPasteboard.general.string = message.text
+        AndyHaptics.light()
+        copied = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+            copied = false
         }
     }
 
@@ -528,8 +1114,8 @@ private struct AndyMessageRow: View {
     }
 }
 
-/// Borderless, inline loading indicator: crisp spinner + plain-text shimmer
-/// description of what Andy is doing, with graceful tool-call steps below.
+// MARK: - Inline Loading Progress
+
 private struct AndyInlineProgress: View {
     let run: AndyRun
     var hasStreamingText: Bool = false
@@ -611,96 +1197,5 @@ private struct AndyElapsedLabel: View {
         let mins = seconds / 60
         let secs = seconds % 60
         return "\(mins)m \(secs < 10 ? "0" : "")\(secs)s"
-    }
-}
-
-private struct AndyThreadsSheet: View {
-    @EnvironmentObject private var store: AndyStore
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVStack(spacing: 10) {
-                    ForEach(store.threads) { thread in
-                        Button {
-                            AndyHaptics.light()
-                            store.openThread(thread.id)
-                            dismiss()
-                        } label: {
-                            HStack(alignment: .top, spacing: 11) {
-                                AndyMark(size: 34)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                        Text(thread.title)
-                                            .font(.callout.weight(.semibold))
-                                            .foregroundStyle(AndyTheme.text)
-                                            .lineLimit(1)
-                                        Spacer(minLength: 8)
-                                        Text(AndyFormat.relative(thread.updatedAt))
-                                            .font(.caption2)
-                                            .foregroundStyle(AndyTheme.muted)
-                                    }
-                                    Text(thread.preview)
-                                        .font(.caption)
-                                        .foregroundStyle(AndyTheme.muted)
-                                        .lineLimit(2)
-                                        .multilineTextAlignment(.leading)
-                                    if thread.pendingApprovalCount > 0 {
-                                        Label(
-                                            thread.pendingApprovalCount == 1 ? "1 decision needs you" : "\(thread.pendingApprovalCount) decisions need you",
-                                            systemImage: "hand.raised.fill"
-                                        )
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(AndyTheme.warning)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 3)
-                                        .background(AndyTheme.warning.opacity(0.12), in: Capsule())
-                                    }
-                                }
-                            }
-                            .padding(14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(
-                                thread.id == store.selectedThreadID ? AndyTheme.accentSoft : AndyTheme.surface,
-                                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .strokeBorder(
-                                        thread.id == store.selectedThreadID ? AndyTheme.accent.opacity(0.35) : AndyTheme.border.opacity(0.7),
-                                        lineWidth: 0.75
-                                    )
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("andy-thread-\(thread.id)")
-                    }
-                }
-                .padding(16)
-            }
-            .andyScreen(background: true)
-            .toolbarBackground(AndyTheme.background, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .navigationTitle("Conversations")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        AndyHaptics.light()
-                        store.createThread()
-                        dismiss()
-                    } label: {
-                        Label("New", systemImage: "square.and.pencil")
-                    }
-                    .accessibilityIdentifier("andy-sheet-new-chat")
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .presentationBackground(AndyTheme.background)
     }
 }

@@ -28,23 +28,26 @@ struct AndyDock: View {
             if selection != tab { AndyHaptics.light() }
             selection = tab
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: tab.symbol)
-                    .font(.subheadline.weight(.semibold))
-                    .accessibilityHidden(true)
+            HStack(spacing: 4) {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: tab.symbol)
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityHidden(true)
+                    if tab == .activity && store.needsYouCount > 0 {
+                        Text("\(store.needsYouCount)")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4)
+                            .frame(minWidth: 14, minHeight: 14)
+                            .background(AndyTheme.warning, in: Capsule())
+                            .offset(x: 8, y: -6)
+                            .accessibilityHidden(true)
+                    }
+                }
                 Text(tab.title)
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                if tab == .activity && store.needsYouCount > 0 {
-                    Text("\(store.needsYouCount)")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(AndyTheme.warning)
-                        .padding(.horizontal, 5)
-                        .frame(minWidth: 18, minHeight: 18)
-                        .background(AndyTheme.warning.opacity(0.16), in: Capsule())
-                        .accessibilityHidden(true)
-                }
+                    .minimumScaleFactor(0.75)
             }
             .foregroundStyle(selected ? AndyTheme.accent : AndyTheme.muted)
             .frame(maxWidth: .infinity, minHeight: 42)

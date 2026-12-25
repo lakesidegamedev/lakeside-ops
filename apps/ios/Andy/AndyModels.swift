@@ -48,6 +48,90 @@ struct AndyMessage: Identifiable, Equatable {
     var runID: String?
 }
 
+struct AndySubgoal: Identifiable, Equatable {
+    let id: String
+    var text: String
+    var done: Bool
+}
+
+enum AndyGoalStatus: String, Equatable {
+    case active, paused, done, cancelled
+
+    var title: String {
+        switch self {
+        case .active: return "Active"
+        case .paused: return "Paused"
+        case .done: return "Done"
+        case .cancelled: return "Cleared"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .active: return AndyTheme.accent
+        case .paused: return AndyTheme.warning
+        case .done: return AndyTheme.healthy
+        case .cancelled: return AndyTheme.muted
+        }
+    }
+}
+
+struct AndyGoal: Equatable {
+    let threadID: String
+    var objective: String
+    var status: AndyGoalStatus
+    var turnsUsed: Int
+    var maxTurns: Int
+    var subgoals: [AndySubgoal]
+    var lastSummary: String
+    var updatedAt: Date
+}
+
+struct AndySlashCommand: Identifiable, Equatable {
+    let name: String
+    let category: String
+    let icon: String
+    let description: String
+    let usage: String
+    let argHint: String
+    let instant: Bool
+    let worksWhileBusy: Bool
+    let choices: [String]
+
+    var id: String { name }
+
+    static let builtIn: [AndySlashCommand] = [
+        AndySlashCommand(name: "goal", category: "Modes", icon: "target", description: "Start or control autonomous multi-turn Goal Mode", usage: "/goal <objective | status | pause | resume | clear>", argHint: "objective or status / pause / resume / clear", instant: false, worksWhileBusy: true, choices: ["status", "pause", "resume", "clear"]),
+        AndySlashCommand(name: "subgoal", category: "Modes", icon: "checklist", description: "Add, complete, or remove criteria on the active goal", usage: "/subgoal <criterion | done N | remove N | clear>", argHint: "criterion, done N, remove N, or clear", instant: true, worksWhileBusy: true, choices: []),
+        AndySlashCommand(name: "plan", category: "Modes", icon: "map", description: "Plan changes in read-only mode without editing anything", usage: "/plan [task]", argHint: "what to plan (optional)", instant: false, worksWhileBusy: false, choices: []),
+        AndySlashCommand(name: "review", category: "Modes", icon: "checkmark.shield", description: "Independent critical review of the work discussed", usage: "/review [focus]", argHint: "optional review focus", instant: false, worksWhileBusy: false, choices: []),
+        AndySlashCommand(name: "refine", category: "Modes", icon: "sparkles", description: "Save lessons from this conversation to memory or skills", usage: "/refine [focus]", argHint: "optional focus", instant: false, worksWhileBusy: false, choices: []),
+        AndySlashCommand(name: "learn", category: "Modes", icon: "book.closed", description: "Learn a reusable skill from a topic, URL, or this chat", usage: "/learn [topic]", argHint: "what to learn (optional)", instant: false, worksWhileBusy: false, choices: []),
+        AndySlashCommand(name: "steer", category: "Run", icon: "arrow.triangle.turn.up.right.diamond", description: "Inject live guidance into Andy's active run without stopping", usage: "/steer <guidance>", argHint: "guidance for the running turn", instant: true, worksWhileBusy: true, choices: []),
+        AndySlashCommand(name: "stop", category: "Run", icon: "stop.circle", description: "Stop the current run (and pause active Goal Mode)", usage: "/stop", argHint: "", instant: true, worksWhileBusy: true, choices: []),
+        AndySlashCommand(name: "retry", category: "Run", icon: "arrow.clockwise", description: "Re-run your last message in this conversation", usage: "/retry", argHint: "", instant: false, worksWhileBusy: false, choices: []),
+        AndySlashCommand(name: "continue", category: "Run", icon: "play.fill", description: "Pick up where Andy left off", usage: "/continue", argHint: "", instant: false, worksWhileBusy: false, choices: []),
+        AndySlashCommand(name: "thread", category: "Threads", icon: "arrow.triangle.branch", description: "Open a linked sub-thread for a parallel issue", usage: "/thread <issue title>", argHint: "issue or task title", instant: true, worksWhileBusy: true, choices: []),
+        AndySlashCommand(name: "fork", category: "Threads", icon: "point.3.filled.connected.trianglepath.dotted", description: "Branch this conversation with full history into a sub-thread", usage: "/fork [title]", argHint: "optional branch title", instant: true, worksWhileBusy: true, choices: []),
+        AndySlashCommand(name: "new", category: "Threads", icon: "square.and.pencil", description: "Start a fresh conversation", usage: "/new [title]", argHint: "optional title", instant: true, worksWhileBusy: true, choices: []),
+        AndySlashCommand(name: "title", category: "Threads", icon: "pencil", description: "Rename this conversation", usage: "/title <name>", argHint: "new title", instant: true, worksWhileBusy: true, choices: []),
+        AndySlashCommand(name: "undo", category: "Threads", icon: "arrow.uturn.backward", description: "Remove the last exchange from this conversation", usage: "/undo", argHint: "", instant: true, worksWhileBusy: false, choices: []),
+        AndySlashCommand(name: "archive", category: "Threads", icon: "archivebox", description: "Archive this conversation", usage: "/archive", argHint: "", instant: true, worksWhileBusy: true, choices: []),
+        AndySlashCommand(name: "model", category: "Session", icon: "cpu", description: "View or switch Andy's model for this thread", usage: "/model [provider/model | reset]", argHint: "model name or reset", instant: true, worksWhileBusy: true, choices: ["ollama-cloud/deepseek-v4-pro:0813", "opencode-go/gpt-6-luna", "opencode-go/claude-haiku-5-5", "reset"]),
+        AndySlashCommand(name: "reasoning", category: "Session", icon: "brain.head.profile", description: "Show or change reasoning effort for this thread", usage: "/reasoning [none|low|medium|high|xhigh|max|reset]", argHint: "effort level or reset", instant: true, worksWhileBusy: true, choices: ["low", "medium", "high", "xhigh", "max", "none", "reset"]),
+        AndySlashCommand(name: "status", category: "Session", icon: "gauge.with.dots.needle.67percent", description: "Show model, reasoning, goal, token count, and studio state", usage: "/status", argHint: "", instant: true, worksWhileBusy: true, choices: []),
+        AndySlashCommand(name: "usage", category: "Session", icon: "chart.bar", description: "Show session token breakdown and configured models", usage: "/usage", argHint: "", instant: true, worksWhileBusy: true, choices: []),
+        AndySlashCommand(name: "jobs", category: "Studio", icon: "clock.arrow.2.circlepath", description: "List Andy's live scheduled background jobs", usage: "/jobs", argHint: "", instant: true, worksWhileBusy: true, choices: []),
+        AndySlashCommand(name: "tools", category: "Studio", icon: "wrench.and.screwdriver", description: "List enabled toolsets and capabilities on Andy", usage: "/tools", argHint: "", instant: true, worksWhileBusy: true, choices: []),
+        AndySlashCommand(name: "tickets", category: "Studio", icon: "ticket", description: "Summarize open support tickets and escalations", usage: "/tickets [filter]", argHint: "optional filter", instant: false, worksWhileBusy: false, choices: []),
+        AndySlashCommand(name: "deploy", category: "Studio", icon: "shippingbox", description: "Check open PRs, release readiness, and pending approvals", usage: "/deploy [focus]", argHint: "optional focus", instant: false, worksWhileBusy: false, choices: []),
+        AndySlashCommand(name: "sentry", category: "Studio", icon: "exclamationmark.triangle", description: "Check recent Sentry production errors and regressions", usage: "/sentry [window]", argHint: "e.g. 2h or 24h", instant: false, worksWhileBusy: false, choices: ["2h", "24h", "7d"]),
+        AndySlashCommand(name: "desktop", category: "Desktop", icon: "display", description: "Open the live desktop tab, or open a URL and screenshot it", usage: "/desktop [url]", argHint: "optional URL to open", instant: true, worksWhileBusy: true, choices: []),
+        AndySlashCommand(name: "screenshot", category: "Desktop", icon: "camera.viewfinder", description: "Capture a fresh screenshot of Andy's live desktop in chat", usage: "/screenshot", argHint: "", instant: false, worksWhileBusy: false, choices: []),
+        AndySlashCommand(name: "help", category: "Session", icon: "questionmark.circle", description: "Show all available Andy slash commands", usage: "/help", argHint: "", instant: true, worksWhileBusy: true, choices: []),
+    ]
+}
+
 struct AndyThread: Identifiable, Equatable {
     let id: String
     var title: String
@@ -56,6 +140,24 @@ struct AndyThread: Identifiable, Equatable {
     var archived = false
     var pendingApprovalCount = 0
     var activeRunID: String?
+    var parentThreadID: String? = nil
+    var childThreadCount: Int = 0
+    var model: String? = nil
+    var provider: String? = nil
+    var reasoningEffort: String? = nil
+    var goal: AndyGoal? = nil
+
+    var shortModelBadge: String? {
+        var parts: [String] = []
+        if let model, !model.isEmpty {
+            let short = model.split(separator: "/").last.map(String.init) ?? model
+            parts.append(short)
+        }
+        if let reasoningEffort, !reasoningEffort.isEmpty {
+            parts.append(reasoningEffort)
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
 }
 
 enum AndyStepState: Equatable {

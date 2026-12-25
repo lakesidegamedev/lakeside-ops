@@ -197,4 +197,38 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertEqual(linked?.status, .done)
         XCTAssertFalse(linked?.progress.isEmpty ?? true)
     }
+
+    func testNativeSlashCommandsGoalModeAndSubThreads() async throws {
+        let store = fixtures()
+        store.openThread("thr_brief")
+
+        await store.send("/model opencode-go/gpt-6-luna")
+        XCTAssertEqual(store.currentThread?.model, "opencode-go/gpt-6-luna")
+
+        await store.send("/reasoning high")
+        XCTAssertEqual(store.currentThread?.reasoningEffort, "high")
+
+        await store.send("/goal Verify worker recovery")
+        XCTAssertEqual(store.currentThread?.goal?.status, .active)
+        XCTAssertEqual(store.currentThread?.goal?.objective, "Verify worker recovery")
+
+        await store.send("/subgoal Confirm queue drains")
+        XCTAssertEqual(store.currentThread?.goal?.subgoals.count, 1)
+
+        await store.send("/goal pause")
+        XCTAssertEqual(store.currentThread?.goal?.status, .paused)
+
+        await store.send("/thread Parallel checkout bug")
+        XCTAssertEqual(store.currentThread?.parentThreadID, "thr_brief")
+        XCTAssertEqual(store.currentThread?.title, "Parallel checkout bug")
+        XCTAssertEqual(store.childThreads(of: "thr_brief").count, 1)
+
+        await store.send("/desktop")
+        XCTAssertEqual(store.selectedTab, .desktop)
+
+        let goalJSON = try JSONValue.parse(#"{"threadId":"thr_1","objective":"Ship v2","status":"active","turnsUsed":2,"maxTurns":10,"subgoals":[{"id":"sg_1","text":"Tests pass","done":true}],"lastSummary":"Done step 1","updatedAt":"2026-12-25T15:00:00.000Z"}"#)
+        let parsedGoal = try XCTUnwrap(AndyWire.goal(goalJSON))
+        XCTAssertEqual(parsedGoal.turnsUsed, 2)
+        XCTAssertEqual(parsedGoal.subgoals.first?.done, true)
+    }
 }

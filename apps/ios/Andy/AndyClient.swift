@@ -203,12 +203,80 @@ final class AndyAPIClient {
         return try await send(makeRequest(path: "/app/v1/threads", query: query))
     }
 
-    func createThread(title: String) async throws -> JSONValue {
-        try await send(
+    func createThread(title: String, parentThreadID: String? = nil) async throws -> JSONValue {
+        var body: [String: JSONValue] = ["title": .string(title)]
+        if let parentThreadID, !parentThreadID.isEmpty {
+            body["parentThreadId"] = .string(parentThreadID)
+        }
+        return try await send(
             makeRequest(
                 path: "/app/v1/threads",
                 method: "POST",
-                body: ["title": .string(title)],
+                body: body,
+                idempotencyKey: UUID().uuidString
+            )
+        )
+    }
+
+    func patchThread(threadID: String, title: String? = nil, archived: Bool? = nil) async throws -> JSONValue {
+        guard !threadID.isEmpty, threadID.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else {
+            throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid conversation.", retryable: false)
+        }
+        var body: [String: JSONValue] = [:]
+        if let title { body["title"] = .string(title) }
+        if let archived { body["archived"] = .bool(archived) }
+        return try await send(makeRequest(path: "/app/v1/threads/\(threadID)", method: "PATCH", body: body))
+    }
+
+    func forkThread(
+        threadID: String,
+        title: String? = nil,
+        copyHistory: Bool = true,
+        prompt: String? = nil
+    ) async throws -> JSONValue {
+        guard !threadID.isEmpty, threadID.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else {
+            throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid conversation.", retryable: false)
+        }
+        var body: [String: JSONValue] = ["copyHistory": .bool(copyHistory)]
+        if let title, !title.isEmpty { body["title"] = .string(title) }
+        if let prompt, !prompt.isEmpty { body["prompt"] = .string(prompt) }
+        return try await send(
+            makeRequest(
+                path: "/app/v1/threads/\(threadID)/fork",
+                method: "POST",
+                body: body,
+                idempotencyKey: UUID().uuidString
+            )
+        )
+    }
+
+    func commands() async throws -> JSONValue {
+        try await send(makeRequest(path: "/app/v1/commands"))
+    }
+
+    func executeCommand(threadID: String, input: String) async throws -> JSONValue {
+        guard !threadID.isEmpty, threadID.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else {
+            throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid conversation.", retryable: false)
+        }
+        return try await send(
+            makeRequest(
+                path: "/app/v1/threads/\(threadID)/commands",
+                method: "POST",
+                body: ["input": .string(input)],
+                idempotencyKey: UUID().uuidString
+            )
+        )
+    }
+
+    func steerRun(runID: String, text: String) async throws -> JSONValue {
+        guard !runID.isEmpty, runID.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else {
+            throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid run.", retryable: false)
+        }
+        return try await send(
+            makeRequest(
+                path: "/app/v1/runs/\(runID)/steer",
+                method: "POST",
+                body: ["text": .string(text)],
                 idempotencyKey: UUID().uuidString
             )
         )
@@ -375,6 +443,45 @@ enum AndyWire {
         return AndyDesktopSession(url: url, expiresAt: date(value["expiresAt"]))
     }
 
+    static func goal(_ value: JSONValue) -> AndyGoal? {
+        let threadID = value["threadId"].string
+        let objective = value["objective"].string
+        guard !threadID.isEmpty, !objective.isEmpty else { return nil }
+        let subgoals: [AndySubgoal] = value["subgoals"].array.compactMap { item in
+            let text = item["text"].string
+            guard !text.isEmpty else { return nil }
+            let id = nonempty(item["id"]) ?? text
+            return AndySubgoal(id: id, text: text, done: item["done"].bool)
+        }
+        return AndyGoal(
+            threadID: threadID,
+            objective: objective,
+            status: AndyGoalStatus(rawValue: value["status"].string) ?? .active,
+            turnsUsed: Int(value["turnsUsed"].number ?? 0),
+            maxTurns: Int(value["maxTurns"].number ?? 10),
+            subgoals: subgoals,
+            lastSummary: value["lastSummary"].string,
+            updatedAt: date(value["updatedAt"]) ?? Date()
+        )
+    }
+
+    static func command(_ value: JSONValue) -> AndySlashCommand? {
+        let name = value["name"].string
+        guard !name.isEmpty else { return nil }
+        let choices = value["choices"].array.compactMap { nonempty($0) }
+        return AndySlashCommand(
+            name: name,
+            category: nonempty(value["category"]) ?? "Session",
+            icon: nonempty(value["icon"]) ?? "terminal",
+            description: value["description"].string,
+            usage: nonempty(value["usage"]) ?? "/\(name)",
+            argHint: value["argHint"].string,
+            instant: value["instant"].bool,
+            worksWhileBusy: value["worksWhileBusy"].bool,
+            choices: choices
+        )
+    }
+
     static func thread(_ value: JSONValue) -> AndyThread? {
         let id = value["id"].string
         guard !id.isEmpty else { return nil }
@@ -385,7 +492,13 @@ enum AndyWire {
             updatedAt: date(value["updatedAt"]) ?? Date(),
             archived: value["archived"].bool,
             pendingApprovalCount: Int(value["pendingApprovalCount"].number ?? 0),
-            activeRunID: nonempty(value["activeRunId"])
+            activeRunID: nonempty(value["activeRunId"]),
+            parentThreadID: nonempty(value["parentThreadId"]),
+            childThreadCount: Int(value["childThreadCount"].number ?? 0),
+            model: nonempty(value["model"]),
+            provider: nonempty(value["provider"]),
+            reasoningEffort: nonempty(value["reasoningEffort"]),
+            goal: value["goal"].object.isEmpty ? nil : Self.goal(value["goal"])
         )
     }
 
