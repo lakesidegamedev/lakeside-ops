@@ -33,6 +33,45 @@ struct AndyMarkdown: View {
                             .textSelection(.enabled)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                } else if let imageURL = block.imageURL {
+                    Link(destination: imageURL) {
+                        AsyncImage(url: imageURL) { phase in
+                            switch phase {
+                            case .success(let image):
+                                image
+                                    .resizable()
+                                    .scaledToFit()
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(AndyTheme.border.opacity(0.6), lineWidth: 0.75)
+                                    )
+                            case .failure:
+                                HStack(spacing: 6) {
+                                    Image(systemName: "photo")
+                                    Text(block.text.isEmpty ? "Open screenshot" : block.text)
+                                }
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(AndyTheme.accent)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .background(AndyTheme.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            case .empty:
+                                HStack(spacing: 8) {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                    Text("Loading screenshot")
+                                        .font(.caption)
+                                        .foregroundStyle(AndyTheme.muted)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 96)
+                                .background(AndyTheme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            @unknown default:
+                                EmptyView()
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
                 } else if block.text.hasPrefix("# ") {
                     Text(inline(String(block.text.dropFirst(2))))
                         .font(.system(.headline, design: .rounded).weight(.bold))
@@ -69,6 +108,17 @@ struct AndyMarkdown: View {
         var code: Bool
         var closed: Bool
         var marker: String? = nil
+        var imageURL: URL? = nil
+    }
+
+    private func imageBlock(_ line: String) -> (alt: String, url: URL)? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasPrefix("!["), trimmed.hasSuffix(")"),
+              let mid = trimmed.range(of: "](") else { return nil }
+        let alt = String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 2)..<mid.lowerBound])
+        let rawURL = String(trimmed[mid.upperBound..<trimmed.index(before: trimmed.endIndex)]).trimmingCharacters(in: .whitespaces)
+        guard rawURL.lowercased().hasPrefix("https://"), let url = URL(string: rawURL), url.host != nil else { return nil }
+        return (alt, url)
     }
 
     private func listItem(_ line: String) -> (marker: String, content: String)? {
@@ -94,6 +144,12 @@ struct AndyMarkdown: View {
                     lines = []
                 }
                 code.toggle()
+            } else if !code, let img = imageBlock(line) {
+                if !lines.isEmpty {
+                    result.append(Block(text: lines.joined(separator: "\n"), code: false, closed: true))
+                    lines = []
+                }
+                result.append(Block(text: img.alt, code: false, closed: true, imageURL: img.url))
             } else if !code, let item = listItem(line) {
                 if !lines.isEmpty {
                     result.append(Block(text: lines.joined(separator: "\n"), code: false, closed: true))
