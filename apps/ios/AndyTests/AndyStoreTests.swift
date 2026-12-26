@@ -231,4 +231,11 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertEqual(parsedGoal.turnsUsed, 2)
         XCTAssertEqual(parsedGoal.subgoals.first?.done, true)
     }
+
+    func testRunDecodesStatusSummaryAndPhaseLabel() throws {
+        let json = try JSONValue.parse(#"{"id":"run_1","threadId":"thr_1","threadTitle":"Deploy","status":"running","title":"Deploy updates","startedAt":"2026-12-26T08:00:00.000Z","updatedAt":"2026-12-26T08:04:00.000Z","progress":[],"statusSummary":"I am currently deploying the latest updates to the game server.","phaseLabel":"Reviewing results · 🛰️ Paseo"}"#)
+        let run = try XCTUnwrap(AndyWire.run(json))
+        XCTAssertEqual(run.statusSummary, "I am currently deploying the latest updates to the game server.")
+        XCTAssertEqual(run.phaseLabel, "Reviewing results · 🛰️ Paseo")
+    }
 }

@@ -138,6 +138,7 @@ struct AndyChatView: View {
         }
         if let run = store.currentRun, run.status == .running || run.status == .queued || run.status == .stopping {
             if run.status == .stopping { return "Stopping" }
+            if !run.phaseLabel.isEmpty { return run.phaseLabel }
             return run.progress.last(where: { $0.state == .running })?.label ?? "Working on it"
         }
         if let goal = store.currentThread?.goal, goal.status == .active {
@@ -342,7 +343,9 @@ struct AndyChatView: View {
         let runStatus = store.currentRun?.status.rawValue ?? ""
         let stepCount = store.currentRun?.progress.count ?? 0
         let lastStep = store.currentRun?.progress.last?.label ?? ""
-        return "\(visibleMessages.count)-\(lastLen)-\(runStatus)-\(stepCount)-\(lastStep)"
+        let summary = store.currentRun?.statusSummary ?? ""
+        let phase = store.currentRun?.phaseLabel ?? ""
+        return "\(visibleMessages.count)-\(lastLen)-\(runStatus)-\(stepCount)-\(lastStep)-\(summary)-\(phase)"
     }
 
     private var hasStreamingAssistantText: Bool {
@@ -1119,83 +1122,145 @@ private struct AndyMessageRow: View {
 private struct AndyInlineProgress: View {
     let run: AndyRun
     var hasStreamingText: Bool = false
+    @State private var showSteps = false
 
-    private var activeLabel: String {
+    private var headerTitle: String {
         if run.status == .stopping {
             return "Stopping"
-        }
-        if let step = run.progress.last(where: { $0.state == .running }) {
-            return step.label
         }
         if hasStreamingText {
             return "Writing reply"
         }
-        if run.status == .queued {
+        if run.status == .queued && run.statusSummary.isEmpty && run.phaseLabel.isEmpty {
             return "Thinking"
         }
         return "Working on it"
     }
 
-    private var traceSteps: [AndyProgressStep] {
-        guard !run.progress.isEmpty else { return [] }
-        if run.progress.count == 1, run.progress[0].label == activeLabel {
-            return []
+    private var briefDescription: String {
+        run.statusSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var phaseText: String {
+        let trimmed = run.phaseLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return trimmed
         }
-        return run.progress
+        if let active = run.progress.last(where: { $0.state == .running })?.label,
+           !active.isEmpty,
+           active.caseInsensitiveCompare(headerTitle) != .orderedSame {
+            return active
+        }
+        if let last = run.progress.last?.label,
+           !last.isEmpty,
+           last.caseInsensitiveCompare(headerTitle) != .orderedSame {
+            return last
+        }
+        return ""
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 9) {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .center, spacing: 8) {
                 AndySpinner(tint: AndyTheme.accent, size: 15)
                 AndyShimmerText(
-                    text: activeLabel,
+                    text: headerTitle,
                     full: AndyTheme.text,
                     dim: AndyTheme.muted
                 )
-                .font(.subheadline.weight(.medium))
-                .lineLimit(2)
-                Spacer(minLength: 8)
-                if !AndyMotion.frozen {
-                    AndyElapsedLabel(since: run.startedAt)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            }
+
+            if !briefDescription.isEmpty {
+                Text(briefDescription)
+                    .font(.callout)
+                    .foregroundStyle(AndyTheme.text.opacity(0.92))
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("andy-working-summary")
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                AndyStartedFooter(phase: phaseText, since: run.startedAt)
+                if run.progress.count > 1 {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.18)) { showSteps.toggle() }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("· \(run.progress.count) steps")
+                                .font(.caption.weight(.medium))
+                            Image(systemName: showSteps ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        .foregroundStyle(AndyTheme.muted.opacity(0.85))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("andy-working-steps-toggle")
                 }
             }
 
-            if !traceSteps.isEmpty {
-                AndyToolTraceView(steps: traceSteps, maxCollapsed: 4, showGuide: true)
-                    .padding(.leading, 7)
+            if showSteps && !run.progress.isEmpty {
+                AndyToolTraceView(steps: run.progress, maxCollapsed: 6, showGuide: true)
+                    .padding(.leading, 4)
+                    .padding(.top, 3)
             }
         }
         .padding(.horizontal, 2)
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Andy is working: \(activeLabel)")
+        .accessibilityLabel(accessibilityText)
         .accessibilityIdentifier("andy-working")
+    }
+
+    private var accessibilityText: String {
+        var parts = ["Andy is \(headerTitle.lowercased())"]
+        if !briefDescription.isEmpty { parts.append(briefDescription) }
+        if !phaseText.isEmpty { parts.append(phaseText) }
+        return parts.joined(separator: ". ")
     }
 }
 
-private struct AndyElapsedLabel: View {
+private struct AndyStartedFooter: View {
+    let phase: String
     let since: Date
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         TimelineView(.periodic(from: since, by: 1.0)) { context in
-            let elapsed = max(0, Int(context.date.timeIntervalSince(since)))
-            if elapsed >= 2 {
-                Text(format(elapsed))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(AndyTheme.muted.opacity(0.75))
+            let started = AndyMotion.frozen ? "" : startedText(now: context.date)
+            let line = combinedLine(started: started)
+            if !line.isEmpty {
+                Text(line)
+                    .font(.caption)
+                    .foregroundStyle(AndyTheme.muted)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("andy-working-phase")
             }
         }
-        .opacity(scenePhase == .active ? 1 : 0)
-        .accessibilityHidden(true)
+        .opacity(scenePhase == .active ? 1 : 0.85)
     }
 
-    private func format(_ seconds: Int) -> String {
-        if seconds < 60 { return "\(seconds)s" }
-        let mins = seconds / 60
-        let secs = seconds % 60
-        return "\(mins)m \(secs < 10 ? "0" : "")\(secs)s"
+    private func combinedLine(started: String) -> String {
+        if !phase.isEmpty && !started.isEmpty {
+            return "\(phase) · \(started)"
+        }
+        if !phase.isEmpty {
+            return phase
+        }
+        return started
+    }
+
+    private func startedText(now: Date) -> String {
+        let elapsed = max(0, Int(now.timeIntervalSince(since)))
+        if elapsed < 5 { return "Started just now" }
+        if elapsed < 60 { return "Started \(elapsed)s ago" }
+        let mins = elapsed / 60
+        if mins == 1 { return "Started 1 minute ago" }
+        if mins < 60 { return "Started \(mins) minutes ago" }
+        let hours = mins / 60
+        return hours == 1 ? "Started 1 hour ago" : "Started \(hours) hours ago"
     }
 }

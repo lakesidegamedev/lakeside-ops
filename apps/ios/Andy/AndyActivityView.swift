@@ -280,6 +280,14 @@ private struct AndyRunCard: View {
             }
             .buttonStyle(.plain)
 
+            if run.status.isActive && !run.statusSummary.isEmpty {
+                Text(run.statusSummary)
+                    .font(.subheadline)
+                    .foregroundStyle(AndyTheme.text.opacity(0.9))
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if !run.progress.isEmpty {
                 AndyToolTraceView(steps: run.progress, maxCollapsed: 5, showGuide: true)
                     .padding(.leading, 8)

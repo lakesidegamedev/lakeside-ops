@@ -434,6 +434,8 @@ struct AndyRun: Identifiable, Equatable {
     var errorMessage: String?
     var progress: [AndyProgressStep]
     var approval: AndyApproval?
+    var statusSummary: String = ""
+    var phaseLabel: String = ""
 }
 
 struct AndyConnection: Equatable {

@@ -597,7 +597,9 @@ enum AndyWire {
             resultMessageID: nonempty(value["resultMessageId"]),
             errorMessage: nonempty(value["error"]["message"]),
             progress: value["progress"].array.compactMap { Self.step($0) },
-            approval: value["approval"].object.isEmpty ? nil : Self.approval(value["approval"])
+            approval: value["approval"].object.isEmpty ? nil : Self.approval(value["approval"]),
+            statusSummary: value["statusSummary"].string,
+            phaseLabel: value["phaseLabel"].string
         )
     }
 

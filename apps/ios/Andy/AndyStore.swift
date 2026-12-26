@@ -1406,16 +1406,23 @@ final class AndyStore: ObservableObject {
             }
             streamingMessageIDs[runID] = nil
         case "run.progress":
-            guard let step = AndyWire.step(data["step"]),
-                  let index = runs.firstIndex(where: { $0.id == runID }) else { break }
-            runs[index].progress.removeAll { $0.id.hasPrefix("step_opt_") }
-            if let stepIndex = runs[index].progress.firstIndex(where: { $0.id == step.id }) {
-                runs[index].progress[stepIndex] = step
-            } else {
-                runs[index].progress.append(step)
-                if runs[index].progress.count > 16 {
-                    runs[index].progress = Array(runs[index].progress.suffix(16))
+            guard let index = runs.firstIndex(where: { $0.id == runID }) else { break }
+            if let step = AndyWire.step(data["step"]) {
+                runs[index].progress.removeAll { $0.id.hasPrefix("step_opt_") }
+                if let stepIndex = runs[index].progress.firstIndex(where: { $0.id == step.id }) {
+                    runs[index].progress[stepIndex] = step
+                } else {
+                    runs[index].progress.append(step)
+                    if runs[index].progress.count > 16 {
+                        runs[index].progress = Array(runs[index].progress.suffix(16))
+                    }
                 }
+            }
+            if let summary = nonempty(data["statusSummary"]) {
+                runs[index].statusSummary = summary
+            }
+            if let phase = nonempty(data["phaseLabel"]) {
+                runs[index].phaseLabel = phase
             }
             runs[index].updatedAt = eventAt
         case "approval.requested":
@@ -1670,7 +1677,9 @@ final class AndyStore: ObservableObject {
                     AndyProgressStep(id: "step_turn_1", label: "Reading the last turn record", state: .done, at: ago(minutes: 1)),
                     AndyProgressStep(id: "step_turn_2", label: "Checking the worker log", state: .running, at: ago(minutes: 0))
                 ],
-                approval: nil
+                approval: nil,
+                statusSummary: "I am currently reading the last turn record and checking the worker log.",
+                phaseLabel: "Checking the worker log · ⏱️ Turn Diagnostics"
             ),
             AndyRun(
                 id: "run_waiting",
