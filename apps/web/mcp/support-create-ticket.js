@@ -22,6 +22,14 @@ const TICKET_CATEGORY_ID = process.env.AHD_TICKET_CATEGORY_ID || "14839798269677
 const PING_ROLE_ID = process.env.AHD_TICKET_PING_ROLE_ID || "1470571508689535188";
 const ANDY_BOT_ID = process.env.AHD_ANDY_BOT_USER_ID || "1579255494751686809";
 const GAME_API = process.env.AHD_GAME_API_URL || "https://ahousedividedgame.com";
+const WORLD_GAME_API = process.env.WORLD_GAME_API_URL || "https://world.ahousedividedgame.com";
+const GAME_TARGETS = {
+  ahd: { code: "ahd", label: "A House Divided", host: "ahousedividedgame.com", apiUrl: GAME_API },
+  awd: { code: "awd", label: "A World Divided", host: "world.ahousedividedgame.com", apiUrl: WORLD_GAME_API },
+};
+function resolveGameTarget(game) {
+  return String(game || "").trim().toLowerCase() === "awd" ? GAME_TARGETS.awd : GAME_TARGETS.ahd;
+}
 const API = "https://discord.com/api/v10";
 
 const CATEGORY = {
@@ -67,9 +75,16 @@ function ticketPageCandidate(description) {
   try {
     const url = new URL(match);
     const path = url.pathname.split(/[?#]/, 1)[0];
-    if (url.protocol !== "https:" || url.username || url.password || !/^(?:www\.)?ahousedividedgame\.com$/i.test(url.hostname)) return null;
+    const host = url.hostname.toLowerCase();
+    let canonicalOrigin = null;
+    if (host === "ahousedividedgame.com" || host === "www.ahousedividedgame.com") {
+      canonicalOrigin = "https://ahousedividedgame.com";
+    } else if (host === "world.ahousedividedgame.com") {
+      canonicalOrigin = "https://world.ahousedividedgame.com";
+    }
+    if (url.protocol !== "https:" || url.username || url.password || !canonicalOrigin) return null;
     if (!path.startsWith("/") || path.startsWith("//") || /[\\\s<>%]|\.\./.test(path) || path.length > 300 || /^\/(?:api|admin|moderator|auth|login|logout|register|reset-password|settings|account)(?:\/|$)/i.test(path)) return null;
-    return `https://ahousedividedgame.com${path}`;
+    return `${canonicalOrigin}${path}`;
   } catch {
     return null;
   }
@@ -213,9 +228,10 @@ function buildTicketChannelOverwrites({
 }
 
 async function createSupportTicket({
-  discordUserId, category = "bug", title, description, platform, imageUrls, sourceChannelId,
+  discordUserId, category = "bug", game = "ahd", title, description, platform, imageUrls, sourceChannelId,
   ticketPublicUrl, openedVia, channelLabel, extraFields = [],
 }) {
+  const target = resolveGameTarget(game);
   const botApiKey = process.env.DISCORD_BOT_API_KEY;
   if (!botApiKey) throw new TicketCreateError("DISCORD_BOT_API_KEY is not configured for the support MCP", { stage: "config" });
   const meta = CATEGORY[category];
@@ -273,6 +289,7 @@ async function createSupportTicket({
   const fields = [
     { name: "Opened by", value: openedVia || `<@${me.id}> on behalf of <@${discordUserId}>`, inline: false },
     { name: "Reporter", value: botReporter && openedVia ? "No Discord account linked" : `<@${discordUserId}>`, inline: true },
+    { name: "Game", value: target.label, inline: true },
     { name: "Category", value: meta.label, inline: true },
     { name: "Created", value: `<t:${created}:R>`, inline: true },
     ...(platform ? [{ name: "Platform", value: normalizePlatformLabel(platform), inline: true }] : []),
@@ -294,7 +311,7 @@ async function createSupportTicket({
   const embed = await discord(`/channels/${channel.id}/messages`, {
     method: "POST",
     body: JSON.stringify({
-      embeds: [{ title: `${meta.emoji} ${meta.label} - #${number}`, color: meta.color, fields, footer: { text: "ahousedividedgame.com" } }],
+      embeds: [{ title: `${meta.emoji} ${meta.label} - #${number}`, color: meta.color, fields, footer: { text: target.host } }],
       components: [{ type: 1, components: [
         { type: 2, custom_id: "ticket_claim", style: 2, label: "Claim", emoji: { name: "🙋" } },
         { type: 2, custom_id: "ticket_close", style: 4, label: "Close Ticket", emoji: { name: "🔒" } },
@@ -309,9 +326,10 @@ async function createSupportTicket({
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Bot-Token": botApiKey },
     body: JSON.stringify({
-      category, title, description, ticketNumber: number,
+      category, game: target.code, title, description, ticketNumber: number,
       discordChannelId: channel.id, discordUserId,
       discordUsername: username, discordDisplayName: displayName,
+      ...(target.code === "awd" ? { tags: ["awd"] } : {}),
       ...(imageUrls?.length ? { imageUrls } : {}),
       message: { discordMessageId: embed.id, authorId: discordUserId, authorName: displayName, content: description, ...(imageUrls?.length ? { imageUrls } : {}) },
     }),
@@ -361,7 +379,7 @@ async function createSupportTicket({
   });
   const intakePersisted = intakePersistResponse.ok;
   const intakeCardDelivered = await editMessageWithRetry(`/channels/${channel.id}/messages/${embed.id}`, {
-      embeds: [{ ...embed.embeds[0], fields: updatedFields, footer: { text: intakeControls ? "✅ Correct page / issue · ❌ Wrong page / issue · ahousedividedgame.com" : "ahousedividedgame.com" } }],
+      embeds: [{ ...embed.embeds[0], fields: updatedFields, footer: { text: intakeControls ? `✅ Correct page / issue · ❌ Wrong page / issue · ${target.host}` : target.host } }],
       components: [{ type: 1, components: [
         { type: 2, custom_id: "ticket_claim", style: 2, label: "Claim", emoji: { name: "🙋" } },
         { type: 2, custom_id: "ticket_close", style: 4, label: "Close Ticket", emoji: { name: "🔒" } },
@@ -378,7 +396,7 @@ async function createSupportTicket({
     allowed_mentions: { users: [discordUserId] },
   }, `t${number}-announcement`);
   return {
-    ok: true, ticketNumber: number, channelId: channel.id, channelName: channel.name,
+    ok: true, game: target.code, gameLabel: target.label, ticketNumber: number, channelId: channel.id, channelName: channel.name,
     channelUrl: `https://discord.com/channels/${GUILD_ID}/${channel.id}`, reporter: { id: discordUserId, username, displayName },
     receiptUrl, receiptDelivered, questionsDelivered, intakePersisted, intakeCardDelivered, announcementDelivered,
   };
@@ -387,21 +405,22 @@ async function createSupportTicket({
 function registerCreateTicket(server, { auth, Tickets, z, jsonResult, errorResult, ticketPublicUrl }) {
   server.tool(
     "support_create_ticket",
-    "Open a support ticket on a player's behalf (WRITE-scoped token required). Use for reports made outside the ticket flow. Category incident opens a staff catch-all for an outage or a problem many players hit; it needs no reporter, and repeat tickets then join it with support_merge. Creates the ticket channel, posts one persistent intake card with Claim/Close and page/platform controls, and registers it with the game. Returns the ticket number and channel.",
+    "Open a support ticket on a player's behalf (WRITE-scoped token required). Use for reports made outside the ticket flow. Set game='awd' for A World Divided (world.ahousedividedgame.com) or 'ahd' (default) for A House Divided. Category incident opens a staff catch-all for an outage or a problem many players hit; it needs no reporter, and repeat tickets then join it with support_merge. Creates the ticket channel, posts one persistent intake card with Claim/Close and page/platform controls, and registers it with the game. Returns the ticket number and channel.",
     {
       discord_user_id: z.string().regex(/^\d{15,22}$/).optional().describe("Reporter's Discord user id; optional only for an incident, which defaults to the bot"),
       category: z.enum(["bug", "gameplay", "moderation", "account", "other", "incident"]).default("bug"),
+      game: z.enum(["ahd", "awd"]).optional().default("ahd").describe("Which game the ticket is for: 'ahd' (A House Divided) or 'awd' (A World Divided)"),
       title: z.string().trim().min(1).max(200).describe("Ticket subject, shown in the embed"),
       description: z.string().trim().min(1).max(5000).describe("What the player reported, in their words where possible, with context"),
       platform: z.string().trim().max(100).optional().describe("Broad platform or device class such as Android, iOS, mobile browser, desktop browser, or desktop client"),
       source_channel_id: z.string().regex(/^\d{15,22}$/).optional().describe("Originating chat; announce that Starmer opened the ticket with a link"),
       image_urls: z.array(z.string().url()).max(10).optional(),
     },
-    async ({ discord_user_id, category, title, description, platform, image_urls, source_channel_id }) => {
+    async ({ discord_user_id, category, game, title, description, platform, image_urls, source_channel_id }) => {
       if (!auth || auth.scopes?.write !== true) return errorResult("write scope required — this token is read-only");
       try {
         return jsonResult(await createSupportTicket({
-          discordUserId: discord_user_id, category, title, description, platform,
+          discordUserId: discord_user_id, category, game, title, description, platform,
           imageUrls: image_urls, sourceChannelId: source_channel_id, ticketPublicUrl,
         }));
       } catch (error) {
