@@ -28,12 +28,13 @@ const TRACKER_STATUSES = [
 
 // Content fields an agent may edit per collection. Suggestion-only fields are
 // rejected on tickets so a typo does not silently write nowhere.
-const TICKET_EDIT_FIELDS = ["title", "description", "category", "tags"];
+const TICKET_EDIT_FIELDS = ["title", "description", "category", "tags", "game"];
 const SUGGESTION_EDIT_FIELDS = [
   "title",
   "description",
   "category",
   "tags",
+  "game",
   "gameSystem",
   "priority",
   "impact",
@@ -95,6 +96,13 @@ function cleanEditField(kind, field, value) {
         ? `${field} applies to suggestions only`
         : `unknown field: ${field}`
     );
+  }
+  if (field === "game") {
+    const normalized = String(value || "").trim().toLowerCase();
+    if (normalized !== "ahd" && normalized !== "awd") {
+      throw new Error("game must be ahd or awd");
+    }
+    return normalized;
   }
   if (field === "tags") {
     if (!Array.isArray(value)) throw new Error("tags must be an array of strings");
