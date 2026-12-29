@@ -124,6 +124,22 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertTrue(AndyModelPicker.matching("nothing", in: store.modelProviders).isEmpty)
     }
 
+    func testMostUsedModelsRiseAndOldOnesFade() throws {
+        let providers = [AndyModelProvider(id: "a", name: "A", models: ["one", "two", "three"])]
+        var use = AndyModelUse()
+        XCTAssertEqual(use.top(4, from: providers), [])
+        for _ in 0..<3 { use.record("a/one") }
+        use.record("a/two")
+        use.record("gone/model")
+        XCTAssertEqual(use.top(4, from: providers), ["a/one", "a/two"])
+        for _ in 0..<5 { use.record("a/three") }
+        XCTAssertEqual(use.top(1, from: providers), ["a/three"])
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "andy-model-use-test"))
+        defer { defaults.removePersistentDomain(forName: "andy-model-use-test") }
+        use.save(defaults)
+        XCTAssertEqual(AndyModelUse.load(defaults).top(1, from: providers), ["a/three"])
+    }
+
     func testDraftsStayWithTheirConversation() {
         let store = fixtures()
         store.draft = "half a thought"

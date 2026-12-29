@@ -24,6 +24,7 @@ final class AndyStore: ObservableObject {
     @Published var desktopThreads: Set<String> = []
     @Published var options = AndyThreadOptions()
     @Published var modelProviders: [AndyModelProvider] = []
+    @Published private(set) var modelUse = AndyModelUse.load()
     /// Drafts live apart from the store so typing never redraws the screen.
     let drafts = AndyDrafts()
     @Published var desktopSession: AndyDesktopSession?
@@ -422,6 +423,7 @@ final class AndyStore: ObservableObject {
             await runCommand(trimmed)
             return
         }
+        countModelUse()
         if fixtureMode {
             await sendFixture(trimmed)
         } else {
@@ -574,11 +576,24 @@ final class AndyStore: ObservableObject {
         }
     }
 
-    /// The server may name a conversation's model with or without its provider.
+    /// The chosen model as "provider/model", or without a provider when the
+    /// server only knows the model.
+    private var chosenModelValue: String? {
+        guard let model = chosenModel else { return nil }
+        guard let provider = currentThread?.provider, !model.hasPrefix(provider + "/") else { return model }
+        return "\(provider)/\(model)"
+    }
+
     func isChosen(_ value: String?) -> Bool {
-        guard let chosen = chosenModel else { return value == nil }
+        guard let chosen = chosenModelValue else { return value == nil }
         guard let value else { return false }
-        return value == chosen || value.hasSuffix("/" + chosen)
+        return value == chosen || (currentThread?.provider == nil && value.hasSuffix("/" + chosen))
+    }
+
+    private func countModelUse() {
+        guard let value = chosenModelValue else { return }
+        modelUse.record(value)
+        if !fixtureMode { modelUse.save() }
     }
 
     func uploadPhoto(_ data: Data) async throws -> String {
