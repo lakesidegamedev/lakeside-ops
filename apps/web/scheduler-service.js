@@ -1,7 +1,6 @@
 "use strict";
 const { assertSimTurns } = require("./worldsim-limits");
 
-const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFile } = require("child_process");
@@ -9,6 +8,7 @@ const crypto = require("crypto");
 const { promisify } = require("util");
 const { MongoClient } = require("mongodb");
 const { getConfig } = require("./src/core/config");
+const { localState, sentState } = require("./scheduler-state");
 
 const execFileAsync = promisify(execFile);
 const schedulerConfig = getConfig().scheduler || {};
@@ -16,6 +16,7 @@ const QUEUE_BIN = process.env.CHECK_SCHEDULER_BIN || schedulerConfig.queueBin ||
 const QUEUE_ROOT = process.env.CHECK_SCHEDULER_STATE || schedulerConfig.queueRoot || path.join(os.homedir(), ".local", "state", "ops-dashboard", "check-queue");
 const SIM_CONTROL_URI = process.env.SIM_CONTROL_URI || "mongodb://127.0.0.1:27018";
 const SIM_CONTROL_DB = process.env.SIM_CONTROL_DB || "sim_control";
+const SENT_STATE = process.env.SCHEDULER_SENT_STATE || "/var/lib/lakeside-platform/eu-deploy-state/scheduler.json";
 const HYGIENE_REPORT = process.env.HYGIENE_REPORT || schedulerConfig.hygieneReport || path.join(QUEUE_ROOT, "hygiene.json");
 
 const CHECK_PRESETS = Object.freeze({
@@ -24,41 +25,6 @@ const CHECK_PRESETS = Object.freeze({
   verify: ["npm", "run", "verify"],
   build: ["npm", "run", "build"],
 });
-let previousCpuSample = null;
-
-function cpuUsagePct() {
-  try {
-    const fields = fs.readFileSync("/proc/stat", "utf8").split("\n")[0].trim().split(/\s+/).slice(1).map(Number);
-    const idle = fields[3] + (fields[4] || 0);
-    const total = fields.reduce((sum, value) => sum + value, 0);
-    const current = { idle, total };
-    if (!previousCpuSample) { previousCpuSample = current; return null; }
-    const totalDelta = total - previousCpuSample.total;
-    const idleDelta = idle - previousCpuSample.idle;
-    previousCpuSample = current;
-    return totalDelta > 0 ? Math.max(0, Math.min(100, Math.round((1 - idleDelta / totalDelta) * 100))) : null;
-  } catch { return null; }
-}
-
-function safeJson(file) {
-  try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; }
-}
-
-function listCheckJobs(limit = 50) {
-  const jobs = [];
-  for (const bucket of ["running", "queued", "finished"]) {
-    const dir = path.join(QUEUE_ROOT, bucket);
-    let names = [];
-    try { names = fs.readdirSync(dir); } catch { continue; }
-    for (const name of names) {
-      if (!name.endsWith(".json")) continue;
-      const job = safeJson(path.join(dir, name));
-      if (job) jobs.push(job);
-    }
-  }
-  return jobs.sort((a, b) => String(b.requested_at).localeCompare(String(a.requested_at))).slice(0, limit);
-}
-
 async function enqueueCheck({ workdir, preset, label, priority = "normal" }) {
   if (!CHECK_PRESETS[preset]) throw new Error("Unknown check preset");
   if (!/^(low|normal|high)$/.test(priority)) throw new Error("Invalid priority");
@@ -97,57 +63,15 @@ async function enqueueWorldSim({ preset, turns, seed, autonomyLevel = "v3", mark
   } finally { await client.close().catch(() => {}); }
 }
 
-function hostSnapshot() {
-  const total = os.totalmem();
-  const free = os.freemem();
-  const checks = listCheckJobs();
-  const disk = fs.statfsSync("/");
-  const diskTotal = disk.blocks * disk.bsize;
-  const diskFree = disk.bavail * disk.bsize;
-  return {
-    cpuCount: os.cpus().length,
-    cpuUsedPct: cpuUsagePct(),
-    load: os.loadavg().map((n) => Number(n.toFixed(2))),
-    memory: { total, free, used: total - free, usedPct: Math.round(((total - free) / total) * 100) },
-    disk: { total: diskTotal, free: diskFree, used: diskTotal - diskFree, usedPct: Math.round(((diskTotal - diskFree) / diskTotal) * 100) },
-    checks: {
-      running: checks.filter((j) => j.state === "running").length,
-      queued: checks.filter((j) => j.state === "queued").length,
-    },
-  };
-}
-
-// Written by the check-queue worker. An old file means the worker stopped, so it is not shown as current.
-function workerFile(name, maxAgeMs, now = Date.now()) {
-  const data = safeJson(path.join(QUEUE_ROOT, name));
-  const at = data ? Date.parse(data.checked_at) : NaN;
-  return Number.isFinite(at) && now - at <= maxAgeMs ? data : null;
-}
-
-function devServers(now = Date.now()) {
-  const data = workerFile("dev-servers.json", 5 * 60 * 1000, now);
-  if (!data) return null;
-  return {
-    checkedAt: data.checked_at,
-    idleLimitSeconds: data.idle_limit_seconds,
-    serverLimit: data.server_limit,
-    running: (data.servers || []).map((s) => ({
-      folder: s.folder, memory: s.memory, clients: s.clients, limited: s.limited, idleSeconds: s.idle_seconds,
-    })),
-    stopped: (data.stopped || []).slice(-10).reverse().map((s) => ({ folder: s.folder, memory: s.memory, stoppedAt: s.stopped_at })),
-  };
-}
-
 async function schedulerSnapshot() {
-  const checks = listCheckJobs();
   let worldSims = [];
   let worldSimError = null;
   try { worldSims = await listWorldSims(); } catch (error) { worldSimError = error.message; }
-  const hygiene = safeJson(HYGIENE_REPORT);
-  const host = hostSnapshot();
-  // The reason only matters while something is waiting for it.
-  const admission = host.checks.queued ? workerFile("admission.json", 2 * 60 * 1000) : null;
-  return { host, admission: admission && !admission.ready ? admission.reason : null, devServers: devServers(), checks, worldSims, worldSimError, hygiene, presets: Object.keys(CHECK_PRESETS) };
+  const sent = sentState(SENT_STATE);
+  if (sent && !sent.state) throw new Error("The build host has not reported for over 3 minutes");
+  const state = sent ? sent.state : localState({ queueRoot: QUEUE_ROOT, hygieneReport: HYGIENE_REPORT });
+  // Checks run on the computer that owns the queue, so the form is only useful there.
+  return { ...state, canQueueChecks: !sent, worldSims, worldSimError, presets: Object.keys(CHECK_PRESETS) };
 }
 
-module.exports = { CHECK_PRESETS, devServers, enqueueCheck, enqueueWorldSim, listCheckJobs, listWorldSims, schedulerSnapshot };
+module.exports = { CHECK_PRESETS, enqueueCheck, enqueueWorldSim, listWorldSims, schedulerSnapshot };
