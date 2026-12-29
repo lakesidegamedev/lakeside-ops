@@ -80,7 +80,49 @@ async function refreshDiscordUrls(urls) {
 // merged into N". status stays the stored value because Keir's ticket logic
 // still compares it; nothing should show it to a person.
 const { ticketStatusLabel, isTicketClosed } = require("../ticket-status");
-const ticketShape = (t) => ({
+
+function normalizeGameCode(value) {
+  const raw = String(value || "").trim().toLowerCase();
+  if (raw === "awd" || raw === "world" || raw === "a-world-divided" || raw === "a world divided" || raw === "realpolitik" || raw === "rp") {
+    return "awd";
+  }
+  if (raw === "ahd" || raw === "main" || raw === "a-house-divided" || raw === "a house divided") {
+    return "ahd";
+  }
+  return null;
+}
+
+function inferGame(doc) {
+  const explicit = normalizeGameCode(doc?.game || doc?.world || doc?.product);
+  if (explicit) return explicit;
+  const candidateUrl = String(doc?.intake?.candidatePageUrl || "").toLowerCase();
+  if (candidateUrl.includes("world.ahousedividedgame.com")) return "awd";
+  const tags = Array.isArray(doc?.tags) ? doc.tags : [];
+  for (const tag of tags) {
+    const t = String(tag || "").trim().toLowerCase();
+    if (t === "awd" || t === "world" || t === "a-world-divided" || t === "realpolitik" || t === "2027-world") {
+      return "awd";
+    }
+  }
+  const text = `${String(doc?.title || "")} ${String(doc?.description || "")}`.toLowerCase();
+  if (text.includes("world.ahousedividedgame.com") || text.includes("a world divided")) return "awd";
+  return "ahd";
+}
+
+function gameLabel(code) {
+  return code === "awd" ? "A World Divided" : "A House Divided";
+}
+
+function matchesGameFilter(doc, game) {
+  if (!game || game === "all") return true;
+  return inferGame(doc) === game;
+}
+
+const ticketShape = (t) => {
+  const game = inferGame(t);
+  return {
+  game,
+  gameLabel: gameLabel(game),
   ticket_status: ticketStatusLabel(t),
   resolutionAttribution: t.resolutionAttribution || null,
   kind: "ticket", number: t.ticketNumber, title: t.title, category: t.category, status: t.status,
@@ -107,14 +149,20 @@ const ticketShape = (t) => ({
   closedAt: t.closedAt || null, closedBy: t.closedBy || null, resolvedAt: t.resolvedAt || null, resolvedBy: t.resolvedBy || null,
   mergedInto: t.mergedInto ?? null, mergedAt: t.mergedAt || null, mergedBy: t.mergedBy || null,
   mergedTickets: (t.mergedTickets || []).map((m) => ({ number: m.ticketNumber, discordUserId: m.discordUserId || null, mergedAt: m.mergedAt || null, mergedBy: m.mergedBy || null })),
-});
-const suggestionShape = (s) => ({
+  };
+};
+const suggestionShape = (s) => {
+  const game = inferGame(s);
+  return {
+  game,
+  gameLabel: gameLabel(game),
   kind: "suggestion", number: s.issueNumber, title: s.title, category: s.category, gameSystem: s.gameSystem || null,
   status: s.status, triageStatus: s.triageStatus || null, description: s.description, context: s.context || null,
   images: s.screenshotUrl ? [s.screenshotUrl] : [], tags: s.tags || [], priority: s.priority, impact: s.impact || null,
   statusHistory: s.statusHistory || [], createdAt: s.createdAt, fixSessionId: s.fixSessionId || null, assessmentId: s.assessmentId || null,
   trackerItemId: s.trackerItemId || null,
-});
+  };
+};
 
 async function fetchImageBlock(url) {
   try {
@@ -154,23 +202,26 @@ async function main() {
   function buildServer(auth) {
     const server = new McpServer({ name: "ops-support", version: "1.0.0" });
 
-    server.tool("support_list", "List support tickets and/or player suggestions, filterable by status/tag/category. Returns summaries (number, title, status, tags, whether it has a screenshot).",
-      { kind: z.enum(["ticket", "suggestion", "all"]).optional().default("all"), status: z.string().optional(), tag: z.string().optional(),
+    server.tool("support_list", "List support tickets and/or player suggestions, filterable by status/tag/category/game (ahd or awd). Returns summaries (number, game, title, status, tags, whether it has a screenshot).",
+      { kind: z.enum(["ticket", "suggestion", "all"]).optional().default("all"),
+        game: z.enum(["ahd", "awd", "all"]).optional().default("all"),
+        status: z.string().optional(), tag: z.string().optional(),
         includeReplyState: z.boolean().optional().describe("Include the first recorded Discord reply in the current ticket channel."),
         category: z.string().optional(), openOnly: z.boolean().optional().default(false), limit: z.number().int().min(1).max(60).optional().default(25) },
-      async ({ kind, status, tag, category, openOnly, includeReplyState, limit }) => {
+      async ({ kind, game, status, tag, category, openOnly, includeReplyState, limit }) => {
         const out = [];
+        const fetchLimit = game && game !== "all" ? Math.min(limit * 4, 200) : limit;
         const q = {}; if (status) q.status = status; if (tag) q.tags = tag; if (category) q.category = category;
         if (kind !== "suggestion") {
           const tq = { ...q, category: category && category !== "investigation" ? category : { $ne: "investigation" } }; if (category === "investigation") tq._id = { $exists: false }; if (openOnly) Object.assign(tq, OPEN_TICKET);
-          (await Tickets.find(tq).sort({ createdAt: -1 }).limit(limit).toArray()).forEach((t) => { const s = ticketShape(t); out.push({ kind: s.kind, number: s.number, title: s.title, ticket_status: s.ticket_status, status: s.status, category: s.category, tags: s.tags, hasImage: s.images.length > 0, createdAt: s.createdAt, ...(includeReplyState ? { replyState: ticketReplyState(t, GUILD_ID) } : {}) }); });
+          (await Tickets.find(tq).sort({ createdAt: -1 }).limit(fetchLimit).toArray()).filter((t) => matchesGameFilter(t, game)).forEach((t) => { const s = ticketShape(t); out.push({ kind: s.kind, game: s.game, number: s.number, title: s.title, ticket_status: s.ticket_status, status: s.status, category: s.category, tags: s.tags, hasImage: s.images.length > 0, createdAt: s.createdAt, ...(includeReplyState ? { replyState: ticketReplyState(t, GUILD_ID) } : {}) }); });
         }
         if (kind !== "ticket") {
           const sq = { ...q }; if (openOnly) sq.status = { $nin: ["closed", "resolved", "rejected", "done", "completed"] };
-          (await Suggestions.find(sq).sort({ createdAt: -1 }).limit(limit).toArray()).forEach((g) => { const s = suggestionShape(g); out.push({ kind: s.kind, number: s.number, title: s.title, status: s.status, category: s.category, tags: s.tags, hasImage: s.images.length > 0, createdAt: s.createdAt }); });
+          (await Suggestions.find(sq).sort({ createdAt: -1 }).limit(fetchLimit).toArray()).filter((g) => matchesGameFilter(g, game)).forEach((g) => { const s = suggestionShape(g); out.push({ kind: s.kind, game: s.game, number: s.number, title: s.title, status: s.status, category: s.category, tags: s.tags, hasImage: s.images.length > 0, createdAt: s.createdAt }); });
         }
         out.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-        return jsonResult({ count: out.length, items: out.slice(0, limit) });
+        return jsonResult({ count: out.length, game, items: out.slice(0, limit) });
       });
 
     server.tool("support_get", "Full detail of one ticket or suggestion — description, messages/context, status history, the linked AI triage assessment, durable resolution receipt, public update delivery history, AND its screenshots returned as viewable images.",
@@ -191,28 +242,36 @@ async function main() {
         return { content };
       });
 
-    server.tool("support_search", "Keyword search across tickets & suggestions (title, description, tags).",
-      { query: z.string(), kind: z.enum(["ticket", "suggestion", "all"]).optional().default("all"), limit: z.number().int().min(1).max(40).optional().default(15) },
-      async ({ query, kind, limit }) => {
+    server.tool("support_search", "Keyword search across tickets & suggestions (title, description, tags), optionally filtered by game (ahd or awd).",
+      { query: z.string(), kind: z.enum(["ticket", "suggestion", "all"]).optional().default("all"), game: z.enum(["ahd", "awd", "all"]).optional().default("all"), limit: z.number().int().min(1).max(40).optional().default(15) },
+      async ({ query, kind, game, limit }) => {
         const rx = { $regex: query.split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), $options: "i" };
         const filt = { $or: [{ title: rx }, { description: rx }, { tags: rx }] };
+        const fetchLimit = game && game !== "all" ? Math.min(limit * 4, 200) : limit;
         const out = [];
-        if (kind !== "suggestion") (await Tickets.find({ ...filt, category: { $ne: "investigation" } }).limit(limit).toArray()).forEach((t) => { const s = ticketShape(t); out.push({ kind: "ticket", number: s.number, title: s.title, ticket_status: s.ticket_status, status: s.status, tags: s.tags, hasImage: s.images.length > 0 }); });
-        if (kind !== "ticket") (await Suggestions.find(filt).limit(limit).toArray()).forEach((g) => { const s = suggestionShape(g); out.push({ kind: "suggestion", number: s.number, title: s.title, status: s.status, tags: s.tags, hasImage: s.images.length > 0 }); });
-        return jsonResult({ query, count: out.length, results: out.slice(0, limit) });
+        if (kind !== "suggestion") (await Tickets.find({ ...filt, category: { $ne: "investigation" } }).limit(fetchLimit).toArray()).filter((t) => matchesGameFilter(t, game)).forEach((t) => { const s = ticketShape(t); out.push({ kind: "ticket", game: s.game, number: s.number, title: s.title, ticket_status: s.ticket_status, status: s.status, tags: s.tags, hasImage: s.images.length > 0 }); });
+        if (kind !== "ticket") (await Suggestions.find(filt).limit(fetchLimit).toArray()).filter((g) => matchesGameFilter(g, game)).forEach((g) => { const s = suggestionShape(g); out.push({ kind: "suggestion", game: s.game, number: s.number, title: s.title, status: s.status, tags: s.tags, hasImage: s.images.length > 0 }); });
+        return jsonResult({ query, game, count: out.length, results: out.slice(0, limit) });
       });
 
     server.tool("support_with_images", "List tickets/suggestions that have a screenshot — the visual bugs a vision agent can actually inspect via support_get.",
-      { kind: z.enum(["ticket", "suggestion", "all"]).optional().default("all"), limit: z.number().int().min(1).max(40).optional().default(20) },
-      async ({ kind, limit }) => {
+      { kind: z.enum(["ticket", "suggestion", "all"]).optional().default("all"), game: z.enum(["ahd", "awd", "all"]).optional().default("all"), limit: z.number().int().min(1).max(40).optional().default(20) },
+      async ({ kind, game, limit }) => {
+        const fetchLimit = game && game !== "all" ? Math.min(limit * 4, 200) : limit;
         const out = [];
-        if (kind !== "suggestion") (await Tickets.find({ category: { $ne: "investigation" }, imageUrls: { $exists: true, $ne: [] } }).sort({ createdAt: -1 }).limit(limit).toArray()).forEach((t) => out.push({ kind: "ticket", number: t.ticketNumber, title: t.title, ticket_status: ticketStatusLabel(t), status: t.status, images: (t.imageUrls || []).length }));
-        if (kind !== "ticket") (await Suggestions.find({ screenshotUrl: { $nin: [null, ""] } }).sort({ createdAt: -1 }).limit(limit).toArray()).forEach((g) => out.push({ kind: "suggestion", number: g.issueNumber, title: g.title, status: g.status, images: 1 }));
-        return jsonResult({ count: out.length, items: out });
+        if (kind !== "suggestion") (await Tickets.find({ category: { $ne: "investigation" }, imageUrls: { $exists: true, $ne: [] } }).sort({ createdAt: -1 }).limit(fetchLimit).toArray()).filter((t) => matchesGameFilter(t, game)).forEach((t) => out.push({ kind: "ticket", game: inferGame(t), number: t.ticketNumber, title: t.title, ticket_status: ticketStatusLabel(t), status: t.status, images: (t.imageUrls || []).length }));
+        if (kind !== "ticket") (await Suggestions.find({ screenshotUrl: { $nin: [null, ""] } }).sort({ createdAt: -1 }).limit(fetchLimit).toArray()).filter((g) => matchesGameFilter(g, game)).forEach((g) => out.push({ kind: "suggestion", game: inferGame(g), number: g.issueNumber, title: g.title, status: g.status, images: 1 }));
+        return jsonResult({ game, count: out.length, items: out.slice(0, limit) });
       });
 
-    server.tool("support_stats", "Support overview: ticket/suggestion counts by status & category, top tags, how many have screenshots, open backlog.", {}, async () => {
+    server.tool("support_stats", "Support overview: ticket/suggestion counts by status, category & game (ahd/awd), top tags, how many have screenshots, open backlog.", {}, async () => {
       const byStatus = async (col, field) => (await col.aggregate([{ $group: { _id: `$${field}`, n: { $sum: 1 } } }, { $sort: { n: -1 } }]).toArray()).map((x) => `${x._id || "?"}:${x.n}`);
+      const byGame = async (col, extra = {}) => {
+        const counts = { ahd: 0, awd: 0 };
+        const rows = await col.find(extra, { projection: { game: 1, world: 1, product: 1, tags: 1, title: 1, description: 1, "intake.candidatePageUrl": 1 } }).toArray();
+        for (const row of rows) counts[inferGame(row)] += 1;
+        return [`ahd:${counts.ahd}`, `awd:${counts.awd}`];
+      };
       // Open or Closed counts, the words people use; byStatus keeps the stored split for diagnostics.
       const byTicketStatus = async () => {
         const counts = { Open: 0, Closed: 0 };
@@ -222,8 +281,8 @@ async function main() {
       };
       const topTags = async (col) => (await col.aggregate([{ $unwind: "$tags" }, { $group: { _id: "$tags", n: { $sum: 1 } } }, { $sort: { n: -1 } }, { $limit: 10 }]).toArray()).map((x) => `${x._id}(${x.n})`);
       return jsonResult({
-        tickets: { total: await Tickets.countDocuments(), open: await Tickets.countDocuments(OPEN_TICKET), byTicketStatus: await byTicketStatus(), byStatus: await byStatus(Tickets, "status"), byCategory: await byStatus(Tickets, "category"), withImages: await Tickets.countDocuments({ imageUrls: { $exists: true, $ne: [] } }) },
-        suggestions: { total: await Suggestions.countDocuments(), byStatus: await byStatus(Suggestions, "status"), byCategory: await byStatus(Suggestions, "category"), withImages: await Suggestions.countDocuments({ screenshotUrl: { $nin: [null, ""] } }) },
+        tickets: { total: await Tickets.countDocuments(), open: await Tickets.countDocuments(OPEN_TICKET), byGame: await byGame(Tickets), openByGame: await byGame(Tickets, OPEN_TICKET), byTicketStatus: await byTicketStatus(), byStatus: await byStatus(Tickets, "status"), byCategory: await byStatus(Tickets, "category"), withImages: await Tickets.countDocuments({ imageUrls: { $exists: true, $ne: [] } }) },
+        suggestions: { total: await Suggestions.countDocuments(), byGame: await byGame(Suggestions), byStatus: await byStatus(Suggestions, "status"), byCategory: await byStatus(Suggestions, "category"), withImages: await Suggestions.countDocuments({ screenshotUrl: { $nin: [null, ""] } }) },
         topTags: await topTags(Suggestions),
       });
     });
@@ -444,10 +503,11 @@ async function main() {
       }
     );
 
-    server.tool("support_update", "Correct the content of a ticket or suggestion (WRITE-scoped token required): title, description, category, tags, plus gameSystem/priority/impact/context on suggestions. Only supplied fields are written. The edit is recorded in statusHistory with the status unchanged.",
+    server.tool("support_update", "Correct the content of a ticket or suggestion (WRITE-scoped token required): title, description, category, tags, game (ahd/awd), plus gameSystem/priority/impact/context on suggestions. Only supplied fields are written. The edit is recorded in statusHistory with the status unchanged.",
       { kind: z.enum(["ticket", "suggestion"]), number: z.number().int(),
         title: z.string().min(1).max(200).optional(), description: z.string().min(1).max(8000).optional(),
         category: z.string().min(1).max(60).optional(), tags: z.array(z.string().min(1).max(40)).max(20).optional(),
+        game: z.enum(["ahd", "awd"]).optional(),
         gameSystem: z.string().min(1).max(60).optional(), priority: z.string().min(1).max(20).optional(),
         impact: z.string().min(1).max(2000).optional(), context: z.string().min(1).max(8000).optional() },
       async ({ kind, number, ...fields }) => {

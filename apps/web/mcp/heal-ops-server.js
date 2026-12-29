@@ -44,7 +44,8 @@ const CLI = "scripts/remediation/cli.ts";
 const ENV_URIS = {
   prod: process.env.HEAL_MONGODB_URI_PROD,
   sandbox: process.env.HEAL_MONGODB_URI_SANDBOX,
-  dev: process.env.HEAL_MONGODB_URI_DEV
+  dev: process.env.HEAL_MONGODB_URI_DEV,
+  world: process.env.HEAL_MONGODB_URI_WORLD
 };
 
 function envUri(env) {
@@ -158,8 +159,8 @@ function runCli(args, env) {
 }
 
 const envParam = z
-  .enum(["dev", "sandbox", "prod"])
-  .describe("target environment — always named explicitly, never inferred");
+  .enum(["dev", "sandbox", "prod", "world"])
+  .describe("target environment — always named explicitly, never inferred (use world for A World Divided)");
 const operatorParam = z
   .string()
   .optional()
@@ -209,7 +210,7 @@ async function main() {
       {
         defectId: z.string().optional().describe("limit to one defect; omit for the whole ledger"),
         envs: z
-          .array(z.enum(["dev", "sandbox", "prod"]))
+          .array(z.enum(["dev", "sandbox", "prod", "world"]))
           .optional()
           .describe("default: all three")
       },
@@ -294,7 +295,7 @@ async function main() {
       "The healRuns audit trail: what was healed, in which env, by whom, how many documents, the guard and code-gate verdicts, and whether verification passed. The record heals on this box have never had. Read-only.",
       {
         defectId: z.string().optional(),
-        env: z.enum(["dev", "sandbox", "prod"]).optional(),
+        env: z.enum(["dev", "sandbox", "prod", "world"]).optional(),
         limit: z.number().optional().describe("default 25, max 200")
       },
       async ({ defectId, env, limit }) => {
