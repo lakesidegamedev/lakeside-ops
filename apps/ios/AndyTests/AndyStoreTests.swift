@@ -7,6 +7,7 @@ final class AndyStoreTests: XCTestCase {
     private func fixtures() -> AndyStore {
         let store = AndyStore(fixtures: true)
         store.simulateLatency = false
+        store.openThread("thr_release")
         return store
     }
 
@@ -38,7 +39,6 @@ final class AndyStoreTests: XCTestCase {
         let store = fixtures()
         let original = store.selectedThreadID
         store.askAndy(prompt: "Investigate Sentry group AHD-123")
-        XCTAssertEqual(store.selectedTab, .chat)
         XCTAssertNotEqual(store.selectedThreadID, original)
         XCTAssertEqual(store.draft, "Investigate Sentry group AHD-123")
         XCTAssertNil(store.currentRun)
@@ -94,14 +94,62 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertEqual(store.runningCount, 0)
     }
 
-    func testNewConversationStartsEmpty() {
+    func testNewConversationIsHomeAndTheFirstMessageCreatesIt() async {
         let store = fixtures()
+        let count = store.threads.count
         store.createThread()
-        XCTAssertEqual(store.selectedTab, .chat)
-        XCTAssertNotNil(store.currentThread)
-        XCTAssertTrue(store.currentMessages.isEmpty)
-        XCTAssertNil(store.currentRun)
-        XCTAssertEqual(store.currentThread?.title, "New conversation")
+        XCTAssertNil(store.currentThread)
+        XCTAssertEqual(store.threads.count, count)
+        store.setFullAccess(true)
+        store.setModel("opencode-go/claude-haiku-5-5")
+        await store.send("Look at the queue")
+        XCTAssertEqual(store.threads.count, count + 1)
+        XCTAssertEqual(store.currentThread?.title, "Look at the queue")
+        XCTAssertEqual(store.currentThread?.fullAccess, true)
+        XCTAssertEqual(store.currentThread?.model, "opencode-go/claude-haiku-5-5")
+        XCTAssertEqual(store.options, AndyThreadOptions())
+    }
+
+    func testDraftsStayWithTheirConversation() {
+        let store = fixtures()
+        store.draft = "half a thought"
+        store.openThread("thr_brief")
+        XCTAssertEqual(store.draft, "")
+        store.openThread("thr_release")
+        XCTAssertEqual(store.draft, "half a thought")
+        store.goHome()
+        XCTAssertEqual(store.draft, "")
+    }
+
+    func testAQueuedMessageGoesOutWhenTheRunEndsAndComesBackWhenStopped() async throws {
+        let store = fixtures()
+        store.queueNext("then check the phone", threadID: "thr_release")
+        store.queueNext("and the tablet", threadID: "thr_release")
+        XCTAssertEqual(store.queued["thr_release"], "then check the phone\nand the tablet")
+        store.stop(runID: "run_waiting")
+        XCTAssertNil(store.queued["thr_release"])
+        XCTAssertEqual(store.draft, "then check the phone\nand the tablet")
+    }
+
+    func testSteeringAddsToTheRunInProgress() async {
+        let store = fixtures()
+        store.openThread("thr_turn")
+        await store.steer("check phase nine first", threadID: "thr_turn")
+        let run = store.activeRun(in: "thr_turn")
+        XCTAssertEqual(run?.progress.last?.label, "Steered: check phase nine first")
+        XCTAssertEqual(store.messages["thr_turn"]?.count, 1)
+    }
+
+    func testChangingASettingLeavesNoLineInTheConversation() async throws {
+        let store = fixtures()
+        store.openThread("thr_brief")
+        let count = store.currentMessages.count
+        store.setReasoning("high")
+        store.setModel("openai-codex/gpt-6-luna")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(store.currentThread?.reasoningEffort, "high")
+        XCTAssertEqual(store.currentThread?.model, "openai-codex/gpt-6-luna")
+        XCTAssertEqual(store.currentMessages.count, count)
     }
 
     func testConnectRejectsAnInsecureAddress() async {
@@ -179,9 +227,14 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertNil(AndyWire.desktopSession(insecureDesktop))
     }
 
-    func testDesktopTabLoadsCleanlyInFixtureMode() async {
+    func testDesktopOpensInlineInAConversationAndFullElsewhere() async {
         let store = fixtures()
-        store.selectedTab = .desktop
+        store.openDesktop()
+        XCTAssertTrue(store.showsDesktop(in: "thr_release"))
+        XCTAssertNil(store.panel)
+        store.goHome()
+        store.openDesktop()
+        XCTAssertEqual(store.panel, .desktop)
         await store.loadDesktopSession()
         XCTAssertNil(store.desktopError)
         XCTAssertFalse(store.desktopLoading)
@@ -224,7 +277,7 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertEqual(store.childThreads(of: "thr_brief").count, 1)
 
         await store.send("/desktop")
-        XCTAssertEqual(store.selectedTab, .desktop)
+        XCTAssertTrue(store.showsDesktop(in: try XCTUnwrap(store.selectedThreadID)))
 
         let goalJSON = try JSONValue.parse(#"{"threadId":"thr_1","objective":"Ship v2","status":"active","turnsUsed":2,"maxTurns":10,"subgoals":[{"id":"sg_1","text":"Tests pass","done":true}],"lastSummary":"Done step 1","updatedAt":"2026-12-25T15:00:00.000Z"}"#)
         let parsedGoal = try XCTUnwrap(AndyWire.goal(goalJSON))

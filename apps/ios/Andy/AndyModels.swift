@@ -1,29 +1,42 @@
 import Foundation
 import SwiftUI
+import UIKit
 import LakesideCore
 
-enum AndyTab: String, CaseIterable, Identifiable, Hashable {
-    case chat, desktop, activity, settings
+/// Screens that open over the conversation.
+enum AndyPanel: String, Identifiable, Hashable {
+    case threads, desktop, activity, settings, alerts
 
     var id: String { rawValue }
+}
 
-    var title: String {
-        switch self {
-        case .chat: return "Chat"
-        case .desktop: return "Screen"
-        case .activity: return "Activity"
-        case .settings: return "You"
-        }
-    }
+/// What the connected server can do. Anything missing is hidden, not broken.
+struct AndyCapabilities: Equatable {
+    var speech = false
+    var fullAccess = false
+    var attachments = false
+    var steer = false
 
-    var symbol: String {
-        switch self {
-        case .chat: return "bubble.left.and.bubble.right.fill"
-        case .desktop: return "display"
-        case .activity: return "waveform.path.ecg"
-        case .settings: return "person.crop.circle"
-        }
+    static let everything = AndyCapabilities(speech: true, fullAccess: true, attachments: true, steer: true)
+}
+
+/// A photo waiting in the composer. It uploads as soon as it is picked.
+struct AndyAttachment: Identifiable, Equatable {
+    let id: UUID
+    var preview: UIImage
+    var mediaID: String?
+    var failed = false
+
+    static func == (left: AndyAttachment, right: AndyAttachment) -> Bool {
+        left.id == right.id && left.mediaID == right.mediaID && left.failed == right.failed
     }
+}
+
+/// Choices made before a conversation exists, applied when it is created.
+struct AndyThreadOptions: Equatable {
+    var model: String?
+    var reasoning: String?
+    var fullAccess = false
 }
 
 struct AndyDesktopSession: Equatable {
@@ -126,7 +139,7 @@ struct AndySlashCommand: Identifiable, Equatable {
         AndySlashCommand(name: "tickets", category: "Studio", icon: "ticket", description: "Summarize open support tickets and escalations", usage: "/tickets [filter]", argHint: "optional filter", instant: false, worksWhileBusy: false, choices: []),
         AndySlashCommand(name: "deploy", category: "Studio", icon: "shippingbox", description: "Check open PRs, release readiness, and pending approvals", usage: "/deploy [focus]", argHint: "optional focus", instant: false, worksWhileBusy: false, choices: []),
         AndySlashCommand(name: "sentry", category: "Studio", icon: "exclamationmark.triangle", description: "Check recent Sentry production errors and regressions", usage: "/sentry [window]", argHint: "e.g. 2h or 24h", instant: false, worksWhileBusy: false, choices: ["2h", "24h", "7d"]),
-        AndySlashCommand(name: "desktop", category: "Desktop", icon: "display", description: "Open the live desktop tab, or open a URL and screenshot it", usage: "/desktop [url]", argHint: "optional URL to open", instant: true, worksWhileBusy: true, choices: []),
+        AndySlashCommand(name: "desktop", category: "Desktop", icon: "display", description: "Open the live desktop, or open a URL and screenshot it", usage: "/desktop [url]", argHint: "optional URL to open", instant: true, worksWhileBusy: true, choices: []),
         AndySlashCommand(name: "screenshot", category: "Desktop", icon: "camera.viewfinder", description: "Capture a fresh screenshot of Andy's live desktop in chat", usage: "/screenshot", argHint: "", instant: false, worksWhileBusy: false, choices: []),
         AndySlashCommand(name: "help", category: "Session", icon: "questionmark.circle", description: "Show all available Andy slash commands", usage: "/help", argHint: "", instant: true, worksWhileBusy: true, choices: []),
     ]
@@ -146,6 +159,7 @@ struct AndyThread: Identifiable, Equatable {
     var provider: String? = nil
     var reasoningEffort: String? = nil
     var goal: AndyGoal? = nil
+    var fullAccess = false
 
     var shortModelBadge: String? {
         var parts: [String] = []
@@ -221,7 +235,7 @@ enum AndyRunStatus: String, Equatable {
     var symbol: String {
         switch self {
         case .queued: return "clock"
-        case .running: return "gearshape.2.fill"
+        case .running: return "circle.dotted"
         case .waiting: return "hand.raised.fill"
         case .stopping: return "stop.circle"
         case .done: return "checkmark.circle.fill"
@@ -443,6 +457,7 @@ struct AndyConnection: Equatable {
     var apiVersion: Int
     var isPreview: Bool
     var alertsEnabled: Bool = true
+    var capabilities = AndyCapabilities()
 }
 
 enum AndyActivityFilter: String, CaseIterable, Identifiable, Hashable {
@@ -461,6 +476,12 @@ enum AndyActivityFilter: String, CaseIterable, Identifiable, Hashable {
 }
 
 enum AndyFormat {
+    /// "ollama-cloud/deepseek-v4.1-flash:1214" reads as "deepseek-v4.1-flash".
+    static func model(_ name: String) -> String {
+        let last = name.split(separator: "/").last.map(String.init) ?? name
+        return last.split(separator: ":").first.map(String.init) ?? last
+    }
+
     static func time(_ date: Date) -> String {
         date.formatted(date: .omitted, time: .shortened)
     }

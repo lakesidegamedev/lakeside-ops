@@ -41,8 +41,19 @@ for scheme in "${schemes[@]}"; do
   else
     xcodebuild archive -project LakesideOps.xcodeproj -scheme "$scheme" -configuration Release \
       -destination 'generic/platform=iOS' -archivePath "build/$scheme.xcarchive" \
-      CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER:-1}" PRODUCT_BUNDLE_IDENTIFIER="$RELEASE_BUNDLE_ID" CODE_SIGNING_ALLOWED=NO
-    EXPECTED_BUNDLE_ID="$RELEASE_BUNDLE_ID" python3 scripts/verify-native.py "build/$scheme.xcarchive/Products/Applications/$scheme.app" "$scheme"
+      CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER:-1}" ANDY_BUNDLE_ID="$RELEASE_BUNDLE_ID" CODE_SIGNING_ALLOWED=NO
+    app="build/$scheme.xcarchive/Products/Applications/$scheme.app"
+    EXPECTED_BUNDLE_ID="$RELEASE_BUNDLE_ID" python3 scripts/verify-native.py "$app" "$scheme"
+    # The app and its widget share one keychain group so the widget can read
+    # the device token. The team prefix is a secret, so the file is made here.
+    python3 - <<'PY'
+import os, plistlib
+from pathlib import Path
+group = os.environ['APPLE_DEVELOPMENT_TEAM'] + '.net.lakesidegames.andy.shared'
+Path('build/andy.entitlements').write_bytes(plistlib.dumps({'keychain-access-groups': [group]}))
+PY
+    codesign --force --sign - --entitlements build/andy.entitlements --generate-entitlement-der "$app/PlugIns/AndyWidgets.appex"
+    codesign --force --sign - --entitlements build/andy.entitlements --generate-entitlement-der "$app"
   fi
   app_id=$(python3 -c 'import json,sys; print(next(x["appId"] or "" for x in json.load(open("build/release-status.json")) if x["scheme"] == sys.argv[1]))' "$scheme")
   if [ -z "$app_id" ]; then
@@ -61,14 +72,22 @@ PY
     python3 scripts/private-apple-command.py xcodebuild -exportArchive -archivePath "build/$scheme.xcarchive" \
       -exportOptionsPlist "build/$scheme-$destination.plist" -exportPath "build/$scheme-$destination" "${auth[@]}"
     if [ "$destination" = export ]; then
-      # Lakeside Ops must still carry production push after signing. Andy has
-      # no push entitlement yet; only verify its signed bundle exists.
+      # Signing must keep production push for Lakeside Ops, and the shared
+      # keychain group for Andy and his widget.
       ipa=$(find "build/$scheme-export" -name '*.ipa' -print -quit)
       rm -rf build/ipa-check && mkdir -p build/ipa-check && unzip -q "$ipa" -d build/ipa-check
       if [ "$scheme" = LakesideOps ]; then
         signed=$(codesign -d --entitlements - --xml build/ipa-check/Payload/*.app 2>/dev/null | plutil -extract aps-environment raw -o - - 2>/dev/null || true)
         if [ "$signed" != production ]; then echo "::error::exported $scheme is missing aps-environment" >&2; exit 1; fi
         echo "$scheme exported aps-environment: $signed"
+      else
+        for bundle in build/ipa-check/Payload/Andy.app build/ipa-check/Payload/Andy.app/PlugIns/AndyWidgets.appex; do
+          group=$(codesign -d --entitlements - --xml "$bundle" 2>/dev/null | plutil -extract keychain-access-groups.0 raw -o - - 2>/dev/null || true)
+          case "$group" in
+            *.net.lakesidegames.andy.shared) echo "$(basename "$bundle") shares the session" ;;
+            *) echo "::error::$(basename "$bundle") lost the shared keychain group" >&2; exit 1 ;;
+          esac
+        done
       fi
       rm -rf build/ipa-check "build/$scheme-export"
     fi

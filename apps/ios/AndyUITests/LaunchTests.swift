@@ -5,127 +5,159 @@ final class LaunchTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func fixtureApp() -> XCUIApplication {
+    private func fixtureApp(light: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--uitest-fixtures"]
+        app.launchArguments = ["--uitest-fixtures", "-andy-look", light ? "light" : "dark"]
         app.launch()
+        XCTAssertTrue(any("andy-home", in: app).waitForExistence(timeout: 10))
         return app
+    }
+
+    private func any(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
+    private func open(_ thread: String, in app: XCUIApplication) {
+        app.buttons["andy-threads"].tap()
+        let row = any("andy-thread-\(thread)", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssertTrue(any("andy-composer", in: app).waitForExistence(timeout: 5))
     }
 
     func testConnectScreenAppearsWithoutASession() {
         let app = XCUIApplication()
         app.launch()
-        XCTAssertTrue(app.staticTexts["andy-connect-title"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["andy-connect-title"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.textFields["andy-server"].exists)
         XCTAssertTrue(app.textFields["andy-pairing-code"].exists)
         XCTAssertTrue(app.buttons["andy-connect"].exists)
         attach("connect", app: app)
     }
 
-    func testPreviewOpensChatActivityAndYou() {
+    func testHomeShowsWhatNeedsTheOwnerAndOpensIt() {
         let app = fixtureApp()
-        XCTAssertTrue(app.staticTexts["andy-connection-mode"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["andy-dock-chat"].exists)
-        XCTAssertTrue(app.buttons["andy-dock-desktop"].exists)
-        XCTAssertTrue(app.buttons["andy-dock-activity"].exists)
-        XCTAssertTrue(app.buttons["andy-dock-settings"].exists)
-
-        app.buttons["andy-dock-desktop"].tap()
-        XCTAssertTrue(app.staticTexts["andy-desktop-title"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Andy's Live Desktop"].exists)
-
-        app.buttons["andy-dock-activity"].tap()
-        XCTAssertTrue(app.staticTexts["andy-run-title-run_running"].waitForExistence(timeout: 5))
-
-        app.buttons["andy-dock-settings"].tap()
-        XCTAssertTrue(app.staticTexts["andy-settings-connection"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Preview data. No server is connected."].exists)
-    }
-
-    func testFixturesExposeSmartAlerts() {
-        let app = fixtureApp()
-        let chip = app.buttons["andy-alert-chip"]
-        XCTAssertTrue(chip.waitForExistence(timeout: 5))
-        chip.tap()
-        XCTAssertTrue(app.staticTexts["New Sentry group: Checkout timeout"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["andy-alert-ask"].exists)
-    }
-
-    func testCapturePreviewScreens() {
-        let app = fixtureApp()
-        XCTAssertTrue(app.staticTexts["andy-connection-mode"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["andy-copy-msg"].exists)
-        XCTAssertTrue(app.buttons["andy-chat-subthread-thr_worker_sub"].exists)
-        attach("chat", app: app)
-
-        XCTAssertTrue(app.buttons["andy-slash-button"].exists)
-        app.buttons["andy-slash-button"].tap()
-        XCTAssertTrue(app.buttons["andy-slash-goal"].waitForExistence(timeout: 5))
-        attach("slash-palette", app: app)
-        app.buttons["andy-slash-button"].tap()
-
-        XCTAssertTrue(app.buttons["andy-threads"].exists)
-        app.buttons["andy-threads"].tap()
-        XCTAssertTrue(app.buttons["andy-thread-thr_turn"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["andy-thread-thr_worker_sub"].exists)
-        attach("sidebar", app: app)
-        app.buttons["andy-thread-thr_turn"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["andy-working"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["andy-goal-banner"].waitForExistence(timeout: 5))
-        attach("chat-working", app: app)
-
+        attach("home", app: app)
+        XCTAssertTrue(any("andy-home-run-run_running", in: app).exists)
         XCTAssertTrue(app.buttons["andy-alert-chip"].exists)
-        app.buttons["andy-alert-chip"].tap()
-        XCTAssertTrue(app.staticTexts["New Sentry group: Checkout timeout"].waitForExistence(timeout: 5))
-        attach("alerts", app: app)
-        app.buttons["Done"].firstMatch.tap()
+        any("andy-home-approval-apr_release", in: app).tap()
+        XCTAssertTrue(app.buttons["andy-approval-approve"].waitForExistence(timeout: 5))
+        attach("approval", app: app)
+    }
 
-        XCTAssertTrue(app.buttons["andy-dock-desktop"].waitForExistence(timeout: 5))
-        app.buttons["andy-dock-desktop"].tap()
-        XCTAssertTrue(app.staticTexts["andy-desktop-title"].waitForExistence(timeout: 5))
-        attach("desktop", app: app)
-
-        XCTAssertTrue(app.buttons["andy-dock-activity"].waitForExistence(timeout: 5))
-        app.buttons["andy-dock-activity"].tap()
+    func testThreadsActivityAndSettings() {
+        let app = fixtureApp()
+        app.buttons["andy-threads"].tap()
+        XCTAssertTrue(any("andy-thread-thr_turn", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(any("andy-thread-thr_worker_sub", in: app).exists)
+        attach("threads", app: app)
+        app.buttons["andy-open-activity"].tap()
         XCTAssertTrue(app.staticTexts["andy-run-title-run_running"].waitForExistence(timeout: 5))
         attach("activity", app: app)
-
-        app.buttons["andy-dock-settings"].tap()
+        app.buttons["andy-sheet-done"].tap()
+        XCTAssertTrue(app.buttons["andy-threads"].waitForExistence(timeout: 5))
+        app.buttons["andy-threads"].tap()
+        XCTAssertTrue(app.buttons["andy-open-settings"].waitForExistence(timeout: 5))
+        app.buttons["andy-open-settings"].tap()
         XCTAssertTrue(app.staticTexts["andy-settings-connection"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Preview data. No server is connected."].exists)
         attach("settings", app: app)
+    }
+
+    func testAlertsAreOneTapFromHome() {
+        let app = fixtureApp()
+        app.buttons["andy-alert-chip"].tap()
+        XCTAssertTrue(app.staticTexts["New Sentry group: Checkout timeout"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["andy-alert-ask"].firstMatch.exists)
+        attach("alerts", app: app)
+    }
+
+    func testChartFiguresAndChoice() {
+        let app = fixtureApp()
+        open("thr_brief", in: app)
+        XCTAssertTrue(any("andy-choice", in: app).waitForExistence(timeout: 5))
+        attach("chart", app: app)
+        app.buttons["Review the release"].tap()
+        let reply = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "I checked the current state")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 6))
+    }
+
+    func testWorkingThreadWithToolsDesktopAndSteering() {
+        let app = fixtureApp()
+        open("thr_turn", in: app)
+        XCTAssertTrue(any("andy-working", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(any("andy-goal-banner", in: app).exists)
+        app.buttons["andy-tools"].tap()
+        XCTAssertTrue(app.buttons["andy-tool-desktop"].waitForExistence(timeout: 5))
+        XCTAssertTrue(any("andy-tool-full-access", in: app).exists)
+        attach("tools", app: app)
+        app.buttons["andy-tool-desktop"].tap()
+        XCTAssertTrue(app.buttons["andy-desktop-take-over"].waitForExistence(timeout: 5))
+        let composer = any("andy-composer", in: app)
+        composer.tap()
+        composer.typeText("Check phase nine")
+        XCTAssertTrue(app.buttons["andy-queue"].waitForExistence(timeout: 5))
+        app.buttons["andy-queue"].tap()
+        XCTAssertTrue(any("andy-queued", in: app).waitForExistence(timeout: 5))
+        attach("desktop-inline", app: app)
+        app.swipeDown()
+        app.buttons["andy-desktop-take-over"].tap()
+        XCTAssertTrue(app.staticTexts["andy-desktop-title"].waitForExistence(timeout: 5))
+        attach("desktop-control", app: app)
+        app.buttons["andy-desktop-close"].tap()
+        XCTAssertTrue(app.buttons["andy-tools"].waitForExistence(timeout: 5))
+    }
+
+    func testCommandsFilterAsYouType() {
+        let app = fixtureApp()
+        let composer = any("andy-composer", in: app)
+        composer.tap()
+        composer.typeText("/go")
+        XCTAssertTrue(app.buttons["andy-slash-goal"].waitForExistence(timeout: 5))
+        attach("commands", app: app)
+    }
+
+    func testVoiceOpensDocksAndEnds() {
+        let app = fixtureApp()
+        app.buttons["andy-mic"].tap()
+        XCTAssertTrue(any("andy-voice-state", in: app).waitForExistence(timeout: 5))
+        attach("voice", app: app)
+        app.buttons["andy-voice-dock"].tap()
+        XCTAssertTrue(app.buttons["End voice"].waitForExistence(timeout: 5))
+        attach("voice-docked", app: app)
+        app.buttons["End voice"].tap()
+        XCTAssertTrue(app.buttons["andy-mic"].waitForExistence(timeout: 5))
+    }
+
+    func testLightLook() {
+        let app = fixtureApp(light: true)
+        attach("light-home", app: app)
+        open("thr_brief", in: app)
+        attach("light-chart", app: app)
+        open("thr_release", in: app)
+        attach("light-approval", app: app)
     }
 
     func testApprovingTheVisibleDecisionProducesTheReply() {
         let app = fixtureApp()
-        theApproveButton(in: app).tap()
+        any("andy-home-approval-apr_release", in: app).tap()
+        let button = app.buttons["andy-approval-approve"]
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        if !button.isHittable { app.swipeUp() }
+        button.tap()
         let reply = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Approved. I will carry out that exact step")).firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 5))
     }
 
-    func testSendingInAFreeConversationShowsTheReply() {
+    func testTheFirstMessageFromHomeStartsAConversation() {
         let app = fixtureApp()
-        XCTAssertTrue(app.buttons["andy-threads"].waitForExistence(timeout: 5))
-        app.buttons["andy-threads"].tap()
-        XCTAssertTrue(app.buttons["andy-thread-thr_brief"].waitForExistence(timeout: 5))
-        app.buttons["andy-thread-thr_brief"].tap()
-
-        let composer = app.textFields["andy-composer"]
-        XCTAssertTrue(composer.waitForExistence(timeout: 5))
-        expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: composer)
-        waitForExpectations(timeout: 5)
+        let composer = any("andy-composer", in: app)
         composer.tap()
         composer.typeText("What changed?")
         app.buttons["andy-send"].tap()
         let reply = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "I checked the current state")).firstMatch
-        XCTAssertTrue(reply.waitForExistence(timeout: 5))
-    }
-
-    private func theApproveButton(in app: XCUIApplication) -> XCUIElement {
-        let button = app.buttons["andy-approval-approve"]
-        XCTAssertTrue(button.waitForExistence(timeout: 5))
-        if !button.isHittable { app.swipeUp() }
-        XCTAssertTrue(button.isHittable)
-        return button
+        XCTAssertTrue(reply.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["andy-new-chat"].exists)
     }
 
     private func attach(_ name: String, app: XCUIApplication) {

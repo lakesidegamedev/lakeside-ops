@@ -1,0 +1,388 @@
+import Charts
+import SwiftUI
+
+/// A chart sized for a phone. The latest value is written out, a finger on the
+/// plot reads any other, and the axes stay out of the way.
+struct AndyChartCard: View {
+    let chart: AndyChart
+    @State private var touched: Int?
+    @State private var showTable = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            header
+            if showTable {
+                table
+            } else {
+                switch chart.kind {
+                case .donut: donut
+                case .bar: bars
+                case .line, .area: lines
+                }
+                if chart.kind != .donut, chart.series.count > 1 { legend }
+            }
+            if !chart.note.isEmpty {
+                Text(chart.note).font(.footnote).foregroundStyle(AndyTheme.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .andyCard(radius: 26)
+        .lineSpacing(1)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("andy-chart")
+    }
+
+    // MARK: Header
+
+    private var focus: Int { touched ?? chart.x.count - 1 }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                if !chart.title.isEmpty {
+                    Text(chart.title).font(.subheadline).foregroundStyle(AndyTheme.muted).fixedSize(horizontal: false, vertical: true)
+                }
+                if chart.kind == .line || chart.kind == .area || touched != nil {
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        ForEach(Array(chart.series.enumerated()), id: \.offset) { index, series in
+                            if let value = series.values[focus] {
+                                if chart.series.count > 1 {
+                                    Circle().fill(AndyTheme.series[index]).frame(width: 7, height: 7)
+                                }
+                                Text(chart.label(value))
+                                    .font(chart.series.count > 1 ? .headline : .title2.weight(.semibold))
+                                    .contentTransition(.numericText())
+                            }
+                        }
+                        Text(chart.x[focus]).font(.footnote).foregroundStyle(AndyTheme.muted)
+                    }
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                }
+            }
+            Spacer(minLength: 6)
+            Button { showTable.toggle() } label: {
+                Image(systemName: showTable ? "chart.xyaxis.line" : "list.bullet")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(AndyTheme.muted)
+                    .frame(width: 34, height: 34)
+                    .background(AndyTheme.raised, in: Circle())
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showTable ? "Show chart" : "Show values")
+        }
+    }
+
+    private var legend: some View {
+        HStack(spacing: 14) {
+            ForEach(Array(chart.series.enumerated()), id: \.offset) { index, series in
+                HStack(spacing: 6) {
+                    Circle().fill(AndyTheme.series[index]).frame(width: 7, height: 7)
+                    Text(series.name).font(.caption).foregroundStyle(AndyTheme.muted).lineLimit(1)
+                }
+            }
+        }
+    }
+
+    // MARK: Lines
+
+    private struct Point: Identifiable {
+        let series: Int
+        let index: Int
+        let value: Double
+        var id: Int { series * 1000 + index }
+    }
+
+    private var points: [Point] {
+        chart.series.enumerated().flatMap { series, data in
+            data.values.enumerated().compactMap { index, value in
+                value.map { Point(series: series, index: index, value: $0) }
+            }
+        }
+    }
+
+    /// At most four labels, always including both ends.
+    private var ticks: [Int] {
+        let last = chart.x.count - 1
+        guard last > 3 else { return Array(0...last) }
+        let longest = chart.x.map(\.count).max() ?? 0
+        let steps = longest > 6 ? 2 : 3
+        return (0...steps).map { Int((Double($0) / Double(steps) * Double(last)).rounded()) }
+    }
+
+    private var range: ClosedRange<Double> {
+        let values = points.map(\.value) + (chart.target.map { [$0] } ?? [])
+        let low = values.min() ?? 0, high = values.max() ?? 1
+        if chart.kind == .area { return min(0, low)...max(high * 1.08, 1e-9) }
+        let pad = high > low ? (high - low) * 0.14 : max(abs(high) * 0.1, 1)
+        let floor = low >= 0 ? max(0, low - pad) : low - pad
+        return floor...(high + pad)
+    }
+
+    private var lines: some View {
+        Chart {
+            ForEach(points) { point in
+                if chart.kind == .area, chart.series.count == 1 {
+                    AreaMark(
+                        x: .value("When", point.index),
+                        yStart: .value("Base", range.lowerBound),
+                        yEnd: .value("Value", point.value)
+                    )
+                    .foregroundStyle(LinearGradient(colors: [AndyTheme.series[0].opacity(0.26), AndyTheme.series[0].opacity(0.02)], startPoint: .top, endPoint: .bottom))
+                    .interpolationMethod(.monotone)
+                }
+                LineMark(
+                    x: .value("When", point.index),
+                    y: .value("Value", point.value),
+                    series: .value("Series", point.series)
+                )
+                .foregroundStyle(AndyTheme.series[point.series])
+                .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                .interpolationMethod(.monotone)
+            }
+            targetLine
+            if touched != nil {
+                RuleMark(x: .value("When", focus)).foregroundStyle(AndyTheme.border).lineStyle(StrokeStyle(lineWidth: 1))
+            }
+            ForEach(points.filter { $0.index == focus }) { point in
+                PointMark(x: .value("When", point.index), y: .value("Value", point.value))
+                    .foregroundStyle(AndyTheme.series[point.series])
+                    .symbolSize(70)
+            }
+        }
+        .chartLegend(.hidden)
+        .chartXScale(domain: 0...(chart.x.count - 1))
+        .chartYScale(domain: range)
+        .chartXAxis {
+            AxisMarks(values: ticks) { mark in
+                let index = mark.as(Int.self) ?? 0
+                AxisValueLabel(anchor: index == 0 ? .topLeading : index == chart.x.count - 1 ? .topTrailing : .top) {
+                    Text(chart.x[min(index, chart.x.count - 1)]).font(.caption2).foregroundStyle(AndyTheme.muted)
+                }
+            }
+        }
+        .chartYAxis { valueAxis }
+        .chartXSelection(value: Binding(get: { touched }, set: { next in
+            let clamped = next.map { min(max(0, $0), chart.x.count - 1) }
+            if clamped != touched {
+                if clamped != nil { AndyHaptics.light() }
+                touched = clamped
+            }
+        }))
+        .frame(height: 168)
+        .accessibilityLabel(spokenSummary)
+    }
+
+    @ChartContentBuilder private var targetLine: some ChartContent {
+        if let target = chart.target {
+            RuleMark(y: .value("Goal", target))
+                .foregroundStyle(AndyTheme.muted)
+                .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                .annotation(position: .top, alignment: .leading, spacing: 2) {
+                    Text("Goal \(chart.label(target))").font(.caption2).foregroundStyle(AndyTheme.muted)
+                }
+        }
+    }
+
+    private var valueAxis: some AxisContent {
+        AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { mark in
+            AxisGridLine().foregroundStyle(AndyTheme.hairline)
+            AxisValueLabel {
+                Text(chart.label(mark.as(Double.self) ?? 0)).font(.caption2).foregroundStyle(AndyTheme.muted)
+            }
+        }
+    }
+
+    // MARK: Bars
+
+    @ViewBuilder private var bars: some View {
+        if chart.horizontal || (chart.series.count == 1 && (chart.x.map(\.count).max() ?? 0) > 7 && chart.x.count > 3) {
+            rows
+        } else {
+            columns
+        }
+    }
+
+    /// Named rows: the label sits above its bar, so long names never clip.
+    private var rows: some View {
+        let top = max(points.map { abs($0.value) }.max() ?? 1, 1e-9)
+        return VStack(alignment: .leading, spacing: 11) {
+            ForEach(Array(chart.x.enumerated()), id: \.offset) { index, name in
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(name).font(.footnote).lineLimit(1)
+                        Spacer(minLength: 8)
+                        if chart.series.count == 1, let value = chart.series[0].values[index] {
+                            Text(chart.label(value)).font(.footnote.weight(.medium)).monospacedDigit()
+                        }
+                    }
+                    ForEach(Array(chart.series.enumerated()), id: \.offset) { number, series in
+                        if let value = series.values[index] {
+                            HStack(spacing: 7) {
+                                GeometryReader { area in
+                                    UnevenRoundedRectangle(topLeadingRadius: 1.5, bottomLeadingRadius: 1.5, bottomTrailingRadius: 4, topTrailingRadius: 4)
+                                        .fill(AndyTheme.series[number])
+                                        .frame(width: max(3, area.size.width * abs(value) / top))
+                                }
+                                .frame(height: 9)
+                                if chart.series.count > 1 {
+                                    Text(chart.label(value)).font(.caption2).foregroundStyle(AndyTheme.muted).monospacedDigit()
+                                        .frame(width: 58, alignment: .trailing)
+                                }
+                            }
+                        }
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    private var columns: some View {
+        Chart {
+            ForEach(points) { point in
+                BarMark(
+                    x: .value("Name", String(point.index)),
+                    y: .value("Value", point.value),
+                    width: chart.series.count > 1 ? .automatic : .fixed(min(24, 200 / CGFloat(chart.x.count)))
+                )
+                .foregroundStyle(AndyTheme.series[point.series].opacity(touched == nil || touched == point.index ? 1 : 0.4))
+                .position(by: .value("Series", point.series))
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4))
+                .annotation(position: .top, spacing: 4) {
+                    if chart.series.count == 1, chart.x.count <= 6, touched == nil {
+                        Text(chart.label(point.value)).font(.caption2.weight(.medium)).monospacedDigit()
+                    }
+                }
+            }
+            targetLine
+        }
+        .chartLegend(.hidden)
+        .chartXScale(domain: chart.x.indices.map(String.init))
+        .chartXAxis {
+            AxisMarks(values: chart.x.indices.map(String.init)) { mark in
+                let index = Int(mark.as(String.self) ?? "") ?? 0
+                if chart.x.count <= 8 || ticks.contains(index) {
+                    AxisValueLabel {
+                        Text(chart.x[index]).font(.caption2).foregroundStyle(AndyTheme.muted).lineLimit(1)
+                    }
+                }
+            }
+        }
+        .chartYAxis { valueAxis }
+        .chartXSelection(value: Binding(get: { touched.map(String.init) }, set: { next in
+            let index = next.flatMap(Int.init)
+            if index != touched {
+                if index != nil { AndyHaptics.light() }
+                touched = index
+            }
+        }))
+        .frame(height: 178)
+        .accessibilityLabel(spokenSummary)
+    }
+
+    // MARK: Donut
+
+    /// Up to five shades of one colour, so a part never looks like a series.
+    private func shade(_ index: Int) -> Color {
+        AndyTheme.series[0].opacity(1 - Double(index) * (0.76 / Double(max(1, chart.x.count - 1))))
+    }
+
+    private var donut: some View {
+        let values = chart.series[0].values.map { $0 ?? 0 }
+        let total = values.reduce(0, +)
+        return HStack(spacing: 18) {
+            Chart(Array(values.enumerated()), id: \.offset) { index, value in
+                SectorMark(angle: .value("Share", value), innerRadius: .ratio(0.66), angularInset: 1.4)
+                    .cornerRadius(3)
+                    .foregroundStyle(shade(index))
+            }
+            .chartLegend(.hidden)
+            .frame(width: 122, height: 122)
+            .accessibilityLabel(spokenSummary)
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(chart.x.enumerated()), id: \.offset) { index, name in
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        RoundedRectangle(cornerRadius: 2.5).fill(shade(index)).frame(width: 9, height: 9)
+                        Text(name).font(.footnote).lineLimit(2)
+                        Spacer(minLength: 6)
+                        Text(chart.unit.isEmpty || chart.unit == "%" ? (values[index] / total).formatted(.percent.precision(.fractionLength(0))) : chart.label(values[index]))
+                            .font(.footnote.weight(.medium)).monospacedDigit()
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+
+    // MARK: Values
+
+    private var table: some View {
+        VStack(spacing: 0) {
+            if chart.series.count > 1 {
+                HStack {
+                    Spacer()
+                    ForEach(Array(chart.series.enumerated()), id: \.offset) { _, series in
+                        Text(series.name).font(.caption).foregroundStyle(AndyTheme.muted).lineLimit(1).frame(width: 78, alignment: .trailing)
+                    }
+                }
+                .padding(.bottom, 5)
+            }
+            ForEach(Array(chart.x.enumerated()), id: \.offset) { index, name in
+                HStack {
+                    Text(name).lineLimit(1)
+                    Spacer(minLength: 8)
+                    ForEach(Array(chart.series.enumerated()), id: \.offset) { _, series in
+                        Text(series.values[index].map(chart.label) ?? "No data").monospacedDigit().frame(width: 78, alignment: .trailing)
+                    }
+                }
+                .font(.footnote)
+                .padding(.vertical, 6)
+                .overlay(alignment: .top) { Rectangle().fill(AndyTheme.hairline).frame(height: 0.7) }
+            }
+        }
+    }
+
+    private var spokenSummary: String {
+        let parts = chart.series.map { series -> String in
+            let pairs = zip(chart.x, series.values).compactMap { name, value in value.map { "\(name) \(chart.label($0))" } }
+            return (chart.series.count > 1 ? series.name + ": " : "") + pairs.prefix(12).joined(separator: ", ")
+        }
+        return "\(chart.title). \(parts.joined(separator: ". "))"
+    }
+}
+
+/// Two to four headline figures.
+struct AndyStatsCard: View {
+    let stats: [AndyStat]
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            ForEach(Array(stats.enumerated()), id: \.offset) { _, stat in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(stat.label).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(2)
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        Text(stat.value).font(.title2.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                        if !stat.change.isEmpty {
+                            Text(stat.change)
+                                .font(.footnote.weight(.medium))
+                                .monospacedDigit()
+                                .foregroundStyle(stat.good == nil ? AndyTheme.muted : stat.good == true ? AndyTheme.healthy : AndyTheme.danger)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                        }
+                    }
+                }
+                .padding(15)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .andyCard(radius: 22)
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .lineSpacing(1)
+        .accessibilityIdentifier("andy-stats")
+    }
+}

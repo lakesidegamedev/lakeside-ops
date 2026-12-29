@@ -1,5 +1,4 @@
 import Foundation
-import Security
 import LakesideCore
 
 struct AndyServerEvent: Equatable {
@@ -14,52 +13,6 @@ struct AndyAPIError: LocalizedError, Equatable {
     let retryable: Bool
 
     var errorDescription: String? { message }
-}
-
-struct AndySavedSession: Codable, Equatable {
-    let server: String
-    let token: String
-}
-
-enum AndyCredentialStore {
-    private static let service = "net.lakesidegames.andy.session"
-    private static let account = "owner-device"
-
-    private static func baseQuery() -> [String: Any] {
-        [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
-    }
-
-    static func save(server: String, token: String) {
-        guard let data = try? JSONEncoder().encode(AndySavedSession(server: server, token: token)) else { return }
-        let attributes: [String: Any] = [
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        ]
-        let status = SecItemUpdate(baseQuery() as CFDictionary, attributes as CFDictionary)
-        if status == errSecItemNotFound {
-            var add = baseQuery()
-            for (key, value) in attributes { add[key] = value }
-            _ = SecItemAdd(add as CFDictionary, nil)
-        }
-    }
-
-    static func load() -> AndySavedSession? {
-        var query = baseQuery()
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data else { return nil }
-        return try? JSONDecoder().decode(AndySavedSession.self, from: data)
-    }
-
-    static func clear() {
-        SecItemDelete(baseQuery() as CFDictionary)
-    }
 }
 
 private final class AndyNoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
@@ -112,7 +65,7 @@ final class AndyAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue(accept, forHTTPHeaderField: "Accept")
-        request.setValue("Andy/0.1.0 (iOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Andy (iOS)", forHTTPHeaderField: "User-Agent")
         if let token, !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -203,8 +156,9 @@ final class AndyAPIClient {
         return try await send(makeRequest(path: "/app/v1/threads", query: query))
     }
 
-    func createThread(title: String, parentThreadID: String? = nil) async throws -> JSONValue {
+    func createThread(title: String, parentThreadID: String? = nil, fullAccess: Bool = false) async throws -> JSONValue {
         var body: [String: JSONValue] = ["title": .string(title)]
+        if fullAccess { body["fullAccess"] = .bool(true) }
         if let parentThreadID, !parentThreadID.isEmpty {
             body["parentThreadId"] = .string(parentThreadID)
         }
@@ -218,13 +172,14 @@ final class AndyAPIClient {
         )
     }
 
-    func patchThread(threadID: String, title: String? = nil, archived: Bool? = nil) async throws -> JSONValue {
+    func patchThread(threadID: String, title: String? = nil, archived: Bool? = nil, fullAccess: Bool? = nil) async throws -> JSONValue {
         guard !threadID.isEmpty, threadID.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else {
             throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid conversation.", retryable: false)
         }
         var body: [String: JSONValue] = [:]
         if let title { body["title"] = .string(title) }
         if let archived { body["archived"] = .bool(archived) }
+        if let fullAccess { body["fullAccess"] = .bool(fullAccess) }
         return try await send(makeRequest(path: "/app/v1/threads/\(threadID)", method: "PATCH", body: body))
     }
 
@@ -291,15 +246,18 @@ final class AndyAPIClient {
         return try await send(makeRequest(path: path, query: query))
     }
 
-    func sendMessage(threadID: String, text: String) async throws -> JSONValue {
+    func sendMessage(threadID: String, text: String, attachments: [String] = [], voice: Bool = false) async throws -> JSONValue {
         guard let path = AndyAPI.messagesPath(threadID) else {
             throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid conversation.", retryable: false)
         }
+        var body: [String: JSONValue] = ["text": .string(text)]
+        if !attachments.isEmpty { body["attachments"] = .array(attachments.map { .object(["id": .string($0)]) }) }
+        if voice { body["voice"] = .bool(true) }
         return try await send(
             makeRequest(
                 path: path,
                 method: "POST",
-                body: ["text": .string(text)],
+                body: body,
                 idempotencyKey: UUID().uuidString
             )
         )
@@ -358,6 +316,38 @@ final class AndyAPIClient {
                 idempotencyKey: UUID().uuidString
             )
         )
+    }
+
+    func models() async throws -> JSONValue {
+        try await send(makeRequest(path: "/app/v1/models"))
+    }
+
+    /// Uploads one JPEG and returns its media ID.
+    func uploadPhoto(_ data: Data) async throws -> String {
+        var request = try makeRequest(path: "/app/v1/media", method: "POST", timeout: 120)
+        request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        request.httpBody = data
+        let value = try await send(request)
+        guard let id = nonempty(value["id"]) else {
+            throw AndyAPIError(status: 502, code: "invalid_response", message: "That photo did not upload.", retryable: true)
+        }
+        return id
+    }
+
+    /// Spoken audio for one short piece of a reply.
+    func speech(_ text: String, voice: String, speed: Double) async throws -> Data {
+        let request = try makeRequest(
+            path: "/app/v1/voice/speech",
+            method: "POST",
+            body: ["text": .string(text), "voice": .string(voice), "speed": .number(speed)],
+            accept: "audio/mpeg",
+            timeout: 25
+        )
+        let (data, response) = try await transport.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200, !data.isEmpty else {
+            throw AndyAPIError(status: (response as? HTTPURLResponse)?.statusCode ?? 0, code: "speech_unavailable", message: "Andy's voice is unavailable.", retryable: true)
+        }
+        return data
     }
 
     func desktopLink(ttlSeconds: Int = 86400) async throws -> JSONValue {
@@ -424,6 +414,15 @@ func nonempty(_ value: JSONValue) -> String? {
 }
 
 enum AndyWire {
+    static func capabilities(_ value: JSONValue) -> AndyCapabilities {
+        AndyCapabilities(
+            speech: value["speech"].bool,
+            fullAccess: value["fullAccess"].bool,
+            attachments: value["attachments"].bool,
+            steer: value["steer"].bool
+        )
+    }
+
     static func date(_ value: JSONValue) -> Date? {
         let text = value.string
         guard !text.isEmpty else { return nil }
@@ -498,7 +497,8 @@ enum AndyWire {
             model: nonempty(value["model"]),
             provider: nonempty(value["provider"]),
             reasoningEffort: nonempty(value["reasoningEffort"]),
-            goal: value["goal"].object.isEmpty ? nil : Self.goal(value["goal"])
+            goal: value["goal"].object.isEmpty ? nil : Self.goal(value["goal"]),
+            fullAccess: value["fullAccess"].bool
         )
     }
 
