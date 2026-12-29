@@ -117,13 +117,37 @@ function hostSnapshot() {
   };
 }
 
+// Written by the check-queue worker. An old file means the worker stopped, so it is not shown as current.
+function workerFile(name, maxAgeMs, now = Date.now()) {
+  const data = safeJson(path.join(QUEUE_ROOT, name));
+  const at = data ? Date.parse(data.checked_at) : NaN;
+  return Number.isFinite(at) && now - at <= maxAgeMs ? data : null;
+}
+
+function devServers(now = Date.now()) {
+  const data = workerFile("dev-servers.json", 5 * 60 * 1000, now);
+  if (!data) return null;
+  return {
+    checkedAt: data.checked_at,
+    idleLimitSeconds: data.idle_limit_seconds,
+    serverLimit: data.server_limit,
+    running: (data.servers || []).map((s) => ({
+      folder: s.folder, memory: s.memory, clients: s.clients, limited: s.limited, idleSeconds: s.idle_seconds,
+    })),
+    stopped: (data.stopped || []).slice(-10).reverse().map((s) => ({ folder: s.folder, memory: s.memory, stoppedAt: s.stopped_at })),
+  };
+}
+
 async function schedulerSnapshot() {
   const checks = listCheckJobs();
   let worldSims = [];
   let worldSimError = null;
   try { worldSims = await listWorldSims(); } catch (error) { worldSimError = error.message; }
   const hygiene = safeJson(HYGIENE_REPORT);
-  return { host: hostSnapshot(), checks, worldSims, worldSimError, hygiene, presets: Object.keys(CHECK_PRESETS) };
+  const host = hostSnapshot();
+  // The reason only matters while something is waiting for it.
+  const admission = host.checks.queued ? workerFile("admission.json", 2 * 60 * 1000) : null;
+  return { host, admission: admission && !admission.ready ? admission.reason : null, devServers: devServers(), checks, worldSims, worldSimError, hygiene, presets: Object.keys(CHECK_PRESETS) };
 }
 
-module.exports = { CHECK_PRESETS, enqueueCheck, enqueueWorldSim, listCheckJobs, listWorldSims, schedulerSnapshot };
+module.exports = { CHECK_PRESETS, devServers, enqueueCheck, enqueueWorldSim, listCheckJobs, listWorldSims, schedulerSnapshot };
