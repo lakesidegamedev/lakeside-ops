@@ -110,6 +110,20 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertEqual(store.options, AndyThreadOptions())
     }
 
+    func testEveryModelIsOfferedAndSearchable() async {
+        let store = fixtures()
+        store.goHome()
+        await store.loadModels()
+        XCTAssertTrue(store.isChosen(nil))
+        store.setModel("opencode-go/grok-4.7")
+        XCTAssertTrue(store.isChosen("opencode-go/grok-4.7"))
+        XCTAssertFalse(store.isChosen("opencode-go/claude-haiku-5-5"))
+        let found = AndyModelPicker.matching("grok", in: store.modelProviders)
+        XCTAssertEqual(found.map(\.models), [["grok-4.7"]])
+        XCTAssertEqual(AndyModelPicker.matching("ollama", in: store.modelProviders).first?.models.count, 2)
+        XCTAssertTrue(AndyModelPicker.matching("nothing", in: store.modelProviders).isEmpty)
+    }
+
     func testDraftsStayWithTheirConversation() {
         let store = fixtures()
         store.draft = "half a thought"

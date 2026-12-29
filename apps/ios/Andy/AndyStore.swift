@@ -23,7 +23,7 @@ final class AndyStore: ObservableObject {
     /// Conversations where the owner asked to see the desktop inline.
     @Published var desktopThreads: Set<String> = []
     @Published var options = AndyThreadOptions()
-    @Published var featuredModels: [String] = []
+    @Published var modelProviders: [AndyModelProvider] = []
     /// Drafts live apart from the store so typing never redraws the screen.
     let drafts = AndyDrafts()
     @Published var desktopSession: AndyDesktopSession?
@@ -557,13 +557,28 @@ final class AndyStore: ObservableObject {
     }
 
     func loadModels() async {
-        guard connected, featuredModels.isEmpty else { return }
+        guard connected else { return }
         if fixtureMode {
-            featuredModels = ["ollama-cloud/deepseek-v4.1-flash:1214", "opencode-go/claude-haiku-5-5", "openai-codex/gpt-6-luna"]
+            modelProviders = [
+                AndyModelProvider(id: "ollama-cloud", name: "Ollama Cloud", models: ["deepseek-v4.1-flash:1214", "glm-5.2"]),
+                AndyModelProvider(id: "opencode-go", name: "OpenCode Go", models: ["claude-haiku-5-5", "grok-4.7"]),
+                AndyModelProvider(id: "openai-codex", name: "ChatGPT", models: ["gpt-6-luna"])
+            ]
             return
         }
         guard let client, let value = try? await client.models() else { return }
-        featuredModels = value["featured"].array.compactMap { nonempty($0) }
+        modelProviders = value["providers"].array.compactMap { row in
+            guard let id = nonempty(row["slug"]) else { return nil }
+            let models = row["models"].array.compactMap { nonempty($0) }
+            return models.isEmpty ? nil : AndyModelProvider(id: id, name: nonempty(row["name"]) ?? id, models: models)
+        }
+    }
+
+    /// The server may name a conversation's model with or without its provider.
+    func isChosen(_ value: String?) -> Bool {
+        guard let chosen = chosenModel else { return value == nil }
+        guard let value else { return false }
+        return value == chosen || value.hasSuffix("/" + chosen)
     }
 
     func uploadPhoto(_ data: Data) async throws -> String {

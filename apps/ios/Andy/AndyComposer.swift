@@ -15,6 +15,7 @@ struct AndyComposer: View {
     @State private var photos: [AndyAttachment] = []
     @State private var picked: [PhotosPickerItem] = []
     @State private var showCamera = false
+    @State private var showModels = false
     @State private var showLibrary = false
     @State private var sending = false
     @FocusState private var typing: Bool
@@ -326,21 +327,17 @@ struct AndyComposer: View {
                     Image(systemName: "cpu").frame(width: 24)
                     Text("Model").font(.callout.weight(.medium))
                     Spacer(minLength: 8)
-                    Menu {
-                        Button("Andy's default") { store.setModel(nil) }
-                        ForEach(store.featuredModels, id: \.self) { name in
-                            Button(AndyFormat.model(name)) { store.setModel(name) }
-                        }
-                    } label: {
+                    Button { showModels = true } label: {
                         HStack(spacing: 6) {
                             Text(store.chosenModel.map(AndyFormat.model) ?? "Default").lineLimit(1).truncationMode(.middle)
-                            Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                            Image(systemName: "chevron.right").font(.caption2)
                         }
                         .font(.footnote)
                         .foregroundStyle(AndyTheme.muted)
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("andy-tool-model")
                 }
                 .frame(minHeight: 52)
@@ -386,6 +383,7 @@ struct AndyComposer: View {
         .padding(14)
         .andyGlass(radius: 32)
         .task { await store.loadModels() }
+        .sheet(isPresented: $showModels) { AndyModelPicker().environmentObject(store) }
     }
 
     private var line: some View { Rectangle().fill(AndyTheme.hairline).frame(height: 0.7) }

@@ -108,6 +108,18 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons["andy-tools"].waitForExistence(timeout: 5))
     }
 
+    func testPickingAModel() {
+        let app = fixtureApp()
+        app.buttons["andy-tools"].tap()
+        XCTAssertTrue(app.buttons["andy-tool-model"].waitForExistence(timeout: 5))
+        app.buttons["andy-tool-model"].tap()
+        let model = app.buttons["andy-model-opencode-go/grok-4.7"]
+        XCTAssertTrue(model.waitForExistence(timeout: 5))
+        attach("models", app: app)
+        model.tap()
+        XCTAssertTrue(app.buttons["andy-tool-model"].waitForExistence(timeout: 5))
+    }
+
     func testCommandsFilterAsYouType() {
         let app = fixtureApp()
         let composer = any("andy-composer", in: app)
