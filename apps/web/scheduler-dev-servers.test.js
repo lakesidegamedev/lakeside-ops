@@ -7,8 +7,9 @@ const path = require("path");
 const vm = require("vm");
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "sched-"));
-process.env.CHECK_SCHEDULER_STATE = root;
-const { devServers } = require("./scheduler-service");
+const state = require("./scheduler-state");
+const { payload } = require("./scheduler-state-sync");
+const devServers = (at) => state.devServers(root, at);
 const { makeSchedulerBody } = require("./scheduler-page");
 test.after(() => fs.rmSync(root, { recursive: true }));
 
@@ -49,7 +50,23 @@ test("the page draws the reading, the wait reason and an empty state", async () 
   assert.ok(full["dev-servers"].innerHTML.includes("in use"));
   assert.ok(!full["dev-servers"].innerHTML.includes("<b>map</b>"));
   assert.equal(full.admission.textContent, "Queued checks are waiting: waiting for disk space");
-  const none = await draw({ devServers: null, admission: null });
+  assert.equal(full["queue-check"].hidden, true);
+  const none = await draw({ devServers: null, admission: null, canQueueChecks: true });
+  assert.equal(none["queue-check"].hidden, false);
   assert.equal(none.admission.hidden, true);
   assert.ok(none["dev-servers"].innerHTML.includes("No recent reading"));
+});
+
+test("the console uses what the build host sent and never an old copy", () => {
+  const file = path.join(root, "sent.json");
+  assert.equal(state.sentState(file), null);
+  fs.mkdirSync(path.join(root, "running"));
+  fs.writeFileSync(path.join(root, "running", "a.json"), JSON.stringify({ id: "a", label: "tests", state: "running", workdir: "/work/a", env: { PRIVATE: "x" } }));
+  const sent = payload(state.localState({ queueRoot: root, hygieneReport: path.join(root, "none") }));
+  fs.writeFileSync(file, JSON.stringify(sent));
+  const read = state.sentState(file).state;
+  assert.equal(read.host.checks.running, 1);
+  assert.equal(read.checks[0].label, "tests");
+  assert.ok(!JSON.stringify(read).includes("PRIVATE"));
+  assert.deepEqual(state.sentState(file, Date.now() + 4 * 60 * 1000), { state: null });
 });
