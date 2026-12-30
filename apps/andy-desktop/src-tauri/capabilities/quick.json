@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "quick",
+  "description": "The small quick question window: it can hand over one question and hide.",
+  "webviews": [
+    "quick"
+  ],
+  "permissions": [
+    "allow-boot",
+    "allow-quick-hide",
+    "allow-quick-send",
+    "core:window:allow-start-dragging"
+  ]
+}
