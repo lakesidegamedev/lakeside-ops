@@ -13,7 +13,7 @@ struct AndyConnectView: View {
 
     var body: some View {
         ZStack {
-            AndyVeil(moving: true)
+            AndyVeil(moving: busy)
             ScrollView {
                 VStack(spacing: 24) {
                     VStack(spacing: 12) {

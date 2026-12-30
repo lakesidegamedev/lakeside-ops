@@ -396,6 +396,10 @@ final class AndyVoice: NSObject, ObservableObject {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.advance() }
             .store(in: &watchers)
+        store.streamed
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.advance() }
+            .store(in: &watchers)
     }
 
     private func advance() {

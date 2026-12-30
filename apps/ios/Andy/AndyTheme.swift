@@ -223,6 +223,13 @@ extension View {
         modifier(AndyGlassModifier(radius: radius, interactive: interactive))
     }
 
+    /// For small controls in a row that scrolls: a flat tint, with nothing to blur.
+    func andyFlat(radius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return background(AndyTheme.solid.opacity(0.94), in: shape)
+            .overlay(shape.strokeBorder(AndyEdge.light, lineWidth: 0.7).allowsHitTesting(false))
+    }
+
     func andyCard(radius: CGFloat = 24) -> some View {
         modifier(AndyCardModifier(radius: radius))
     }

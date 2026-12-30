@@ -100,7 +100,7 @@ private struct AndyBlockView: View, Equatable {
 
     private func words(_ text: String) -> AttributedString {
         guard soft else { return inline(text) }
-        var out = inline(AndyLoose.closed(text))
+        var out = inline(AndyLoose.closed(text), keep: false)
         var end = out.endIndex
         for step in 0..<14 where end > out.startIndex {
             let start = out.index(beforeCharacter: end)
@@ -125,11 +125,17 @@ private struct AndyBlockView: View, Equatable {
     }
 }
 
-func inline(_ value: String) -> AttributedString {
-    (try? AttributedString(
-        markdown: value,
-        options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-    )) ?? AttributedString(value)
+private let inlineMemo = AndyMemo<AttributedString>(limit: 1500)
+
+/// Pass `keep: false` for words that are still changing.
+func inline(_ value: String, keep: Bool = true) -> AttributedString {
+    func read() -> AttributedString {
+        (try? AttributedString(
+            markdown: value,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )) ?? AttributedString(value)
+    }
+    return keep ? inlineMemo.value(for: value, make: read) : read()
 }
 
 /// Up to three columns as a grid. Wider tables become one short group per row,

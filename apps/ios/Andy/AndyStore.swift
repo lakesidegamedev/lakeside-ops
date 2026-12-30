@@ -1,65 +1,82 @@
+import Combine
 import Foundation
 import UIKit
 import LakesideCore
 
 @MainActor
 final class AndyStore: ObservableObject {
-    @Published var connected = false
-    @Published var connection: AndyConnection?
-    @Published var threads: [AndyThread] = []
-    @Published var messages: [String: [AndyMessage]] = [:]
-    @Published var runs: [AndyRun] = []
-    @Published var alerts: [AndyAlert] = []
-    @Published var watches: [AndyWatch] = []
+    @AndyChanged var connected = false
+    @AndyChanged var connection: AndyConnection? = nil
+    @AndyChanged var threads: [AndyThread] = []
+    /// Announced like the rest, except for new words in a reply that is already
+    /// on screen: those reach only its own row, through `liveText`.
+    var messages: [String: [AndyMessage]] {
+        get { heldMessages }
+        set {
+            guard newValue != heldMessages else { return }
+            objectWillChange.send()
+            heldMessages = newValue
+            syncLiveText()
+        }
+    }
+    private var heldMessages: [String: [AndyMessage]] = [:]
+    private var liveTexts: [String: AndyLiveText] = [:]
+    /// Says that words arrived, for the listeners that are not a row.
+    let streamed = PassthroughSubject<Void, Never>()
+    @AndyChanged var runs: [AndyRun] = []
+    @AndyChanged var alerts: [AndyAlert] = []
+    @AndyChanged var watches: [AndyWatch] = []
     /// The open conversation. Nothing open means the home screen.
-    @Published var selectedThreadID: String?
-    @Published var panel: AndyPanel?
+    @AndyChanged var selectedThreadID: String? = nil
+    @AndyChanged var panel: AndyPanel? = nil
     /// The run whose approval the review sheet shows.
-    @Published private(set) var reviewRunID: String?
-    @Published var connectError: String?
-    @Published var pairing = false
-    @Published var restoring = false
-    @Published var lastError: String?
-    @Published var focusComposerToken = 0
+    @AndyChanged private(set) var reviewRunID: String? = nil
+    @AndyChanged var connectError: String? = nil
+    @AndyChanged var pairing = false
+    @AndyChanged var restoring = false
+    @AndyChanged var lastError: String? = nil
+    @AndyChanged var focusComposerToken = 0
     /// One message per conversation, sent when the current run finishes.
-    @Published var queued: [String: String] = [:]
+    @AndyChanged var queued: [String: String] = [:]
     /// Conversations where the owner asked to see the desktop inline.
-    @Published var desktopThreads: Set<String> = []
-    @Published var options = AndyThreadOptions()
-    @Published var modelProviders: [AndyModelProvider] = []
-    @Published private(set) var modelUse = AndyModelUse.load()
+    @AndyChanged var desktopThreads: Set<String> = []
+    @AndyChanged var options = AndyThreadOptions()
+    @AndyChanged var modelProviders: [AndyModelProvider] = []
+    @AndyChanged private(set) var modelUse = AndyModelUse.load()
     /// Drafts live apart from the store so typing never redraws the screen.
     let drafts = AndyDrafts()
-    @Published var desktopSession: AndyDesktopSession?
-    @Published var desktopLoading = false
-    @Published var desktopError: String?
-    @Published var commands: [AndySlashCommand] = AndySlashCommand.builtIn
-    @Published var statusToast: String? = nil
+    @AndyChanged var desktopSession: AndyDesktopSession? = nil
+    @AndyChanged var desktopLoading = false
+    @AndyChanged var desktopError: String? = nil
+    @AndyChanged var commands: [AndySlashCommand] = AndySlashCommand.builtIn
+    @AndyChanged var statusToast: String? = nil
     /// Andy has not answered for several seconds. Short drops never set this.
-    @Published private(set) var offline = false
+    @AndyChanged private(set) var offline = false
     /// He just came back after a drop the owner saw.
-    @Published private(set) var returned = false
-    @Published private(set) var effortLevels: [AndyEffortLevel] = []
-    @Published var threadsTab = AndyThreadsTab.chats
+    @AndyChanged private(set) var returned = false
+    @AndyChanged private(set) var effortLevels: [AndyEffortLevel] = []
+    @AndyChanged var threadsTab = AndyThreadsTab.chats
     /// The next message from Home starts a side chat instead of joining the main one.
-    @Published private(set) var fresh = false
-    @Published private var marks = AndyReadMarks()
+    @AndyChanged private(set) var fresh = false
+    @AndyChanged private var marks = AndyReadMarks()
+    // These three stay @Published: the panel listens to each one, and the
+    // synthesised `objectWillChange` needs at least one to stay the same object.
     @Published private(set) var widgets: [AndyWidget] = []
     @Published private(set) var widgetsLoaded = false
     @Published private(set) var refreshingWidgets: Set<String> = []
 
     /// Messages not yet with Andy. They are on disk before they are sent.
-    @Published private(set) var outbox = AndyOutbox() {
+    @AndyChanged private(set) var outbox = AndyOutbox() {
         didSet { if outbox != oldValue, !fixtureMode { outboxFile?.save(outbox) } }
     }
-    @Published private(set) var pins = AndyPins()
+    @AndyChanged private(set) var pins = AndyPins()
     /// The conversation whose new name is being typed.
-    @Published var renaming: AndyThread?
+    @AndyChanged var renaming: AndyThread? = nil
     /// The message a search asked for, and the one lit up on arrival.
-    @Published private(set) var focus: AndyFocus?
-    @Published private(set) var lit: String?
+    @AndyChanged private(set) var focus: AndyFocus? = nil
+    @AndyChanged private(set) var lit: String? = nil
     /// The server has said what is running, so what this phone knows is not from an earlier day.
-    @Published private(set) var heardRuns = false
+    @AndyChanged private(set) var heardRuns = false
     let places = AndyPlaces()
 
     private let outboxFile: AndyOutboxFile?
@@ -98,6 +115,10 @@ final class AndyStore: ObservableObject {
     private var streamingMessageIDs: [String: String] = [:]
     private var pendingDeltas: [String: AndyPendingDelta] = [:]
     private var flushTask: Task<Void, Never>?
+    private var polling = false
+    /// When everything was last asked for.
+    private var askedAt = Date.distantPast
+    private var polls = 0
 
     var capabilities: AndyCapabilities { connection?.capabilities ?? AndyCapabilities() }
 
@@ -250,7 +271,8 @@ final class AndyStore: ObservableObject {
             var attempt = 0
             while !Task.isCancelled {
                 attempt += 1
-                try? await Task.sleep(for: .seconds(attempt == 1 ? 1.5 : 4))
+                // Soon at first, then less and less often while Andy stays out of reach.
+                try? await Task.sleep(for: .seconds(attempt == 1 ? 1.5 : attempt < 6 ? 4 : attempt < 12 ? 10 : 30))
                 guard !Task.isCancelled, let self, let client = self.client else { return }
                 do {
                     _ = try await client.me(timeout: 6)
@@ -1914,6 +1936,23 @@ final class AndyStore: ObservableObject {
         focusComposerToken += 1
     }
 
+    /// One look for news that no open stream would bring. Nil when there was no
+    /// need to look, otherwise whether anything changed.
+    func pollOnce() async -> Bool? {
+        // Never two at once, and not right after something else asked.
+        guard !polling, !loadingOverview, Date().timeIntervalSince(askedAt) > 8 else { return nil }
+        polling = true
+        defer { polling = false }
+        askedAt = Date()
+        let alertsBefore = alerts, watchesBefore = watches, runsBefore = runs
+        await refreshAlerts()
+        await refreshWatches()
+        // An open stream already says how its job is going; other jobs are looked for less often then.
+        if runTasks.isEmpty || polls % 3 == 0 { await refreshRuns() }
+        polls += 1
+        return alerts != alertsBefore || watches != watchesBefore || runs != runsBefore
+    }
+
     func refreshAlerts() async {
         guard connected, !fixtureMode, connection?.alertsEnabled != false, let client else { return }
         do {
@@ -2297,6 +2336,7 @@ final class AndyStore: ObservableObject {
     }
 
     private func refreshLiveOverview() async {
+        askedAt = Date()
         guard let client else { return }
         do {
             async let threadsAnswer = client.threads(limit: 50)
@@ -2533,8 +2573,19 @@ final class AndyStore: ObservableObject {
     private func flushDeltas() {
         let batch = pendingDeltas
         pendingDeltas = [:]
+        var arrived = false
         for (messageID, pending) in batch {
             var list = messages[pending.threadID] ?? []
+            // More words for a reply already showing some change nothing else on screen.
+            if let index = list.firstIndex(where: { $0.id == messageID }), list[index].status == .streaming,
+               list[index].runID == pending.runID, !list[index].text.isEmpty {
+                list[index].text += pending.text
+                list[index].at = pending.at
+                heldMessages[pending.threadID] = list
+                liveTexts[messageID]?.show(list[index].text)
+                arrived = true
+                continue
+            }
             if let index = list.firstIndex(where: { $0.id == messageID }) {
                 list[index].text += pending.text
                 list[index].status = .streaming
@@ -2545,7 +2596,42 @@ final class AndyStore: ObservableObject {
             }
             messages[pending.threadID] = list
         }
+        if arrived { streamed.send() }
     }
+
+    /// The box a row watches while its reply is still being written.
+    func liveText(for message: AndyMessage) -> AndyLiveText {
+        if let box = liveTexts[message.id] { return box }
+        let box = AndyLiveText(message.text)
+        liveTexts[message.id] = box
+        return box
+    }
+
+    /// Keeps the boxes true after any other change to the messages.
+    private func syncLiveText() {
+        guard !liveTexts.isEmpty else { return }
+        var still: [String: String] = [:]
+        for list in heldMessages.values {
+            for message in list where message.status == .streaming && liveTexts[message.id] != nil {
+                still[message.id] = message.text
+            }
+        }
+        liveTexts = liveTexts.filter { still[$0.key] != nil }
+        for (id, box) in liveTexts { box.show(still[id] ?? "") }
+    }
+
+    #if DEBUG
+    /// For tests: one event as the stream would deliver it, and the batch it waits in.
+    func receive(_ name: String, _ data: [String: JSONValue], runID: String, threadID: String) {
+        applyLiveEvent(AndyServerEvent(name: name, data: .object(data)), runID: runID, threadID: threadID)
+    }
+
+    func deliverWords() {
+        flushTask?.cancel()
+        flushTask = nil
+        flushDeltas()
+    }
+    #endif
 
     private func applyLiveEvent(_ event: AndyServerEvent, runID: String, threadID: String) {
         let data = event.data

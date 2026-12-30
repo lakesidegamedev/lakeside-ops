@@ -100,6 +100,14 @@ struct AndyChatView: View {
             .onChange(of: tail(messages, run)) { _, _ in
                 if #unavailable(iOS 18.0) { proxy.scrollTo("end", anchor: .bottom) }
             }
+            // New words do not redraw this view, so before iOS 18 they are watched for on their own.
+            .background {
+                if let last = messages.last, last.status == .streaming {
+                    AndyFollowWords(words: store.liveText(for: last)) {
+                        if #unavailable(iOS 18.0) { proxy.scrollTo("end", anchor: .bottom) }
+                    }
+                }
+            }
             // The history arrived, or older messages were added above it.
             .onChange(of: messages.first?.id) { _, _ in
                 if pinned, !scroll.touching { jump(proxy) }
@@ -222,7 +230,7 @@ struct AndyChatView: View {
                     Button("Archive", systemImage: "archivebox", role: .destructive) { Task { await store.archiveThread(thread.id) } }
                 } label: {
                     HStack(spacing: 6) {
-                        AndyOrb(size: 38, energy: run == nil ? 0 : run?.status == .waiting ? 0.35 : 0.85, warm: run?.status == .waiting ? 1 : 0, alive: run != nil)
+                        AndyOrb(size: 38, energy: run == nil ? 0 : run?.status == .waiting ? 0.35 : 0.85, warm: run?.status == .waiting ? 1 : 0, alive: run != nil && run?.status != .waiting)
                         VStack(alignment: .leading, spacing: 0) {
                             Text(thread.title.isEmpty ? "New conversation" : thread.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                             AndyShimmerText(text: status, active: run != nil && run?.status != .waiting).font(.caption2).lineLimit(1)
@@ -285,7 +293,7 @@ struct AndyChatView: View {
                             .padding(.horizontal, 13)
                             .frame(maxWidth: 190)
                             .frame(height: 35)
-                            .andyGlass(radius: 18, interactive: true)
+                            .andyFlat(radius: 18)
                             .overlay {
                                 if on { Capsule().fill(AndyTheme.text.opacity(0.09)).allowsHitTesting(false) }
                             }
@@ -293,7 +301,7 @@ struct AndyChatView: View {
                                 if on { Capsule().strokeBorder(AndyTheme.text.opacity(0.45), lineWidth: 1).allowsHitTesting(false) }
                             }
                         }
-                        .buttonStyle(AndyPress(depth: 0.95, glass: true))
+                        .buttonStyle(AndyPress(depth: 0.95))
                         .accessibilityAddTraits(on ? .isSelected : [])
                         .accessibilityIdentifier("andy-rail-\(item.id)")
                     }
@@ -499,12 +507,13 @@ struct AndyMessageRow: View, Equatable {
                 .accessibilityIdentifier("andy-steps")
                 if showSteps { AndyStepList(steps: run.progress, collapsed: 40) }
             }
-            AndyReplyText(
-                text: message.text,
-                streaming: message.status == .streaming,
-                names: message.names,
-                onChoose: latest ? { [store] answer in Task { await store.send(answer) } } : nil
-            )
+            Group {
+                if message.status == .streaming {
+                    AndyLiveReply(words: store.liveText(for: message), names: message.names, onChoose: choose)
+                } else {
+                    AndyReplyText(text: message.text, streaming: false, names: message.names, onChoose: choose)
+                }
+            }
             .environment(\.andyAnswer, answer)
             .environment(\.andyMessage, message.id)
             if message.status == .failed || message.status == .cancelled {
@@ -526,6 +535,11 @@ struct AndyMessageRow: View, Equatable {
             if message.status != .streaming { AndyShareChoices(message: message, title: store.currentThread?.title) }
             Button("Branch from here", systemImage: "arrow.triangle.branch") { branch() }
         }
+    }
+
+    private var choose: ((String) -> Void)? {
+        guard latest else { return nil }
+        return { [store] answer in Task { await store.send(answer) } }
     }
 
     private func summary(_ run: AndyRun) -> String {
@@ -564,7 +578,8 @@ struct AndyMessageRow: View, Equatable {
     }
 
     private func copy() {
-        UIPasteboard.general.string = message.text
+        // This row may be behind a reply that is still arriving.
+        UIPasteboard.general.string = message.status == .streaming ? store.liveText(for: message).text : message.text
         AndyHaptics.light()
         copied = true
         Task { @MainActor in

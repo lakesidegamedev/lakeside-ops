@@ -142,8 +142,35 @@ enum AndyBlock: Equatable {
 
 /// Turns a reply into blocks the phone can draw. Works line by line, so a
 /// reply that is still streaming never flickers between shapes.
+/// Work done once for each piece of text that will not change.
+final class AndyMemo<Value>: @unchecked Sendable {
+    private final class Box {
+        let value: Value
+        init(_ value: Value) { self.value = value }
+    }
+
+    private let cache = NSCache<NSString, Box>()
+
+    init(limit: Int) { cache.countLimit = limit }
+
+    func value(for key: String, make: () -> Value) -> Value {
+        if let box = cache.object(forKey: key as NSString) { return box.value }
+        let made = make()
+        cache.setObject(Box(made), forKey: key as NSString)
+        return made
+    }
+}
+
 enum AndyBlockParser {
+    private static let finished = AndyMemo<[AndyBlock]>(limit: 400)
+
+    /// A finished reply is read once, however often it is redrawn.
     static func parse(_ text: String, streaming: Bool = false) -> [AndyBlock] {
+        if streaming { return read(text, streaming: true) }
+        return finished.value(for: text) { read(text, streaming: false) }
+    }
+
+    private static func read(_ text: String, streaming: Bool) -> [AndyBlock] {
         var out: [AndyBlock] = []
         var paragraph: [String] = []
         var table: [String] = []

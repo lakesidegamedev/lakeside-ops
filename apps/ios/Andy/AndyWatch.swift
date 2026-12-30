@@ -44,6 +44,14 @@ struct AndyWatch: Identifiable, Equatable {
         return "\(minutes / 60) h \(minutes % 60) min"
     }
 
+    /// How long it has been going, in whole minutes, so nothing has to tick every second.
+    static func soFar(_ interval: TimeInterval) -> String {
+        let minutes = max(0, Int(interval) / 60)
+        if minutes < 1 { return "under a minute" }
+        if minutes < 60 { return "\(minutes) min" }
+        return "\(minutes / 60) h \(minutes % 60) min"
+    }
+
     /// Where every card of one conversation goes, by message. The ones under no message, at the end, are under "".
     static func placed(_ watches: [AndyWatch], thread: String, main: Bool, messages: [AndyMessage]) -> [String: [AndyWatch]] {
         var places: [String: [AndyWatch]] = [:]
@@ -188,8 +196,8 @@ struct AndyWatchCard: View {
 
     @ViewBuilder private var time: some View {
         if watch.active {
-            TimelineView(.periodic(from: watch.startedAt, by: 1)) { context in
-                Text(AndyWatch.lasted(context.date.timeIntervalSince(watch.startedAt))).monospacedDigit()
+            TimelineView(.periodic(from: watch.startedAt, by: 60)) { context in
+                Text(AndyWatch.soFar(context.date.timeIntervalSince(watch.startedAt))).monospacedDigit()
             }
             .accessibilityHidden(true)
         } else if let ended = watch.endedAt {

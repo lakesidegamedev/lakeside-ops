@@ -59,7 +59,9 @@ private struct AndyRunCard: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(run.title).font(.callout.weight(.medium)).lineLimit(open ? 6 : 2).multilineTextAlignment(.leading)
                             .accessibilityIdentifier("andy-run-title-\(run.id)")
-                        Text("\(run.status.title), \(AndyFormat.relative(run.updatedAt))").font(.footnote).foregroundStyle(AndyTheme.muted)
+                        TimelineView(.everyMinute) { context in
+                            Text("\(run.status.title), \(AndyFormat.relative(run.updatedAt, now: context.date))").font(.footnote).foregroundStyle(AndyTheme.muted)
+                        }
                     }
                     Spacer(minLength: 0)
                 }

@@ -96,6 +96,8 @@ struct AndyModelReel: View {
     @State private var lit = false
     @State private var settled: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.andyResting) private var resting
 
     private struct Moment: Equatable {
         let deciding: Bool
@@ -139,7 +141,7 @@ struct AndyModelReel: View {
     }
 
     private func drum(_ motion: AndyReelMotion) -> some View {
-        TimelineView(.animation) { context in
+        TimelineView(.animation(minimumInterval: 1 / Double(AndyMotion.frameRate), paused: resting || scenePhase != .active)) { context in
             let position = motion.position(context.date)
             let row = Int(position.rounded(.down))
             let part = position - position.rounded(.down)

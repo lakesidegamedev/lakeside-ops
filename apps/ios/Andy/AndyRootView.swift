@@ -35,13 +35,10 @@ struct AndyRootView: View {
         }
         .task(id: "\(scenePhase)-\(store.connected)") {
             guard scenePhase == .active, store.connected, !store.fixtureMode else { return }
+            var pace = AndyPollPace()
             while !Task.isCancelled {
-                if !store.loadingOverview {
-                    await store.refreshAlerts()
-                    await store.refreshWatches()
-                    await store.refreshRuns()
-                }
-                try? await Task.sleep(for: .seconds(20))
+                if let news = await store.pollOnce() { pace.heard(news: news) }
+                try? await Task.sleep(for: .seconds(AndyMotion.saving ? pace.wait * 2 : pace.wait))
             }
         }
         .environment(\.openURL, OpenURLAction { url in

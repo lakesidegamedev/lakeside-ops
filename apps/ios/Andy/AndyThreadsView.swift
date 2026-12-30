@@ -86,7 +86,8 @@ final class AndyShelfKeeper: ObservableObject {
         store.$refreshingWidgets.removeDuplicates().sink { [weak self] in self?.refreshing = $0 }.store(in: &watchers)
     }
 
-    private func refresh() {
+    /// Also called once a minute, so "2 min ago" moves on when nothing else does.
+    func refresh() {
         stale = drawer.moving
         guard !stale else { return }
         let next = AndyThreadShelf.build(from: store)
@@ -170,11 +171,22 @@ struct AndyThreadsView: View {
         .onChange(of: drawer.moving) { _, moving in
             if !moving, !drawer.open, searching { searching = false; query = "" }
         }
+        .task(id: "\(scenePhase)-\(drawer.open)") {
+            guard drawer.open, scenePhase == .active else { return }
+            while !Task.isCancelled {
+                keeper.refresh()
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
         .task(id: "\(tab)-\(scenePhase)-\(drawer.open)") {
             guard tab == .dashboard, drawer.open, scenePhase == .active else { return }
+            var wait: TimeInterval = 15
             repeat {
+                let before = store.widgets
                 await store.loadWidgets()
-                try? await Task.sleep(for: .seconds(15))
+                // Numbers that are not moving are asked for less often.
+                wait = store.widgets == before ? min(60, wait * 2) : 15
+                try? await Task.sleep(for: .seconds(wait))
             } while !Task.isCancelled
         }
     }
@@ -342,7 +354,7 @@ private struct AndyChatsPage: View, Equatable {
     private func mainRow(_ row: AndyThreadRow) -> some View {
         Button { open(row) } label: {
             HStack(spacing: 13) {
-                AndyOrb(size: 38, energy: row.run == nil ? 0.05 : 0.45, warm: row.run?.status == .waiting ? 0.5 : 0)
+                AndyOrb(size: 38, energy: row.run == nil || row.run?.status == .waiting ? 0.05 : 0.45, warm: row.run?.status == .waiting ? 0.5 : 0)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(row.thread.title).font(.headline)
                     Text(row.run?.doing ?? (row.thread.preview.isEmpty ? "Ask anything. Long jobs get their own thread." : row.thread.preview))

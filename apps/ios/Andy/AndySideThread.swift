@@ -257,7 +257,7 @@ enum AndyTranscript {
 }
 
 /// Which conversations have news the owner has not opened.
-struct AndyReadMarks {
+struct AndyReadMarks: Equatable {
     private static let key = "andy-read-marks"
     private static let since = "andy-read-since"
     private var marks: [String: Double]

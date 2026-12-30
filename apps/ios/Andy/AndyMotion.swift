@@ -9,6 +9,8 @@ extension AndyMotion {
     static var calm: Bool { UIAccessibility.isReduceMotionEnabled }
     /// The owner asked the phone to spare its battery.
     static var saving: Bool { ProcessInfo.processInfo.isLowPowerModeEnabled }
+    /// The most frames a second anything here draws by itself.
+    static var frameRate: Int { saving ? 20 : 30 }
 
     static var fade: Animation { .easeOut(duration: 0.2) }
     /// Under a finger.

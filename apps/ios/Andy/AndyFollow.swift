@@ -96,9 +96,9 @@ private struct AndyFollowUpButton: View {
                 .padding(.horizontal, 16)
                 .frame(height: 42)
                 .contentShape(Capsule())
-                .andyGlass(radius: 21, interactive: true)
+                .andyFlat(radius: 21)
         }
-        .buttonStyle(AndyPress(depth: 0.95, glass: true))
+        .buttonStyle(AndyPress(depth: 0.95))
         .scaleEffect(landed || delay == 0 ? 1 : 0.94)
         .opacity(landed || delay == 0 ? 1 : 0)
         .onAppear { withAnimation(AndyMotion.arrive.delay(delay)) { landed = true } }

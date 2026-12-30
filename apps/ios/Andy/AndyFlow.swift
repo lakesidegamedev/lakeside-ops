@@ -38,10 +38,11 @@ final class AndyPacer: ObservableObject {
         guard task == nil else { return }
         task = Task { [weak self] in
             var quiet = 0
-            while quiet < 8, !Task.isCancelled {
+            while quiet < 3, !Task.isCancelled {
                 guard let self else { return }
                 if self.advance() { quiet = 0 } else { quiet += 1 }
-                try? await Task.sleep(for: .milliseconds(28))
+                // At most about twelve redraws a second.
+                try? await Task.sleep(for: .milliseconds(AndyMotion.saving ? 125 : 85))
             }
             self?.flowing = false
             self?.task = nil
@@ -50,13 +51,35 @@ final class AndyPacer: ObservableObject {
 
     private func advance() -> Bool {
         guard count < target.count else { return false }
-        count += AndyPace.step(waiting: target.count - count)
+        // Three steps at once: a third of the redraws, the same speed.
+        for _ in 0..<3 { count += AndyPace.step(waiting: target.count - count) }
         shown = String(target[0..<count])
         if !flowing { flowing = true }
         return true
     }
 
     deinit { task?.cancel() }
+}
+
+/// A reply that may still be growing. It watches its own words, nothing else.
+struct AndyLiveReply: View {
+    @ObservedObject var words: AndyLiveText
+    let names: [AndyName]
+    let onChoose: ((String) -> Void)?
+
+    var body: some View {
+        AndyReplyText(text: words.text, streaming: true, names: names, onChoose: onChoose)
+    }
+}
+
+/// Says when the words grow.
+struct AndyFollowWords: View {
+    @ObservedObject var words: AndyLiveText
+    let grew: () -> Void
+
+    var body: some View {
+        Color.clear.frame(width: 0, height: 0).onChange(of: words.text) { _, _ in grew() }
+    }
 }
 
 struct AndyReplyText: View {
@@ -258,7 +281,8 @@ struct AndyPulse: View {
         .onAppear {
             out = false
             guard !resting, !AndyMotion.calm, !AndyMotion.saving, !AndyMotion.frozen else { return }
-            withAnimation(.easeOut(duration: 1.9).repeatForever(autoreverses: false)) { out = true }
+            // A few ripples to draw the eye, then still.
+            withAnimation(.easeOut(duration: 1.9).repeatCount(3, autoreverses: false)) { out = true }
         }
         .accessibilityHidden(true)
     }

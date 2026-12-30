@@ -139,7 +139,7 @@ struct AndyJobWatch: ViewModifier {
                 repeat {
                     // Away from the app only what was asked for by hand is news.
                     if !store.isAway { await AndyJobs.shared.sync(store) }
-                    try? await Task.sleep(for: .seconds(1))
+                    try? await Task.sleep(for: .seconds(3))
                 } while busy && !Task.isCancelled
             }
             .onChange(of: scenePhase) { _, phase in

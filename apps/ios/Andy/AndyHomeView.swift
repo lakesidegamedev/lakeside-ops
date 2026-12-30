@@ -109,7 +109,9 @@ struct AndyHomeView: View {
             }
             if approvals.isEmpty, moving.isEmpty, store.activeAlerts.isEmpty, let last = store.rootThreads.first {
                 row(ring: nil, title: last.title, detail: last.preview, identifier: "andy-home-last") {
-                    Text(AndyFormat.relative(last.updatedAt)).font(.footnote).foregroundStyle(AndyTheme.muted)
+                    TimelineView(.everyMinute) { context in
+                        Text(AndyFormat.relative(last.updatedAt, now: context.date)).font(.footnote).foregroundStyle(AndyTheme.muted)
+                    }
                 } action: { store.openThread(last.id) }
             }
         }

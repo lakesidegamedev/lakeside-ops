@@ -286,10 +286,9 @@ struct AndyOrb: View {
 
     private var frames: Int {
         if reduceMotion || resting || AndyMotion.frozen || scenePhase != .active || !alive { return 0 }
-        // Sparing the battery, a quiet orb holds still.
-        if AndyMotion.saving, liveEnergy == nil, energy < 0.1 { return 0 }
-        // Anything between 30 and 60 shows as uneven steps on the phone's screen.
-        return AndyMotion.saving && liveEnergy == nil ? 30 : 60
+        // With nothing going on, the orb holds still.
+        if liveEnergy == nil, energy < 0.1 { return 0 }
+        return AndyMotion.frameRate
     }
 }
 
@@ -316,7 +315,7 @@ struct AndyFlame: View {
                     energy: caught || still ? heat : 0,
                     warm: 0,
                     dark: scheme == .dark,
-                    framesPerSecond: still ? 0 : AndyMotion.saving ? 30 : 60
+                    framesPerSecond: still ? 0 : AndyMotion.frameRate
                 )
             }
         }
@@ -347,7 +346,7 @@ struct AndyVeil: View {
                     energy: energy,
                     warm: warm,
                     dark: scheme == .dark,
-                    framesPerSecond: moving && !still ? 30 : 0
+                    framesPerSecond: moving && !still ? AndyMotion.frameRate : 0
                 )
             }
         }

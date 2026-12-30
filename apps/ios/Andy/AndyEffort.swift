@@ -111,12 +111,14 @@ private struct AndyReel: View {
     let motion: AndyReelMotion
     private let levels = AndyEffort.allCases
     private let height: CGFloat = 20
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.andyResting) private var resting
 
     init(motion: AndyReelMotion) { self.motion = motion }
 
     var body: some View {
         let fast = motion.goal == nil
-        TimelineView(.animation) { context in
+        TimelineView(.animation(minimumInterval: 1 / Double(AndyMotion.frameRate), paused: resting || scenePhase != .active)) { context in
             let position = motion.position(context.date)
             let row = Int(position.rounded(.down))
             let part = position - position.rounded(.down)
@@ -148,9 +150,11 @@ private struct AndyBurst: View {
     let start: Date
     let tint: Color
     let power: Double
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.andyResting) private var resting
 
     var body: some View {
-        TimelineView(.animation) { context in
+        TimelineView(.animation(minimumInterval: 1 / Double(AndyMotion.frameRate), paused: resting || scenePhase != .active)) { context in
             let part = min(1, max(0, context.date.timeIntervalSince(start) / Self.length))
             Canvas { canvas, size in
                 guard part < 1 else { return }
@@ -330,7 +334,7 @@ struct AndyEffortPill: View {
         var row = Int((motion?.position(Date()) ?? 0).rounded())
         let end = Date().addingTimeInterval(motion?.landing ?? 0)
         while Date() < end {
-            try? await Task.sleep(for: .milliseconds(12))
+            try? await Task.sleep(for: .milliseconds(33))
             guard !Task.isCancelled else { return }
             let now = Int((motion?.position(Date()) ?? 0).rounded())
             if now != row {
