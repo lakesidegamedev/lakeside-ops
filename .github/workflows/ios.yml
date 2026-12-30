@@ -78,7 +78,7 @@ jobs:
       - name: Use an Xcode with the iOS 26 SDK
         run: bash scripts/xcode.sh
       - name: Install project generator
-        run: brew install xcodegen
+        run: bash scripts/xcodegen.sh
       - name: Test shared protocols
         run: swift test --package-path Core
       - name: Generate project and icons
@@ -121,7 +121,7 @@ jobs:
       - name: Start the simulator
         run: bash scripts/simulator-boot.sh
       - name: Install project generator
-        run: brew install xcodegen
+        run: bash scripts/xcodegen.sh
       - name: Test shared protocols
         run: swift test --package-path Core
       - name: Generate project and icons
@@ -163,7 +163,7 @@ jobs:
       - name: Use an Xcode with the iOS 26 SDK
         run: bash scripts/xcode.sh
       - name: Install project generator
-        run: brew install xcodegen
+        run: bash scripts/xcodegen.sh
       - name: Generate project and icons
         run: |
           swift scripts/icons.swift
