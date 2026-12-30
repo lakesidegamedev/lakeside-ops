@@ -167,6 +167,8 @@ struct AndyScrollWatch: ViewModifier {
 /// Changes many times a second while scrolling, so it is kept out of view state.
 final class AndyScrollMemory {
     var touching = false
+    /// A look at where the end is has been asked for and not happened yet.
+    var settling = false
     /// Where the last words end and where the message box begins, on screen.
     var end: CGFloat = 0
     var box: CGFloat = 0
@@ -178,6 +180,18 @@ final class AndyScrollMemory {
 
     /// New words are followed smoothly. Opening a chat, or its history arriving, goes straight to the end.
     func glides(at now: Date = Date()) -> Bool { gap < 500 && now.timeIntervalSince(opened) > 1.5 }
+}
+
+/// How much of a conversation is drawn. All of it is measured, so a long one starts with its newest part.
+enum AndyWindow {
+    static let size = 40
+
+    /// The index of the first message to draw: never later than the one already on top, or one somebody asked to see.
+    static func start(_ ids: [String], oldest: String?, wanted: String?) -> Int {
+        var start = oldest.flatMap { ids.firstIndex(of: $0) } ?? max(0, ids.count - size)
+        if let wanted, let index = ids.firstIndex(of: wanted) { start = min(start, max(0, index - 5)) }
+        return start
+    }
 }
 
 /// A message just sent leaves the box and springs up into place.

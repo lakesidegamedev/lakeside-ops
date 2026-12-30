@@ -15,4 +15,18 @@ final class AndyScrollTests: XCTestCase {
             }
         }
     }
+
+    func testALongChatDrawsItsNewestPartAndGrowsOnlyUpwards() {
+        let ids = (0..<120).map { "m\($0)" }
+        XCTAssertEqual(AndyWindow.start([], oldest: nil, wanted: nil), 0)
+        XCTAssertEqual(AndyWindow.start(Array(ids.prefix(12)), oldest: nil, wanted: nil), 0)
+        XCTAssertEqual(AndyWindow.start(ids, oldest: nil, wanted: nil), 80)
+        // A new message at the end leaves the top alone.
+        XCTAssertEqual(AndyWindow.start(ids + ["new"], oldest: "m80", wanted: nil), 80)
+        // A message from a search is drawn, with a little before it.
+        XCTAssertEqual(AndyWindow.start(ids, oldest: "m80", wanted: "m30"), 25)
+        XCTAssertEqual(AndyWindow.start(ids, oldest: "m80", wanted: "m2"), 0)
+        XCTAssertEqual(AndyWindow.start(ids, oldest: "m80", wanted: "m100"), 80)
+        XCTAssertEqual(AndyWindow.start(ids, oldest: "gone", wanted: "gone too"), 80)
+    }
 }

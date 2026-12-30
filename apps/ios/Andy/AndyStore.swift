@@ -3166,6 +3166,16 @@ final class AndyStore: ObservableObject {
             if withMain { threads.append(AndyWatch.sampleThread(now: now)) }
         }
         // A studio approval, whose chat is never in the list.
+        if ProcessInfo.processInfo.arguments.contains("--long-chat") {
+            // Long and short answers by turns, so the rows differ in height as they do in a real chat.
+            let past = (0..<120).map { (index: Int) -> AndyMessage in
+                let answer = "Answer \(index) with enough words to fill more than one line on a phone."
+                let owner = index % 2 == 0
+                let text = owner ? "Question \(index)" : Array(repeating: answer, count: 1 + index % 7).joined(separator: "\n\n")
+                return AndyMessage(id: "msg_past_\(index)", role: owner ? .owner : .andy, text: text, at: ago(minutes: 400 - index), status: .final, runID: nil)
+            }
+            messages["thr_brief"] = past + (messages["thr_brief"] ?? [])
+        }
         if ProcessInfo.processInfo.arguments.contains("--studio-approval") {
             runs.insert(AndyRun(
                 id: "ext_release",

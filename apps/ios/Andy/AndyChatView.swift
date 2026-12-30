@@ -8,6 +8,8 @@ struct AndyChatView: View {
     /// Following the newest words. Only the owner's own scrolling turns it off.
     @State private var pinned = true
     @State private var scroll = AndyScrollMemory()
+    /// The first message drawn. Everything before it waits behind a button.
+    @State private var oldest: String?
     @StateObject private var followUps = AndyFollowUpState()
     @State private var showNewThread = false
     @State private var showModels = false
@@ -22,20 +24,32 @@ struct AndyChatView: View {
         let next = suggested(messages, run)
         // Placed once for the whole list, not again for every message.
         let watches = shelves(messages)
+        let start = AndyWindow.start(messages.map(\.id), oldest: oldest, wanted: store.places[thread.id]?.message)
+        let drawn = messages.dropFirst(start).map(\.id)
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 20) {
+                // Not a lazy stack. One of those guesses the height of what it has not drawn, and correcting the guess while
+                // the chat holds on to its end could go on for ever and freeze the app. Few enough are drawn to measure them all.
+                VStack(alignment: .leading, spacing: 20) {
                     family
+                    if start > 0 {
+                        Button("Earlier messages") { showEarlier(messages.map(\.id), from: start, proxy: proxy) }
+                            .buttonStyle(AndyPill(solid: false))
+                            .frame(maxWidth: .infinity)
+                            .accessibilityIdentifier("andy-earlier")
+                    }
                     // His steps sit between what was asked and what he is writing, and stay put until he is done.
-                    let rows = Array(messages.enumerated())
+                    let rows = Array(messages.enumerated()).dropFirst(start)
                     // A follow-up he starts by himself has no question, so it comes after everything said before it.
                     let asked = messages.lastIndex { $0.role == .owner || (run != nil && $0.runID != run?.id && $0.status != .streaming) } ?? -1
-                    ForEach(rows.prefix(asked + 1), id: \.element.id) { row($0.offset, $0.element, in: messages, idle: run == nil, watches: watches) }
+                    let before = Array(rows.prefix(while: { $0.offset <= asked }))
+                    let after = Array(rows.dropFirst(before.count))
+                    ForEach(before, id: \.element.id) { row($0.offset, $0.element, in: messages, idle: run == nil, watches: watches) }
                     if let run, !AndyStepRow.rows(run.progress).isEmpty {
                         AndyLiveSteps(steps: run.progress, hidden: store.hidesSteps(of: run), hide: run.status == .waiting ? nil : { [store] in store.hideSteps(of: run) })
                             .id(run.id).transition(.opacity)
                     }
-                    ForEach(rows.dropFirst(asked + 1), id: \.element.id) { row($0.offset, $0.element, in: messages, idle: run == nil, watches: watches) }
+                    ForEach(after, id: \.element.id) { row($0.offset, $0.element, in: messages, idle: run == nil, watches: watches) }
                     AndyWatches(thread: thread, shelf: watches[""])
                     if store.showsDesktop(in: thread.id) { AndyDesktopInline(threadID: thread.id).padding(.horizontal, -8) }
                     if let run {
@@ -61,6 +75,7 @@ struct AndyChatView: View {
                             settle(proxy: proxy)
                         }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
             }
@@ -68,10 +83,10 @@ struct AndyChatView: View {
                 touching: { now in
                     scroll.touching = now
                     if now { followUps.show() } else { settle(proxy: proxy) }
-                    if !now { store.places.note(thread.id, messages: messages.map(\.id), viewBottom: scroll.box, gap: scroll.gap) }
+                    if !now { store.places.note(thread.id, messages: drawn, viewBottom: scroll.box, gap: scroll.gap) }
                 }
             ))
-            .modifier(AndyReturnToPlace(threadID: thread.id, messages: messages.map(\.id), proxy: proxy, pinned: $pinned))
+            .modifier(AndyReturnToPlace(threadID: thread.id, messages: drawn, proxy: proxy, pinned: $pinned))
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -121,8 +136,10 @@ struct AndyChatView: View {
                 }
             }
             // The history arrived, or older messages were added above it.
-            .onChange(of: messages.first?.id) { _, _ in
-                if pinned, !scroll.touching { jump(proxy) }
+            .onChange(of: drawn.first, initial: true) { old, first in
+                // Held by name, so a new message at the end never drops one from the top.
+                oldest = first
+                if old != first, pinned, !scroll.touching { jump(proxy) }
             }
             .onChange(of: messages.last?.id) { old, _ in
                 guard old != nil, messages.last?.role == .owner else { return }
@@ -174,6 +191,32 @@ struct AndyChatView: View {
     /// The view moved, grew or shrank. Stay with the newest words unless the
     /// owner is reading further up.
     private func settle(proxy: ScrollViewProxy) {
+        // Scrolling changes the very sizes that call this. Once, and after the layout is done, it can never go round in circles inside it.
+        guard !scroll.settling else { return }
+        scroll.settling = true
+        Task { @MainActor in
+            scroll.settling = false
+            stay(proxy)
+        }
+    }
+
+    /// Draws some more of the past and keeps the message that was on top where it is.
+    private func showEarlier(_ ids: [String], from start: Int, proxy: ScrollViewProxy) {
+        pinned = false
+        store.places.returning = true
+        oldest = ids[max(0, start - AndyWindow.size)]
+        Task { @MainActor in
+            var still = Transaction()
+            still.disablesAnimations = true
+            for _ in 0..<2 {
+                withTransaction(still) { proxy.scrollTo(ids[start], anchor: .top) }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            store.places.returning = false
+        }
+    }
+
+    private func stay(_ proxy: ScrollViewProxy) {
         // Before iOS 18 a finger on the screen cannot be told apart from new words arriving.
         guard #available(iOS 18.0, *), !store.places.returning else { return }
         // Everything is drawn a little smaller while the panel comes over it.

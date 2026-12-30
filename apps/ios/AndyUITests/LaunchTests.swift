@@ -102,6 +102,28 @@ final class LaunchTests: XCTestCase {
         attach("choice-answered", app: app)
     }
 
+    func testALongChatScrollsBackAndStillAnswers() {
+        let app = fixtureApp(extra: ["--long-chat"])
+        open("thr_brief", in: app)
+        XCTAssertTrue(any("andy-choice", in: app).waitForExistence(timeout: 5))
+        let chat = app.scrollViews.firstMatch
+        for _ in 0..<3 { chat.swipeDown(velocity: .fast) }
+        XCTAssertTrue(app.buttons["Latest"].waitForExistence(timeout: 5))
+        let earlier = app.buttons["andy-earlier"]
+        for _ in 0..<25 where !earlier.isHittable { chat.swipeDown(velocity: .fast) }
+        XCTAssertTrue(earlier.isHittable)
+        earlier.tap()
+        // More of the past is above, and what was on top is still in view.
+        func asked(_ number: Int) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "You: Question \(number)")).firstMatch
+        }
+        XCTAssertTrue(asked(42).waitForExistence(timeout: 5))
+        XCTAssertTrue(asked(82).isHittable)
+        app.buttons["Latest"].tap()
+        XCTAssertTrue(app.buttons["Latest"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["andy-tools"].isHittable)
+    }
+
     func testWorkingThreadWithToolsDesktopAndSteering() {
         let app = fixtureApp()
         open("thr_turn", in: app)

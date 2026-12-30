@@ -55,7 +55,10 @@ if [[ "$scheme" == "Andy" ]]; then
       if [[ "${cpu:-0}" -ge 85 ]]; then busy=$((busy + 1)); else busy=0; fi
       if [[ "$busy" -eq 6 ]]; then
         echo "STUCK: Andy has used a whole core for 30 seconds"
-        sample "$pid" 3 -mayDie 2>/dev/null | sed -n '1,140p' | cut -c1-230
+        sample "$pid" 3 -mayDie > build/stuck.txt 2>/dev/null || true
+        sed -n '1,140p' build/stuck.txt | cut -c1-230
+        echo "STUCK: Andy's own code in that sample"
+        grep -F 'in Andy.debug.dylib' build/stuck.txt | tr -d '+!:|' | sort -u | head -60 | cut -c1-300 || true
         break
       fi
     done
