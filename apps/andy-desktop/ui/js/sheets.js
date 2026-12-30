@@ -144,7 +144,7 @@ async function studioTools(holder) {
     const state = await call("tools_state").catch(() => null);
     if (!state) return void holder.replaceChildren(h("p.foot.muted", null, "Studio tools did not answer."));
     const wrong = h("p.foot.danger"), card = h("div.card.facts");
-    if (state.way) {
+    if (state.way !== "none") {
       card.append(...state.servers.map((s) => h("div.fact", null, h("span.grow", null, h("b", null, s.name), h("small.muted", null, s.about)), state.relay?.port && h("button.link.foot.muted", { onclick: async (event) => { const button = event.currentTarget; try { await call("relay_do", { what: "copy", server: s.key }); button.textContent = "Copied"; setTimeout(() => (button.textContent = "Copy setup"), 1500); } catch (error) { wrong.textContent = error?.message; } } }, "Copy setup"))),
         h("div.fact", null, h("span.grow", null, h("b", null, "Use from other programs"), h("small.muted", null, "Opens them to this computer only, behind their own key")), toggle(Boolean(state.relay?.port), async (on) => { try { await call("relay_do", { what: on ? "start" : "stop" }); } catch (error) { wrong.textContent = error?.message; } draw(); }, "Use from other programs")));
       if (state.way === "key") card.append(h("button.fact.add.danger", { onclick: async () => { await call("tools_disconnect"); draw(); } }, "Remove this key"));
@@ -152,7 +152,7 @@ async function studioTools(holder) {
       const key = h("input", { type: "password", placeholder: "Your personal tools key", autocomplete: "off", "aria-label": "Personal tools key" });
       card.append(h("div.form", null, h("p.sub.muted", null, "Make a personal key on the Agents page of the studio console, with the tools you want here. It can only do what you can."), key, wrong, h("div.row", null, pill("Connect", async (event) => { event.currentTarget.disabled = true; try { await call("tools_connect", { key: key.value, gateway: null }); key.value = ""; draw(); } catch (error) { wrong.textContent = error?.message ?? "That key was not accepted."; event.target.disabled = false; } }))));
     }
-    holder.replaceChildren(card, state.way ? wrong : "");
+    holder.replaceChildren(card, state.way !== "none" ? wrong : "");
   };
   draw();
 }
@@ -161,7 +161,7 @@ async function studioTools(holder) {
 export function localToolsSheet(id, setLocal) {
   sheet("Studio tools", async (body, close) => {
     const state = await call("tools_state").catch(() => null), on = new Set(thread(id)?.local?.servers ?? []);
-    if (!state?.way) return void body.append(h("p.sub.muted", null, "Connect the studio tools first."), pill("Open settings", () => { close(); settingsSheet("tools"); }));
+    if (!state || state.way === "none") return void body.append(h("p.sub.muted", null, "Connect the studio tools first."), pill("Open settings", () => { close(); settingsSheet("tools"); }));
     body.append(h("div.card.facts", null, state.servers.map((s) => h("div.fact", null, h("span.grow", null, h("b", null, s.name), h("small.muted", null, s.about)), toggle(on.has(s.key), (yes) => { if (yes) on.add(s.key); else on.delete(s.key); setLocal(id, { servers: [...on] }); }, s.name)))), h("p.foot.muted.hint", null, "Tools that only look things up run by themselves. Anything that can change something asks you first."));
   }, { className: "small" });
 }

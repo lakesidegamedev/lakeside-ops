@@ -74,7 +74,7 @@ export function sheet(title, build, { wide = false, className = "" } = {}) {
     if (closed) return;
     closed = true;
     sheets.splice(sheets.indexOf(entry), 1);
-    end?.();
+    if (typeof end === "function") end();
     leave(back, [{ opacity: 1 }, { opacity: 0 }]);
     animate(card, [{ transform: "none" }, { transform: "translateY(18px) scale(.97)" }], { duration: 170, easing: "ease-in", fill: "forwards" });
     shown();
