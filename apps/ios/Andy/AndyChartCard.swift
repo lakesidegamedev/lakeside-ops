@@ -31,8 +31,8 @@ struct AndyChartCard: View {
                 // Drawn from left to right as the card arrives.
                 Rectangle().scaleEffect(x: drawn ? 1 : 0, anchor: .leading).padding(-14)
             }
-            .animation(.easeOut(duration: 1.1).delay(0.12), value: drawn)
-            .animation(.smooth(duration: 0.7), value: chart)
+            .animation(AndyMotion.draw.delay(0.12), value: drawn)
+            .animation(AndyMotion.drift, value: chart)
             .allowsHitTesting(false)
         } else {
             card
@@ -66,6 +66,7 @@ struct AndyChartCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .andyCard(radius: 26)
         .lineSpacing(1)
+        .andyKeepsDrag()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("andy-chart")
     }
@@ -108,7 +109,7 @@ struct AndyChartCard: View {
                     .background(AndyTheme.raised, in: Circle())
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AndyPress())
             .accessibilityLabel(showTable ? "Show chart" : "Show values")
         }
     }
@@ -216,7 +217,7 @@ struct AndyChartCard: View {
         .chartXSelection(value: Binding(get: { touched }, set: { next in
             let clamped = next.map { min(max(0, $0), chart.x.count - 1) }
             if clamped != touched {
-                if clamped != nil { AndyHaptics.light() }
+                if clamped != nil { AndyHaptics.tick() }
                 touched = clamped
             }
         }))
@@ -324,7 +325,7 @@ struct AndyChartCard: View {
         .chartXSelection(value: Binding(get: { touched.map(String.init) }, set: { next in
             let index = next.flatMap(Int.init)
             if index != touched {
-                if index != nil { AndyHaptics.light() }
+                if index != nil { AndyHaptics.tick() }
                 touched = index
             }
         }))

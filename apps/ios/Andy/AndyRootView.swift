@@ -6,8 +6,9 @@ struct AndyRootView: View {
     @StateObject private var voice = AndyVoice()
     @StateObject private var desktop = AndyDesktop()
     @ObservedObject private var launch = AndyLaunch.shared
+    /// Kept, not watched: it moves on every frame of a drag.
+    @State private var drawer = AndyDrawer()
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -26,6 +27,7 @@ struct AndyRootView: View {
         .tint(AndyTheme.accent)
         .environmentObject(voice)
         .environmentObject(desktop)
+        .environment(\.andyDrawer, drawer)
         .task { await store.restore() }
         .task(id: "\(scenePhase)-\(store.connected)") {
             guard scenePhase == .active, store.connected, !store.fixtureMode else { return }
@@ -57,6 +59,10 @@ struct AndyRootView: View {
                 desktop.close()
             }
         }
+        .onChange(of: store.panel) { _, _ in
+            // The next conversation is drawn first, so the panel leaves without a stutter.
+            DispatchQueue.main.async { drawer.go(open: store.panel == .threads) }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
                 // A spoken conversation carries on with the screen off.
@@ -70,6 +76,36 @@ struct AndyRootView: View {
 
     private var energy: Double { store.currentRun.map { $0.status == .waiting ? 0.1 : 0.45 } ?? 0 }
 
+    /// The open conversation, or Home.
+    private var screen: some View {
+        ZStack {
+            if let thread = store.currentThread {
+                AndyChatView(thread: thread).id(store.viewID(thread.id))
+                    .transition(.andyOpen(from: drawer.bloom.anchor(in: drawer.size.height)))
+            } else {
+                AndyHomeView().transition(.andyOpen(from: .center))
+            }
+        }
+        .animation(AndyMotion.arrive, value: store.selectedThreadID)
+        .modifier(AndyDrawerBehind(track: drawer.track))
+        .modifier(AndyDrawerRest(drawer: drawer))
+        .accessibilityHidden(store.panel == .threads)
+        .onChange(of: store.selectedThreadID) { _, now in
+            if now != nil { drawer.bloom.open() }
+        }
+    }
+
+    private var grip: some View {
+        AndyDrawerGrip(drawer: drawer, enabled: (store.panel == nil || store.panel == .threads) && (!voice.active || voice.docked)) { open in
+            if open {
+                if store.panel == nil { store.panel = .threads } else if store.panel != .threads { drawer.go(open: false) }
+            } else if store.panel == .threads {
+                store.panel = nil
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
     private var connected: some View {
         ZStack {
             AndyVeil(
@@ -77,14 +113,7 @@ struct AndyRootView: View {
                 warm: store.currentRun?.status == .waiting ? 0.7 : 0,
                 moving: false
             )
-            Group {
-                if let thread = store.currentThread {
-                    AndyChatView(thread: thread).id(store.viewID(thread.id)).transition(.opacity)
-                } else {
-                    AndyHomeView().transition(.opacity)
-                }
-            }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: store.selectedThreadID)
+            screen
 
             if desktop.pinned, store.panel != .desktop {
                 AndyDesktopFloating()
@@ -93,11 +122,9 @@ struct AndyRootView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     .zIndex(2)
             }
-            if store.panel == .threads {
-                AndyThreadsView()
-                    .transition(reduceMotion ? .opacity : .move(edge: .leading))
-                    .zIndex(3)
-            }
+            AndyDrawerShade(track: drawer.track).zIndex(3)
+            AndyDrawerSlot(drawer: drawer, store: store).zIndex(3.1)
+            AndyBloomLayer(bloom: drawer.bloom).zIndex(3.2)
             if voice.active, !voice.docked {
                 AndyVoiceView().transition(.opacity).zIndex(4)
             }
@@ -111,14 +138,19 @@ struct AndyRootView: View {
                     .padding(.top, 58)
                     .padding(.horizontal, 30)
                     .frame(maxHeight: .infinity, alignment: .top)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(.andyDrop)
                     .allowsHitTesting(false)
                     .zIndex(5)
             }
         }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.34), value: store.panel)
-        .animation(.easeInOut(duration: 0.28), value: voice.active && !voice.docked)
-        .animation(.snappy(duration: 0.3), value: store.statusToast)
+        .animation(AndyMotion.settle, value: voice.active && !voice.docked)
+        .animation(AndyMotion.settle, value: store.statusToast)
+        .background { grip }
+        .task {
+            // Once the first screen has settled, the panel is built out of sight.
+            try? await Task.sleep(for: .milliseconds(700))
+            if !Task.isCancelled { drawer.warm() }
+        }
         .fullScreenCover(isPresented: shows(.desktop)) {
             AndyDesktopControl().environmentObject(store).environmentObject(desktop)
         }

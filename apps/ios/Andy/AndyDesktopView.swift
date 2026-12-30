@@ -315,7 +315,7 @@ struct AndyDesktopInline: View {
                 .background(AndyTheme.raised, in: Circle())
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress())
         .accessibilityLabel(label)
     }
 }
@@ -345,21 +345,22 @@ struct AndyDesktopFloating: View {
                         .padding(8)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AndyPress())
                 .accessibilityLabel("Close the small desktop")
             }
-            .offset(offset)
             .gesture(
-                DragGesture(minimumDistance: 6)
+                DragGesture(minimumDistance: 6, coordinateSpace: .global)
                     .onChanged { offset = CGSize(width: settled.width + $0.translation.width, height: settled.height + $0.translation.height) }
                     .onEnded { value in
                         let width = UIScreen.main.bounds.width, height = UIScreen.main.bounds.height
                         let left = settled.width + value.predictedEndTranslation.width < -(width - 184) / 2
                         let down = min(max(0, settled.height + value.predictedEndTranslation.height), height * 0.55)
-                        withAnimation(.snappy(duration: 0.32)) { offset = CGSize(width: left ? -(width - 184 - 32) : 0, height: down) }
+                        withAnimation(AndyMotion.settle) { offset = CGSize(width: left ? -(width - 184 - 32) : 0, height: down) }
                         settled = offset
                     }
             )
+            .andyKeepsDrag()
+            .offset(offset)
             .accessibilityIdentifier("andy-desktop-floating")
     }
 }
@@ -474,7 +475,7 @@ struct AndyDesktopControl: View {
                         .frame(width: 52, height: 42)
                         .background(typing ? AndyTheme.primary : AndyTheme.raised, in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AndyPress())
                 .accessibilityLabel(typing ? "Hide keyboard" : "Keyboard")
                 .padding(.trailing, 6)
             }
@@ -501,7 +502,7 @@ struct AndyDesktopControl: View {
                 .contentShape(Rectangle())
                 .andyGlass(radius: 33, interactive: true)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AndyPress())
             .accessibilityIdentifier("andy-desktop-hand-back")
         }
         .padding(.horizontal, 12)
@@ -529,7 +530,7 @@ struct AndyDesktopControl: View {
                 .background { if on { Capsule().fill(AndyTheme.primary) } }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress())
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
@@ -537,7 +538,7 @@ struct AndyDesktopControl: View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 16, weight: .medium)).frame(width: 40, height: 42).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress())
         .accessibilityLabel(label)
     }
 }
