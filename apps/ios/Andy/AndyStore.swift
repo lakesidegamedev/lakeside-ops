@@ -139,6 +139,7 @@ final class AndyStore: ObservableObject {
     /// When everything was last asked for.
     private var askedAt = Date.distantPast
     private var polls = 0
+    private var follows = AndyFollowPace()
 
     var capabilities: AndyCapabilities { connection?.capabilities ?? AndyCapabilities() }
 
@@ -2091,7 +2092,7 @@ final class AndyStore: ObservableObject {
             next.sort { $0.updatedAt > $1.updatedAt }
             // Nothing new means nothing to redraw.
             if next != runs { runs = next }
-            for run in next where run.status.isActive && runTasks[run.id] == nil && !run.id.hasPrefix("run_pending_") {
+            for run in next where run.status.isActive && runTasks[run.id] == nil && !run.id.hasPrefix("run_pending_") && follows.allows(run.id) {
                 followLiveRun(runID: run.id, threadID: run.threadID)
             }
             for thread in threads {
@@ -2625,6 +2626,7 @@ final class AndyStore: ObservableObject {
                 }
             }
             guard self.streamRound == round else { return }
+            if self.isTerminal(runID: runID) { self.follows.ended(runID) }
             self.runTasks[runID] = nil
             self.lastEvents[runID] = nil
         }

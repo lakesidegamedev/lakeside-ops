@@ -42,6 +42,25 @@ struct AndyPollPace {
     }
 }
 
+/// How soon a job may be listened to again after its stream said it was over.
+/// The server can list a job as waiting while its stream still ends at once.
+/// Without a pause the two chase each other and everything reloads nonstop.
+struct AndyFollowPace {
+    static let first: TimeInterval = 20
+    static let longest: TimeInterval = 600
+    private var ends: [String: (count: Int, at: Date)] = [:]
+
+    mutating func ended(_ id: String, now: Date = Date()) {
+        ends[id] = ((ends[id]?.count ?? 0) + 1, now)
+    }
+
+    func allows(_ id: String, now: Date = Date()) -> Bool {
+        guard let end = ends[id] else { return true }
+        let wait = min(Self.longest, Self.first * pow(2, Double(min(end.count, 10) - 1)))
+        return now.timeIntervalSince(end.at) >= wait
+    }
+}
+
 /// The words of one reply while they are still arriving. Only the row showing
 /// that reply watches this, so a new word redraws nothing else.
 @MainActor

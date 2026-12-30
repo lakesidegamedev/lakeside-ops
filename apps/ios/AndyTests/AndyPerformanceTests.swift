@@ -68,6 +68,20 @@ final class AndyPerformanceTests: XCTestCase {
         XCTAssertEqual(pace.wait, AndyPollPace.quick)
     }
 
+    func testAJobThatKeepsEndingIsNotFollowedInALoop() {
+        var pace = AndyFollowPace()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        XCTAssertTrue(pace.allows("card", now: start))
+        pace.ended("card", now: start)
+        XCTAssertFalse(pace.allows("card", now: start.addingTimeInterval(1.5)))
+        XCTAssertTrue(pace.allows("card", now: start.addingTimeInterval(20)))
+        XCTAssertTrue(pace.allows("another", now: start))
+        pace.ended("card", now: start)
+        XCTAssertFalse(pace.allows("card", now: start.addingTimeInterval(30)))
+        for _ in 0..<20 { pace.ended("card", now: start) }
+        XCTAssertTrue(pace.allows("card", now: start.addingTimeInterval(AndyFollowPace.longest)))
+    }
+
     func testAFinishedPieceOfTextIsWorkedOnOnce() {
         let memo = AndyMemo<Int>(limit: 4)
         var made = 0
