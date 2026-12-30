@@ -34,6 +34,7 @@ struct AndyRootView: View {
             while !Task.isCancelled {
                 if !store.loadingOverview {
                     await store.refreshAlerts()
+                    await store.refreshWatches()
                     await store.refreshRuns()
                 }
                 try? await Task.sleep(for: .seconds(20))

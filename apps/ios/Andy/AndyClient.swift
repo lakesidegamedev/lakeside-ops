@@ -80,7 +80,7 @@ final class AndyAPIClient {
         request.httpMethod = method
         request.setValue(accept, forHTTPHeaderField: "Accept")
         request.setValue("Andy (iOS)", forHTTPHeaderField: "User-Agent")
-        request.setValue("people,next,updates,message,thread", forHTTPHeaderField: "X-Andy-Draws")
+        request.setValue("people,next,updates,message,thread,watch", forHTTPHeaderField: "X-Andy-Draws")
         if let token, !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -313,6 +313,10 @@ final class AndyAPIClient {
         )
     }
 
+    func watches() async throws -> JSONValue {
+        try await send(makeRequest(path: "/app/v1/watches"))
+    }
+
     func getRun(runID: String) async throws -> JSONValue {
         guard let path = AndyAPI.runPath(runID) else {
             throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid run.", retryable: false)
@@ -488,7 +492,8 @@ enum AndyWire {
             steer: value["steer"].bool,
             dashboard: value["dashboard"].bool,
             playerMessages: value["playerMessages"].bool,
-            mainChat: value["mainChat"].bool
+            mainChat: value["mainChat"].bool,
+            watches: value["watches"].bool
         )
     }
 

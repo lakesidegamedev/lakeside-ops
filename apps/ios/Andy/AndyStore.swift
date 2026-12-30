@@ -10,6 +10,7 @@ final class AndyStore: ObservableObject {
     @Published var messages: [String: [AndyMessage]] = [:]
     @Published var runs: [AndyRun] = []
     @Published var alerts: [AndyAlert] = []
+    @Published var watches: [AndyWatch] = []
     /// The open conversation. Nothing open means the home screen.
     @Published var selectedThreadID: String?
     @Published var panel: AndyPanel?
@@ -128,6 +129,7 @@ final class AndyStore: ObservableObject {
         messages = [:]
         runs = []
         alerts = []
+        watches = []
         clearScreen()
         desktopSession = nil
         desktopLoading = false
@@ -402,6 +404,7 @@ final class AndyStore: ObservableObject {
         messages = [:]
         runs = []
         alerts = []
+        watches = []
         clearScreen()
     }
 
@@ -589,6 +592,7 @@ final class AndyStore: ObservableObject {
                 try? await Task.sleep(for: .seconds(wait))
                 guard let self, let client = self.client, let value = try? await client.threads(limit: 50) else { return }
                 for thread in self.listed(value) { self.upsertThread(thread) }
+                await self.refreshWatches()
                 await self.refreshRuns()
                 if let main = self.mainThread, self.selectedThreadID == main.id, threadID != main.id, self.activeRun(in: main.id) == nil {
                     await self.loadMessages(main.id)
@@ -1600,6 +1604,20 @@ final class AndyStore: ObservableObject {
         }
     }
 
+    /// What Andy is watching, in every conversation. A follow-up that came and went in between is read as well.
+    func refreshWatches() async {
+        guard connected, !fixtureMode, capabilities.watches, let client,
+              let value = try? await client.watches() else { return }
+        let next = value["items"].array.compactMap(AndyWatch.init)
+        guard connected, next != watches else { return }
+        let settled = next.contains { watch in
+            watch.threadID == selectedThreadID && watch.runID != nil && !watch.active
+                && watches.contains { $0.id == watch.id && $0.active }
+        }
+        watches = next
+        if settled, let threadID = selectedThreadID, activeRun(in: threadID) == nil { await loadMessages(threadID) }
+    }
+
     func refreshRuns() async {
         guard connected, !fixtureMode, let client else { return }
         do {
@@ -1923,7 +1941,8 @@ final class AndyStore: ObservableObject {
         async let waiting: Void = refreshAlerts()
         async let list: Void = loadCommands()
         async let models: Void = loadModels()
-        _ = await (overview, waiting, list, models)
+        async let watched: Void = refreshWatches()
+        _ = await (overview, waiting, list, models, watched)
         if let selectedThreadID {
             await loadMessages(selectedThreadID)
         }
@@ -2560,6 +2579,10 @@ final class AndyStore: ObservableObject {
                 approval: nil
             )
         ]
+        if ProcessInfo.processInfo.arguments.contains("--watching") {
+            watches = AndyWatch.samples(now: now)
+            if withMain { threads.append(AndyWatch.sampleThread(now: now)) }
+        }
         // A studio approval, whose chat is never in the list.
         if ProcessInfo.processInfo.arguments.contains("--studio-approval") {
             runs.insert(AndyRun(
