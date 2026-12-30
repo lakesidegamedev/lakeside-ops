@@ -154,7 +154,7 @@ export function sample({ long = 0, quick = 1, quiet = false } = {}) {
     const [kind, id, what] = parts, thread = threads.find((t) => t.id === id), run = runs.find((r) => r.id === id), widget = widgets.find((w) => w.id === id);
     const at = `${method} ${kind}${id && !["order", "dismiss", "speech", "link", "revoke"].includes(id) ? "/:id" : id ? "/" + id : ""}${what ? "/" + what : ""}`;
     switch (at) {
-      case "GET me": return { device: { id: "dev_1", name: "Sample computer" }, server: { name: "Andy", apiVersion: 1 }, capabilities: { speech: true, fullAccess: true, attachments: true, steer: true, dashboard: true, names: true, effort: true, playerMessages: true }, alerts: { enabled: true } };
+      case "GET me": return { device: { id: "dev_1", name: "Sample computer" }, server: { name: "Andy", apiVersion: 1 }, capabilities: { chat: true, board: true, speech: true, fullAccess: true, attachments: true, steer: true, dashboard: true, names: true, effort: true, playerMessages: true }, alerts: { enabled: true } };
       case "GET threads": return { items: threads.filter((t) => !t.archived), nextCursor: null };
       case "POST threads": { const made = { id: `thr_${++serial}`, title: body.title || "New conversation", preview: "", updatedAt: new Date().toISOString(), effort: { mode: "auto" }, fullAccess: Boolean(body.fullAccess) }; threads.unshift(made); messages[made.id] = []; return made; }
       case "GET threads/:id": return thread ?? problem(404, "not_found", "That conversation is gone.");

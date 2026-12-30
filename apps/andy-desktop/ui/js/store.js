@@ -290,6 +290,7 @@ function hear(news) {
       tell("notice");
       return void load();
     case "signed-out": return shout("signed-out");
+    case "window": return shout("window", news);
     case "local": return onLocal(news);
     default: return shout(news.type, news);
   }

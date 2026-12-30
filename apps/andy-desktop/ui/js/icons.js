@@ -34,7 +34,7 @@ const APPLE = [
 ];
 
 function draw(shape, size, weight) {
-  return svg("svg", { viewBox: "0 0 24 24", width: size, height: size, fill: "none", stroke: "currentColor", "stroke-width": weight, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", class: "icon" }, shape.map(([tag, props]) => svg(tag, props)));
+  return svg("svg", { viewBox: "0 0 24 24", width: size / 16 + "rem", height: size / 16 + "rem", fill: "none", stroke: "currentColor", "stroke-width": weight, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", class: "icon" }, shape.map(([tag, props]) => svg(tag, props)));
 }
 export const icon = (name, size = 18, weight = 1.7) => draw(SET[name] ?? Circle, size, weight);
 export const appleIcon = (name, size = 16, weight = 1.8) => draw(APPLE.find(([sign]) => (name ?? "").includes(sign))?.[1] ?? Sparkles, size, weight);

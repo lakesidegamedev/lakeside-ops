@@ -10,6 +10,11 @@ pub fn say(app: &AppHandle, news: Value) {
     if let Some(channel) = app.state::<App>().news.lock().unwrap().as_ref() { let _ = channel.send(news); }
 }
 
+/// Whether the window fills the screen, because the glass behind the page is gone then.
+pub fn say_window(window: &tauri::Window) {
+    say(window.app_handle(), json!({"type": "window", "full": window.is_fullscreen().unwrap_or(false), "max": window.is_maximized().unwrap_or(false)}));
+}
+
 pub fn theme(app: &AppHandle) -> Option<Theme> {
     match app.state::<App>().settings.text("look").as_deref() { Some("light") => Some(Theme::Light), Some("dark") => Some(Theme::Dark), _ => None }
 }

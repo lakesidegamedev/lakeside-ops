@@ -54,7 +54,7 @@ function block(item, { small, tall, shared = false }) {
       const value = Math.min(1, Math.max(0, Number(item.value) || 0)), label = text(item.label), detail = text(item.detail), percent = Math.round(value * 100) + "%";
       if (item.style !== "ring") return h("div.meter", null, h("div.bar-name", null, h("span", null, label), h("b.number", null, percent)), h("span.track", null, h("i", { style: { "--to": Math.max(0.02, value) } })), detail && h("small.muted", null, detail));
       const side = small ? 76 : 88;
-      const ring = h("div.dial", { style: { width: side + 8 + "px", height: side + 8 + "px" } }, svg("svg", { viewBox: "0 0 96 96", "aria-hidden": "true" }, svg("circle", { cx: 48, cy: 48, r: 40, class: "dial-back" }), svg("circle", { cx: 48, cy: 48, r: 40, class: "dial-front", pathLength: 100, transform: "rotate(-90 48 48)" })), h("b.number", null, percent));
+      const ring = h("div.dial", { style: { width: (side + 8) / 16 + "rem", height: (side + 8) / 16 + "rem" } }, svg("svg", { viewBox: "0 0 96 96", "aria-hidden": "true" }, svg("circle", { cx: 48, cy: 48, r: 40, class: "dial-back" }), svg("circle", { cx: 48, cy: 48, r: 40, class: "dial-front", pathLength: 100, transform: "rotate(-90 48 48)" })), h("b.number", null, percent));
       ring.style.setProperty("--to", value * 100);
       return h(`div.dial-line${small ? ".small" : ""}`, null, ring, (label || detail) && h("div", null, label && h("div.sub", null, label), detail && h("small.muted", null, detail)));
     }

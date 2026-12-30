@@ -39,7 +39,7 @@ export function workPane() {
   const screens = {};
   const views = { preview: new Window("preview"), screen: new Window("screen") };
   let width = clamp(kept.width ?? Math.round(innerWidth * 0.42), LEAST, 1400);
-  const fit = () => { const side = innerWidth > 980 && !document.documentElement.classList.contains("no-side") ? 286 : 0; node.style.width = Math.max(LEAST, Math.min(width, innerWidth - side - 380)) + "px"; };
+  const fit = () => { const side = document.querySelector(".side")?.offsetWidth ?? 0; node.style.width = Math.max(LEAST, Math.min(width, innerWidth - side - 380)) + "px"; };
   fit();
   addEventListener("resize", fit);
   handle.onpointerdown = (event) => {

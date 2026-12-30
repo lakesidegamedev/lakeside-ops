@@ -15,7 +15,7 @@ const nameOf = (id) => (id === store.board?.me ? "You" : id === "andy" ? "Andy" 
 /** Someone's picture, or their first letter while there is none. */
 export function face(who, size = 22, title = who?.name) {
   const letter = h("span", { "aria-hidden": "true" }, [...(who?.name ?? "?")][0].toUpperCase());
-  const node = h("span.face", { title, role: "img", "aria-label": title, style: { width: size + "px", height: size + "px", fontSize: Math.round(size * 0.44) + "px" } }, letter);
+  const node = h("span.face", { title, role: "img", "aria-label": title, style: { width: size / 16 + "rem", height: size / 16 + "rem", fontSize: size * 0.0275 + "rem" } }, letter);
   if (who?.avatarUrl) node.append(h("img", { src: who.avatarUrl, alt: "", loading: "lazy", onerror: (event) => event.target.remove() }));
   return node;
 }

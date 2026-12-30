@@ -114,7 +114,9 @@ export function settingsSheet(at) {
     if (at) requestAnimationFrame(() => body.querySelector("#" + at)?.scrollIntoView({ block: "start" }));
   }, { wide: true });
 }
-export function applyZoom() { document.documentElement.style.fontSize = 16 * (store.kept.zoom ?? 1) + "px"; }
+/** Words grow with a big screen, so a 5K window is read and not squinted at. */
+export function applyZoom() { document.documentElement.style.fontSize = 16 * (store.kept.zoom ?? 1) * Math.min(1.5, Math.max(1, Math.min(innerHeight / 1300, innerWidth / 1900))) + "px"; }
+addEventListener("resize", applyZoom);
 
 /** Ollama on this computer, and any service that speaks the OpenAI format. */
 async function localProviders(holder) {

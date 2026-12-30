@@ -24,6 +24,38 @@ const ask = async (p, words) => { await p.fill(".composer textarea", words); awa
 const open = (p, id) => p.click(`.side [data-id="${id}"]`);
 const gap = (p) => p.evaluate(() => { const s = [...document.querySelectorAll(".scroller")].at(-1); return s.scrollHeight - s.clientHeight - s.scrollTop; });
 
+await check("a 5K ultrawide window keeps the Workboard and the dashboard beside the chat", {}, async (p) => {
+  await p.setViewportSize({ width: 5120, height: 2160 });
+  await pause(700);
+  const parts = () => p.evaluate(() => [...document.querySelectorAll(".rail-part")].map((n) => n.dataset.part).join());
+  assert.equal(await parts(), "board,dashboard");
+  assert.equal(await p.evaluate(() => getComputedStyle(document.documentElement).fontSize), "24px");
+  await p.waitForSelector(".rail .widget");
+  await open(p, "thr_brief");
+  await pause(700);
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-wide.png") });
+  // Nothing reaches past the window, and the page in the middle is not shown twice.
+  assert.deepEqual(await p.evaluate(() => [document.documentElement.scrollWidth, document.querySelector(".rail").getBoundingClientRect().right]), [5120, 5120]);
+  await p.click('.side [data-go="Dashboard"]');
+  await pause(500);
+  assert.equal(await parts(), "board");
+  await p.keyboard.press("Control+l");
+  await pause(700);
+  assert.equal(await parts(), "");
+  await p.keyboard.press("Control+l");
+  await p.setViewportSize({ width: 1280, height: 820 });
+  await pause(500);
+  assert.equal(await parts(), "");
+  assert.equal(await p.evaluate(() => getComputedStyle(document.documentElement).fontSize), "16px");
+});
+await check("the background is solid while the window fills the screen", {}, async (p) => {
+  await p.evaluate(() => { andy.store.boot.glass = true; hear({ type: "window", full: false, max: false }); });
+  assert.equal(await p.evaluate(() => document.documentElement.classList.contains("on-glass")), true);
+  await p.evaluate(() => hear({ type: "window", full: true, max: false }));
+  assert.equal(await p.evaluate(() => document.documentElement.classList.contains("on-glass")), false);
+  await p.evaluate(() => { window.asked = null; });
+  await p.keyboard.press("F11");
+});
 await check("opening a chat starts at the newest words", { long: 300 }, async (p) => {
   await p.evaluate(() => { window.tops = []; const watch = () => { const s = document.querySelector(".chat:not(.going) .scroller"); if (s?.querySelector(".message")) window.tops.push(s.scrollHeight - s.clientHeight - s.scrollTop); if (window.tops.length < 60) requestAnimationFrame(watch); }; requestAnimationFrame(watch); });
   await open(p, "thr_long");

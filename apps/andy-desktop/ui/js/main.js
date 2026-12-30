@@ -13,6 +13,7 @@ import { modelSheet } from "./picker.js";
 import { palette } from "./palette.js";
 import { renameSheet } from "./rename.js";
 import { applyLook, applyZoom, connectScreen, localToolsSheet, settingsSheet } from "./sheets.js";
+import { rail } from "./rail.js";
 import { sidebar } from "./side.js";
 import { archive, begin, fork, goHome, goTo, load, moving, on, openThread, refresh, runOf, setLocal, shout, startChat, stop, store, tell, thread, toast, waitingCount } from "./store.js";
 import { doing } from "./text.js";
@@ -102,6 +103,8 @@ on("finished", ({ title, body }) => call("notify", { title, body }).catch(() => 
 on("open-pane", (tab) => pane.show(tab));
 on("local-tools", (id) => localToolsSheet(id, setLocal));
 on("signed-out", () => location.reload());
+// Windows takes the glass away from a window that fills the screen, which would leave a hole where the background was.
+on("window", ({ full, max }) => { root.classList.toggle("on-glass", Boolean(store.boot.glass) && !full && !max); root.classList.toggle("full", Boolean(full)); });
 on("quick", ({ text }) => { startChat(""); goHome(); import("./store.js").then(({ send }) => send(text, { to: null })); });
 onSheets(() => requestAnimationFrame(() => pane.place()));
 
@@ -114,6 +117,8 @@ on("menu", ({ id }) => { if (!picked(id) && ACTS[id] && store.boot.paired) { if 
 // The menu bar on a Mac already owns most of these keys.
 const KEYS = mac ? { b: "sidebar", ".": "stop" } : { n: "new", k: "palette", d: "dashboard", e: "code", l: "preview", o: "folder", ",": "settings", b: "sidebar", ".": "stop" };
 addEventListener("keydown", (event) => {
+  // The web view has a fullscreen of its own that leaves the window behind.
+  if (event.key === "F11") { event.preventDefault(); if (!event.repeat) call("window_do", { what: "fullscreen" }).catch(() => {}); return; }
   const held = mac ? event.metaKey : event.ctrlKey;
   if (!held || event.altKey || event.shiftKey || !store.boot.paired || event.defaultPrevented) return;
   const act = KEYS[event.key.toLowerCase()];
@@ -131,7 +136,7 @@ setInterval(() => { if (Date.now() - looked >= (document.hidden ? 60_000 : 20_00
 addEventListener("focus", () => { if (Date.now() - looked > 4000) { looked = Date.now(); refresh(); } });
 
 function open() {
-  frame.replaceChildren(sidebar(palette), stage, pane.node);
+  frame.replaceChildren(sidebar(palette), stage, rail(), pane.node);
   stage.replaceChildren(page, strip);
   if (store.kept.sidebar === false) root.classList.add("no-side");
   show();
