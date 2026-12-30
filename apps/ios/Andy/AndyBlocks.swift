@@ -52,7 +52,7 @@ struct AndyChart: Equatable {
         guard let target, x.count > 2 else { return true }
         let edge = max(1, x.count / 3)
         func gap(_ range: Range<Int>) -> Double {
-            series.flatMap { row in range.compactMap { row.values.indices.contains($0) ? abs(row.values[$0] - target) : nil } }.min() ?? 0
+            series.flatMap { $0.values[range].compactMap { $0 } }.map { abs($0 - target) }.min() ?? 0
         }
         return gap(0..<edge) >= gap((x.count - edge)..<x.count)
     }
