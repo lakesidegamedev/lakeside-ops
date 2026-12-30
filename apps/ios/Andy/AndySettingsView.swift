@@ -31,8 +31,6 @@ struct AndySettingsView: View {
     @AppStorage("andy-voice") private var voice = "george"
     @AppStorage("andy-voice-speed") private var speed = 1.0
     @State private var confirmSignOut = false
-    @State private var usage: AndyUsage?
-    @State private var access: AndyAccess?
 
     var body: some View {
         ScrollView {
@@ -66,12 +64,6 @@ struct AndySettingsView: View {
                     Text("Say \"Talk to Andy\" to Siri, or put that shortcut on the Action button.")
                         .font(.footnote).foregroundStyle(AndyTheme.muted).fixedSize(horizontal: false, vertical: true)
                 }
-                if let usage { section("This app, last 7 days", id: "usage") { AndyUsageRows(usage: usage) } }
-                if let usage, !usage.providers.isEmpty {
-                    section("Plans and limits", id: "plans") { AndyPlanRows(usage: $usage) }
-                    section("Recent requests", id: "requests") { AndyRequestRows(rooms: usage.rooms) }
-                }
-                if access != nil { section("People", id: "people") { AndyAccessRows(access: $access) } }
                 section("Connection") {
                     if store.connection?.isPreview == true {
                         Text("Preview data. No server is connected.").font(.callout)
@@ -86,8 +78,6 @@ struct AndySettingsView: View {
             }
             .padding(16)
         }
-        .task { usage = await store.usage() }
-        .task { access = await store.access() }
         .confirmationDialog("Sign out of this device?", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) { Task { await store.disconnect() } }
         } message: {

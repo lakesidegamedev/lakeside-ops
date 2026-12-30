@@ -174,7 +174,7 @@ struct AndyPersonFaces: View {
 }
 
 /// Whose apps show a decision and the Discord post behind it. The same line sits under the decision wherever it is drawn.
-struct AndyPlaces: View {
+struct AndyShownIn: View {
     let board: AndyBoard
     let item: AndyBoard.Decision
     @Environment(\.openURL) private var openURL
@@ -285,7 +285,7 @@ struct AndyBoardPage: View, Equatable {
                 Text(item.approval.summary).font(.subheadline).foregroundStyle(AndyTheme.muted).fixedSize(horizontal: false, vertical: true)
             }
             Text("\(board.name("owner")) decides this one.").font(.footnote).foregroundStyle(AndyTheme.muted)
-            AndyPlaces(board: board, item: item)
+            AndyShownIn(board: board, item: item)
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -337,7 +337,7 @@ struct AndyBoardPage: View, Equatable {
                 Text(board.outcome(item) + (item.decidedAt.map { ", " + AndyFormat.relative($0) } ?? "")).font(.footnote).foregroundStyle(AndyTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            AndyPlaces(board: board, item: item)
+            AndyShownIn(board: board, item: item)
         }
         .padding(15)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -370,7 +370,7 @@ private struct AndyPeopleSheet: View {
                     TextField("First message", text: $words, axis: .vertical).lineLimit(2...5).modifier(AndyEntry()).accessibilityIdentifier("andy-shared-first")
                 }
                 if store.board?.others.isEmpty != false {
-                    Text("Nobody else is connected yet. Add people in Settings, under People.").font(.subheadline).foregroundStyle(AndyTheme.muted)
+                    Text("Nobody else is connected yet.").font(.subheadline).foregroundStyle(AndyTheme.muted)
                 }
                 ForEach(store.board?.others ?? []) { person in
                     Button {

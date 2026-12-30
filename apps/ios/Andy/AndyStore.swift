@@ -2208,56 +2208,6 @@ final class AndyStore: ObservableObject {
 
     // MARK: - Dashboard
 
-    /// Nil when the server is older or did not answer. Settings then leaves the section out.
-    func usage() async -> AndyUsage? {
-        if fixtureMode { return (try? JSONValue.parse(Self.usageFixture)).flatMap { AndyUsage($0) } }
-        guard let client, let value = try? await client.usage() else { return nil }
-        return AndyUsage(value, router: (try? await client.routerStats()) ?? .null)
-    }
-
-    /// Where automatic choice slows down and stops for one plan, and how many tokens it may use in a day.
-    func limitUsage(_ provider: String, soft: Double, hard: Double, daily: Int?) async throws -> AndyUsage? {
-        guard let client else { return nil }
-        let value = try await client.limitUsage([
-            "provider": .string(provider), "soft": .number(soft), "hard": .number(hard), "dailyTokens": daily.map { .number(Double($0)) } ?? .null
-        ])
-        return AndyUsage(value, router: (try? await client.routerStats()) ?? .null)
-    }
-
-    /// Nil when the server is older or did not answer.
-    func access() async -> AndyAccess? {
-        if fixtureMode { return (try? JSONValue.parse(Self.accessFixture)).flatMap { AndyAccess($0) } }
-        guard let client, let value = try? await client.access() else { return nil }
-        return AndyAccess(value)
-    }
-
-    func changeAccess(_ change: AndyAccessChange) async throws -> AndyAccess? {
-        guard let client else { return await access() }
-        let request = change.request
-        return AndyAccess(try await client.access(request.path, method: request.method, body: request.body))
-    }
-
-    /// Adds somebody and gives the code their device connects with.
-    func invite(name: String, tier: String) async throws -> String {
-        guard let client else { return "" }
-        return try await client.access("users", method: "POST", body: ["name": .string(name), "tier": .string(tier)])["code"].string
-    }
-
-    func pairingCode(for person: String) async throws -> String {
-        guard let client else { return "" }
-        return try await client.access("users/" + person + "/code", method: "POST")["code"].string
-    }
-
-    func requests(source: String, before: Double?) async -> AndyRequestPage? {
-        if fixtureMode { return (try? JSONValue.parse(Self.requestFixture)).map { AndyRequestPage($0) } }
-        guard let client, let value = try? await client.history(source: source, before: before) else { return nil }
-        return AndyRequestPage(value)
-    }
-
-    private static let accessFixture = #"{"othersAllowed":true,"levers":[{"key":"lore","about":"Lore, history and the wiki"},{"key":"code","about":"Search and read the game's code"},{"key":"players","about":"Player records, errors and what players said"}],"tiers":[{"key":"developer","dailyLimit":3000,"on":["code","lore","players"],"possible":["code","lore","players"]},{"key":"moderator","dailyLimit":1000,"on":["lore","players"],"possible":["code","lore","players"]},{"key":"creator","dailyLimit":1000,"on":["code","lore"],"possible":["code","lore"]}],"users":[{"id":"usr_sample","name":"Sam","tier":"creator","dailyLimit":250,"ownLimit":250,"usedToday":41,"devices":1,"on":["lore"],"overrides":[{"lever":"code","enabled":false}]}]}"#
-    private static let requestFixture = #"{"items":[{"id":"r1","at":1798650000,"source":"app","kind":"turn","title":"Morning brief","model":"deepseek-v4.1-flash","tokens":48000,"seconds":21,"outcome":"completed"},{"id":"r2","at":1798649000,"source":"people","kind":"tool","who":"Sam","title":"lore_country","asked":"History of Canada","outcome":"allowed"},{"id":"r3","at":1798648000,"source":"dev-bot","kind":"turn","title":"","model":"claude-sonnet-5-6","seconds":95,"outcome":"failed"}],"nextBefore":null}"#
-    private static let usageFixture = #"{"everywhere":{"providers":[{"name":"ollama-cloud","day":{"calls":3100,"inputTokens":310000000,"outputTokens":2000000},"week":{"calls":23879,"inputTokens":2430000000,"outputTokens":20000000}},{"name":"claude","day":{"calls":20,"inputTokens":2000000,"outputTokens":40000},"week":{"calls":167,"inputTokens":18000000,"outputTokens":300000}}],"surfaces":[{"name":"dev-bot"},{"name":"app"}]},"limits":[{"provider":"claude","soft":60,"hard":90,"dailyTokens":50000000}],"defaultLimits":{"soft":80,"hard":95},"windows":{"7d":{"turns":214,"inputTokens":18400000,"outputTokens":310000,"cacheHitPct":91}},"models":[{"provider":"ollama-cloud","model":"deepseek-v4.1-flash","turns":182},{"provider":"claude","model":"claude-sonnet-5-6","turns":32}],"quotas":[{"provider":"ollama-cloud","period":"weekly","usedPct":38,"state":"open"},{"provider":"claude","period":"weekly","usedPct":74,"state":"soft"}]}"#
-
     func loadWidgets() async {
         guard connected else { return }
         if fixtureMode {

@@ -73,22 +73,10 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons["andy-open-settings"].waitForExistence(timeout: 5))
         app.buttons["andy-open-settings"].tap()
         XCTAssertTrue(app.staticTexts["andy-settings-connection"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["andy-settings-usage"].waitForExistence(timeout: 5))
-        for section in ["plans", "requests", "people"] { XCTAssertTrue(app.staticTexts["andy-settings-\(section)"].waitForExistence(timeout: 5), section) }
+        // Plans, requests and people are looked after on the server.
+        for section in ["usage", "plans", "requests", "people"] { XCTAssertFalse(app.staticTexts["andy-settings-\(section)"].exists, section) }
         XCTAssertTrue(app.staticTexts["Preview data. No server is connected."].exists)
         attach("settings", app: app)
-        // The rows of a plan and a person open in place.
-        let plan = any("andy-plan-claude", in: app), person = any("andy-access-person-usr_sample", in: app)
-        for _ in 0..<4 where !plan.isHittable { app.swipeUp() }
-        plan.tap()
-        XCTAssertTrue(app.staticTexts["Tokens a day"].waitForExistence(timeout: 5))
-        attach("settings-plans", app: app)
-        for _ in 0..<5 where !person.isHittable { app.swipeUp() }
-        attach("settings-requests", app: app)
-        person.tap()
-        XCTAssertTrue(app.buttons["New pairing code"].waitForExistence(timeout: 5))
-        app.swipeUp()
-        attach("settings-people", app: app)
     }
 
     func testAlertsAreOneTapFromHome() {
@@ -129,6 +117,9 @@ final class LaunchTests: XCTestCase {
         waitForExpectations(timeout: 5)
         attach("speak-replies", app: app)
         app.buttons["andy-tools"].tap()
+        // The chat moves back down as the panel closes, and a tap on the way there lands beside the button.
+        XCTAssertTrue(speak.waitForNonExistence(timeout: 5))
+        sleep(1)
         XCTAssertFalse(stop.exists)
         app.buttons["Review the release"].tap()
         XCTAssertTrue(stop.waitForExistence(timeout: 10))
