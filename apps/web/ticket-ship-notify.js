@@ -21,6 +21,7 @@ const { getResolution, isTerminalStatus, normalizeActions } = require("./ticket-
 const { PLAYER_COPY, contextRequestKey } = require("./ticket-context");
 const replySplit = require("./reply-split");
 const feedbackRow = require("./feedback-row");
+const { andyToken, MISSING } = require("./player-voice");
 const evidenceAttach = require("./ticket-evidence-attach");
 const privateReply = require("./ticket-private-reply");
 
@@ -359,10 +360,10 @@ async function postDiscordWebhook(content, { mentionRoleIds } = {}) {
   }
 }
 
-/** Post an embed into a channel as the bot. Same auth path as postDiscordBot. */
+/** Post an embed into a channel as Andy. Same auth path as postDiscordBot. */
 async function postDiscordEmbed(channelIdOrName, embed, { content } = {}) {
-  const token = process.env.DISCORD_BOT_TOKEN || "";
-  if (!token) return { skipped: "no bot token" };
+  const token = andyToken();
+  if (!token) return { skipped: MISSING };
   let channelId = String(channelIdOrName || "");
   if (!/^\d{5,}$/.test(channelId)) {
     channelId = await resolveChannelId(channelId);
@@ -387,8 +388,8 @@ async function postDiscordEmbed(channelIdOrName, embed, { content } = {}) {
 }
 
 async function postDiscordBot(channelIdOrName, content, { mentionRoleIds, nonce, components, reference } = {}) {
-  const token = process.env.DISCORD_BOT_TOKEN || "";
-  if (!token) return { skipped: "no bot token" };
+  const token = andyToken();
+  if (!token) return { skipped: MISSING };
   let channelId = String(channelIdOrName || "");
   if (!/^\d{5,}$/.test(channelId)) {
     channelId = await resolveChannelId(channelId);
@@ -733,7 +734,6 @@ async function maybePostTicketChannelUpdate(db, {
         done: doneParts,
         gapMs: partGapMs,
         split: replySplitOptions,
-        components: feedbackRow.row(),
         attach,
         reference,
         onPart: (parts) => tickets.updateOne({ _id: ticket._id, "publicUpdates.key": updateKey }, { $set: { "publicUpdates.$.delivery.parts": parts } }),
@@ -744,8 +744,7 @@ async function maybePostTicketChannelUpdate(db, {
   if (evidenceClaimed && evidenceReceipt) {
     await evidenceAttach.recordEvidence(tickets, ticket, { presentation: String(evidence), updateKey, receipt: { ...evidenceReceipt, at: new Date() } }).catch(() => {});
   }
-  // The feedback row lives on the newest message in a channel only: take it off older replies
-  // (and Keir's answers) now that this reply's last part carries it.
+  // Older answers carried a rating row nobody reads any more. Take it off when a new reply lands.
   if (result && result.posted && Array.isArray(result.parts) && result.parts.length) {
     const lastId = result.parts[result.parts.length - 1].id;
     if (lastId) await Promise.resolve(stripRows(result.channel || ticket.discordChannelId, lastId)).catch(() => {});

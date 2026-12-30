@@ -393,7 +393,7 @@ async function main() {
         followUp: z.string().max(2000).optional().describe("what the player should do next, if anything"),
         source: z.enum(["discord", "agent", "ops"]).optional().default("agent"),
         attribution: z.object({
-          agent: z.string().min(1).max(80).describe("Agent that did the resolution work, e.g. keir, independent of who closes it"),
+          agent: z.string().min(1).max(80).describe("Agent that did the resolution work, e.g. andy, independent of who closes it"),
           jobId: z.string().min(1).max(160).optional().describe("Resolver job ID when known"),
           evidence: z.string().min(1).max(1000).describe("Evidence for resolution credit, such as a job, fix or verified answer"),
         }).optional().describe("Credit the resolver when closing on its behalf. Existing credit is preserved when omitted."),
@@ -566,19 +566,19 @@ async function main() {
 
     server.tool(
       "support_public_update",
-      "Record a non-terminal progress update on a ticket's public receipt and, when `deliver` is true, deliver in the requested mode (WRITE-scoped). delivery_mode reply posts a visible new message for a player answer; card edits the existing intake card for background milestones. Use for meaningful deployment milestones or investigation findings, not every message. The `kind` sets an explicit stage label (production = Fix live, development = Fix in testing, heal = Game data corrected, progress = Update recorded); the card keeps a concise summary while the full update remains on the receipt timeline. Progress updates omit the receipt link.",
+      "Record a non-terminal progress update on a ticket's public receipt and, when `deliver` is true, deliver in the requested mode (WRITE-scoped). delivery_mode reply posts a visible new message from Andy for a player answer; card edits the existing intake card for background milestones. Use for meaningful deployment milestones or investigation findings, not every message. The `kind` sets an explicit stage label (production = Fix live, development = Fix in testing, heal = Game data corrected, progress = Update recorded); the card keeps a concise summary while the full update remains on the receipt timeline. Progress updates omit the receipt link.",
       {
         kind: z.enum(["ticket"]),
         number: z.number().int(),
         update_kind: z.enum(["development", "heal", "production", "progress", "context"]).default("progress"),
         delivery_mode: z.enum(["card", "reply"]).optional().default("reply"),
-        ticket_only: z.boolean().optional().describe("Narrowing only. The exact text goes to the reporter's channel; the public receipt gets generic status text. Set by Keir's broker after a private reporter read. A server without this field drops it silently, so callers must check the schema first. Once used, every later update on the ticket is ticket-only."),
+        ticket_only: z.boolean().optional().describe("Narrowing only. The exact text goes to the reporter's channel; the public receipt gets generic status text. Use after a private read of the reporter's records. A server without this field drops it silently, so callers must check the schema first. Once used, every later update on the ticket is ticket-only."),
         message: z.string().min(1).max(1400),
         deliver: z.boolean().optional().default(false),
         andy_message_id: z.string().min(17).max(22).optional().describe("Record a message already posted by Andy. The server verifies the author, ticket channel and exact text. Use with deliver:false so the message is sent once."),
-        evidence: z.string().regex(/^[a-f0-9]{32}$/).optional().describe("Set by Keir's broker only: a chart or report link staged for this ticket's reply. Verified against the ticket and the evidence store; attached to the reply's first message."),
-        update_key: z.string().regex(/^keir-[a-f0-9]{24}$/).optional().describe("Set by Keir's broker only: a stable key for an answer bound to staged evidence, so a retried call reuses the same update instead of posting twice."),
-        reply_to: z.string().regex(/^\d{16,20}$/).optional().describe("Set by Keir's broker only: the request this reply answers. Used only after it is verified as a human message in this ticket's channel."),
+        evidence: z.string().regex(/^[a-f0-9]{32}$/).optional().describe("Internal: a chart or report link staged for this ticket's reply. Verified against the ticket and the evidence store; attached to the reply's first message."),
+        update_key: z.string().regex(/^keir-[a-f0-9]{24}$/).optional().describe("Internal: a stable key for an answer bound to staged evidence, so a retried call reuses the same update instead of posting twice."),
+        reply_to: z.string().regex(/^\d{16,20}$/).optional().describe("Internal: the request this reply answers. Used only after it is verified as a human message in this ticket's channel."),
       },
       async ({ kind, number, update_kind, message: rawMessage, deliver, delivery_mode, evidence, ticket_only, update_key, reply_to, andy_message_id }) => {
         if (!auth || auth.scopes?.write !== true) return errorResult("write scope required — this token is read-only");

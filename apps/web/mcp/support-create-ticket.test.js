@@ -15,11 +15,13 @@ function createHarness({ reserveStatus = 200 } = {}) {
   const originalEnv = {
     DISCORD_BOT_API_KEY: process.env.DISCORD_BOT_API_KEY,
     DISCORD_BOT_TOKEN: process.env.DISCORD_BOT_TOKEN,
+    ANDY_DISCORD_BOT_TOKEN: process.env.ANDY_DISCORD_BOT_TOKEN,
     AHD_GAME_API_URL: process.env.AHD_GAME_API_URL,
   };
   Object.assign(process.env, {
     DISCORD_BOT_API_KEY: "test-key",
     DISCORD_BOT_TOKEN: "test-token",
+    ANDY_DISCORD_BOT_TOKEN: "andy-token",
     AHD_GAME_API_URL: "https://game.example",
   });
   global.fetch = async (url, init = {}) => {
@@ -138,10 +140,10 @@ describe("support_create_ticket", () => {
       assert.equal(registered.body.ticketNumber, 1439);
       assert.equal(registered.body.discordChannelId, "new-channel");
       const sent = harness.calls.filter((call) => call.method === "POST" && call.url.endsWith("/messages")).map((call) => call.body);
-      assert.ok(sent.some((body) => (body.content || "").includes("Starmer opened a ticket on behalf of")));
-      assert.ok(sent.find((body) => body.content?.startsWith("Starmer opened a ticket"))?.enforce_nonce);
+      assert.ok(sent.some((body) => (body.content || "").includes("I opened a ticket for")));
+      assert.ok(sent.find((body) => body.content?.startsWith("I opened a ticket"))?.enforce_nonce);
       const embedFields = sent.find((body) => body.embeds)?.embeds[0].fields;
-      assert.ok(embedFields.find((field) => field.name === "Opened by").value.includes("<@bot-id>"));
+      assert.ok(embedFields.find((field) => field.name === "Opened by").value.includes("<@1579255494751686809>"));
       assert.ok(embedFields.find((field) => field.name === "Reporter").value.includes("<@reporter-id>"));
       assert.ok(embedFields.find((field) => field.name === "Affected page / issue"));
       assert.ok(embedFields.find((field) => field.name === "Platform and versions").value.includes("Platform unknown"));

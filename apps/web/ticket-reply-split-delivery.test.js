@@ -79,15 +79,13 @@ test("card mode is unchanged: one card edit, no channel messages", async () => {
   assert.equal(posts, 0);
 });
 
-test("a reply carries the feedback row on its last message only", async () => {
+test("a reply carries no rating row", async () => {
   const ticket = { _id: "t", ticketNumber: 9, discordChannelId: "c1", publicUpdates: [] };
   const sent = [];
   const postChannel = async (_c, content, opts) => { sent.push(opts); return { posted: true, id: `m${sent.length}`, channel: "c1" }; };
   await maybePostTicketChannelUpdate(fakeDb(ticket), { ...base, postChannel });
   assert.ok(sent.length >= 2);
-  sent.slice(0, -1).forEach((o) => assert.equal(o.components, undefined));
-  const ids = sent.at(-1).components[0].components.map((c) => c.custom_id);
-  assert.deepEqual(ids, ["keir_fb:great", "keir_fb:up", "keir_fb:down", "keir_fb:report"]);
+  sent.forEach((o) => assert.equal(o.components, undefined));
 });
 
 test("HTML entities are decoded and mentions removed before posting", async () => {
