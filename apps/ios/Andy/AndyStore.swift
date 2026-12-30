@@ -1151,7 +1151,7 @@ final class AndyStore: ObservableObject {
     func model(for run: AndyRun) -> String? {
         if let named = run.route?.model { return named }
         if let chosen = threads.first(where: { $0.id == run.threadID })?.model { return chosen }
-        return run.route.flatMap { route in effortLevels.first { $0.level == route.level }?.model }
+        return run.route.flatMap { route in effortLevels.first { $0.level == route.level }?.model }.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// A tapped name, as it was sent with the reply that holds it.

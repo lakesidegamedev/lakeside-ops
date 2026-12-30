@@ -51,7 +51,7 @@ struct AndyThreadsView: View {
             .scrollTargetBehavior(.paging)
             .scrollPosition(id: $page)
             .scrollDisabled(!store.capabilities.dashboard)
-            .onPreferenceChange(AndyPageSlide.self) { slide = $0 }
+            .modifier(AndyPageWatch(slide: $slide))
         }
         .ignoresSafeArea(.container, edges: .bottom)
         .overlay(alignment: .top) { header.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { top = $0 } }
@@ -59,7 +59,9 @@ struct AndyThreadsView: View {
         .foregroundStyle(AndyTheme.text)
         .onAppear { page = store.capabilities.dashboard ? store.threadsTab : .chats }
         .onChange(of: page) { _, now in
-            guard let now, now != store.threadsTab else { return }
+            guard let now else { return }
+            settle(on: now)
+            guard now != store.threadsTab else { return }
             store.threadsTab = now
             if now == .dashboard, searching { searching = false; query = "" }
         }
@@ -69,6 +71,16 @@ struct AndyThreadsView: View {
                 await store.loadWidgets()
                 try? await Task.sleep(for: .seconds(15))
             } while !Task.isCancelled
+        }
+    }
+
+    /// The marker always ends up on the page that is showing, even if the system stops reporting the slide.
+    private func settle(on tab: AndyThreadsTab) {
+        Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            let goal: CGFloat = tab == .chats ? 0 : 1
+            guard page == tab, abs(slide - goal) > 0.98 else { return }
+            withAnimation(.spring(duration: 0.4, bounce: 0.16)) { slide = goal }
         }
     }
 
@@ -153,6 +165,7 @@ struct AndyThreadsView: View {
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(store.threadsTab == tab ? .isSelected : [])
                 .accessibilityIdentifier("andy-tab-\(tab.rawValue)")
+                .accessibilityValue(near > 0.9 ? "Marked" : "")
             }
         }
         .background {
@@ -279,6 +292,19 @@ struct AndyThreadsView: View {
             Button("Stop", systemImage: "stop.fill", role: .destructive) { store.stop(runID: run.id) }
         }
         Button("Archive", systemImage: "archivebox", role: .destructive) { Task { await store.archiveThread(thread.id) } }
+    }
+}
+
+/// Follows the pages as they slide. From iOS 18 only the scroll view itself reports this reliably.
+private struct AndyPageWatch: ViewModifier {
+    @Binding var slide: CGFloat
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x / max(1, $0.containerSize.width) } action: { _, now in slide = now }
+        } else {
+            content.onPreferenceChange(AndyPageSlide.self) { slide = $0 }
+        }
     }
 }
 

@@ -103,7 +103,7 @@ struct AndyModelReel: View {
     }
 
     private var calm: Bool { reduceMotion || AndyMotion.frozen }
-    private var shown: String? { settled ?? model }
+    private var shown: String? { [settled, model].compactMap { $0 }.first { !$0.isEmpty } }
     private var brand: AndyBrand? { AndyBrand(model: shown) }
 
     /// One row for each maker, so the drum never shows the same mark twice.
@@ -117,7 +117,7 @@ struct AndyModelReel: View {
         HStack(spacing: 8) {
             if let motion {
                 drum(motion).transition(.opacity)
-            } else if let shown {
+            } else if let shown, !AndyFormat.modelName(shown).isEmpty {
                 AndyBrandMark(brand: brand, size: 17, glow: lit ? 1 : 0.35)
                     .scaleEffect(lit ? 1.16 : 1)
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
@@ -128,7 +128,7 @@ struct AndyModelReel: View {
                     .transition(.blurReplace)
             }
         }
-        .frame(height: 26, alignment: .leading)
+        .frame(height: motion == nil && shown == nil ? 0 : 26, alignment: .leading)
         .animation(.smooth(duration: 0.4), value: motion == nil)
         .animation(.smooth(duration: 0.3), value: shown)
         .task(id: Moment(deciding: deciding, model: model)) { await turn() }
