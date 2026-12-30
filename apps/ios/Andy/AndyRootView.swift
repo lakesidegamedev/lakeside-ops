@@ -111,6 +111,7 @@ struct AndyRootView: View {
                 switch panel {
                 case .activity: AndyActivityView()
                 case .settings: AndySettingsView()
+                case .review: AndyReviewSheet()
                 default: AndyAlertsSheet()
                 }
             }
@@ -128,7 +129,7 @@ struct AndyRootView: View {
 
     private var sheet: Binding<AndyPanel?> {
         Binding(
-            get: { store.panel.flatMap { [.activity, .settings, .alerts].contains($0) ? $0 : nil } },
+            get: { store.panel.flatMap { [.activity, .settings, .alerts, .review].contains($0) ? $0 : nil } },
             set: { if $0 == nil, store.panel != .threads, store.panel != .desktop { store.panel = nil } }
         )
     }

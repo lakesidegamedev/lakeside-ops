@@ -5,9 +5,9 @@ final class LaunchTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func fixtureApp(light: Bool = false) -> XCUIApplication {
+    private func fixtureApp(light: Bool = false, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--uitest-fixtures", "-andy-look", light ? "light" : "dark"]
+        app.launchArguments = ["--uitest-fixtures", "-andy-look", light ? "light" : "dark"] + extra
         app.launch()
         XCTAssertTrue(any("andy-home", in: app).waitForExistence(timeout: 10))
         return app
@@ -43,6 +43,19 @@ final class LaunchTests: XCTestCase {
         any("andy-home-approval-apr_release", in: app).tap()
         XCTAssertTrue(app.buttons["andy-approval-approve"].waitForExistence(timeout: 5))
         attach("approval", app: app)
+    }
+
+    func testReviewOpensAnApprovalWhoseChatIsNotInTheList() {
+        let app = fixtureApp(extra: ["--studio-approval"])
+        any("andy-home-approval-apr_ext_release", in: app).tap()
+        let approve = app.buttons["andy-approval-approve"]
+        XCTAssertTrue(approve.waitForExistence(timeout: 5))
+        attach("studio-approval", app: app)
+        approve.tap()
+        XCTAssertTrue(app.staticTexts["andy-approval-status"].waitForExistence(timeout: 5))
+        attach("studio-approval-settled", app: app)
+        app.buttons["andy-sheet-done"].tap()
+        XCTAssertTrue(app.buttons["andy-threads"].waitForExistence(timeout: 5))
     }
 
     func testThreadsActivityAndSettings() {

@@ -79,16 +79,16 @@ struct AndyHomeView: View {
         let running = Array(moving.prefix(max(0, 3 - approvals.count - (store.alertCount > 0 ? 1 : 0))))
         VStack(spacing: 9) {
             ForEach(approvals) { approval in
-                row(ring: .waiting, title: threadTitle(approval.threadID), detail: approval.smart.headline, identifier: "andy-home-approval-\(approval.id)") {
+                row(ring: .waiting, title: threadTitle(approval.threadID, else: approval.smart.kindLabel), detail: approval.smart.headline, identifier: "andy-home-approval-\(approval.id)") {
                     Text("Review")
                         .font(.footnote.weight(.semibold)).foregroundStyle(AndyTheme.onPrimary)
                         .padding(.horizontal, 15).frame(height: 34).background(AndyTheme.primary, in: Capsule())
-                } action: { store.openThread(approval.threadID) }
+                } action: { store.review(approval) }
             }
             ForEach(running) { run in
-                row(ring: run.status, title: threadTitle(run.threadID), detail: run.progress.last { $0.state == .running }?.label ?? "Working", identifier: "andy-home-run-\(run.id)") {
+                row(ring: run.status, title: threadTitle(run.threadID, else: run.title), detail: run.progress.last { $0.state == .running }?.label ?? "Working", identifier: "andy-home-run-\(run.id)") {
                     AndyElapsed(since: run.startedAt).font(.footnote).foregroundStyle(AndyTheme.muted)
-                } action: { store.openThread(run.threadID) }
+                } action: { store.openRun(run) }
             }
             if let alert = store.activeAlerts.first {
                 Button { store.panel = .alerts } label: {
@@ -115,8 +115,8 @@ struct AndyHomeView: View {
         }
     }
 
-    private func threadTitle(_ id: String) -> String {
-        store.threads.first { $0.id == id }?.title ?? "Andy"
+    private func threadTitle(_ id: String, else fallback: String) -> String {
+        store.threads.first { $0.id == id }?.title ?? (fallback.isEmpty ? "Andy" : fallback)
     }
 
     private func row<Trailing: View>(

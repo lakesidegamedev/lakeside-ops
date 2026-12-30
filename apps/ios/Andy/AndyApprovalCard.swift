@@ -116,3 +116,27 @@ struct AndyApprovalCard: View {
         }
     }
 }
+
+/// One approval on its own, for steps that have no chat to open.
+struct AndyReviewSheet: View {
+    @EnvironmentObject private var store: AndyStore
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                AndySheetHeader(title: "Review")
+                if let run = store.reviewedRun, let approval = run.approval {
+                    AndyApprovalCard(approval: approval)
+                    if approval.status != .pending { AndyStepList(steps: run.progress, collapsed: 4) }
+                    if let error = run.errorMessage, !error.isEmpty {
+                        Text(error).font(.footnote).foregroundStyle(AndyTheme.danger).fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    Text("This is already settled.").font(.subheadline).foregroundStyle(AndyTheme.muted)
+                }
+            }
+            .padding(16)
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
