@@ -65,6 +65,7 @@ struct AndyApprovalCard: View {
             .foregroundStyle(AndyTheme.muted)
             .buttonStyle(AndyPress())
             .frame(minHeight: 28)
+            if let board = store.board, let item = board.decisions.first(where: { $0.id == approval.id }) { AndyPlaces(board: board, item: item) }
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)

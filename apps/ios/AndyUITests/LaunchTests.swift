@@ -377,6 +377,36 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons["andy-approval-approve"].waitForExistence(timeout: 5))
     }
 
+    func testWorkboardShowsWhereDecisionsAreAndSharesThreads() {
+        let app = fixtureApp()
+        app.buttons["andy-threads"].tap()
+        XCTAssertTrue(app.buttons["andy-tab-board"].waitForExistence(timeout: 5))
+        app.buttons["andy-tab-board"].tap()
+        XCTAssertTrue(app.buttons["andy-board-share"].waitForExistence(timeout: 5))
+        XCTAssertTrue(any("andy-places", in: app).exists)
+        attach("workboard", app: app)
+        app.buttons["andy-board-share"].tap()
+        XCTAssertTrue(app.buttons["andy-pick-usr_sam"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["andy-pick-usr_sam"].isSelected)
+        attach("workboard-people", app: app)
+        app.buttons["andy-people-done"].tap()
+        let shared = app.buttons["andy-shared-bth_plan"]
+        XCTAssertTrue(shared.waitForExistence(timeout: 5))
+        for _ in 0..<4 where !shared.isHittable { app.swipeUp() }
+        shared.tap()
+        XCTAssertTrue(any("andy-post-p3", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(any("andy-shared-words", in: app).exists)
+        attach("workboard-thread", app: app)
+    }
+
+    func testOtherPeopleGetOnlyTheWorkboard() {
+        let app = fixtureApp(extra: ["--board-only"])
+        XCTAssertTrue(any("andy-board", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["andy-threads"].exists)
+        XCTAssertFalse(app.buttons["andy-send"].exists)
+        attach("workboard-only", app: app)
+    }
+
     func testDashboardHoldsWidgetsAndChoosingEffortSticks() {
         let app = fixtureApp()
         app.buttons["andy-threads"].tap()

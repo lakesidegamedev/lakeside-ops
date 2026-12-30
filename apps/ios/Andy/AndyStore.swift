@@ -71,6 +71,8 @@ final class AndyStore: ObservableObject {
     @AndyChanged private(set) var returned = false
     @AndyChanged private(set) var effortLevels: [AndyEffortLevel] = []
     @AndyChanged var threadsTab = AndyThreadsTab.chats
+    @AndyChanged private(set) var board: AndyBoard?
+    @AndyChanged private(set) var boardMissing = false
     /// The next message from Home starts a side chat instead of joining the main one.
     @AndyChanged private(set) var fresh = false
     @AndyChanged private var marks = AndyReadMarks()
@@ -142,6 +144,9 @@ final class AndyStore: ObservableObject {
     private var follows = AndyFollowPace()
 
     var capabilities: AndyCapabilities { connection?.capabilities ?? AndyCapabilities() }
+
+    /// Someone the owner let in: they have the Workboard and nothing else.
+    var boardOnly: Bool { capabilities.board && !capabilities.chat }
 
     var draft: String {
         get { drafts[selectedThreadID] }
@@ -247,6 +252,8 @@ final class AndyStore: ObservableObject {
         AndyCredentialStore.clear()
         connected = false
         connection = nil
+        board = nil
+        boardMissing = false
         threads = []
         messages = [:]
         runs = []
@@ -571,6 +578,7 @@ final class AndyStore: ObservableObject {
         for task in runTasks.values { task.cancel() }
         runTasks = [:]
         streamingMessageIDs = [:]
+        board = nil
         threads = []
         messages = [:]
         runs = []
@@ -1945,10 +1953,11 @@ final class AndyStore: ObservableObject {
     }
 
     private func respondLive(approvalID: String, choiceID: String) async -> Bool {
-        guard let client,
-              let run = runs.first(where: { $0.approval?.id == approvalID }),
-              let approval = run.approval,
-              approval.status == .pending else { return false }
+        guard let client else { return false }
+        guard let run = runs.first(where: { $0.approval?.id == approvalID }), let approval = run.approval, approval.status == .pending else {
+            return await respondOnBoard(approvalID: approvalID, choiceID: choiceID, client: client)
+        }
+        defer { Task { await loadBoard() } }
         lastError = nil
         do {
             let value = try await client.respondApproval(
@@ -1995,6 +2004,8 @@ final class AndyStore: ObservableObject {
         polling = true
         defer { polling = false }
         askedAt = Date()
+        if boardOnly { return nil }
+        if capabilities.board, polls % 3 == 0 || board == nil { await loadBoard() }
         let alertsBefore = alerts, watchesBefore = watches, runsBefore = runs
         await refreshAlerts()
         await refreshWatches()
@@ -2104,6 +2115,96 @@ final class AndyStore: ObservableObject {
             lostTouch(error)
         }
     }
+
+    // MARK: - Workboard
+
+    /// Older decisions are on the Workboard after their job has left the recent list.
+    private func respondOnBoard(approvalID: String, choiceID: String, client: AndyAPIClient) async -> Bool {
+        guard let item = board?.decisions.first(where: { $0.id == approvalID }), item.open else {
+            lastError = "This was already decided."
+            await loadBoard()
+            return false
+        }
+        lastError = nil
+        do {
+            _ = try await client.respondApproval(approvalID: approvalID, choice: choiceID, expectedRevision: String(item.approval.revision))
+            await loadBoard()
+            return true
+        } catch {
+            await loadBoard()
+            lastError = message(for: error)
+            return false
+        }
+    }
+
+    func loadBoard() async {
+        guard connected, capabilities.board else { return }
+        if fixtureMode {
+            var sample = (try? JSONValue.parse(Self.boardFixture)).flatMap { AndyBoard($0) }
+            for index in sample?.decisions.indices ?? 0..<0 {
+                let id = sample?.decisions[index].id
+                if let now = runs.first(where: { $0.approval?.id == id })?.approval { sample?.decisions[index].approval = now }
+            }
+            board = sample
+            return
+        }
+        guard let client else { return }
+        do {
+            let value = try await client.board()
+            guard client === self.client, let next = AndyBoard(value) else { return }
+            board = next
+            boardMissing = false
+        } catch let error as AndyAPIError where error.status == 404 {
+            boardMissing = true
+        } catch let error as AndyAPIError where error.status == 401 && boardOnly {
+            clearSessionState()
+            connectError = error.message
+        } catch {
+            return
+        }
+    }
+
+    func sharedThread(_ id: String) async -> AndySharedThread? {
+        if fixtureMode { return (try? JSONValue.parse(Self.sharedFixture)).flatMap { AndySharedThread($0) } }
+        guard let client, let value = try? await client.board("threads/" + id) else { return nil }
+        return AndySharedThread(value)
+    }
+
+    func share(_ decision: String, with people: [String]) async throws {
+        guard let client else { return }
+        _ = try await client.board("decisions/" + decision + "/people", method: "PUT", body: ["people": .array(people.map { .string($0) })])
+        await loadBoard()
+    }
+
+    /// Gives the new thread's id.
+    func startShared(title: String, words: String, people: [String], about: String?, key: String) async throws -> String {
+        guard let client else { return "bth_plan" }
+        var body: [String: JSONValue] = ["title": .string(title), "text": .string(words), "people": .array(people.map { .string($0) }), "key": .string(key)]
+        if let about { body["decisionId"] = .string(about) }
+        let made = try await client.board("threads", method: "POST", body: body)
+        await loadBoard()
+        return made["thread"]["id"].string
+    }
+
+    func post(_ text: String, to thread: String, asking: Bool, key: String) async throws -> AndySharedThread? {
+        guard let client else { return await sharedThread(thread) }
+        return AndySharedThread(try await client.board("threads/" + thread + "/posts", method: "POST", body: ["text": .string(text), "key": .string(key), "askAndy": .bool(asking)]))
+    }
+
+    func addPeople(_ people: [String], to thread: String) async throws -> AndySharedThread? {
+        guard let client else { return await sharedThread(thread) }
+        return AndySharedThread(try await client.board("threads/" + thread + "/people", method: "PUT", body: ["people": .array(people.map { .string($0) })]))
+    }
+
+    /// Whoever started it, or the owner, deletes it. Anyone else leaves.
+    func leaveShared(_ thread: String) async throws {
+        guard let client else { return }
+        _ = try await client.board("threads/" + thread, method: "DELETE")
+        await loadBoard()
+    }
+
+    private static let boardFixture = #"{"me":"owner","people":[{"id":"owner","name":"Morgan","tier":"owner"},{"id":"usr_sam","name":"Sam","tier":"developer"},{"id":"usr_kit","name":"Kit","tier":"moderator"}],"decisions":[{"id":"apr_release","runId":"run_waiting","threadId":"thr_release","revision":1,"title":"Merge PR #1234 into development?","summary":"Merges the exact tested revision after required checks pass. This does not deploy to production.","status":"pending","createdAt":"2026-12-30T17:00:00Z","targetLabel":"lakesidegamedev/example#1234","choices":[{"id":"approve","label":"Approve","style":"primary","requiresUnlock":true},{"id":"reject","label":"Reject","style":"destructive"}],"places":[{"kind":"app","person":"owner","seen":true},{"kind":"app","person":"usr_sam","seen":false},{"kind":"discord","label":"Studio","url":"https://discord.com/channels/1/2/3"}],"canDecide":true,"sharedWith":["usr_sam"]},{"id":"apr_done","runId":"run_done","threadId":"thr_done","revision":2,"title":"Close the old pull request?","summary":"A newer one replaced it.","status":"approved","createdAt":"2026-12-29T17:00:00Z","choices":[],"places":[{"kind":"app","person":"owner","seen":true},{"kind":"discord","label":"Studio","url":"https://discord.com/channels/1/2/4"}],"decidedBy":{"person":"usr_sam","name":"Sam","where":"discord"},"decidedAt":"2026-12-29T17:05:00Z","canDecide":false,"sharedWith":[]}],"threads":[{"id":"bth_plan","title":"Plan the weekend release","createdBy":"owner","members":["owner","usr_sam","andy"],"updatedAt":"2026-12-30T17:10:00Z","working":false,"unread":true,"last":{"author":"usr_sam","text":"I can test it on Saturday."}}]}"#
+    private static let sharedFixture = #"{"thread":{"id":"bth_plan","title":"Plan the weekend release","createdBy":"owner","members":["owner","usr_sam","andy"],"updatedAt":"2026-12-30T17:10:00Z","working":false,"unread":true,"last":{"author":"usr_sam","text":"I can test it on Saturday."}},"posts":[{"id":"p1","author":"owner","text":"Can we ship this weekend?","at":"2026-12-30T17:00:00Z"},{"id":"p2","author":"andy","text":"Two checks are left. Both should finish tonight.","at":"2026-12-30T17:02:00Z"},{"id":"p3","author":"usr_sam","text":"I can test it on Saturday.","at":"2026-12-30T17:10:00Z"}]}"#
 
     // MARK: - Dashboard
 
@@ -2444,6 +2545,7 @@ final class AndyStore: ObservableObject {
 
     private func loadInitial(ready: Bool = true) async {
         guard ready else { return }
+        if boardOnly { return await loadBoard() }
         async let overview: Void = refreshLiveOverview()
         async let waiting: Void = refreshAlerts()
         async let list: Void = loadCommands()
@@ -2478,6 +2580,7 @@ final class AndyStore: ObservableObject {
     }
 
     private func refreshLiveOverview() async {
+        if boardOnly { return await loadBoard() }
         askedAt = Date()
         guard let client else { return }
         do {
@@ -2975,6 +3078,7 @@ final class AndyStore: ObservableObject {
         )
         let withMain = ProcessInfo.processInfo.arguments.contains("--main-chat")
         connection?.capabilities.mainChat = withMain
+        if ProcessInfo.processInfo.arguments.contains("--board-only") { connection?.capabilities = AndyCapabilities(board: true, chat: false) }
 
         let releaseThread = AndyThread(
             id: "thr_release",

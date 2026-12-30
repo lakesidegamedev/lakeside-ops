@@ -11,6 +11,30 @@ final class AndyStoreTests: XCTestCase {
         return store
     }
 
+    func testTheWorkboardFollowsADecisionAndSaysWhoMadeIt() async throws {
+        let store = fixtures()
+        await store.loadBoard()
+        var board = try XCTUnwrap(store.board)
+        XCTAssertEqual(board.decisions.filter(\.open).map(\.id), ["apr_release"])
+        XCTAssertEqual(board.outcome(board.decisions[1]), "Approved by Sam on Discord")
+        XCTAssertEqual(board.decisions[0].places.compactMap(\.person), ["owner", "usr_sam"])
+        XCTAssertEqual(board.name("owner"), "You")
+        let saved = await store.respond(approvalID: "apr_release", choiceID: "reject")
+        XCTAssertTrue(saved)
+        await store.loadBoard()
+        board = try XCTUnwrap(store.board)
+        XCTAssertFalse(board.decisions.contains(where: \.open))
+        let shared = await store.sharedThread("bth_plan")
+        XCTAssertEqual(shared?.posts.count, 3)
+    }
+
+    func testOnlyAnAccountWithoutConversationsIsBoardOnly() throws {
+        let other = AndyWire.capabilities(try JSONValue.parse(#"{"tools":true,"board":true}"#))
+        XCTAssertTrue(other.board && !other.chat)
+        let old = AndyWire.capabilities(try JSONValue.parse(#"{"dashboard":true}"#))
+        XCTAssertTrue(old.chat && !old.board)
+    }
+
     func testFixturesOpenTheReleaseDecision() {
         let store = fixtures()
         XCTAssertTrue(store.connected)

@@ -205,9 +205,15 @@ struct AndyWidgetGrid: Layout {
 // MARK: - Dashboard
 
 enum AndyThreadsTab: String, CaseIterable, Hashable {
-    case chats, dashboard
+    case chats, board, dashboard
 
-    var title: String { self == .chats ? "Chats" : "Dashboard" }
+    var title: String {
+        switch self {
+        case .chats: return "Chats"
+        case .board: return "Workboard"
+        case .dashboard: return "Dashboard"
+        }
+    }
 }
 
 /// Given its widgets instead of watching the store, so a reply being written

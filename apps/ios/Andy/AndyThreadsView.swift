@@ -19,11 +19,13 @@ struct AndyThreadShelf: Equatable {
     var main: AndyThreadRow?
     var live: [AndyThreadRow] = []
     var earlier: [AndyThreadRow] = []
-    var paged = false
+    /// Only the pages this server has.
+    var tabs: [AndyThreadsTab] = [.chats]
+    var paged: Bool { tabs.count > 1 }
 
     @MainActor
     static func build(from store: AndyStore) -> AndyThreadShelf {
-        var shelf = AndyThreadShelf(paged: store.capabilities.dashboard)
+        var shelf = AndyThreadShelf(tabs: [.chats] + (store.capabilities.board ? [.board] : []) + (store.capabilities.dashboard ? [.dashboard] : []))
         var active: [String: AndyRun] = [:]
         for run in store.runs where run.status.isActive && active[run.threadID] == nil { active[run.threadID] = run }
         for thread in store.threads where !thread.archived {
@@ -58,6 +60,8 @@ struct AndyThreadShelf: Equatable {
 @MainActor
 final class AndyShelfKeeper: ObservableObject {
     @Published private(set) var shelf: AndyThreadShelf
+    @Published private(set) var board: AndyBoard?
+    @Published private(set) var boardMissing = false
     @Published private(set) var widgets: [AndyWidget] = []
     @Published private(set) var widgetsLoaded = false
     @Published private(set) var refreshing: Set<String> = []
@@ -92,10 +96,12 @@ final class AndyShelfKeeper: ObservableObject {
         guard !stale else { return }
         let next = AndyThreadShelf.build(from: store)
         if next != shelf { shelf = next }
+        if store.board != board { board = store.board }
+        if store.boardMissing != boardMissing { boardMissing = store.boardMissing }
     }
 }
 
-/// 0 on Chats, 1 on the dashboard, and everything between while sliding. Only
+/// 0 on Chats, 1 on the next page, and everything between while sliding. Only
 /// the marker watches it.
 @MainActor
 final class AndySlide: ObservableObject {
@@ -132,7 +138,8 @@ struct AndyThreadsView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) {
                     chats.frame(width: area.size.width).id(AndyThreadsTab.chats)
-                    dashboard.frame(width: area.size.width).id(AndyThreadsTab.dashboard)
+                    if keeper.shelf.tabs.contains(.board) { workboard.frame(width: area.size.width).id(AndyThreadsTab.board) }
+                    if keeper.shelf.tabs.contains(.dashboard) { dashboard.frame(width: area.size.width).id(AndyThreadsTab.dashboard) }
                 }
                 .scrollTargetLayout()
                 .background {
@@ -157,7 +164,7 @@ struct AndyThreadsView: View {
         .onChange(of: page) { _, now in
             guard let now else { return }
             settle(on: now)
-            if now == .dashboard, searching { searching = false; query = "" }
+            if now != .chats, searching { searching = false; query = "" }
         }
         .onChange(of: drawer.open) { _, open in
             if open {
@@ -179,7 +186,12 @@ struct AndyThreadsView: View {
             }
         }
         .task(id: "\(tab)-\(scenePhase)-\(drawer.open)") {
-            guard tab == .dashboard, drawer.open, scenePhase == .active else { return }
+            guard tab != .chats, drawer.open, scenePhase == .active else { return }
+            while tab == .board, !Task.isCancelled {
+                await store.loadBoard()
+                try? await Task.sleep(for: .seconds(8))
+            }
+            guard !Task.isCancelled else { return }
             var wait: TimeInterval = 15
             repeat {
                 let before = store.widgets
@@ -195,7 +207,7 @@ struct AndyThreadsView: View {
     private func settle(on tab: AndyThreadsTab) {
         Task {
             try? await Task.sleep(for: .milliseconds(120))
-            let goal: CGFloat = tab == .chats ? 0 : 1
+            let goal = CGFloat(keeper.shelf.tabs.firstIndex(of: tab) ?? 0)
             guard page == tab, abs(slide.value - goal) > 0.98 else { return }
             withAnimation(AndyMotion.settle) { slide.value = goal }
         }
@@ -213,6 +225,14 @@ struct AndyThreadsView: View {
         .scrollDismissesKeyboard(.interactively)
         .refreshable { await store.refreshAll() }
         .environment(\.andyResting, !drawer.showing || tab != .chats)
+    }
+
+    private var workboard: some View {
+        ScrollView {
+            AndyBoardPage(board: keeper.board, missing: keeper.boardMissing, store: store).equatable().modifier(AndyPageFrame(top: top))
+        }
+        .refreshable { await store.loadBoard() }
+        .environment(\.andyResting, !drawer.showing || tab != .board)
     }
 
     private var dashboard: some View {
@@ -240,13 +260,17 @@ struct AndyThreadsView: View {
                     }
                     .transition(.andyPop)
                 }
-                AndyRoundButton(symbol: "plus", label: tab == .chats ? "New conversation" : "New widget", identifier: "andy-threads-new", bright: true) {
-                    if tab == .chats { store.createThread() } else { store.startChat("Make me a widget that shows ") }
+                // The Workboard has its own button beside the shared threads.
+                if tab != .board {
+                    AndyRoundButton(symbol: "plus", label: tab == .chats ? "New conversation" : "New widget", identifier: "andy-threads-new", bright: true) {
+                        if tab == .chats { store.createThread() } else { store.startChat("Make me a widget that shows ") }
+                    }
+                    .transition(.andyPop)
                 }
             }
             .animation(AndyMotion.settle, value: tab)
             if paged {
-                AndyPageTabs(slide: slide, tab: tab) { next in
+                AndyPageTabs(slide: slide, tabs: keeper.shelf.tabs, tab: tab) { next in
                     AndyHaptics.light()
                     withAnimation(AndyMotion.settle) { page = next }
                 }
@@ -272,13 +296,14 @@ struct AndyThreadsView: View {
 /// The marker rides with the finger and stretches as it goes.
 private struct AndyPageTabs: View {
     @ObservedObject var slide: AndySlide
+    let tabs: [AndyThreadsTab]
     let tab: AndyThreadsTab
     let pick: (AndyThreadsTab) -> Void
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(AndyThreadsTab.allCases, id: \.self) { item in
-                let near = 1 - min(1, abs(slide.value - (item == .chats ? 0 : 1)))
+            ForEach(Array(tabs.enumerated()), id: \.element) { index, item in
+                let near = 1 - min(1, abs(slide.value - CGFloat(index)))
                 Button { pick(item) } label: {
                     Text(item.title)
                         .font(.subheadline.weight(.medium))
@@ -294,13 +319,13 @@ private struct AndyPageTabs: View {
         }
         .background {
             GeometryReader { area in
-                let half = area.size.width / 2
-                let at = min(1.04, max(-0.04, slide.value))
-                let stretch = sin(.pi * min(1, max(0, slide.value))) * 22
+                let share = area.size.width / CGFloat(max(1, tabs.count)), last = CGFloat(tabs.count - 1)
+                let at = min(last + 0.04, max(-0.04, slide.value))
+                let stretch = abs(sin(.pi * min(last, max(0, slide.value)))) * 22
                 Capsule().fill(AndyTheme.raised)
                     .overlay(Capsule().strokeBorder(AndyEdge.light, lineWidth: 0.7))
-                    .frame(width: half - 8 + stretch, height: area.size.height - 8)
-                    .offset(x: 4 + at * half - stretch / 2, y: 4)
+                    .frame(width: share - 8 + stretch, height: area.size.height - 8)
+                    .offset(x: 4 + at * share - stretch / 2, y: 4)
             }
         }
         .andyGlass(radius: 21)

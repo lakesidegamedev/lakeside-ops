@@ -18,6 +18,9 @@ struct AndyRootView: View {
                 AndyOrb(size: 150, energy: 0.3)
                     .accessibilityElement()
                     .accessibilityLabel("Connecting to Andy")
+            } else if store.connected, store.boardOnly {
+                AndyVeil(moving: false)
+                AndyBoardOnly()
             } else if store.connected {
                 connected
             } else {

@@ -73,7 +73,7 @@ final class MotionTests: XCTestCase {
         let app = fixtures()
         openPanel(app)
         drag(app, from: CGVector(dx: 0.7, dy: 0.6), to: CGVector(dx: 0.05, dy: 0.6))
-        waitUntilMarked("andy-tab-dashboard", in: app)
+        waitUntilMarked("andy-tab-board", in: app)
         XCTAssertTrue(app.buttons["andy-threads-close"].exists)
         drag(app, from: CGVector(dx: 0.2, dy: 0.6), to: CGVector(dx: 0.95, dy: 0.6))
         waitUntilMarked("andy-tab-chats", in: app)

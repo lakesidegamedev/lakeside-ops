@@ -417,6 +417,10 @@ final class AndyAPIClient {
         try await send(makeRequest(path: "/app/v1/access" + (path.isEmpty ? "" : "/" + path), method: method, body: body, timeout: 20))
     }
 
+    func board(_ path: String = "", method: String = "GET", body: [String: JSONValue]? = nil) async throws -> JSONValue {
+        try await send(makeRequest(path: "/app/v1/board" + (path.isEmpty ? "" : "/" + path), method: method, body: body, timeout: 20))
+    }
+
     func routerStats() async throws -> JSONValue {
         try await send(makeRequest(path: "/app/v1/router/stats", timeout: 20))
     }
@@ -541,7 +545,10 @@ enum AndyWire {
             playerMessages: value["playerMessages"].bool,
             mainChat: value["mainChat"].bool,
             watches: value["watches"].bool,
-            search: value["search"].bool
+            search: value["search"].bool,
+            board: value["board"].bool,
+            // Other people's apps have the Workboard and no conversations.
+            chat: value["chat"].bool || !value["board"].bool
         )
     }
 
