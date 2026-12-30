@@ -74,6 +74,7 @@ final class LaunchTests: XCTestCase {
         app.buttons["andy-open-settings"].tap()
         XCTAssertTrue(app.staticTexts["andy-settings-connection"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["andy-settings-usage"].waitForExistence(timeout: 5))
+        for section in ["plans", "requests", "people"] { XCTAssertTrue(app.staticTexts["andy-settings-\(section)"].waitForExistence(timeout: 5), section) }
         XCTAssertTrue(app.staticTexts["Preview data. No server is connected."].exists)
         attach("settings", app: app)
     }

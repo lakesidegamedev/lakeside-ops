@@ -402,6 +402,21 @@ final class AndyAPIClient {
         try await send(makeRequest(path: "/app/v1/usage", timeout: 20))
     }
 
+    func limitUsage(_ body: [String: JSONValue]) async throws -> JSONValue {
+        try await send(makeRequest(path: "/app/v1/usage/limits", method: "PUT", body: body, timeout: 20))
+    }
+
+    func history(source: String, before: Double?) async throws -> JSONValue {
+        var query = ["limit": "15"]
+        if !source.isEmpty { query["source"] = source }
+        if let before { query["before"] = String(before) }
+        return try await send(makeRequest(path: "/app/v1/history", query: query, timeout: 20))
+    }
+
+    func access(_ path: String = "", method: String = "GET", body: [String: JSONValue]? = nil) async throws -> JSONValue {
+        try await send(makeRequest(path: "/app/v1/access" + (path.isEmpty ? "" : "/" + path), method: method, body: body, timeout: 20))
+    }
+
     func routerStats() async throws -> JSONValue {
         try await send(makeRequest(path: "/app/v1/router/stats", timeout: 20))
     }
