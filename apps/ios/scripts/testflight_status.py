@@ -20,11 +20,16 @@ TARGETS = {
 
 def report_uploads(app_id, label):
     try:
-        uploads = apple.api(f"apps/{app_id}/buildUploads?" + urllib.parse.urlencode({"sort": "-createdDate", "limit": 5}))
+        uploads = apple.api(f"apps/{app_id}/buildUploads?" + urllib.parse.urlencode({"limit": 10}))
     except Exception as exc:
-        print(f"{label} uploads: unavailable ({type(exc).__name__})")
-        return
-    for item in uploads.get("data", []):
+        print(f"{label} uploads: unavailable ({type(exc).__name__}: {exc})")
+        try:
+            uploads = apple.api("buildUploads?" + urllib.parse.urlencode({"filter[app]": app_id, "limit": 10}))
+        except Exception as exc2:
+            print(f"{label} uploads fallback: unavailable ({type(exc2).__name__}: {exc2})")
+            return
+    items = sorted(uploads.get("data", []), key=lambda i: (i.get("attributes") or {}).get("createdDate") or "", reverse=True)
+    for item in items[:6]:
         attrs = item.get("attributes") or {}
         state = attrs.get("state") or {}
         ver = attrs.get("cfBundleShortVersionString") or "?"
