@@ -138,8 +138,8 @@ final class AndyAPIClient {
         return try await client.send(request)
     }
 
-    func me() async throws -> JSONValue {
-        try await send(makeRequest(path: "/app/v1/me"))
+    func me(timeout: TimeInterval? = nil) async throws -> JSONValue {
+        try await send(makeRequest(path: "/app/v1/me", timeout: timeout))
     }
 
     func rotateToken() async throws -> JSONValue {
@@ -172,11 +172,11 @@ final class AndyAPIClient {
         )
     }
 
-    func patchThread(threadID: String, title: String? = nil, archived: Bool? = nil, fullAccess: Bool? = nil) async throws -> JSONValue {
+    func patchThread(threadID: String, title: String? = nil, archived: Bool? = nil, fullAccess: Bool? = nil, extra: [String: JSONValue] = [:]) async throws -> JSONValue {
         guard !threadID.isEmpty, threadID.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else {
             throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid conversation.", retryable: false)
         }
-        var body: [String: JSONValue] = [:]
+        var body = extra
         if let title { body["title"] = .string(title) }
         if let archived { body["archived"] = .bool(archived) }
         if let fullAccess { body["fullAccess"] = .bool(fullAccess) }
@@ -326,6 +326,22 @@ final class AndyAPIClient {
         try await send(makeRequest(path: "/app/v1/models"))
     }
 
+    func widgets() async throws -> JSONValue {
+        try await send(makeRequest(path: "/app/v1/widgets", timeout: 20))
+    }
+
+    func orderWidgets(_ ids: [String]) async throws {
+        _ = try await send(makeRequest(path: "/app/v1/widgets/order", method: "PUT", body: ["ids": .array(ids.map { .string($0) })]))
+    }
+
+    /// One change to one widget: its size, an update now, or its removal.
+    func changeWidget(_ id: String, method: String, action: String = "", body: [String: JSONValue]? = nil) async throws {
+        guard !id.isEmpty, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) else {
+            throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid widget.", retryable: false)
+        }
+        _ = try await send(makeRequest(path: "/app/v1/widgets/\(id)\(action)", method: method, body: body))
+    }
+
     /// Uploads one JPEG and returns its media ID.
     func uploadPhoto(_ data: Data) async throws -> String {
         var request = try makeRequest(path: "/app/v1/media", method: "POST", timeout: 120)
@@ -423,7 +439,8 @@ enum AndyWire {
             speech: value["speech"].bool,
             fullAccess: value["fullAccess"].bool,
             attachments: value["attachments"].bool,
-            steer: value["steer"].bool
+            steer: value["steer"].bool,
+            dashboard: value["dashboard"].bool
         )
     }
 
@@ -502,8 +519,14 @@ enum AndyWire {
             provider: nonempty(value["provider"]),
             reasoningEffort: nonempty(value["reasoningEffort"]),
             goal: value["goal"].object.isEmpty ? nil : Self.goal(value["goal"]),
-            fullAccess: value["fullAccess"].bool
+            fullAccess: value["fullAccess"].bool,
+            effort: AndyEffort(rawValue: value["effort"]["mode"].string)
         )
+    }
+
+    static func route(_ value: JSONValue) -> AndyRoute? {
+        guard let level = AndyEffort(rawValue: value["level"].string) else { return nil }
+        return AndyRoute(level: level, model: nonempty(value["model"]))
     }
 
     static func messageStatus(_ raw: String) -> AndyMessageStatus {
@@ -601,7 +624,8 @@ enum AndyWire {
             resultMessageID: nonempty(value["resultMessageId"]),
             errorMessage: nonempty(value["error"]["message"]),
             progress: value["progress"].array.compactMap { Self.step($0) },
-            approval: value["approval"].object.isEmpty ? nil : Self.approval(value["approval"])
+            approval: value["approval"].object.isEmpty ? nil : Self.approval(value["approval"]),
+            route: Self.route(value["route"])
         )
     }
 

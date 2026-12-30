@@ -39,6 +39,9 @@ struct AndyModelPicker: View {
     @EnvironmentObject private var store: AndyStore
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
+    @State private var expanded: Set<String> = []
+    /// Enough to pick from at a glance. Search and "more" reach the rest.
+    static let shown = 5
 
     private var needle: String { search.trimmingCharacters(in: .whitespaces) }
 
@@ -69,7 +72,7 @@ struct AndyModelPicker: View {
                 .background(AndyTheme.surface, in: Capsule())
                 .padding(.vertical, 14)
                 if needle.isEmpty {
-                    row("Andy's default", value: nil)
+                    row("Automatic", value: nil, detail: "Andy picks")
                     if !favourites.isEmpty {
                         heading("Most used")
                         ForEach(favourites, id: \.self) { value in
@@ -79,8 +82,20 @@ struct AndyModelPicker: View {
                 }
                 ForEach(providers) { provider in
                     heading(provider.name)
-                    ForEach(provider.models, id: \.self) { model in
-                        row(model, value: "\(provider.id)/\(model)")
+                    let all = !needle.isEmpty || expanded.contains(provider.id)
+                    ForEach(all ? provider.models : Array(provider.models.prefix(Self.shown)), id: \.self) { model in
+                        row(AndyFormat.model(model), value: "\(provider.id)/\(model)")
+                    }
+                    if !all, provider.models.count > Self.shown {
+                        Button {
+                            AndyHaptics.light()
+                            withAnimation(.snappy) { _ = expanded.insert(provider.id) }
+                        } label: {
+                            Text("\(provider.models.count - Self.shown) more").font(.footnote.weight(.medium)).foregroundStyle(AndyTheme.muted)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("andy-more-\(provider.id)")
                     }
                 }
                 if providers.isEmpty {

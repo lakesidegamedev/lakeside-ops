@@ -34,6 +34,21 @@ final class AndyStore: ObservableObject {
     @Published var desktopError: String?
     @Published var commands: [AndySlashCommand] = AndySlashCommand.builtIn
     @Published var statusToast: String? = nil
+    /// Andy has not answered for several seconds. Short drops never set this.
+    @Published private(set) var offline = false
+    /// He just came back after a drop the owner saw.
+    @Published private(set) var returned = false
+    @Published private(set) var effortLevels: [AndyEffortLevel] = []
+    @Published var threadsTab = AndyThreadsTab.chats
+    @Published private(set) var widgets: [AndyWidget] = []
+    @Published private(set) var widgetsLoaded = false
+    @Published private(set) var refreshingWidgets: Set<String> = []
+
+    private var probe: Task<Void, Never>?
+    private var offlineHidden = false
+    /// The shown error is only about the connection, so it leaves with it.
+    private var errorIsConnection = false
+    private var orderTask: Task<Void, Never>?
 
     private var toastTask: Task<Void, Never>?
 
@@ -110,17 +125,90 @@ final class AndyStore: ObservableObject {
         desktopSession = nil
         desktopLoading = false
         desktopError = nil
+        probe?.cancel()
+        probe = nil
+        offline = false
+        offlineHidden = false
+        widgets = []
+        widgetsLoaded = false
         fixtureMode = false
         restoring = false
     }
 
+    /// Something the owner asked for did not work, so say so.
     private func failLive(_ error: Error) {
+        if error is CancellationError { return }
         if let api = error as? AndyAPIError, api.status == 401 {
             clearSessionState()
             connectError = api.message
-        } else {
-            lastError = message(for: error)
+            return
         }
+        errorIsConnection = Self.isConnection(error)
+        lastError = errorIsConnection ? "That did not reach Andy. Check your connection and try again." : message(for: error)
+        if errorIsConnection { lostTouch(error) }
+    }
+
+    static func isConnection(_ error: Error) -> Bool {
+        error is URLError || (error as? AndyAPIError)?.code == "network"
+    }
+
+    /// Something in the background did not load. Nothing is shown unless Andy
+    /// stays out of reach, and it goes away by itself when he is back.
+    private func lostTouch(_ error: Error) {
+        if error is CancellationError { return }
+        if let api = error as? AndyAPIError, api.status == 401 { return failLive(error) }
+        guard probe == nil, !fixtureMode else { return }
+        probe = Task { [weak self] in
+            var attempt = 0
+            while !Task.isCancelled {
+                attempt += 1
+                try? await Task.sleep(for: .seconds(attempt == 1 ? 1.5 : 4))
+                guard !Task.isCancelled, let self, let client = self.client else { return }
+                do {
+                    _ = try await client.me(timeout: 6)
+                    self.probe = nil
+                    self.backInTouch()
+                    return
+                } catch {
+                    if Task.isCancelled { return }
+                    if let api = error as? AndyAPIError, api.status == 401 {
+                        self.probe = nil
+                        return self.failLive(error)
+                    }
+                    if attempt >= 2, !self.offlineHidden { self.offline = true }
+                }
+            }
+        }
+    }
+
+    private func backInTouch() {
+        let seen = offline
+        offline = false
+        offlineHidden = false
+        if errorIsConnection, lastError != nil {
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                guard let self, self.errorIsConnection else { return }
+                self.lastError = nil
+            }
+        }
+        if seen {
+            returned = true
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1.6))
+                self?.returned = false
+            }
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            await self.refreshLiveOverview()
+            if let threadID = self.selectedThreadID, self.activeRun(in: threadID) == nil { await self.loadMessages(threadID) }
+        }
+    }
+
+    func dismissOffline() {
+        offlineHidden = true
+        offline = false
     }
 
     var currentThread: AndyThread? {
@@ -165,7 +253,7 @@ final class AndyStore: ObservableObject {
         let host = activeClient.baseURL.host ?? "andy"
         if let me = AndyCache.load("me"), let known = AndyCache.load("threads") {
             applyMe(me, fallbackHost: host)
-            threads = known["items"].array.compactMap(AndyWire.thread)
+            threads = listed(known)
             loadingOverview = true
             connected = true
             restoring = false
@@ -188,6 +276,8 @@ final class AndyStore: ObservableObject {
             if let api = error as? AndyAPIError, api.status == 401 {
                 clearSessionState()
                 connectError = api.message
+            } else if started {
+                lostTouch(error)
             } else {
                 lastError = message(for: error)
             }
@@ -260,6 +350,7 @@ final class AndyStore: ObservableObject {
 
     func clearError() {
         lastError = nil
+        errorIsConnection = false
     }
 
     private func clearLiveData() {
@@ -318,7 +409,7 @@ final class AndyStore: ObservableObject {
     private func applyFixtureOptions(to id: String) {
         guard let index = threads.firstIndex(where: { $0.id == id }) else { return }
         threads[index].model = options.model
-        threads[index].reasoningEffort = options.reasoning
+        threads[index].effort = options.effort
         threads[index].fullAccess = options.fullAccess
         options = AndyThreadOptions()
     }
@@ -337,12 +428,10 @@ final class AndyStore: ObservableObject {
                 threads.insert(thread, at: 0)
             }
             messages[thread.id] = messages[thread.id] ?? []
-            if let model = chosen.model {
-                await applySetting("/model \(model)", threadID: thread.id)
-            }
-            if let reasoning = chosen.reasoning {
-                await applySetting("/reasoning \(reasoning)", threadID: thread.id)
-            }
+            var settings: [String: JSONValue] = [:]
+            if let model = chosen.model { settings["model"] = .string(model) }
+            if let effort = chosen.effort { settings["effort"] = .string(effort.rawValue) }
+            await saveSettings(settings, threadID: thread.id)
             options = AndyThreadOptions()
             if select {
                 selectedThreadID = thread.id
@@ -568,7 +657,7 @@ final class AndyStore: ObservableObject {
 
     var fullAccess: Bool { currentThread?.fullAccess ?? options.fullAccess }
     var chosenModel: String? { currentThread.map(\.model) ?? options.model }
-    var chosenReasoning: String? { currentThread.map(\.reasoningEffort) ?? options.reasoning }
+    var chosenEffort: AndyEffort? { currentThread.map(\.effort) ?? options.effort }
 
     func setModel(_ model: String?) {
         guard let threadID = selectedThreadID else {
@@ -579,30 +668,23 @@ final class AndyStore: ObservableObject {
             threads[index].model = model
             threads[index].provider = nil
         }
-        Task { [weak self] in await self?.applySetting("/model \(model ?? "reset")", threadID: threadID) }
+        Task { [weak self] in await self?.saveSettings(["model": model.map { .string($0) } ?? .null], threadID: threadID) }
     }
 
-    func setReasoning(_ effort: String?) {
+    func setEffort(_ effort: AndyEffort?) {
         guard let threadID = selectedThreadID else {
-            options.reasoning = effort
+            options.effort = effort
             return
         }
-        if let index = threads.firstIndex(where: { $0.id == threadID }) { threads[index].reasoningEffort = effort }
-        Task { [weak self] in await self?.applySetting("/reasoning \(effort ?? "reset")", threadID: threadID) }
+        if let index = threads.firstIndex(where: { $0.id == threadID }) { threads[index].effort = effort }
+        Task { [weak self] in await self?.saveSettings(["effort": .string(effort?.rawValue ?? "auto")], threadID: threadID) }
     }
 
-    /// Changes a setting without adding a line about it to the conversation.
-    private func applySetting(_ command: String, threadID: String) async {
-        if fixtureMode {
-            let count = messages[threadID]?.count ?? 0
-            await runFixtureCommand(command)
-            if let list = messages[threadID], list.count > count { messages[threadID] = Array(list.prefix(count)) }
-            return
-        }
-        guard let client else { return }
+    private func saveSettings(_ settings: [String: JSONValue], threadID: String) async {
+        guard !settings.isEmpty, !fixtureMode, let client else { return }
         do {
-            let value = try await client.executeCommand(threadID: threadID, input: command)
-            if let updated = AndyWire.thread(value["thread"]) { upsertThread(updated) }
+            let value = try await client.patchThread(threadID: threadID, extra: settings)
+            if let updated = AndyWire.thread(value) { upsertThread(updated) }
         } catch {
             failLive(error)
         }
@@ -614,11 +696,16 @@ final class AndyStore: ObservableObject {
             modelProviders = [
                 AndyModelProvider(id: "ollama-cloud", name: "Ollama Cloud", models: ["deepseek-v4.1-flash:1214", "glm-5.2"]),
                 AndyModelProvider(id: "opencode-go", name: "OpenCode Go", models: ["claude-haiku-5-5", "grok-4.7"]),
-                AndyModelProvider(id: "openai-codex", name: "ChatGPT", models: ["gpt-6-luna"])
+                AndyModelProvider(id: "openai-codex", name: "ChatGPT", models: ["gpt-6-luna"]),
+                AndyModelProvider(id: "antigravity", name: "Antigravity", models: ["gemini-4-hydrogen", "gemini-helium", "gemini-neon", "gemini-carbon", "gemini-4-hydrogen-lite", "gemini-argon"])
             ]
+            effortLevels = AndyEffort.allCases.map { AndyEffortLevel(level: $0, model: $0.burns ? "gemini-4-hydrogen" : "deepseek-v4.1-flash:1214") }
             return
         }
         guard let client, let value = try? await client.models() else { return }
+        effortLevels = value["levels"].array.compactMap { row in
+            AndyEffort(rawValue: row["id"].string).map { AndyEffortLevel(level: $0, model: nonempty(row["model"]) ?? value["current"]["model"].string) }
+        }
         modelProviders = value["providers"].array.compactMap { row in
             guard let id = nonempty(row["slug"]) else { return nil }
             let models = row["models"].array.compactMap { nonempty($0) }
@@ -1011,6 +1098,11 @@ final class AndyStore: ObservableObject {
         }
     }
 
+    /// The server has not yet said how much work this message needs.
+    func isDeciding(_ run: AndyRun) -> Bool {
+        run.route == nil && (run.status == .queued || run.status == .running) && (fixtureMode || run.id.hasPrefix("run_pending_"))
+    }
+
     func viewID(_ threadID: String) -> String { viewIDs[threadID] ?? threadID }
 
     /// Puts a new conversation on screen the moment it is sent.
@@ -1020,7 +1112,7 @@ final class AndyStore: ObservableObject {
         let now = Date()
         var thread = AndyThread(id: id, title: title, preview: String(text.prefix(120)), updatedAt: now)
         thread.model = options.model
-        thread.reasoningEffort = options.reasoning
+        thread.effort = options.effort
         thread.fullAccess = options.fullAccess
         threads.insert(thread, at: 0)
         messages[id] = [AndyMessage(id: "msg_first_\(serial)", role: .owner, text: text.isEmpty ? "Sending a photo" : text, at: now, status: .final)]
@@ -1398,11 +1490,93 @@ final class AndyStore: ObservableObject {
                 refreshThreadSummary(thread.id)
             }
             for threadID in queued.keys { releaseQueued(threadID: threadID) }
-        } catch let error as AndyAPIError where error.status == 401 {
-            failLive(error)
         } catch {
+            lostTouch(error)
+        }
+    }
+
+    // MARK: - Dashboard
+
+    func loadWidgets() async {
+        guard connected else { return }
+        if fixtureMode {
+            if !widgetsLoaded { widgets = Self.widgetFixtures }
+            widgetsLoaded = true
             return
         }
+        guard capabilities.dashboard, let client else { return }
+        if !widgetsLoaded, let known = AndyCache.load("widgets") {
+            widgets = known["items"].array.compactMap(AndyWidget.init)
+        }
+        do {
+            let value = try await client.widgets()
+            // A move that is not saved yet wins over the server's older order.
+            guard orderTask == nil else { return }
+            AndyCache.save("widgets", value)
+            let next = value["items"].array.compactMap(AndyWidget.init)
+            for widget in next where widgets.first(where: { $0.id == widget.id })?.updatedAt != widget.updatedAt { refreshingWidgets.remove(widget.id) }
+            if next != widgets { widgets = next }
+            widgetsLoaded = true
+        } catch {
+            lostTouch(error)
+        }
+    }
+
+    func moveWidget(_ id: String, onto target: String) {
+        let next = AndyWidget.moved(id, onto: target, in: widgets)
+        guard next != widgets else { return }
+        widgets = next
+        guard !fixtureMode, let client else { return }
+        orderTask?.cancel()
+        orderTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled, let self else { return }
+            do { try await client.orderWidgets(self.widgets.map(\.id)) } catch { if !Task.isCancelled { self.failLive(error) } }
+            if !Task.isCancelled { self.orderTask = nil }
+        }
+    }
+
+    func resizeWidget(_ id: String, _ size: AndyWidgetSize) {
+        guard let index = widgets.firstIndex(where: { $0.id == id }) else { return }
+        widgets[index].size = size
+        changeWidget(id, method: "PATCH", body: ["size": .string(size.rawValue)])
+    }
+
+    func removeWidget(_ id: String) {
+        widgets.removeAll { $0.id == id }
+        changeWidget(id, method: "DELETE")
+    }
+
+    func refreshWidget(_ id: String) {
+        refreshingWidgets.insert(id)
+        changeWidget(id, method: "POST", action: "/refresh")
+        Task { [weak self] in
+            // The numbers land within a few seconds; look often until they do.
+            for _ in 0..<10 {
+                try? await Task.sleep(for: .seconds(3))
+                guard let self, self.refreshingWidgets.contains(id) else { return }
+                await self.loadWidgets()
+            }
+            self?.refreshingWidgets.remove(id)
+        }
+    }
+
+    private func changeWidget(_ id: String, method: String, action: String = "", body: [String: JSONValue]? = nil) {
+        guard !fixtureMode, let client else { return }
+        Task { [weak self] in
+            do {
+                try await client.changeWidget(id, method: method, action: action, body: body)
+            } catch {
+                self?.failLive(error)
+                await self?.loadWidgets()
+            }
+        }
+    }
+
+    /// Opens a new conversation with these words ready to send.
+    func startChat(_ text: String) {
+        goHome(compose: true)
+        draft = text
     }
 
     func dismissAlert(id: String) async {
@@ -1485,6 +1659,7 @@ final class AndyStore: ObservableObject {
             return
         }
         let now = Date()
+        runs[runIndex].route = AndyRoute(level: threads.first { $0.id == threadID }?.effort ?? (prompt.count > 30 ? .max : .medium), model: nil)
         if let first = runs[runIndex].progress.indices.first {
             runs[runIndex].progress[first].state = .done
             runs[runIndex].progress[first].at = now
@@ -1493,7 +1668,7 @@ final class AndyStore: ObservableObject {
         runs[runIndex].progress.append(AndyProgressStep(id: "step_\(serial)_lookup", label: "Checking the live state", state: .running, at: now))
         runs[runIndex].updatedAt = now
 
-        if simulateLatency { try? await Task.sleep(for: .milliseconds(450)) }
+        if simulateLatency { try? await Task.sleep(for: .milliseconds(AndyMotion.frozen ? 450 : 5000)) }
         guard !Task.isCancelled, let currentIndex = runs.firstIndex(where: { $0.id == runID }), runs[currentIndex].status == .running else {
             runTasks[runID] = nil
             return
@@ -1599,6 +1774,11 @@ final class AndyStore: ObservableObject {
         }
     }
 
+    /// Studio approvals are answered from Home; their chat is not a conversation.
+    private func listed(_ value: JSONValue) -> [AndyThread] {
+        value["items"].array.compactMap(AndyWire.thread).filter { $0.id != Self.studioApprovals }
+    }
+
     private func refreshLiveOverview() async {
         guard let client else { return }
         do {
@@ -1606,7 +1786,7 @@ final class AndyStore: ObservableObject {
             async let runsAnswer = client.runs(status: "recent", limit: 50)
             let (threadsValue, runsValue) = try await (threadsAnswer, runsAnswer)
             // Something typed while this loaded is not on the server's list yet.
-            threads = threads.filter { $0.id.hasPrefix("thr_pending_") } + threadsValue["items"].array.compactMap(AndyWire.thread)
+            threads = threads.filter { $0.id.hasPrefix("thr_pending_") } + listed(threadsValue)
             runs = runs.filter { $0.id.hasPrefix("run_pending_") }
                 + runsValue["items"].array.compactMap(AndyWire.run).sorted { $0.updatedAt > $1.updatedAt }
             AndyCache.save("threads", threadsValue)
@@ -1617,7 +1797,7 @@ final class AndyStore: ObservableObject {
                 refreshThreadSummary(thread.id)
             }
         } catch {
-            failLive(error)
+            lostTouch(error)
         }
     }
 
@@ -1648,7 +1828,8 @@ final class AndyStore: ObservableObject {
             }
             if messages[threadID] != collected { messages[threadID] = collected }
         } catch {
-            failLive(error)
+            // With nothing on screen the owner needs to know why.
+            if messages[threadID]?.isEmpty == false || Self.isConnection(error) { lostTouch(error) } else { failLive(error) }
         }
     }
 
@@ -1703,30 +1884,29 @@ final class AndyStore: ObservableObject {
             var attempt = 0
             while !Task.isCancelled {
                 if attempt > 0 {
-                    self.clearStreamingMessage(runID: runID, threadID: threadID)
-                    try? await Task.sleep(for: .seconds(min(attempt, 4)))
+                    try? await Task.sleep(for: .seconds(min(Double(attempt), 8)))
                     if Task.isCancelled { break }
+                    // After a couple of tries, ask whether it is still going.
+                    if attempt > 2 {
+                        await self.refreshLiveRun(runID: runID, threadID: threadID)
+                        if self.isTerminal(runID: runID) || attempt > 40 { break }
+                    }
+                    self.clearStreamingMessage(runID: runID, threadID: threadID)
                 }
                 do {
                     for try await event in client.runEvents(runID: runID) {
                         if Task.isCancelled { break }
+                        attempt = 0
                         self.applyLiveEvent(event, runID: runID, threadID: threadID)
                     }
                     if Task.isCancelled || self.isTerminal(runID: runID) { break }
                     attempt += 1
-                    if attempt > 3 {
-                        await self.refreshLiveRun(runID: runID, threadID: threadID)
-                        break
-                    }
                 } catch is CancellationError {
                     break
                 } catch {
                     if Task.isCancelled || self.isTerminal(runID: runID) { break }
                     attempt += 1
-                    if attempt > 3 {
-                        self.failLive(error)
-                        break
-                    }
+                    self.lostTouch(error)
                 }
             }
             self.runTasks[runID] = nil
@@ -1744,7 +1924,7 @@ final class AndyStore: ObservableObject {
             await loadMessages(threadID)
             releaseQueued(threadID: threadID)
         } catch {
-            failLive(error)
+            lostTouch(error)
         }
     }
 
@@ -1788,6 +1968,7 @@ final class AndyStore: ObservableObject {
         case "run.started":
             if let index = runs.firstIndex(where: { $0.id == runID }) {
                 if runs[index].status == .queued { runs[index].status = .running }
+                if let route = AndyWire.route(data["route"]) { runs[index].route = route }
                 runs[index].updatedAt = eventAt
             }
             refreshThreadSummary(threadID)
@@ -1865,6 +2046,7 @@ final class AndyStore: ObservableObject {
             touchThread(threadID, at: eventAt)
             refreshThreadSummary(threadID)
             releaseQueued(threadID: threadID)
+            if capabilities.dashboard { Task { [weak self] in await self?.loadWidgets() } }
         case "run.failed":
             guard let index = runs.firstIndex(where: { $0.id == runID }) else { break }
             runs[index].status = .failed
@@ -1938,6 +2120,7 @@ final class AndyStore: ObservableObject {
 
         connected = true
         fixtureMode = true
+        offline = ProcessInfo.processInfo.arguments.contains("--offline")
         connection = AndyConnection(
             serverName: "Andy",
             host: "andy.example",
@@ -2106,7 +2289,8 @@ final class AndyStore: ObservableObject {
                     AndyProgressStep(id: "step_turn_1", label: "Reading the last turn record", state: .done, at: ago(minutes: 1)),
                     AndyProgressStep(id: "step_turn_2", label: "Checking the worker log", state: .running, at: ago(minutes: 0))
                 ],
-                approval: nil
+                approval: nil,
+                route: AndyRoute(level: .high, model: "gemini-4-hydrogen")
             ),
             AndyRun(
                 id: "run_waiting",

@@ -75,6 +75,36 @@ enum AndyShaders {
         float3 hc = mix(mix(float3(0.42, 0.50, 0.64), float3(0.60, 0.72, 0.92), u.energy), amber, u.warm);
         return float4(clamp(c, 0.0, 1.0) * mask + hc * ha, clamp(mask + ha, 0.0, 1.0));
     }
+
+    // Fire hugging a pill 30 points tall whose middle sits 20 points above the
+    // bottom of a view 100 points tall, with embers rising off it.
+    fragment float4 andyFlame(float4 pos [[position]], constant U &u [[buffer(0)]]) {
+        float k = 100.0 / u.R.y, t = u.flow, heat = clamp(u.energy, 0.0, 1.0);
+        float2 p = float2((pos.x - u.R.x * 0.5) * k, (u.R.y - pos.y) * k - 20.0);
+        float wide = u.R.x * k * 0.5 - 28.0;
+        float d = max(0.0, length(float2(max(abs(p.x) - wide, 0.0), p.y)) - 14.0);
+        float a = soft(float2(p.x * 0.050, p.y * 0.030 - t * 1.25) + 40.0);
+        float b = soft(float2(p.x * 0.115 + a * 1.6, p.y * 0.050 - t * 2.2) + 9.0);
+        float up = smoothstep(-6.0, 14.0, p.y);
+        float f = a * 0.55 + b * 0.80 - 0.10 - d / mix(4.5, mix(9.0, 30.0, heat), up) * 0.86;
+        float body = smoothstep(0.0, 0.26, f), core = smoothstep(0.20, 0.62, f);
+        float3 c = mix(float3(0.84, 0.20, 0.06), float3(1.0, 0.47, 0.11), body);
+        c = mix(c, float3(1.0, 0.82, 0.48), core * mix(0.4, 1.0, heat));
+        float edge = smoothstep(-20.0, -16.0, p.y) * smoothstep(wide + 28.0, wide + 23.0, abs(p.x)) * smoothstep(52.0, 38.0, p.y);
+        float lit = smoothstep(0.0, 0.35, heat);
+        float alpha = body * mix(0.70, 0.95, heat) * edge * lit;
+        float3 out = c * alpha;
+        for (int i = 0; i < 10; i++) {
+            float s = hash(float2(float(i), 3.7)), q = hash(float2(float(i), 11.3));
+            float life = fract(t * (0.24 + 0.26 * s) + q * 5.0);
+            float2 at = float2((q * 2.0 - 1.0) * (wide + 8.0) + sin(life * 6.0 + s * 9.0) * 5.0, 12.0 + life * (44.0 + 20.0 * heat));
+            float size = mix(1.25, 0.35, life);
+            float spark = exp(-dot(p - at, p - at) / (size * size)) * smoothstep(0.0, 0.12, life) * (1.0 - life) * smoothstep(0.45, 0.95, heat);
+            out += mix(float3(1.0, 0.84, 0.52), float3(1.0, 0.40, 0.12), life) * spark;
+            alpha = clamp(alpha + spark, 0.0, 1.0);
+        }
+        return float4(out, alpha);
+    }
     """
 }
 
@@ -89,7 +119,7 @@ private final class AndyGPU {
         device = MTLCreateSystemDefaultDevice()
         queue = device?.makeCommandQueue()
         guard let device, let library = try? device.makeLibrary(source: AndyShaders.source, options: nil) else { return }
-        for name in ["andyVeil", "andyOrb"] {
+        for name in ["andyVeil", "andyOrb", "andyFlame"] {
             let descriptor = MTLRenderPipelineDescriptor()
             descriptor.vertexFunction = library.makeFunction(name: "andyVertex")
             descriptor.fragmentFunction = library.makeFunction(name: name)
@@ -195,7 +225,7 @@ private struct AndyShaderView: UIViewRepresentable {
             value.1 += (goal.1 - value.1) * ease * 0.4
             value.2 = goal.2
             current = value
-            let speed = function == "andyOrb" ? 0.18 + 0.5 * Double(value.0) : 0.05 + 0.09 * Double(value.0)
+            let speed = function == "andyFlame" ? 1.05 : function == "andyOrb" ? 0.18 + 0.5 * Double(value.0) : 0.05 + 0.09 * Double(value.0)
             flow += step * speed
             guard let pipeline = AndyGPU.shared.pipeline(function),
                   let pass = view.currentRenderPassDescriptor,
@@ -257,6 +287,38 @@ struct AndyOrb: View {
         if reduceMotion || AndyMotion.frozen || scenePhase != .active || !alive { return 0 }
         // Anything between 30 and 60 shows as uneven steps on the phone's screen.
         return ProcessInfo.processInfo.isLowPowerModeEnabled && liveEnergy == nil ? 30 : 60
+    }
+}
+
+/// Fire around the Effort pill. It catches from nothing and dies back down,
+/// because the shader eases toward whatever heat it is given.
+struct AndyFlame: View {
+    static let above: CGFloat = 65
+    static let below: CGFloat = 5
+    static let aside: CGFloat = 13
+    let heat: Double
+    @State private var caught = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        Group {
+            if AndyGPU.shared.pipeline("andyFlame") != nil {
+                let still = reduceMotion || AndyMotion.frozen || scenePhase != .active
+                AndyShaderView(
+                    function: "andyFlame",
+                    scale: 1,
+                    energy: caught || still ? heat : 0,
+                    warm: 0,
+                    dark: scheme == .dark,
+                    framesPerSecond: still ? 0 : 60
+                )
+            }
+        }
+        .onAppear { caught = true }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

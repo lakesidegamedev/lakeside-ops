@@ -16,8 +16,9 @@ struct AndyCapabilities: Equatable {
     var fullAccess = false
     var attachments = false
     var steer = false
+    var dashboard = false
 
-    static let everything = AndyCapabilities(speech: true, fullAccess: true, attachments: true, steer: true)
+    static let everything = AndyCapabilities(speech: true, fullAccess: true, attachments: true, steer: true, dashboard: true)
 }
 
 /// A photo waiting in the composer. It uploads as soon as it is picked.
@@ -35,7 +36,8 @@ struct AndyAttachment: Identifiable, Equatable {
 /// Choices made before a conversation exists, applied when it is created.
 struct AndyThreadOptions: Equatable {
     var model: String?
-    var reasoning: String?
+    /// Nil lets Andy decide.
+    var effort: AndyEffort?
     var fullAccess = false
 }
 
@@ -160,18 +162,8 @@ struct AndyThread: Identifiable, Equatable {
     var reasoningEffort: String? = nil
     var goal: AndyGoal? = nil
     var fullAccess = false
-
-    var shortModelBadge: String? {
-        var parts: [String] = []
-        if let model, !model.isEmpty {
-            let short = model.split(separator: "/").last.map(String.init) ?? model
-            parts.append(short)
-        }
-        if let reasoningEffort, !reasoningEffort.isEmpty {
-            parts.append(reasoningEffort)
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
+    /// Nil lets Andy decide for each message.
+    var effort: AndyEffort? = nil
 }
 
 enum AndyStepState: Equatable {
@@ -469,6 +461,7 @@ struct AndyRun: Identifiable, Equatable {
     var errorMessage: String? = nil
     var progress: [AndyProgressStep]
     var approval: AndyApproval? = nil
+    var route: AndyRoute? = nil
 }
 
 struct AndyConnection: Equatable {

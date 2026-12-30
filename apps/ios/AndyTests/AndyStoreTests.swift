@@ -197,10 +197,10 @@ final class AndyStoreTests: XCTestCase {
         let store = fixtures()
         store.openThread("thr_brief")
         let count = store.currentMessages.count
-        store.setReasoning("high")
+        store.setEffort(.high)
         store.setModel("openai-codex/gpt-6-luna")
         try await Task.sleep(for: .milliseconds(200))
-        XCTAssertEqual(store.currentThread?.reasoningEffort, "high")
+        XCTAssertEqual(store.currentThread?.effort, .high)
         XCTAssertEqual(store.currentThread?.model, "openai-codex/gpt-6-luna")
         XCTAssertEqual(store.currentMessages.count, count)
     }
@@ -336,5 +336,53 @@ final class AndyStoreTests: XCTestCase {
         let parsedGoal = try XCTUnwrap(AndyWire.goal(goalJSON))
         XCTAssertEqual(parsedGoal.turnsUsed, 2)
         XCTAssertEqual(parsedGoal.subgoals.first?.done, true)
+    }
+
+    func testShortDropsStayQuietAndTheOwnersOwnFailuresDoNot() {
+        XCTAssertTrue(AndyStore.isConnection(URLError(.networkConnectionLost)))
+        XCTAssertTrue(AndyStore.isConnection(AndyAPIError(status: 0, code: "network", message: "", retryable: true)))
+        XCTAssertFalse(AndyStore.isConnection(AndyAPIError(status: 409, code: "conflict", message: "", retryable: false)))
+    }
+
+    func testRouteAndEffortArriveFromTheServer() throws {
+        let thread = try XCTUnwrap(AndyWire.thread(JSONValue.parse(#"{"id":"thr_1","title":"a","effort":{"mode":"medium_high","level":"high"}}"#)))
+        XCTAssertEqual(thread.effort, .mediumHigh)
+        XCTAssertNil(try XCTUnwrap(AndyWire.thread(JSONValue.parse(#"{"id":"thr_1","effort":{"mode":"auto","level":null}}"#))).effort)
+        let run = try XCTUnwrap(AndyWire.run(JSONValue.parse(#"{"id":"run_1","threadId":"thr_1","status":"running","route":{"level":"max","mode":"auto","provider":"antigravity","model":"gemini-4-hydrogen","reasoning":"high"}}"#)))
+        XCTAssertEqual(run.route, AndyRoute(level: .max, model: "gemini-4-hydrogen"))
+    }
+
+    func testTheReelLandsExactlyOnItsAnswer() {
+        let start = Date(timeIntervalSinceReferenceDate: 1000)
+        for index in 0..<5 {
+            for wait in [0.85, 1.13, 2.4] {
+                var motion = AndyReelMotion(count: 5, at: start)
+                let now = start.addingTimeInterval(wait)
+                let before = motion.position(now)
+                motion.land(on: index, at: now)
+                XCTAssertEqual(motion.position(now), before, accuracy: 0.001)
+                let end = motion.position(now.addingTimeInterval(motion.landing))
+                XCTAssertGreaterThan(end, before)
+                XCTAssertEqual(end, end.rounded(), accuracy: 0.0001)
+                XCTAssertEqual(motion.index(Int(end.rounded())), index)
+            }
+        }
+    }
+
+    func testWidgetsParseMoveAndPairUp() async throws {
+        let store = fixtures()
+        await store.loadWidgets()
+        XCTAssertEqual(store.widgets.map(\.id), ["wid_players", "wid_disk", "wid_turns", "wid_tickets", "wid_health"])
+        XCTAssertEqual(store.widgets.map(\.blocks.count), [1, 1, 2, 1, 2])
+        store.moveWidget("wid_turns", onto: "wid_players")
+        XCTAssertEqual(store.widgets.first?.id, "wid_turns")
+        store.moveWidget("wid_turns", onto: "wid_health")
+        XCTAssertEqual(store.widgets.last?.id, "wid_turns")
+        store.resizeWidget("wid_disk", .large)
+        XCTAssertEqual(store.widgets.first { $0.id == "wid_disk" }?.size, .large)
+        store.removeWidget("wid_disk")
+        XCTAssertEqual(store.widgets.count, 4)
+        XCTAssertEqual(AndyWidgetGrid.rows([.small, .small, .medium, .small, .large, .small, .small, .small]), [[0, 1], [2], [3], [4], [5, 6], [7]])
+        XCTAssertEqual(AndyBlockParser.parse("```widget\n{\"id\":\"wid_players\"}\n```"), [.widget("wid_players")])
     }
 }

@@ -4,11 +4,48 @@ import SwiftUI
 /// A chart sized for a phone. The latest value is written out, a finger on the
 /// plot reads any other, and the axes stay out of the way.
 struct AndyChartCard: View {
+    /// Drawn inside a widget: no card of its own, one colour, nothing to touch.
+    struct Embedded: Equatable {
+        let tint: Color
+        let height: CGFloat
+        let axes: Bool
+    }
+
     let chart: AndyChart
+    var embedded: Embedded? = nil
     @State private var touched: Int?
     @State private var showTable = false
+    @Environment(\.andyDrawn) private var drawn
 
     var body: some View {
+        if let embedded {
+            VStack(alignment: .leading, spacing: 9) {
+                switch chart.kind {
+                case .donut: donut
+                case .bar: bars
+                case .line, .area: lines
+                }
+                if embedded.axes, chart.kind != .donut, chart.series.count > 1 { legend }
+            }
+            .mask(alignment: .leading) {
+                // Drawn from left to right as the card arrives.
+                Rectangle().scaleEffect(x: drawn ? 1 : 0, anchor: .leading).padding(-14)
+            }
+            .animation(.easeOut(duration: 1.1).delay(0.12), value: drawn)
+            .animation(.smooth(duration: 0.7), value: chart)
+            .allowsHitTesting(false)
+        } else {
+            card
+        }
+    }
+
+    private func ink(_ series: Int) -> Color {
+        chart.series.count == 1 ? embedded?.tint ?? AndyTheme.series[0] : AndyTheme.series[series]
+    }
+
+    private var axes: Bool { embedded?.axes ?? true }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
             if showTable {
@@ -131,7 +168,7 @@ struct AndyChartCard: View {
                         yStart: .value("Base", range.lowerBound),
                         yEnd: .value("Value", point.value)
                     )
-                    .foregroundStyle(LinearGradient(colors: [AndyTheme.series[0].opacity(0.26), AndyTheme.series[0].opacity(0.02)], startPoint: .top, endPoint: .bottom))
+                    .foregroundStyle(LinearGradient(colors: [ink(0).opacity(0.30), ink(0).opacity(0.01)], startPoint: .top, endPoint: .bottom))
                     .interpolationMethod(.monotone)
                 }
                 LineMark(
@@ -139,7 +176,7 @@ struct AndyChartCard: View {
                     y: .value("Value", point.value),
                     series: .value("Series", point.series)
                 )
-                .foregroundStyle(AndyTheme.series[point.series])
+                .foregroundStyle(ink(point.series))
                 .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
                 .interpolationMethod(.monotone)
             }
@@ -147,24 +184,35 @@ struct AndyChartCard: View {
             if touched != nil {
                 RuleMark(x: .value("When", focus)).foregroundStyle(AndyTheme.border).lineStyle(StrokeStyle(lineWidth: 1))
             }
-            ForEach(points.filter { $0.index == focus }) { point in
+            ForEach(points.filter { $0.index == focus && embedded == nil }) { point in
                 PointMark(x: .value("When", point.index), y: .value("Value", point.value))
                     .foregroundStyle(AndyTheme.series[point.series])
                     .symbolSize(70)
             }
         }
         .chartLegend(.hidden)
+        .chartOverlay { proxy in
+            if embedded != nil {
+                GeometryReader { area in
+                    ForEach(points.filter { $0.index == focus }) { point in
+                        if let frame = proxy.plotFrame, let x = proxy.position(forX: point.index), let y = proxy.position(forY: point.value) {
+                            AndyPulse(tint: ink(point.series)).position(x: area[frame].minX + x, y: area[frame].minY + y)
+                        }
+                    }
+                }
+            }
+        }
         .chartXScale(domain: 0...(chart.x.count - 1))
         .chartYScale(domain: range)
         .chartXAxis {
-            AxisMarks(values: ticks) { mark in
+            AxisMarks(values: axes ? ticks : []) { mark in
                 let index = mark.as(Int.self) ?? 0
                 AxisValueLabel(anchor: index == 0 ? .topLeading : index == chart.x.count - 1 ? .topTrailing : .top) {
                     Text(chart.x[min(index, chart.x.count - 1)]).font(.caption2).foregroundStyle(AndyTheme.muted)
                 }
             }
         }
-        .chartYAxis { valueAxis }
+        .chartYAxis { if axes { valueAxis } }
         .chartXSelection(value: Binding(get: { touched }, set: { next in
             let clamped = next.map { min(max(0, $0), chart.x.count - 1) }
             if clamped != touched {
@@ -172,7 +220,7 @@ struct AndyChartCard: View {
                 touched = clamped
             }
         }))
-        .frame(height: 168)
+        .frame(height: embedded?.height ?? 168)
         .accessibilityLabel(spokenSummary)
     }
 
@@ -224,7 +272,7 @@ struct AndyChartCard: View {
                             HStack(spacing: 7) {
                                 GeometryReader { area in
                                     UnevenRoundedRectangle(topLeadingRadius: 1.5, bottomLeadingRadius: 1.5, bottomTrailingRadius: 4, topTrailingRadius: 4)
-                                        .fill(AndyTheme.series[number])
+                                        .fill(ink(number))
                                         .frame(width: max(3, area.size.width * abs(value) / top))
                                 }
                                 .frame(height: 9)
@@ -249,11 +297,11 @@ struct AndyChartCard: View {
                     y: .value("Value", point.value),
                     width: chart.series.count > 1 ? .automatic : .fixed(min(24, 200 / CGFloat(chart.x.count)))
                 )
-                .foregroundStyle(AndyTheme.series[point.series].opacity(touched == nil || touched == point.index ? 1 : 0.4))
+                .foregroundStyle(ink(point.series).opacity(touched == nil || touched == point.index ? 1 : 0.4))
                 .position(by: .value("Series", point.series))
                 .clipShape(UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4))
                 .annotation(position: .top, spacing: 4) {
-                    if chart.series.count == 1, chart.x.count <= 6, touched == nil {
+                    if chart.series.count == 1, chart.x.count <= 6, touched == nil, axes {
                         Text(chart.label(point.value)).font(.caption2.weight(.medium)).monospacedDigit()
                     }
                 }
@@ -263,7 +311,7 @@ struct AndyChartCard: View {
         .chartLegend(.hidden)
         .chartXScale(domain: chart.x.indices.map(String.init))
         .chartXAxis {
-            AxisMarks(values: chart.x.indices.map(String.init)) { mark in
+            AxisMarks(values: axes ? chart.x.indices.map(String.init) : []) { mark in
                 let index = Int(mark.as(String.self) ?? "") ?? 0
                 if chart.x.count <= 8 || ticks.contains(index) {
                     AxisValueLabel {
@@ -272,7 +320,7 @@ struct AndyChartCard: View {
                 }
             }
         }
-        .chartYAxis { valueAxis }
+        .chartYAxis { if axes { valueAxis } }
         .chartXSelection(value: Binding(get: { touched.map(String.init) }, set: { next in
             let index = next.flatMap(Int.init)
             if index != touched {
@@ -280,7 +328,7 @@ struct AndyChartCard: View {
                 touched = index
             }
         }))
-        .frame(height: 178)
+        .frame(height: embedded?.height ?? 178)
         .accessibilityLabel(spokenSummary)
     }
 
@@ -288,7 +336,7 @@ struct AndyChartCard: View {
 
     /// Up to five shades of one colour, so a part never looks like a series.
     private func shade(_ index: Int) -> Color {
-        AndyTheme.series[0].opacity(1 - Double(index) * (0.76 / Double(max(1, chart.x.count - 1))))
+        ink(0).opacity(1 - Double(index) * (0.76 / Double(max(1, chart.x.count - 1))))
     }
 
     private var donut: some View {
@@ -301,7 +349,7 @@ struct AndyChartCard: View {
                     .foregroundStyle(shade(index))
             }
             .chartLegend(.hidden)
-            .frame(width: 122, height: 122)
+            .frame(width: embedded == nil ? 122 : 92, height: embedded == nil ? 122 : 92)
             .accessibilityLabel(spokenSummary)
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(chart.x.enumerated()), id: \.offset) { index, name in

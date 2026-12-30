@@ -52,6 +52,12 @@ enum AndyHaptics {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
+    /// The faintest tap, for a reel or a card passing a slot.
+    static func tick() {
+        guard !AndyMotion.frozen else { return }
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+
     static func medium() {
         guard !AndyMotion.frozen else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -64,8 +70,9 @@ enum AndyHaptics {
 }
 
 enum AndyMotion {
-    static let frozen = ProcessInfo.processInfo.arguments.contains("--uitest-fixtures")
-        || ProcessInfo.processInfo.arguments.contains("--fixtures")
+    static let frozen = (ProcessInfo.processInfo.arguments.contains("--uitest-fixtures")
+        || ProcessInfo.processInfo.arguments.contains("--fixtures"))
+        && !ProcessInfo.processInfo.arguments.contains("--moving")
     static let frozenPhase: Double = 0.6
 
     static func phase(_ date: Date, period: Double) -> Double {

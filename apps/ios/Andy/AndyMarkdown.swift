@@ -74,6 +74,8 @@ private struct AndyBlockView: View, Equatable {
             AndyStatsCard(stats: stats)
         case .choice(let choice):
             AndyChoiceCard(choice: choice, onChoose: onChoose)
+        case .widget(let id):
+            AndyWidgetInline(id: id)
         case .pending(let kind):
             HStack(spacing: 9) {
                 AndySpinner(size: 13)
@@ -100,6 +102,7 @@ private struct AndyBlockView: View, Equatable {
         case "chart": return "Drawing a chart"
         case "stats": return "Adding the figures"
         case "ask": return "One question"
+        case "widget": return "Placing the widget"
         case "table": return "Laying out a table"
         default: return "Loading an image"
         }

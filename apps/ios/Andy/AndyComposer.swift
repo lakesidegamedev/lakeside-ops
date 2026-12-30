@@ -17,6 +17,8 @@ struct AndyComposer: View {
     @State private var showCamera = false
     @State private var showModels = false
     @State private var showLibrary = false
+    @State private var showEffort = false
+    @State private var glow: AndyEffort?
     @State private var sending = false
     @FocusState private var typing: Bool
 
@@ -30,7 +32,12 @@ struct AndyComposer: View {
 
     var body: some View {
         VStack(spacing: 9) {
-            if let problem = store.lastError ?? voice.problem { notice(problem) }
+            if let problem = store.lastError ?? voice.problem {
+                notice(problem).transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .scale(scale: 0.9).combined(with: .opacity)))
+            } else if store.offline || store.returned {
+                AndyReconnecting(back: store.returned) { store.dismissOffline() }
+                    .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .scale(scale: 0.9).combined(with: .opacity)))
+            }
             if let threadID, let next = store.queued[threadID] { queuedRow(next, threadID: threadID) }
             if drafts[threadID].hasPrefix("/") {
                 AndySlashPalette(query: drafts[threadID], commands: store.commands) { completed, submit in
@@ -45,6 +52,8 @@ struct AndyComposer: View {
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
         .animation(.snappy(duration: 0.28), value: showBelt)
+        .animation(.spring(duration: 0.4, bounce: 0.22), value: store.lastError ?? voice.problem)
+        .animation(.spring(duration: 0.4, bounce: 0.22), value: store.offline || store.returned)
         .animation(.snappy(duration: 0.22), value: photos)
         .onChange(of: store.focusComposerToken) { _, _ in
             guard threadID == store.selectedThreadID else { return }
@@ -57,6 +66,7 @@ struct AndyComposer: View {
         .onChange(of: picked) { _, items in take(items) }
         .photosPicker(isPresented: $showLibrary, selection: $picked, maxSelectionCount: 4, matching: .images)
         .sheet(isPresented: $showModels) { AndyModelPicker().environmentObject(store) }
+        .sheet(isPresented: $showEffort) { AndyEffortSheet().environmentObject(store) }
         .fullScreenCover(isPresented: $showCamera) {
             AndyCamera { image in
                 showCamera = false
@@ -99,10 +109,24 @@ struct AndyComposer: View {
             .padding(7)
         }
         .andyGlass(radius: 29)
+        .overlay { spill }
+        .animation(.smooth(duration: 0.8), value: glow)
+    }
+
+    /// Light from the Effort pill falling on the glass around it.
+    private var spill: some View {
+        let shape = RoundedRectangle(cornerRadius: 29, style: .continuous)
+        let tint = glow?.tint ?? .clear
+        let heat = glow?.heat ?? 0
+        return shape
+            .strokeBorder(RadialGradient(colors: [tint.opacity(0.95 * heat), tint.opacity(0.25 * heat), .clear], center: .init(x: 0.7, y: 0.1), startRadius: 0, endRadius: 250), lineWidth: 1.4)
+            .background { shape.fill(RadialGradient(colors: [tint.opacity(0.20 * heat), .clear], center: .init(x: 0.7, y: 0.4), startRadius: 0, endRadius: 190)) }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private var hint: String {
-        if busy { return store.capabilities.steer ? "Steer Andy while he works" : "Say what comes next" }
+        if busy { return store.capabilities.steer ? "Steer Andy" : "What next?" }
         if waiting { return "Reply, or decide above" }
         return placeholder
     }
@@ -111,6 +135,7 @@ struct AndyComposer: View {
         let empty = trimmed.isEmpty && photos.isEmpty
         if busy || waiting {
             if empty {
+                if busy { effortPill }
                 if let run {
                     round("stop.fill", "Stop", identifier: "andy-stop", quiet: true) {
                         AndyHaptics.medium()
@@ -126,7 +151,7 @@ struct AndyComposer: View {
                 round(store.capabilities.steer ? "bolt.fill" : "text.append", store.capabilities.steer ? "Steer now" : "Send when he is done", identifier: "andy-send") { send() }
             }
         } else if empty {
-            modelPill
+            effortPill
             mic
         } else {
             round("arrow.up", "Send", identifier: "andy-send") { send() }
@@ -135,34 +160,15 @@ struct AndyComposer: View {
         }
     }
 
-    private var shortModel: String {
-        let name = store.chosenModel.map(AndyFormat.model) ?? "Default"
-        return name.count > 15 ? name.prefix(14) + "…" : name
-    }
-
-    /// The model that answers next, one tap from changing it.
-    private var modelPill: some View {
-        Button {
-            AndyHaptics.light()
-            showModels = true
-        } label: {
-            HStack(spacing: 4) {
-                Text(shortModel).lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .semibold))
-            }
-            .font(.footnote)
-            .foregroundStyle(AndyTheme.muted)
-            .padding(.horizontal, 10)
-            .frame(height: 30)
-            .background(AndyTheme.raised, in: Capsule())
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .fixedSize(horizontal: true, vertical: false)
-        .accessibilityLabel("Model")
-        .accessibilityValue(store.chosenModel.map(AndyFormat.model) ?? "Default")
-        .accessibilityIdentifier("andy-model-pill")
+    /// How hard Andy works, one tap from changing it.
+    private var effortPill: some View {
+        AndyEffortPill(
+            fixed: store.chosenEffort,
+            level: run?.route?.level,
+            deciding: run.map(store.isDeciding) ?? false,
+            working: busy,
+            light: { glow = $0 }
+        ) { showEffort = true }
     }
 
     private var mic: some View {
@@ -246,7 +252,7 @@ struct AndyComposer: View {
     }
 
     private func notice(_ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(spacing: 10) {
             Text(text).font(.footnote).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             if voice.needsSettings, store.lastError == nil, let url = URL(string: UIApplication.openSettingsURLString) {
@@ -256,16 +262,17 @@ struct AndyComposer: View {
                 store.clearError()
                 voice.dismissProblem()
             } label: {
-                Image(systemName: "xmark").font(.caption.weight(.medium)).frame(width: 30, height: 30).contentShape(Rectangle())
+                Image(systemName: "xmark").font(.caption.weight(.medium)).frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss")
+            .accessibilityIdentifier("andy-error-dismiss")
         }
         .padding(.leading, 16)
-        .padding(.trailing, 6)
-        .padding(.vertical, 6)
+        .padding(.trailing, 2)
         .foregroundStyle(AndyTheme.danger)
-        .andyGlass(radius: 20)
+        .andyGlass(radius: 22)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("andy-error")
     }
 
@@ -361,7 +368,7 @@ struct AndyComposer: View {
                     Spacer(minLength: 8)
                     Button { showModels = true } label: {
                         HStack(spacing: 6) {
-                            Text(store.chosenModel.map(AndyFormat.model) ?? "Default").lineLimit(1).truncationMode(.middle)
+                            Text(store.chosenModel.map(AndyFormat.model) ?? "Automatic").lineLimit(1).truncationMode(.middle)
                             Image(systemName: "chevron.right").font(.caption2)
                         }
                         .font(.footnote)
@@ -378,7 +385,18 @@ struct AndyComposer: View {
                     Image(systemName: "gauge.with.dots.needle.67percent").frame(width: 24)
                     Text("Effort").font(.callout.weight(.medium))
                     Spacer(minLength: 8)
-                    effort
+                    Button { showEffort = true } label: {
+                        HStack(spacing: 6) {
+                            Text(store.chosenEffort?.name ?? "Auto").foregroundStyle(store.chosenEffort?.tint ?? AndyTheme.muted)
+                            Image(systemName: "chevron.right").font(.caption2)
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(AndyTheme.muted)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("andy-tool-effort")
                 }
                 .frame(minHeight: 52)
                 if store.capabilities.fullAccess {
@@ -418,30 +436,6 @@ struct AndyComposer: View {
     }
 
     private var line: some View { Rectangle().fill(AndyTheme.hairline).frame(height: 0.7) }
-
-    private var effort: some View {
-        HStack(spacing: 0) {
-            ForEach([("low", "Low"), ("medium", "Med"), ("high", "High"), ("max", "Max")], id: \.0) { value, name in
-                let on = store.chosenReasoning == value
-                Button {
-                    AndyHaptics.light()
-                    store.setReasoning(on ? nil : value)
-                } label: {
-                    Text(name)
-                        .font(.footnote.weight(on ? .semibold : .regular))
-                        .foregroundStyle(on ? AndyTheme.onPrimary : AndyTheme.muted)
-                        .frame(width: 46, height: 32)
-                        .background { if on { Capsule().fill(AndyTheme.primary) } }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-        }
-        .padding(3)
-        .background(AndyTheme.raised, in: Capsule())
-        .accessibilityIdentifier("andy-tool-effort")
-    }
 
     private func tile(_ symbol: String, _ name: String, _ identifier: String, action: @escaping () -> Void) -> some View {
         Button {
@@ -521,6 +515,41 @@ private struct AndyCamera: UIViewControllerRepresentable {
         }
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { done(nil) }
+    }
+}
+
+/// Andy is out of reach. It says so quietly, and says when he is back.
+private struct AndyReconnecting: View {
+    let back: Bool
+    let hide: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                if back {
+                    Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(AndyTheme.healthy).transition(.scale(scale: 0.2).combined(with: .opacity))
+                } else {
+                    AndySpinner(size: 15).transition(.opacity)
+                }
+            }
+            .frame(width: 16, height: 16)
+            Text(back ? "Andy is back" : "Reconnecting to Andy").font(.footnote).foregroundStyle(AndyTheme.muted).id(back).transition(.blurReplace)
+            if back {
+                Color.clear.frame(width: 4, height: 44)
+            } else {
+                Button(action: hide) {
+                    Image(systemName: "xmark").font(.caption.weight(.medium)).foregroundStyle(AndyTheme.muted).frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss")
+                .accessibilityIdentifier("andy-offline-dismiss")
+            }
+        }
+        .padding(.leading, 16)
+        .andyGlass(radius: 22)
+        .animation(.spring(duration: 0.4, bounce: 0.3), value: back)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("andy-offline")
     }
 }
 

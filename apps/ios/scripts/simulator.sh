@@ -4,7 +4,7 @@ scheme="${1:?scheme required}"
 case "$scheme" in
   LakesideOps) ;;
   Andy)
-    test_args=(test -only-testing:AndyTests -only-testing:AndyUITests)
+    test_args=(test -only-testing:AndyTests -only-testing:AndyUITests/LaunchTests)
     ;;
   *) exit 2 ;;
 esac
@@ -46,4 +46,16 @@ xcodebuild "${test_args[@]}" -project LakesideOps.xcodeproj -scheme "$scheme" \
   -destination "platform=iOS Simulator,id=$simulator_id" \
   -derivedDataPath "build/$scheme" -resultBundlePath "build/$scheme.xcresult" \
   "${retry_args[@]}" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
+if [[ "$scheme" == "Andy" ]]; then
+  # A recording with every animation on, to be watched by eye. It never decides the result.
+  xcrun simctl boot "$simulator_id" 2>/dev/null || true
+  mkdir -p build/Andy-screenshots
+  xcrun simctl io "$simulator_id" recordVideo --codec h264 --force build/Andy-motion.mp4 &
+  recorder=$!
+  xcodebuild test-without-building -project LakesideOps.xcodeproj -scheme Andy \
+    -destination "platform=iOS Simulator,id=$simulator_id" -derivedDataPath build/Andy \
+    -only-testing:AndyUITests/MotionTests -parallel-testing-enabled NO > build/Andy-motion.log 2>&1 || echo "motion recording run did not finish cleanly"
+  kill -INT "$recorder" || true
+  wait "$recorder" || true
+fi
 python3 scripts/verify-native.py "build/$scheme/Build/Products/Debug-iphonesimulator/$scheme.app" "$scheme"

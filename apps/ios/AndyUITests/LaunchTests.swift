@@ -139,10 +139,14 @@ final class LaunchTests: XCTestCase {
         let app = fixtureApp()
         open("thr_brief", in: app)
         XCTAssertFalse(app.buttons["Latest"].exists)
-        app.buttons["andy-model-pill"].tap()
+        app.buttons["andy-effort-pill"].tap()
+        XCTAssertTrue(app.buttons["andy-effort-high"].waitForExistence(timeout: 5))
+        attach("effort", app: app)
+        app.buttons["andy-effort-model"].tap()
         let model = app.buttons["andy-model-opencode-go/grok-4.7"]
         XCTAssertTrue(model.waitForExistence(timeout: 5))
         model.tap()
+        app.buttons["andy-sheet-done"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["grok-4.7"].firstMatch.waitForExistence(timeout: 5))
         attach("model-in-chat", app: app)
         app.buttons["andy-thread-menu"].tap()
@@ -213,6 +217,35 @@ final class LaunchTests: XCTestCase {
         let reply = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "I checked the current state")).firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["andy-new-chat"].exists)
+    }
+
+    func testDashboardHoldsWidgetsAndChoosingEffortSticks() {
+        let app = fixtureApp()
+        app.buttons["andy-threads"].tap()
+        XCTAssertTrue(app.buttons["andy-tab-dashboard"].waitForExistence(timeout: 5))
+        app.buttons["andy-tab-dashboard"].tap()
+        XCTAssertTrue(any("andy-widget-wid_turns", in: app).waitForExistence(timeout: 5))
+        attach("dashboard", app: app)
+        any("andy-widget-wid_players", in: app).tap()
+        XCTAssertTrue(app.buttons["andy-send"].waitForExistence(timeout: 5))
+        open("thr_turn", in: app)
+        attach("effort-high", app: app)
+        XCTAssertEqual(app.buttons["andy-effort-pill"].value as? String, "High")
+        open("thr_brief", in: app)
+        app.buttons["andy-effort-pill"].tap()
+        XCTAssertTrue(app.buttons["andy-effort-max"].waitForExistence(timeout: 5))
+        app.buttons["andy-effort-max"].tap()
+        XCTAssertTrue(app.buttons["andy-tools"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["andy-effort-pill"].value as? String, "Max")
+    }
+
+    func testTheReconnectingNoteCanBeDismissed() {
+        let app = fixtureApp(extra: ["--offline"])
+        let close = app.buttons["andy-offline-dismiss"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        attach("offline", app: app)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
     }
 
     private func attach(_ name: String, app: XCUIApplication) {

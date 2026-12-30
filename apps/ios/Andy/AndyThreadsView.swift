@@ -6,7 +6,12 @@ struct AndyThreadsView: View {
     @EnvironmentObject private var store: AndyStore
     @State private var searching = false
     @State private var query = ""
+    @State private var page: AndyThreadsTab? = .chats
+    /// 0 on Chats, 1 on the dashboard, and everything between while sliding.
+    @State private var slide: CGFloat = 0
+    @State private var top: CGFloat = 110
     @FocusState private var focused: Bool
+    @Environment(\.scenePhase) private var scenePhase
 
     private var live: [AndyThread] {
         store.threads.filter { !$0.archived && store.activeRun(in: $0.id) != nil }.sorted { rank($0) < rank($1) }
@@ -29,6 +34,45 @@ struct AndyThreadsView: View {
     }
 
     var body: some View {
+        GeometryReader { area in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    chats.frame(width: area.size.width).id(AndyThreadsTab.chats)
+                    dashboard.frame(width: area.size.width).id(AndyThreadsTab.dashboard)
+                }
+                .scrollTargetLayout()
+                .background {
+                    GeometryReader { pages in
+                        Color.clear.preference(key: AndyPageSlide.self, value: -pages.frame(in: .named("andy-pages")).minX / max(1, area.size.width))
+                    }
+                }
+            }
+            .coordinateSpace(name: "andy-pages")
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $page)
+            .scrollDisabled(!store.capabilities.dashboard)
+            .onPreferenceChange(AndyPageSlide.self) { slide = $0 }
+        }
+        .ignoresSafeArea(.container, edges: .bottom)
+        .overlay(alignment: .top) { header.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { top = $0 } }
+        .background { AndyVeil(energy: live.isEmpty ? 0 : 0.25) }
+        .foregroundStyle(AndyTheme.text)
+        .onAppear { page = store.capabilities.dashboard ? store.threadsTab : .chats }
+        .onChange(of: page) { _, now in
+            guard let now, now != store.threadsTab else { return }
+            store.threadsTab = now
+            if now == .dashboard, searching { searching = false; query = "" }
+        }
+        .task(id: "\(store.threadsTab)-\(scenePhase)") {
+            guard store.threadsTab == .dashboard, scenePhase == .active else { return }
+            repeat {
+                await store.loadWidgets()
+                try? await Task.sleep(for: .seconds(15))
+            } while !Task.isCancelled
+        }
+    }
+
+    private var chats: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 cards
@@ -41,17 +85,18 @@ struct AndyThreadsView: View {
                 }
                 .buttonStyle(AndyPill(solid: false, wide: true))
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 30)
-            .frame(maxWidth: 640)
-            .frame(maxWidth: .infinity)
+            .modifier(AndyPageFrame(top: top))
         }
         .scrollDismissesKeyboard(.interactively)
         .refreshable { await store.refreshAll() }
-        .safeAreaInset(edge: .top, spacing: 0) { header }
-        .background { AndyVeil(energy: live.isEmpty ? 0 : 0.25) }
-        .foregroundStyle(AndyTheme.text)
+    }
+
+    private var dashboard: some View {
+        ScrollView {
+            AndyDashboard(visible: store.threadsTab == .dashboard).modifier(AndyPageFrame(top: top))
+        }
+        .refreshable { await store.loadWidgets() }
+        .accessibilityIdentifier("andy-dashboard")
     }
 
     private var header: some View {
@@ -60,13 +105,20 @@ struct AndyThreadsView: View {
                 AndyRoundButton(symbol: "chevron.left", label: "Back", identifier: "andy-threads-close") { store.panel = nil }
                 Text("Threads").font(.system(size: 28, weight: .regular)).tracking(-0.8).padding(.leading, 4)
                 Spacer()
-                AndyRoundButton(symbol: searching ? "xmark" : "magnifyingglass", label: searching ? "Close search" : "Search", identifier: "andy-threads-search") {
-                    withAnimation(.snappy) { searching.toggle() }
-                    query = ""
-                    focused = searching
+                if store.threadsTab == .chats {
+                    AndyRoundButton(symbol: searching ? "xmark" : "magnifyingglass", label: searching ? "Close search" : "Search", identifier: "andy-threads-search") {
+                        withAnimation(.snappy) { searching.toggle() }
+                        query = ""
+                        focused = searching
+                    }
+                    .transition(.scale(scale: 0.4).combined(with: .opacity))
                 }
-                AndyRoundButton(symbol: "plus", label: "New conversation", identifier: "andy-threads-new", bright: true) { store.createThread() }
+                AndyRoundButton(symbol: "plus", label: store.threadsTab == .chats ? "New conversation" : "New widget", identifier: "andy-threads-new", bright: true) {
+                    if store.threadsTab == .chats { store.createThread() } else { store.startChat("Make me a widget that shows ") }
+                }
             }
+            .animation(.spring(duration: 0.35, bounce: 0.25), value: store.threadsTab)
+            if store.capabilities.dashboard { tabs }
             if searching {
                 TextField("Search titles and replies", text: $query)
                     .focused($focused)
@@ -81,6 +133,40 @@ struct AndyThreadsView: View {
         .padding(.top, 2)
         .padding(.bottom, 8)
         .background { AndyHeaderFade() }
+    }
+
+    /// The marker rides with the finger and stretches as it goes.
+    private var tabs: some View {
+        HStack(spacing: 0) {
+            ForEach(AndyThreadsTab.allCases, id: \.self) { tab in
+                let near = 1 - min(1, abs(slide - (tab == .chats ? 0 : 1)))
+                Button {
+                    AndyHaptics.light()
+                    withAnimation(.spring(duration: 0.48, bounce: 0.16)) { page = tab }
+                } label: {
+                    Text(tab.title)
+                        .font(.subheadline.weight(.medium))
+                        .opacity(0.6 + 0.4 * near)
+                        .frame(maxWidth: .infinity, minHeight: 42)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(store.threadsTab == tab ? .isSelected : [])
+                .accessibilityIdentifier("andy-tab-\(tab.rawValue)")
+            }
+        }
+        .background {
+            GeometryReader { area in
+                let half = area.size.width / 2
+                let at = min(1.04, max(-0.04, slide))
+                let stretch = sin(.pi * min(1, max(0, slide))) * 26
+                Capsule().fill(AndyTheme.raised)
+                    .overlay(Capsule().strokeBorder(AndyEdge.light, lineWidth: 0.7))
+                    .frame(width: half - 8 + stretch, height: area.size.height - 8)
+                    .offset(x: 4 + at * half - stretch / 2, y: 4)
+            }
+        }
+        .andyGlass(radius: 21)
     }
 
     @ViewBuilder private var cards: some View {
@@ -151,12 +237,13 @@ struct AndyThreadsView: View {
             VStack(alignment: .leading, spacing: 0) {
                 if !live.isEmpty { Text("Earlier").font(.footnote).foregroundStyle(AndyTheme.muted).padding(.bottom, 6) }
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(items) { thread in
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, thread in
                         Button {
                             AndyHaptics.light()
                             store.openThread(thread.id)
                         } label: { line(thread) }
                         .buttonStyle(.plain)
+                        .modifier(AndyArrive(index: index))
                         .contextMenu { menu(thread) }
                         .accessibilityIdentifier("andy-thread-\(thread.id)")
                     }
@@ -192,5 +279,23 @@ struct AndyThreadsView: View {
             Button("Stop", systemImage: "stop.fill", role: .destructive) { store.stop(runID: run.id) }
         }
         Button("Archive", systemImage: "archivebox", role: .destructive) { Task { await store.archiveThread(thread.id) } }
+    }
+}
+
+private struct AndyPageSlide: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+private struct AndyPageFrame: ViewModifier {
+    let top: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 16)
+            .padding(.top, top + 6)
+            .padding(.bottom, 50)
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
     }
 }

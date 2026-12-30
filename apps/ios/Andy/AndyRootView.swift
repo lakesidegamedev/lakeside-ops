@@ -79,7 +79,6 @@ struct AndyRootView: View {
             if store.panel == .threads {
                 AndyThreadsView()
                     .transition(reduceMotion ? .opacity : .move(edge: .leading))
-                    .gesture(DragGesture(minimumDistance: 24).onEnded { if $0.translation.width < -70, abs($0.translation.height) < 60 { store.panel = nil } })
                     .zIndex(3)
             }
             if voice.active, !voice.docked {

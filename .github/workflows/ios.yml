@@ -137,6 +137,8 @@ jobs:
           path: |
             apps/ios/build/Andy.xcresult
             apps/ios/build/Andy-screenshots
+            apps/ios/build/Andy-motion.mp4
+            apps/ios/build/Andy-motion.log
           if-no-files-found: warn
 
   testflight:

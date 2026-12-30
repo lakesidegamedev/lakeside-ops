@@ -147,3 +147,104 @@ final class AndyScrollMemory {
     var touching = false
     var gap: CGFloat = 0
 }
+
+/// A message just sent leaves the box and springs up into place.
+struct AndyLaunchUp: ViewModifier {
+    let on: Bool
+    let at: Date
+    @State private var landed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var flies: Bool { on && !reduceMotion && !AndyMotion.frozen && Date().timeIntervalSince(at) < 0.35 }
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(x: landed ? 1 : 1.12, y: landed ? 1 : 0.82, anchor: .bottomTrailing)
+            .offset(y: landed ? 0 : 74)
+            .blur(radius: landed ? 0 : 3)
+            .opacity(landed ? 1 : 0.2)
+            .onAppear {
+                guard !landed else { return }
+                if flies { withAnimation(.spring(duration: 0.52, bounce: 0.3)) { landed = true } } else { landed = true }
+            }
+    }
+}
+
+private struct AndyDrawnKey: EnvironmentKey { static let defaultValue = true }
+
+extension EnvironmentValues {
+    /// False until a card has arrived, so what is on it can draw itself then.
+    var andyDrawn: Bool {
+        get { self[AndyDrawnKey.self] }
+        set { self[AndyDrawnKey.self] = newValue }
+    }
+}
+
+/// Cards tip up into place one after another the first time they are seen.
+struct AndyArrive: ViewModifier {
+    let index: Int
+    var visible = true
+    @State private var here = AndyMotion.frozen
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.andyDrawn, here)
+            .opacity(here ? 1 : 0)
+            .scaleEffect(here || reduceMotion ? 1 : 0.9, anchor: .top)
+            .rotation3DEffect(.degrees(here || reduceMotion ? 0 : -18), axis: (x: 1, y: 0, z: 0), anchor: .top, perspective: 0.6)
+            .offset(y: here || reduceMotion ? 0 : 34)
+            .blur(radius: here || reduceMotion ? 0 : 5)
+            .onChange(of: visible, initial: true) { _, now in
+                guard now, !here else { return }
+                withAnimation(.spring(duration: 0.62, bounce: 0.24).delay(Double(min(index, 9)) * 0.06)) { here = true }
+            }
+    }
+}
+
+/// A band of light crossing a card when its numbers change.
+struct AndySheen: View {
+    let trigger: Date?
+    let tint: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if !reduceMotion, !AndyMotion.frozen {
+            GeometryReader { area in
+                LinearGradient(colors: [.clear, tint.opacity(0.10), .white.opacity(0.20), tint.opacity(0.10), .clear], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 130, height: area.size.height * 1.6)
+                    .rotationEffect(.degrees(16))
+                    .offset(y: -area.size.height * 0.3)
+                    .keyframeAnimator(initialValue: CGFloat(-190), trigger: trigger) { band, x in
+                        band.offset(x: x)
+                    } keyframes: { _ in
+                        MoveKeyframe(-190)
+                        CubicKeyframe(area.size.width + 190, duration: 1.05)
+                    }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// The newest point on a live chart, sending out a slow ripple.
+struct AndyPulse: View {
+    let tint: Color
+    @State private var out = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            Circle().fill(tint.opacity(out ? 0 : 0.5)).frame(width: 9, height: 9).scaleEffect(out ? 3.1 : 1)
+            Circle().fill(tint).frame(width: 8, height: 8)
+            Circle().fill(.white.opacity(0.85)).frame(width: 3, height: 3)
+        }
+        .onAppear {
+            guard !reduceMotion, !AndyMotion.frozen else { return }
+            withAnimation(.easeOut(duration: 1.9).repeatForever(autoreverses: false)) { out = true }
+        }
+        .accessibilityHidden(true)
+    }
+}

@@ -194,7 +194,7 @@ struct AndyChatView: View {
         .background { AndyHeaderFade() }
     }
 
-    private var modelName: String { thread.model.map(AndyFormat.model) ?? "Default model" }
+    private var modelName: String { (thread.model ?? store.runs.first { $0.threadID == thread.id && $0.route?.model != nil }?.route?.model).map(AndyFormat.model) ?? "Automatic" }
 
     private var status: String {
         guard let run else {
@@ -389,6 +389,7 @@ struct AndyMessageRow: View, Equatable {
                 }
             }
         }
+        .modifier(AndyLaunchUp(on: message.id.hasPrefix("msg_pending_") || message.id.hasPrefix("msg_first_") || message.id.hasPrefix("msg_local_"), at: message.at))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("You: \(ownerText)")
     }
