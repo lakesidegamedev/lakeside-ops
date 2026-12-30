@@ -57,6 +57,9 @@ async function enqueueReleaseApproval(url, origin, { dir = DIR, now = Date.now()
   return { status: publishedHead && entry.publishedHead === publishedHead ? "watching_for_merge" : "watching_for_approval", number };
 }
 
+const QUIET_PHASES = new Set(["queued", "rechecking", "shipping", "live"]);
+const BATCH_GRACE = 90 * 60 * 1000;
+
 async function enqueueProductionApproval(number, channel, dir = DIR) {
   if (!pullNumber(REPO + number) || !snowflake(channel)) throw new Error("Invalid production approval target");
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
@@ -149,7 +152,7 @@ async function readClick(dir, entry, head, now) {
   return click;
 }
 
-async function runReleaseApprovals({ dir = DIR, inspect, merge, inspectBatch, promoteBatch, status, deliver, now = Date.now(), report = console.error }) {
+async function runReleaseApprovals({ dir = DIR, inspect, merge, inspectBatch, promoteBatch, status, deliver, remove, now = Date.now(), report = console.error }) {
   const names = await fs.readdir(dir).catch(error => {
     if (error.code === "ENOENT") return [];
     throw error;
@@ -186,25 +189,24 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, inspectBatch, pr
 
           async function handlePromotionResult(result) {
             if (result.status === "merged") {
-              let detail = `Approved and merged (#${result.stagingMainPr}). Andy is checking the live website and turn worker.`;
+              const mergedPr = result.mainPr ?? result.stagingMainPr;
+              let detail = `Approved and merged (#${mergedPr}). Andy is checking the live website and turn worker.`;
               if (result.migrationsPending) {
                 detail += " Run the pending migrations between turns after deploy.";
               }
               return updateBatch("shipping", detail, {
-                url: REPO + result.stagingMainPr,
-                extra: { shippingPr: result.stagingMainPr, deadline: now + WINDOW }
+                url: REPO + mergedPr,
+                extra: { shippingPr: mergedPr, deadline: now + WINDOW }
               });
             }
             if (result.status === "waiting") {
+              const mainPr = result.mainPr ?? result.stagingMainPr ?? entry.mainPr ?? entry.stagingMainPr;
               return updateBatch("promoting", result.detail, {
-                extra: {
-                  devStagingPr: result.devStagingPr ?? entry.devStagingPr,
-                  stagingMainPr: result.stagingMainPr ?? entry.stagingMainPr
-                }
+                extra: { mainPr, stagingMainPr: mainPr }
               });
             }
             if (result.status === "head_changed") {
-              return updateBatch("stale", "New commits landed on development before staging merged. Re-approve the latest revision when ready.", { done: true });
+              return updateBatch("stale", "New commits landed on development before main merged. Re-approve the latest revision when ready.", { done: true });
             }
             return updateBatch("failed", result.detail || "Promotion could not complete. Check GitHub for details.", { done: true });
           }
@@ -224,8 +226,7 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, inspectBatch, pr
             const result = await promoteBatch({
               head: entry.approvedHead,
               developer: entry.approvedBy,
-              devStagingPr: entry.devStagingPr,
-              stagingMainPr: entry.stagingMainPr
+              mainPr: entry.mainPr ?? entry.stagingMainPr
             });
             return handlePromotionResult(result);
           }
@@ -238,8 +239,14 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, inspectBatch, pr
           if (batch.status === "ready") {
             const click = await readClick(dir, entry, batch.head, now);
             if (!click) {
+              // The automatic promotion normally ships this first. Only ask a person if it has not.
+              if (!entry.card) {
+                const readySince = Number.isSafeInteger(entry.readySince) ? entry.readySince : now;
+                if (readySince !== entry.readySince) await save(file, { ...entry, readySince });
+                if (now - readySince < BATCH_GRACE) return;
+              }
               const count = batch.commits;
-              let detail = `${count} commit${count === 1 ? "" : "s"} ready on development (\`${batch.head.slice(0, 12)}\`). One approval promotes development -> staging -> main and tracks the live deploy.`;
+              let detail = `${count} commit${count === 1 ? "" : "s"} ready on development (\`${batch.head.slice(0, 12)}\`). One approval promotes development -> main and tracks the live deploy.`;
               if (Array.isArray(batch.summaries) && batch.summaries.length) {
                 detail += "\n" + batch.summaries.map(item => `- ${item}`).join("\n");
                 if (count > batch.summaries.length) {
@@ -257,7 +264,7 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, inspectBatch, pr
             }
             await updateBatch(
               "promoting",
-              `Approved. Promoting development -> staging -> main for \`${batch.head.slice(0, 12)}\`...`,
+              `Approved. Promoting development -> main for \`${batch.head.slice(0, 12)}\`...`,
               { head: batch.head, button: false, extra: { approvedHead: batch.head, approvedBy: click.developer } }
             );
             const result = await promoteBatch({ head: batch.head, developer: click.developer });
@@ -269,6 +276,11 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, inspectBatch, pr
         const url = REPO + entry.number;
         async function update(phase, detail, { head, title, button = false, done = false, deadline = entry.deadline } = {}) {
           if (entry.phase === phase && entry.head === head) return;
+          // A routine fix that needs nobody stays quiet. A card appears when a person must decide or something went wrong.
+          if (!entry.card && !entry.production && !button && QUIET_PHASES.has(phase)) {
+            entry = { ...entry, phase, head, done, deadline };
+            return save(file, entry);
+          }
           const components = button ? [{ type: 1, components: [{
             type: 2, style: 3, label: entry.production ? "Approve production release" : "Approve merge to development",
             custom_id: `${BUTTON}:${entry.number}:${head}`
@@ -277,14 +289,19 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, inspectBatch, pr
             embeds: [{ title: `AHD #${entry.number}${title ? ` · ${title.slice(0, 170)}` : ""}`, url, description: detail }],
             components, allowed_mentions: { parse: [], replied_user: false }
           };
-          if (!entry.card) {
-            body.nonce = `andy-approval-${entry.number}`;
+          // Editing a card posted hours ago notifies nobody. A revision that newly needs a person gets a new message at the
+          // bottom, once, and the old card goes. The same revision returning from a recheck keeps its place.
+          const fresh = !entry.card || (button && entry.asked !== head);
+          const previous = fresh ? entry.card : null;
+          if (fresh) {
+            body.nonce = button ? `andy-ok-${entry.number}-${head.slice(0, 8)}` : `andy-approval-${entry.number}`;
             body.enforce_nonce = true;
             if (entry.message) body.message_reference = { message_id: entry.message, fail_if_not_exists: false };
           }
-          const card = await deliver(entry.channel, body, entry.card);
+          const card = await deliver(entry.channel, body, fresh ? null : entry.card);
           if (!snowflake(card)) throw new Error("Discord did not confirm the approval card ID");
-          await save(file, { ...entry, card, phase, head, done, deadline });
+          await save(file, { ...entry, card, phase, head, done, deadline, ...(button ? { asked: head } : {}) });
+          if (previous && previous !== card) await remove?.(entry.channel, previous).catch(() => {});
         }
 
         const candidate = await inspect(url, entry.production === true).catch(async error => {
@@ -331,14 +348,14 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, inspectBatch, pr
           if (!developer) {
             let detail = "Required checks passed. Any Developer can approve merging this change to development.";
             if (entry.production) {
-              detail = `The staging batch passed its required checks. Approve revision \`${head.slice(0, 12)}\` to release it to the live website and turn worker.`;
+              detail = `The release batch passed its required checks. Approve revision \`${head.slice(0, 12)}\` to release it to the live website and turn worker.`;
               if (candidate.migrationsPending) {
                 detail += " Includes migration registry entries; a Developer must run migrations between turns after deploy.";
               } else if (candidate.filesIncomplete) {
                 detail += " Large batch; check whether any migrations need to run between turns after deploy.";
               }
             } else if (candidate.promotion) {
-              detail += ` The merge waits for the [open staging promotion](${candidate.promotion}).`;
+              detail += ` The merge waits for the [open promotion](${candidate.promotion}).`;
             }
             return update("ready", detail, { head, title, button: true });
           }

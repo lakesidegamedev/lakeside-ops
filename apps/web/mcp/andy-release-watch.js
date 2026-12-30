@@ -98,7 +98,7 @@ async function runWatches({ dir = DIR, status, deliver, now = Date.now(), report
 }
 
 async function findProductionPull(token, request = fetch) {
-  const response = await request("https://api.github.com/repos/lakesidegamedev/AHDGame/pulls?state=open&base=main&head=lakesidegamedev%3Astaging&per_page=1", {
+  const response = await request("https://api.github.com/repos/lakesidegamedev/AHDGame/pulls?state=open&base=main&head=lakesidegamedev%3Adevelopment&per_page=1", {
     headers: { authorization: `Bearer ${token}`, "user-agent": "Lakeside Andy production release" },
     signal: AbortSignal.timeout(8000), redirect: "error"
   });
@@ -120,6 +120,14 @@ async function main() {
       throw new Error(`Discord returned HTTP ${response.status}`);
     }
     return (await response.json()).id;
+  }
+  async function remove(channel, card) {
+    const response = await fetch(`https://discord.com/api/v10/channels/${channel}/messages/${card}`, {
+      method: "DELETE", headers: { authorization: `Bot ${credentials.DISCORD_BOT_TOKEN}` },
+      signal: AbortSignal.timeout(8000), redirect: "error"
+    });
+    await response.body?.cancel();
+    if (!response.ok && response.status !== 404) throw new Error(`Discord returned HTTP ${response.status}`);
   }
   const approvalMerge = (developer, production) => createGitHubMerge({
     organization: "lakesidegamedev", token: githubCredential,
@@ -155,7 +163,7 @@ async function main() {
       merge: (input, developer, production) => approvalMerge(developer, production)(input, mode(production)),
       inspectBatch: batchPromoter.inspectBatch,
       promoteBatch: batchPromoter.promoteBatch,
-      status: review.release, deliver
+      status: review.release, deliver, remove
     });
   }
   await Promise.all([
