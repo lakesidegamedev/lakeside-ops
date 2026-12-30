@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-find-files"
+description = "Enables the find_files command without any pre-configured scope."
+commands.allow = ["find_files"]
+
+[[permission]]
+identifier = "deny-find-files"
+description = "Denies the find_files command without any pre-configured scope."
+commands.deny = ["find_files"]

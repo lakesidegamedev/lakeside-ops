@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ollama-set"
+description = "Enables the ollama_set command without any pre-configured scope."
+commands.allow = ["ollama_set"]
+
+[[permission]]
+identifier = "deny-ollama-set"
+description = "Denies the ollama_set command without any pre-configured scope."
+commands.deny = ["ollama_set"]

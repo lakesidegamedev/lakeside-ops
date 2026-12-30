@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tools-state"
+description = "Enables the tools_state command without any pre-configured scope."
+commands.allow = ["tools_state"]
+
+[[permission]]
+identifier = "deny-tools-state"
+description = "Denies the tools_state command without any pre-configured scope."
+commands.deny = ["tools_state"]

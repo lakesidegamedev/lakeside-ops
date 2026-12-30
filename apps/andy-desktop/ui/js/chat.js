@@ -1,0 +1,294 @@
+// One conversation: his request, the steps, Andy's words, and one working line.
+import { arrange, h } from "./dom.js";
+import { icon } from "./icons.js";
+import { approvalCard, settledApproval } from "./approval.js";
+import { Composer } from "./composer.js";
+import { animate, calm, fadeIn, launch, leave, onFrame, spring } from "./motion.js";
+import { copy, pill, plainIcon, sheet, toggle } from "./parts.js";
+import { Reply } from "./reply.js";
+import { StepList, Working } from "./steps.js";
+import { speak } from "./voice.js";
+import { children, draft, fork, isActive, messagesOf, on, openThread, runBy, runOf, send, store, thread } from "./store.js";
+import { minutes, parse, stepRows, webLink } from "./text.js";
+
+const NEAR = 1400;
+
+function timeMark(message, before) {
+  const at = new Date(message.createdAt), now = new Date(), today = at.toDateString() === now.toDateString();
+  if (before ? at - new Date(before.createdAt) <= 45 * 60_000 : today) return null;
+  return h("div.time.tiny.muted", null, today ? at.toLocaleTimeString([], { timeStyle: "short" }) : at.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }));
+}
+
+const isPhoto = (line) => line.startsWith("![") && line.includes("](https://");
+
+function ownerRow(message) {
+  const lines = message.text.split("\n"), words = lines.filter((l) => !isPhoto(l)).join("\n").trim();
+  const photos = lines.filter(isPhoto).flatMap((l) => parse(l)).filter((b) => b.type === "image" && webLink(b.url));
+  return h("div.owner", null, photos.map((p) => h("img.sent-photo", { src: p.url, alt: p.alt, loading: "lazy", referrerpolicy: "no-referrer" })), words && h("div.bubble", null, words));
+}
+
+class Row {
+  constructor(message) {
+    this.node = h("div.message", { "data-role": message.role === "owner" ? "owner" : "andy" });
+    this.built = false;
+    this.id = message.id;
+  }
+  /** Everything this row shows. The same again means nothing to do. */
+  update(message, { before, run, latest }) {
+    const settled = run && !isActive(run) ? run : null;
+    const is = [message.id, message.text.length, message.text.slice(-24), message.status, message.names?.length ?? 0, settled?.id, settled?.status, settled?.progress?.length, latest, before?.createdAt].join("|");
+    this.now = { message, before, run: settled, latest };
+    this.stale = this.stale || is !== this.is;
+    this.is = is;
+    if (this.built && this.stale) this.build();
+    if (!this.built && !this.node.style.height) this.node.style.height = Math.round(Math.ceil(message.text.length / 78) * 26 + 56) + "px";
+  }
+  words(message) { this.reply?.update(message); }
+  build() {
+    const { message, before, run, latest } = this.now;
+    this.stale = false;
+    this.node.style.height = "";
+    if (!this.built) this.node.classList.remove("away");
+    this.built = true;
+    const time = timeMark(message, before);
+    if (message.role === "owner") return void this.node.replaceChildren(...[time, ownerRow(message)].filter(Boolean));
+    const options = { names: message.names ?? [], choose: latest ? (answer) => send(answer) : null };
+    if (this.reply) this.reply.update(message, options); else this.reply = new Reply(message, options);
+    const parts = [time];
+    if (run && stepRows(run.progress ?? []).length) parts.push(this.summary(run));
+    parts.push(this.reply.node);
+    if (message.status === "failed" || message.status === "cancelled") parts.push(h("div.row.ended", null, h("span.foot" + (message.status === "failed" ? ".danger" : ".muted"), null, message.status === "failed" ? "This did not finish." : "Stopped."), latest && !thread(store.selected)?.local && pill("Carry on", () => send("/continue"), { quiet: true })));
+    if (message.status !== "streaming" && message.text) parts.push(this.actions(message, latest));
+    if (run?.approval && run.approval.status !== "pending") parts.push(settledApproval(run.approval));
+    arrange(this.node, parts.filter(Boolean));
+  }
+  summary(run) {
+    if (this.steps?.id === run.id) return this.steps.node;
+    const count = stepRows(run.progress).reduce((sum, r) => sum + (r.said ? 0 : r.count), 0), seconds = run.endedAt ? Math.floor((new Date(run.endedAt) - new Date(run.startedAt)) / 1000) : 0;
+    const words = `${count} ${count === 1 ? "step" : "steps"}` + (seconds >= 1 ? ` in ${seconds < 60 ? seconds + "s" : minutes(seconds)}` : "");
+    let list = null;
+    const button = h("button.summary.foot.muted", { "aria-expanded": "false", onclick: () => {
+      if (list) { list.node.remove(); list = null; } else { list = new StepList({ shown: 40 }); list.update(run.progress); holder.append(list.node); fadeIn(list.node, -6, spring(0.3, 0)); }
+      button.setAttribute("aria-expanded", String(Boolean(list)));
+    } }, words, icon("chevron-right", 12, 2.4));
+    const holder = h("div.finished-steps", null, button);
+    this.steps = { id: run.id, node: holder };
+    return holder;
+  }
+  actions(message, latest) {
+    const button = plainIcon("copy", "Copy", () => copy(message.text, button));
+    const local = thread(store.selected)?.local;
+    return h("div.actions", null, button, store.can.speech && !local && speak(message), latest && !local && plainIcon("branch", "Branch from here", () => branch()));
+  }
+  /** Far off screen a row keeps its height and gives back everything inside it. */
+  empty() {
+    if (!this.built || this.now.message.status === "streaming") return;
+    this.node.style.height = this.node.offsetHeight + "px";
+    this.node.classList.add("away");
+    this.reply?.end();
+    this.reply = null;
+    this.steps = null;
+    this.node.replaceChildren();
+    this.built = false;
+  }
+}
+
+function branch() { const item = thread(store.selected); if (item) fork(item.id, item.title + " branch"); }
+
+/** What could come next. Shown for a while, then out of the way, and back on scroll. */
+class FollowUps {
+  constructor(id) { this.id = id; this.node = h("div.follow-ups"); }
+  offer(message) {
+    const key = message ? message.id : null;
+    if (key === this.source) return;
+    this.source = key;
+    this.steps = message ? parse(message.text).findLast((b) => b.type === "next")?.steps ?? [] : [];
+    this.show();
+  }
+  show() {
+    clearTimeout(this.timer);
+    if (!this.steps?.length || draft(this.id)) return this.hide();
+    if (!this.node.childElementCount) this.steps.forEach((step, i) => {
+      const button = h("button.follow.glass", { onclick: () => { this.steps = []; this.hide(); send(step); } }, step);
+      this.node.append(button);
+      animate(button, [{ transform: "scale(.86)", opacity: 0 }, { transform: "none", opacity: 1 }], { ...spring(0.45, 0.28), delay: i * 70 });
+    });
+    this.timer = setTimeout(() => { if (!this.node.matches(":hover,:focus-within")) this.hide(); else this.show(); }, 15_000);
+  }
+  hide() { clearTimeout(this.timer); for (const node of [...this.node.children]) leave(node, [{ opacity: 1 }, { opacity: 0, transform: "translateY(8px)" }]); }
+}
+
+export class Chat {
+  constructor(id) {
+    this.id = id;
+    this.rows = new Map();
+    this.pinned = true;
+    this.column = h("div.column", { role: "log", "aria-label": "Conversation" });
+    this.scroller = h("div.scroller", { tabindex: "-1" }, this.column);
+    this.latest = h("button.round.glass.latest", { "aria-label": "Latest", title: "Latest", onclick: () => this.follow(true) }, icon("down", 17, 2));
+    this.latest.hidden = true;
+    this.next = new FollowUps(id);
+    this.composer = new Composer(id);
+    this.foot = h("div.foot-area", null, this.latest, this.next.node, this.composer.node);
+    this.node = h("div.chat", null, this.scroller, this.foot);
+    this.watch = new IntersectionObserver((entries) => this.seen(entries), { root: this.scroller, rootMargin: `${NEAR}px 0px` });
+    this.sizes = new ResizeObserver(() => { this.node.style.setProperty("--foot", this.foot.offsetHeight + "px"); if (this.pinned) this.glide(); });
+    this.sizes.observe(this.column);
+    this.sizes.observe(this.foot);
+    this.sizes.observe(this.scroller);
+    this.scroller.addEventListener("scroll", () => this.scrolled(), { passive: true });
+    this.scroller.addEventListener("wheel", (event) => { if (event.deltaY < 0) this.let(); this.next.show(); }, { passive: true });
+    this.offs = this.listen();
+    this.draw();
+    requestAnimationFrame(() => { this.jump(); this.opened = true; });
+    this.composer.focus();
+  }
+  listen() {
+    return [on("thread:" + this.id, () => this.draw()), on("words:" + this.id, () => this.flow()), on("threads", () => this.family()), on("typing", (id) => { if (id === this.id) this.next.hide(); })];
+  }
+  rename(id) { this.offs.forEach((off) => off()); this.id = id; this.next.id = id; this.composer.rename(id); this.offs = this.listen(); this.draw(); }
+  get messages() { return messagesOf(this.id).filter((m) => m.role === "owner" || m.text); }
+
+  /** Only the words of the newest reply changed. */
+  flow() {
+    const message = this.messages.findLast((m) => m.status === "streaming"), row = message && this.rows.get(message.row ?? message.id);
+    if (!row?.reply) return this.draw();
+    row.words(message);
+    if (this.working) this.working.update(runOf(this.id) ?? this.lastRun, true);
+  }
+
+  draw() {
+    const messages = this.messages, run = runOf(this.id), asked = messages.findLastIndex((m) => m.role === "owner"), wanted = [];
+    if (this.links) wanted.push(this.links);
+    const keys = new Set();
+    messages.forEach((message, i) => {
+      const key = message.row ?? message.id;
+      keys.add(key);
+      let row = this.rows.get(key);
+      const fresh = !row;
+      if (!row) { row = new Row(message); this.rows.set(key, row); this.watch.observe(row.node); }
+      row.update(message, { before: messages[i - 1], run: message.role === "owner" ? null : runBy(message.runId), latest: i === messages.length - 1 && !run });
+      if (!row.built && (i >= messages.length - 8 || message.status === "streaming")) row.build();
+      wanted.push(row.node);
+      if (fresh && this.opened && message.pending) { this.pinned = true; launch(row.node.lastChild); } else if (fresh && this.opened && message.role !== "owner") fadeIn(row.node, 0, { duration: 220, easing: "ease-out" });
+      if (i === asked) wanted.push(this.stepsFor(run));
+    });
+    if (asked < 0) wanted.push(this.stepsFor(run));
+    for (const [key, row] of this.rows) if (!keys.has(key)) { this.watch.unobserve(row.node); row.reply?.end(); this.rows.delete(key); }
+    if (run && run.status !== "waiting") {
+      if (this.lastRun?.startedAt !== run.startedAt || !this.working) this.working = new Working(run);
+      this.lastRun = run;
+      this.working.update(run, messages.at(-1)?.status === "streaming");
+      wanted.push(this.working.node);
+    } else this.working = null;
+    if (run?.approval?.status === "pending") {
+      if (this.approval?.dataset.id !== run.approval.id) { this.approval = approvalCard(run.approval); if (this.opened) fadeIn(this.approval, 24, spring(0.5, 0.2)); }
+      wanted.push(this.approval);
+    } else this.approval = null;
+    const wrong = this.failure(messages, run);
+    if (wrong) wanted.push(h("div.trouble", null, h("p.sub.danger", null, wrong), !thread(this.id)?.local && pill("Try again", () => send("/retry"), { quiet: true })));
+    arrange(this.column, wanted.filter(Boolean));
+    const last = messages.at(-1);
+    this.next.offer(!run && last && last.role !== "owner" && (last.status ?? "final") === "final" ? last : null);
+    this.goal();
+    if (this.pinned) this.glide();
+  }
+
+  /** His steps sit between what was asked and what he writes, and stay until he is done. */
+  stepsFor(run) {
+    if (!run) { this.steps = null; return null; }
+    if (this.stepsRun !== run.startedAt || !this.steps) { this.steps = new StepList({ live: true }); this.stepsRun = run.startedAt; }
+    this.steps.update(run.progress ?? []);
+    return this.steps.count ? this.steps.node : null;
+  }
+  failure(messages, run) {
+    if (run || messages.at(-1)?.role !== "owner") return null;
+    const last = store.runs.find((r) => r.threadId === this.id);
+    return last?.status === "failed" ? last.error?.message || "Andy could not finish this." : null;
+  }
+
+  family() {
+    const item = thread(this.id), parent = item && thread(item.parentThreadId), kids = children(this.id).slice(0, 3);
+    const is = [parent?.id, parent?.title, ...kids.map((k) => k.id + k.title)].join("|");
+    if (is === this.familyIs) return;
+    this.familyIs = is;
+    const link = (to, name, note) => h("button.link.foot.muted.family-link", { onclick: () => openThread(to.id) }, icon(name, 13), `${note}: ${to.title}`);
+    this.links = parent || kids.length ? h("div.family", null, parent && link(parent, "undo", "Part of"), kids.map((k) => link(k, "branch", "Linked"))) : null;
+    this.draw();
+  }
+
+  goal() {
+    const goal = thread(this.id)?.goal, on_ = goal && ["active", "paused"].includes(goal.status), is = on_ ? JSON.stringify(goal) : "";
+    if (is === this.goalIs) return;
+    this.goalIs = is;
+    this.banner?.remove();
+    this.banner = null;
+    this.node.classList.toggle("has-goal", Boolean(on_));
+    if (!on_) return;
+    const open = this.goalOpen, part = Math.min(1, (goal.turnsUsed ?? 0) / Math.max(1, goal.maxTurns ?? 10));
+    const ring = h("span.goal-ring", { style: { "--part": part * 360 + "deg" } });
+    this.banner = h("div.goal-banner.glass", null, h("button.goal-line", { "aria-expanded": String(Boolean(open)), onclick: () => { this.goalOpen = !this.goalOpen; this.goalIs = null; this.goal(); } }, ring, h("b.grow.foot" + (open ? "" : ".clip"), null, goal.objective), h("span.foot.muted.number", null, goal.status === "paused" ? "Paused" : `${goal.turnsUsed ?? 0} of ${goal.maxTurns ?? 10}`)),
+      open && h("div.goal-more", null, (goal.subgoals ?? []).map((s) => h("div.step", null, h("span.tick-mark" + (s.done ? ".good" : ""), null, icon(s.done ? "check" : "circle", 12, 2.4)), h("span.foot" + (s.done ? ".muted" : ""), null, s.text))), h("div.row", null, pill(goal.status === "paused" ? "Resume" : "Pause", () => send(goal.status === "paused" ? "/goal resume" : "/goal pause"), { quiet: true }), pill("Clear goal", () => send("/goal clear"), { quiet: true }))));
+    this.node.prepend(this.banner);
+  }
+
+  // Staying with the newest words ---------------------------------------------------------------
+
+  get gap() { return this.scroller.scrollHeight - this.scroller.clientHeight - this.scroller.scrollTop; }
+  jump() { this.scroller.scrollTop = this.scroller.scrollHeight; this.was = this.scroller.scrollTop; }
+  let() { if (this.gap > 0 || this.scroller.scrollTop > 0) { this.pinned = false; this.stop?.(); this.stop = null; } }
+  follow(now) { this.pinned = now; this.latest.hidden = true; this.glide(); }
+  glide() {
+    if (!this.opened || calm()) return this.jump();
+    if (this.stop) return;
+    this.stop = onFrame((step) => {
+      const gap = this.gap;
+      if (!this.pinned || gap < 0.6) { this.stop = null; return false; }
+      this.scroller.scrollTop += Math.max(0.6, gap * (1 - Math.exp(-step * 15)));
+      this.was = this.scroller.scrollTop;
+    });
+  }
+  scrolled() {
+    const gap = this.gap, now = this.scroller.scrollTop;
+    if (this.stop && now >= (this.was ?? 0) - 2) return;
+    if (this.stop) { this.stop(); this.stop = null; }
+    this.pinned = gap < 40;
+    this.was = now;
+    const hide = this.pinned || gap < 160;
+    if (this.latest.hidden !== hide) { this.latest.hidden = hide; if (!hide) animate(this.latest, [{ transform: "scale(.5)", opacity: 0 }, { transform: "none", opacity: 1 }], spring(0.35, 0.3)); }
+  }
+
+  /** Rows are filled in shortly before they come into view and emptied long after. */
+  seen(entries) {
+    const top = this.scroller.scrollTop;
+    let moved = 0;
+    for (const entry of entries) {
+      const row = [...this.rows.values()].find((r) => r.node === entry.target);
+      if (!row || row.built === entry.isIntersecting) continue;
+      if (!entry.isIntersecting) { row.empty(); continue; }
+      const before = row.node.offsetHeight, above = row.node.offsetTop + before <= top;
+      row.build();
+      // What was being read stays exactly where it was.
+      if (above) moved += row.node.offsetHeight - before;
+    }
+    if (moved) { this.scroller.scrollTop = top + moved; this.was = this.scroller.scrollTop; }
+  }
+
+  end() {
+    this.offs.forEach((off) => off());
+    this.stop?.();
+    this.watch.disconnect();
+    this.sizes.disconnect();
+    clearTimeout(this.next.timer);
+    for (const row of this.rows.values()) row.reply?.end();
+    this.composer.end();
+  }
+}
+
+export function linkedSheet(id) {
+  sheet("New linked thread", (body, close) => {
+    const title = h("input", { placeholder: "What is it about?", autofocus: true }), first = h("textarea", { placeholder: "First message (optional)", rows: 3 });
+    let history = false;
+    body.append(h("div.stack", null, title, first, h("div.belt-row", null, h("span.grow", null, "Bring this conversation's history"), toggle(false, (now) => (history = now), "Bring history")), pill("Start", () => { close(); fork(id, title.value, { history, prompt: first.value }); }, { wide: true })));
+  }, { className: "small" });
+}
