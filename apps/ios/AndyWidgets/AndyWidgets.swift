@@ -7,6 +7,7 @@ struct AndyWidgets: WidgetBundle {
     var body: some Widget {
         AndyGlanceWidget()
         AndyTalkWidget()
+        AndyJobLiveActivity()
     }
 }
 
