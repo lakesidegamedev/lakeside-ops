@@ -165,3 +165,46 @@ final class AndyCardTests: XCTestCase {
         XCTAssertTrue(store.hidden.isEmpty)
     }
 }
+
+final class AndySteadyNeedsTests: XCTestCase {
+    private let start = Date(timeIntervalSinceReferenceDate: 1000)
+
+    private func approval(_ id: String, target: String? = nil) -> AndyApproval {
+        AndyApproval(
+            id: id, runID: "run_" + id, threadID: "thr", revision: 1, title: "Merge", summary: "Merge it",
+            targetLabel: target, choices: [], status: .pending, createdAt: Date(timeIntervalSinceReferenceDate: 0)
+        )
+    }
+
+    func testAMissingItemStaysForTwentySecondsAndANewOneShowsAtOnce() {
+        var needs = AndySteadyNeeds()
+        needs.look(pending: [approval("a"), approval("b")], answered: [], now: start)
+        XCTAssertEqual(needs.items.map(\.id), ["a", "b"])
+        needs.look(pending: [approval("a")], answered: [], now: start.addingTimeInterval(1))
+        XCTAssertEqual(needs.items.map(\.id), ["a", "b"])
+        XCTAssertEqual(needs.nextDrop, start.addingTimeInterval(21))
+        needs.look(pending: [approval("a"), approval("c")], answered: [], now: start.addingTimeInterval(5))
+        XCTAssertEqual(needs.items.map(\.id), ["c", "a", "b"])
+        needs.look(pending: [approval("a"), approval("c")], answered: [], now: start.addingTimeInterval(22))
+        XCTAssertEqual(needs.items.map(\.id), ["c", "a"])
+        XCTAssertNil(needs.nextDrop)
+    }
+
+    func testAnItemThatComesBackKeepsItsPlaceAndTheWaitStartsOver() {
+        var needs = AndySteadyNeeds()
+        needs.look(pending: [approval("a"), approval("b")], answered: [], now: start)
+        needs.look(pending: [approval("a")], answered: [], now: start.addingTimeInterval(1))
+        needs.look(pending: [approval("a"), approval("b")], answered: [], now: start.addingTimeInterval(10))
+        XCTAssertEqual(needs.items.map(\.id), ["a", "b"])
+        needs.look(pending: [approval("a")], answered: [], now: start.addingTimeInterval(25))
+        XCTAssertEqual(needs.items.count, 2)
+    }
+
+    func testAnAnswerCountsAtOnceAndTheSameThingCountsOnce() {
+        var needs = AndySteadyNeeds()
+        needs.look(pending: [approval("a", target: "owner/repo#7"), approval("b", target: "owner/repo#7")], answered: [], now: start)
+        XCTAssertEqual(needs.items.count, 1)
+        needs.look(pending: [], answered: ["a"], now: start.addingTimeInterval(1))
+        XCTAssertEqual(needs.items.count, 0)
+    }
+}

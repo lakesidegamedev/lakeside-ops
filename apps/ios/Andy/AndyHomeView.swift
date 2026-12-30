@@ -75,10 +75,10 @@ struct AndyHomeView: View {
     }
 
     @ViewBuilder private var rows: some View {
-        let approvals = Array(store.pendingApprovals.prefix(2))
+        let approvals = Array(store.needs.prefix(2))
         let running = Array(moving.prefix(max(0, 3 - approvals.count - (store.alertCount > 0 ? 1 : 0))))
         VStack(spacing: 9) {
-            ForEach(approvals) { approval in
+            ForEach(approvals, id: \.thing) { approval in
                 row(ring: .waiting, title: threadTitle(approval.threadID, else: approval.smart.kindLabel), detail: approval.smart.headline, identifier: "andy-home-approval-\(approval.id)") {
                     Text("Review")
                         .font(.footnote.weight(.semibold)).foregroundStyle(AndyTheme.onPrimary)

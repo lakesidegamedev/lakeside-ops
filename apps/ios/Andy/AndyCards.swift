@@ -164,3 +164,44 @@ struct AndyLiveSteps: View {
         .modifier(AndyTuck(hide: hide))
     }
 }
+
+extension AndyApproval {
+    /// What makes two requests the same thing to the owner.
+    var thing: String { targetURL.map { $0.absoluteString + " " + smart.headline } ?? id }
+}
+
+/// What needs the owner, held still. News shows at once; something that drops
+/// out of sight stays for a while, because it is often back a moment later.
+struct AndySteadyNeeds {
+    static let hold: TimeInterval = 20
+    private(set) var items: [AndyApproval] = []
+    private var goneSince: [String: Date] = [:]
+
+    /// When the next missing one is due to leave.
+    var nextDrop: Date? { goneSince.values.min()?.addingTimeInterval(Self.hold) }
+
+    /// `answered` are the ids known to be decided. Those leave at once.
+    mutating func look(pending: [AndyApproval], answered: Set<String>, now: Date) {
+        var current: [String: AndyApproval] = [:]
+        var order: [String] = []
+        for approval in pending where current[approval.thing] == nil {
+            current[approval.thing] = approval
+            order.append(approval.thing)
+        }
+        var next: [AndyApproval] = []
+        for item in items {
+            let thing = item.thing
+            if let fresh = current.removeValue(forKey: thing) {
+                goneSince[thing] = nil
+                next.append(fresh)
+            } else if !answered.contains(item.id), now.timeIntervalSince(goneSince[thing] ?? now) < Self.hold {
+                goneSince[thing] = goneSince[thing] ?? now
+                next.append(item)
+            } else {
+                goneSince[thing] = nil
+            }
+        }
+        // Whatever is left was not here before, and goes first.
+        items = order.compactMap { current[$0] } + next
+    }
+}

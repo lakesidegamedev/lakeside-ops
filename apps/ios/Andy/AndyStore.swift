@@ -24,8 +24,15 @@ final class AndyStore: ObservableObject {
     /// Says that words arrived, for the listeners that are not a row.
     let streamed = PassthroughSubject<Void, Never>()
     @AndyChanged var runs: [AndyRun] = [] {
-        didSet { lookAtHidden() }
+        didSet {
+            lookAtHidden()
+            lookAtNeeds()
+        }
     }
+    /// What waits for the owner, steadied so the number does not flicker.
+    @AndyChanged private(set) var needs: [AndyApproval] = []
+    private var steady = AndySteadyNeeds()
+    private var dropTask: Task<Void, Never>?
     @AndyChanged var alerts: [AndyAlert] = []
     @AndyChanged var watches: [AndyWatch] = [] {
         didSet { lookAtHidden() }
@@ -242,6 +249,7 @@ final class AndyStore: ObservableObject {
         threads = []
         messages = [:]
         runs = []
+        forgetNeeds()
         alerts = []
         watches = []
         clearScreen()
@@ -410,11 +418,31 @@ final class AndyStore: ObservableObject {
         return activeRun(in: selectedThreadID)
     }
 
-    var pendingApprovals: [AndyApproval] {
-        runs.compactMap { run in
-            guard let approval = run.approval, approval.status == .pending else { return nil }
-            return approval
+    /// Updates `needs`, and comes back when a missing one is due to leave.
+    func lookAtNeeds(now: Date = Date()) {
+        let approvals = runs.compactMap(\.approval)
+        steady.look(
+            pending: approvals.filter { $0.status == .pending },
+            answered: Set(approvals.filter { $0.status != .pending }.map(\.id)),
+            now: now
+        )
+        needs = steady.items
+        dropTask?.cancel()
+        dropTask = nil
+        guard let due = steady.nextDrop else { return }
+        dropTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0.1, due.timeIntervalSinceNow + 0.1)))
+            guard !Task.isCancelled else { return }
+            self?.lookAtNeeds()
         }
+    }
+
+    /// Signing out empties the list at once.
+    private func forgetNeeds() {
+        dropTask?.cancel()
+        dropTask = nil
+        steady = AndySteadyNeeds()
+        needs = []
     }
 
     var activeAlerts: [AndyAlert] {
@@ -423,7 +451,7 @@ final class AndyStore: ObservableObject {
 
     var alertCount: Int { activeAlerts.count }
 
-    var needsYouCount: Int { pendingApprovals.count }
+    var needsYouCount: Int { needs.count }
 
     var runningCount: Int {
         runs.filter { $0.status == .running || $0.status == .queued || $0.status == .stopping }.count
@@ -545,6 +573,7 @@ final class AndyStore: ObservableObject {
         threads = []
         messages = [:]
         runs = []
+        forgetNeeds()
         alerts = []
         watches = []
         outbox = AndyOutbox()
