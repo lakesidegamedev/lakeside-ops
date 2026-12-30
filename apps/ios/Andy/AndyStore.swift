@@ -23,9 +23,17 @@ final class AndyStore: ObservableObject {
     private var liveTexts: [String: AndyLiveText] = [:]
     /// Says that words arrived, for the listeners that are not a row.
     let streamed = PassthroughSubject<Void, Never>()
-    @AndyChanged var runs: [AndyRun] = []
+    @AndyChanged var runs: [AndyRun] = [] {
+        didSet { lookAtHidden() }
+    }
     @AndyChanged var alerts: [AndyAlert] = []
-    @AndyChanged var watches: [AndyWatch] = []
+    @AndyChanged var watches: [AndyWatch] = [] {
+        didSet { lookAtHidden() }
+    }
+    /// Cards the owner put away.
+    @AndyChanged private(set) var hidden = AndyHiddenCards() {
+        didSet { if hidden != oldValue, !fixtureMode { hidden.save() } }
+    }
     /// The open conversation. Nothing open means the home screen.
     @AndyChanged var selectedThreadID: String? = nil
     @AndyChanged var panel: AndyPanel? = nil
@@ -138,6 +146,7 @@ final class AndyStore: ObservableObject {
             loadFixtures()
             return
         }
+        hidden = AndyHiddenCards.load()
         if let saved = AndyCredentialStore.load(), let url = try? ServerOrigin.url(saved.server) {
             savedSession = saved
             client = AndyAPIClient(baseURL: url, token: saved.token)
@@ -1963,6 +1972,47 @@ final class AndyStore: ObservableObject {
         if runTasks.isEmpty || polls % 3 == 0 { await refreshRuns() }
         polls += 1
         return alerts != alertsBefore || watches != watchesBefore || runs != runsBefore
+    }
+
+    // MARK: - Cards
+
+    /// The decision a watch is waiting for, if it still is.
+    func approval(for watch: AndyWatch) -> AndyApproval? {
+        guard let id = watch.approvalRunID, let approval = runs.first(where: { $0.id == id })?.approval,
+              approval.status == .pending else { return nil }
+        return approval
+    }
+
+    func urgency(of watch: AndyWatch) -> AndyUrgency {
+        approval(for: watch) != nil ? .decision : watch.state == .trouble ? .failed : .calm
+    }
+
+    private func urgency(of run: AndyRun) -> AndyUrgency {
+        run.status == .waiting ? .decision : run.status == .failed ? .failed : .calm
+    }
+
+    private static func stepsCard(_ runID: String) -> String { "steps:" + runID }
+
+    func hides(_ watch: AndyWatch) -> Bool { hidden.hides(watch.id, urgency(of: watch)) }
+
+    func hidesSteps(of run: AndyRun) -> Bool { hidden.hides(Self.stepsCard(run.id), urgency(of: run)) }
+
+    func hide(_ watch: AndyWatch) { hidden.hide(watch.id, urgency(of: watch)) }
+
+    func hideSteps(of run: AndyRun) { hidden.hide(Self.stepsCard(run.id), urgency(of: run)) }
+
+    /// A card that newly fails or needs a decision comes back.
+    private func lookAtHidden() {
+        guard !hidden.isEmpty else { return }
+        var next = hidden
+        for id in hidden.ids {
+            if let watch = watches.first(where: { $0.id == id }) {
+                next.saw(id, urgency(of: watch))
+            } else if let run = runs.first(where: { Self.stepsCard($0.id) == id }) {
+                next.saw(id, urgency(of: run))
+            }
+        }
+        hidden = next
     }
 
     func refreshAlerts() async {

@@ -52,6 +52,52 @@ struct AndyWatch: Identifiable, Equatable {
         return "\(minutes / 60) h \(minutes % 60) min"
     }
 
+    var finished: Bool { state == .done || state == .replaced }
+
+    /// Where it stands, in the few words a line has room for.
+    var status: String {
+        switch state {
+        case .done: return "Done"
+        case .replaced: return "Replaced"
+        default:
+            if let step = steps.first(where: { $0.state == .failed }) ?? steps.first(where: { $0.state == .now }) { return step.label }
+            return state == .ready ? "Ready" : state == .trouble ? "Needs a look" : "Watching"
+        }
+    }
+
+    /// What is drawn in one place: each card waiting for a decision on its own,
+    /// and the rest together.
+    struct Shelf: Equatable {
+        var deciding: [AndyWatch] = []
+        var rest: [AndyWatch] = []
+    }
+
+    /// Cards still going that need nothing are gathered at the end once there
+    /// are two of them. Cards waiting for a decision never move or fold away.
+    static func shelves(
+        _ placed: [String: [AndyWatch]], deciding: Set<String>, hidden: (AndyWatch) -> Bool
+    ) -> [String: Shelf] {
+        let waits = { (watch: AndyWatch) in deciding.contains(watch.id) }
+        let shown = placed.mapValues { list in list.filter { waits($0) || !hidden($0) } }
+        let going = shown.values.flatMap { $0 }.filter { !$0.finished && !waits($0) }
+        let gather = going.count > 1
+        var shelves: [String: Shelf] = [:]
+        for (place, list) in shown {
+            for watch in list {
+                if waits(watch) {
+                    shelves[place, default: Shelf()].deciding.append(watch)
+                } else {
+                    shelves[gather && !watch.finished ? "" : place, default: Shelf()].rest.append(watch)
+                }
+            }
+        }
+        for place in shelves.keys {
+            shelves[place]?.deciding.sort { $0.startedAt < $1.startedAt }
+            shelves[place]?.rest.sort { $0.startedAt < $1.startedAt }
+        }
+        return shelves
+    }
+
     /// Where every card of one conversation goes, by message. The ones under no message, at the end, are under "".
     static func placed(_ watches: [AndyWatch], thread: String, main: Bool, messages: [AndyMessage]) -> [String: [AndyWatch]] {
         var places: [String: [AndyWatch]] = [:]
@@ -114,42 +160,147 @@ extension AndyWatch {
 /// The cards that belong under one message, or at the end of the conversation when there is none.
 struct AndyWatches: View {
     let thread: AndyThread
-    var message = ""
-    @EnvironmentObject private var store: AndyStore
+    let shelf: AndyWatch.Shelf?
 
     var body: some View {
-        ForEach(mine) { AndyWatchCard(watch: $0, away: $0.threadID != thread.id) }
-    }
-
-    private var mine: [AndyWatch] {
-        guard !store.watches.isEmpty else { return [] }
-        let shown = AndyTranscript.shown(store.messages[thread.id] ?? [])
-        return AndyWatch.placed(store.watches, thread: thread.id, main: thread.main, messages: shown)[message] ?? []
+        if let shelf {
+            ForEach(shelf.deciding) { AndyWatchCard(watch: $0, away: $0.threadID != thread.id) }
+            if shelf.rest.count > 1 {
+                AndyWatchGroup(watches: shelf.rest, thread: thread.id)
+            } else {
+                ForEach(shelf.rest) { AndyWatchCard(watch: $0, away: $0.threadID != thread.id) }
+            }
+        }
     }
 }
 
-/// Andy is watching, checking or done, and what happens next.
+/// Several watched jobs folded into one line.
+struct AndyWatchGroup: View {
+    let watches: [AndyWatch]
+    let thread: String
+    @EnvironmentObject private var store: AndyStore
+    @State private var expanded = false
+
+    private var title: String {
+        watches.allSatisfy(\.finished) ? "\(watches.count) finished jobs" : "Watching \(watches.count) jobs"
+    }
+
+    private var summary: String {
+        let trouble = watches.filter { $0.state == .trouble }.count
+        if trouble > 0 { return "\(trouble) \(trouble == 1 ? "needs" : "need") a look" }
+        let ready = watches.filter { $0.state == .ready }.count
+        return ready > 0 ? "\(ready) ready" : ""
+    }
+
+    private func hideAll() {
+        for watch in watches { store.hide(watch) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 4) {
+                Button { withAnimation(AndyMotion.quick) { expanded.toggle() } } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "eye").font(.system(size: 13)).foregroundStyle(AndyTheme.muted).frame(width: 18)
+                        Text(title).font(.callout.weight(.semibold)).lineLimit(1)
+                        Text(summary).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1)
+                        Spacer(minLength: 6)
+                        Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(AndyTheme.muted)
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                    }
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(AndyPress())
+                .accessibilityIdentifier("andy-watch-group")
+                AndyHideButton(identifier: "andy-watch-group-hide", hide: hideAll)
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 4)
+            .andyCard(radius: 16)
+            .modifier(AndyTuck(hide: hideAll))
+            if expanded {
+                ForEach(watches) { AndyWatchCard(watch: $0, away: $0.threadID != thread) }
+            }
+        }
+    }
+}
+
+/// Andy is watching, checking or done. One line until it is opened.
 struct AndyWatchCard: View {
     let watch: AndyWatch
     /// Seen from the main chat, while the work is in a side thread.
     var away = false
     @EnvironmentObject private var store: AndyStore
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expanded = false
 
-    private var approval: AndyApproval? {
-        guard let id = watch.approvalRunID, let approval = store.runs.first(where: { $0.id == id })?.approval,
-              approval.status == .pending else { return nil }
-        return approval
-    }
+    private var approval: AndyApproval? { store.approval(for: watch) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Button(action: open) { heading }
-                .buttonStyle(.plain)
-                .disabled(!away && watch.pull == nil)
-                .accessibilityHint(away ? "Opens the thread" : "Opens the pull request")
-                .accessibilityIdentifier("andy-watch-\(watch.id)")
-            if watch.state != .done, watch.state != .replaced, !watch.steps.isEmpty {
+        let approval = self.approval
+        let hide: (() -> Void)? = approval == nil ? { [store, watch] in store.hide(watch) } : nil
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 4) {
+                Button { withAnimation(AndyMotion.quick) { expanded.toggle() } } label: { heading(deciding: approval != nil) }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(expanded ? "Closes the details" : "Shows the details")
+                    .accessibilityIdentifier("andy-watch-\(watch.id)")
+                if let approval {
+                    Button("Review") {
+                        AndyHaptics.light()
+                        store.review(approval)
+                    }
+                    .buttonStyle(AndyPill())
+                    .padding(.trailing, 8)
+                    .accessibilityIdentifier("andy-watch-review-\(watch.id)")
+                } else if let hide {
+                    AndyHideButton(identifier: "andy-watch-hide-\(watch.id)", hide: hide)
+                }
+            }
+            .frame(height: 44)
+            if expanded { details.padding(.trailing, 10).padding(.bottom, 14) }
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .andyCard(radius: 16)
+        .modifier(AndyTuck(hide: hide))
+        .accessibilityElement(children: .contain)
+    }
+
+    private func heading(deciding: Bool) -> some View {
+        HStack(spacing: 10) {
+            headMark.frame(width: 18, height: 18)
+            Text(watch.title).font(.callout.weight(.semibold)).lineLimit(1).layoutPriority(1)
+            if !deciding {
+                Text(watch.status).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            if !deciding { time.font(.caption).foregroundStyle(AndyTheme.muted).lineLimit(1) }
+            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(AndyTheme.muted)
+                .rotationEffect(.degrees(expanded ? 90 : 0))
+        }
+        .frame(height: 44)
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private var headMark: some View {
+        switch watch.state {
+        case .done: mark(.done)
+        case .trouble: mark(.failed)
+        case .ready: mark(.now)
+        case .replaced: mark(.next)
+        // A watch can run for hours, so its line holds still.
+        case .watching, .checking: Circle().fill(AndyTheme.accent).frame(width: 9, height: 9)
+        }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if away, !watch.threadTitle.isEmpty {
+                Text(watch.threadTitle).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1)
+            }
+            if !watch.finished, !watch.steps.isEmpty {
                 VStack(alignment: .leading, spacing: 9) { ForEach(watch.steps) { row($0) } }
             }
             if !watch.line.isEmpty {
@@ -158,40 +309,14 @@ struct AndyWatchCard: View {
                     .foregroundStyle(AndyTheme.muted)
                     .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
-                    .contentTransition(.opacity)
                     .accessibilityIdentifier("andy-watch-line-\(watch.id)")
             }
-            if let approval {
-                Button("Review") {
-                    AndyHaptics.light()
-                    store.review(approval)
-                }
-                .buttonStyle(AndyPill())
-                .accessibilityIdentifier("andy-watch-review-\(watch.id)")
+            if away || watch.pull != nil {
+                Button(away ? "Open the thread" : "Open the pull request", action: open)
+                    .buttonStyle(AndyPill(solid: false))
+                    .accessibilityIdentifier("andy-watch-open-\(watch.id)")
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .andyCard(radius: 22)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: watch)
-        .accessibilityElement(children: .contain)
-    }
-
-    private var heading: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(watch.title).font(.callout.weight(.semibold)).multilineTextAlignment(.leading)
-                if away, !watch.threadTitle.isEmpty {
-                    Text(watch.threadTitle).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1)
-                }
-            }
-            Spacer(minLength: 8)
-            time.font(.footnote).foregroundStyle(AndyTheme.muted)
-            if away {
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(AndyTheme.muted)
-            }
-        }
-        .contentShape(Rectangle())
     }
 
     @ViewBuilder private var time: some View {

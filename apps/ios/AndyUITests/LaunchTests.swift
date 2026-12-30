@@ -287,6 +287,8 @@ final class LaunchTests: XCTestCase {
         let app = fixtureApp(extra: ["--watching"])
         open("thr_brief", in: app)
         XCTAssertTrue(app.buttons["andy-watch-wch_checks"].waitForExistence(timeout: 5))
+        // One line until it is opened.
+        app.buttons["andy-watch-wch_checks"].tap()
         XCTAssertEqual(any("andy-watch-step-checks", in: app).value as? String, "Now")
         XCTAssertEqual(any("andy-watch-step-ready", in: app).value as? String, "Not yet")
         XCTAssertTrue(any("andy-watch-line-wch_checks", in: app).label.contains("ask you to promote"))

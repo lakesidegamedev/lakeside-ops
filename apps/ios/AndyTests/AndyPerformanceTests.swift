@@ -102,3 +102,66 @@ final class AndySpinTests: XCTestCase {
         XCTAssertNotNil(book.start("b", count: 4, at: start))
     }
 }
+
+@MainActor
+final class AndyCardTests: XCTestCase {
+    private func watch(_ id: String, _ state: AndyWatch.State, at seconds: Double = 0) -> AndyWatch {
+        AndyWatch(id: id, threadID: "thr", title: id, state: state, startedAt: Date(timeIntervalSinceReferenceDate: seconds))
+    }
+
+    func testAHiddenCardStaysAwayUntilItHasSomethingNewToSay() {
+        var cards = AndyHiddenCards()
+        cards.hide("a", .calm)
+        XCTAssertTrue(cards.hides("a", .calm))
+        XCTAssertFalse(cards.hides("a", .failed))
+        XCTAssertFalse(cards.hides("a", .decision))
+        cards.saw("a", .failed)
+        // Back for good, not only while it is failing.
+        XCTAssertFalse(cards.hides("a", .calm))
+
+        cards.hide("b", .failed)
+        XCTAssertTrue(cards.hides("b", .failed))
+        cards.saw("b", .calm)
+        XCTAssertFalse(cards.hides("b", .failed))
+
+        cards.hide("c", .decision)
+        XCTAssertFalse(cards.hides("c", .decision))
+    }
+
+    func testHiddenCardsAreRememberedAcrossLaunches() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "andy-hidden-test"))
+        defaults.removePersistentDomain(forName: "andy-hidden-test")
+        var cards = AndyHiddenCards()
+        cards.hide("a", .calm)
+        cards.save(defaults)
+        XCTAssertTrue(AndyHiddenCards.load(defaults).hides("a", .calm))
+    }
+
+    func testSeveralRunningJobsFoldTogetherAndDecisionsStandAlone() {
+        let placed = ["m1": [watch("a", .checking), watch("done", .done)], "m2": [watch("b", .watching, at: 1), watch("ask", .ready, at: 2)]]
+        let shelves = AndyWatch.shelves(placed, deciding: ["ask"]) { _ in false }
+        XCTAssertEqual(shelves[""]?.rest.map(\.id), ["a", "b"])
+        XCTAssertEqual(shelves["m1"]?.rest.map(\.id), ["done"])
+        XCTAssertEqual(shelves["m2"]?.deciding.map(\.id), ["ask"])
+        XCTAssertEqual(shelves["m2"]?.rest ?? [], [])
+    }
+
+    func testOneRunningJobStaysUnderItsReplyAndHiddenOnesAreGone() {
+        let placed = ["m1": [watch("a", .checking)], "m2": [watch("b", .watching), watch("ask", .ready)]]
+        let shelves = AndyWatch.shelves(placed, deciding: ["ask"]) { $0.id != "a" }
+        XCTAssertEqual(shelves["m1"]?.rest.map(\.id), ["a"])
+        XCTAssertEqual(shelves["m2"]?.rest ?? [], [])
+        // A decision cannot be hidden.
+        XCTAssertEqual(shelves["m2"]?.deciding.map(\.id), ["ask"])
+    }
+
+    func testAHiddenWatchComesBackWhenItFails() throws {
+        let store = AndyStore(fixtures: true)
+        store.watches = [watch("a", .checking)]
+        store.hide(store.watches[0])
+        XCTAssertTrue(store.hides(store.watches[0]))
+        store.watches = [watch("a", .trouble)]
+        XCTAssertFalse(store.hides(store.watches[0]))
+        XCTAssertTrue(store.hidden.isEmpty)
+    }
+}

@@ -20,6 +20,8 @@ struct AndyChatView: View {
         let messages = AndyTranscript.shown(store.messages[thread.id] ?? [])
         let run = self.run
         let next = suggested(messages, run)
+        // Placed once for the whole list, not again for every message.
+        let watches = shelves(messages)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 20) {
@@ -28,12 +30,13 @@ struct AndyChatView: View {
                     let rows = Array(messages.enumerated())
                     // A follow-up he starts by himself has no question, so it comes after everything said before it.
                     let asked = messages.lastIndex { $0.role == .owner || (run != nil && $0.runID != run?.id && $0.status != .streaming) } ?? -1
-                    ForEach(rows.prefix(asked + 1), id: \.element.id) { row($0.offset, $0.element, in: messages, idle: run == nil) }
+                    ForEach(rows.prefix(asked + 1), id: \.element.id) { row($0.offset, $0.element, in: messages, idle: run == nil, watches: watches) }
                     if let run, !AndyStepRow.rows(run.progress).isEmpty {
-                        AndyStepList(steps: run.progress, collapsed: 3, live: true).id(run.id).transition(.opacity)
+                        AndyLiveSteps(steps: run.progress, hidden: store.hidesSteps(of: run), hide: run.status == .waiting ? nil : { [store] in store.hideSteps(of: run) })
+                            .id(run.id).transition(.opacity)
                     }
-                    ForEach(rows.dropFirst(asked + 1), id: \.element.id) { row($0.offset, $0.element, in: messages, idle: run == nil) }
-                    AndyWatches(thread: thread)
+                    ForEach(rows.dropFirst(asked + 1), id: \.element.id) { row($0.offset, $0.element, in: messages, idle: run == nil, watches: watches) }
+                    AndyWatches(thread: thread, shelf: watches[""])
                     if store.showsDesktop(in: thread.id) { AndyDesktopInline(threadID: thread.id).padding(.horizontal, -8) }
                     if let run {
                         if run.status != .waiting {
@@ -125,7 +128,14 @@ struct AndyChatView: View {
         .sheet(isPresented: $showNewThread) { AndyNewThreadSheet(parent: thread) }
     }
 
-    private func row(_ index: Int, _ message: AndyMessage, in messages: [AndyMessage], idle: Bool) -> some View {
+    private func shelves(_ messages: [AndyMessage]) -> [String: AndyWatch.Shelf] {
+        guard !store.watches.isEmpty else { return [:] }
+        let placed = AndyWatch.placed(store.watches, thread: thread.id, main: thread.main, messages: messages)
+        let deciding = Set(store.watches.filter { store.approval(for: $0) != nil }.map(\.id))
+        return AndyWatch.shelves(placed, deciding: deciding) { store.hides($0) }
+    }
+
+    private func row(_ index: Int, _ message: AndyMessage, in messages: [AndyMessage], idle: Bool, watches: [String: AndyWatch.Shelf]) -> some View {
         VStack(alignment: .leading, spacing: 20) {
             if AndyTimeMark.shows(message, after: index == 0 ? nil : messages[index - 1]) { AndyTimeMark(date: message.at) }
             AndyMessageRow(
@@ -137,7 +147,7 @@ struct AndyChatView: View {
             )
             .equatable()
             .modifier(AndyPlaceMark(id: message.id, places: store.places, found: store.lit == message.id))
-            AndyWatches(thread: thread, message: message.id)
+            AndyWatches(thread: thread, shelf: watches[message.id])
         }
     }
 
