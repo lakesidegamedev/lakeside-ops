@@ -119,7 +119,8 @@ final class LaunchTests: XCTestCase {
         }
         XCTAssertTrue(asked(42).waitForExistence(timeout: 5))
         XCTAssertTrue(asked(82).isHittable)
-        app.buttons["Latest"].tap()
+        // Near the edge of the circle, where a thumb lands as often as on the arrow.
+        app.buttons["Latest"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 13, dy: 0)).tap()
         XCTAssertTrue(app.buttons["Latest"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["andy-tools"].isHittable)
         let choice = any("andy-choice", in: app).frame

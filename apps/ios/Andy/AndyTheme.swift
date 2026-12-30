@@ -219,8 +219,14 @@ private struct AndyCardModifier: ViewModifier {
 }
 
 extension View {
-    func andyGlass(radius: CGFloat = 26, interactive: Bool = false) -> some View {
-        modifier(AndyGlassModifier(radius: radius, interactive: interactive))
+    @ViewBuilder func andyGlass(radius: CGFloat = 26, interactive: Bool = false) -> some View {
+        let glass = modifier(AndyGlassModifier(radius: radius, interactive: interactive))
+        if interactive {
+            // Glass lights up under a finger, but a button does not count it as itself. Without this only the symbol answers.
+            glass.contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        } else {
+            glass
+        }
     }
 
     /// For small controls in a row that scrolls: a flat tint, with nothing to blur.
