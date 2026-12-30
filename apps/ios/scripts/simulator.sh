@@ -8,7 +8,8 @@ case "$scheme" in
     ;;
   *) exit 2 ;;
 esac
-simulator_id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(v["udid"] for k,vs in sorted(d["devices"].items(), reverse=True) if "iOS" in k for v in vs if v["name"].startswith("iPhone")))')
+# Andy's job starts its simulator early and leaves the choice here.
+simulator_id=$(cat build/simulator-id 2>/dev/null || xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(v["udid"] for k,vs in sorted(d["devices"].items(), reverse=True) if "iOS" in k for v in vs if v["name"].startswith("iPhone")))')
 # Simulator-only ad hoc entitlements let the sign-in test exercise real Keychain storage.
 retry_args=(-parallel-testing-enabled NO)
 if [[ "$scheme" == "LakesideOps" ]]; then
@@ -42,11 +43,13 @@ case "${OPS_TEST_SCOPE:-full}" in
   *) exit 2 ;;
 esac
 fi
+# Screenshots only when asked for. xcodebuild hands TEST_RUNNER_ values to the tests without the prefix.
+if [[ -n "${ANDY_SCREENS:-}" ]]; then export TEST_RUNNER_ANDY_SCREENS=1; fi
 xcodebuild "${test_args[@]}" -project LakesideOps.xcodeproj -scheme "$scheme" \
   -destination "platform=iOS Simulator,id=$simulator_id" \
   -derivedDataPath "build/$scheme" -resultBundlePath "build/$scheme.xcresult" \
   "${retry_args[@]}" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
-if [[ "$scheme" == "Andy" ]]; then
+if [[ "$scheme" == "Andy" && -n "${ANDY_SCREENS:-}" ]]; then
   # A recording with every animation on, to be watched by eye. It never decides the result.
   xcrun simctl boot "$simulator_id" 2>/dev/null || true
   mkdir -p build/Andy-screenshots

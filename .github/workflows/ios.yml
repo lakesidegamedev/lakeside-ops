@@ -28,6 +28,10 @@ on:
         type: choice
         options: [full, owner, redesign, computer, connection, metrics, review, critic]
         default: full
+      screens:
+        description: Also take Andy screenshots and a recording to look at. Adds a few minutes
+        type: boolean
+        default: false
       runner:
         description: Mac to build on. Pick another when this one has a long queue
         type: choice
@@ -113,6 +117,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Use an Xcode with the iOS 26 SDK
         run: bash scripts/xcode.sh
+      # A cold simulator takes minutes to start, so it starts while the app is still being built.
+      - name: Start the simulator
+        run: bash scripts/simulator-boot.sh
       - name: Install project generator
         run: brew install xcodegen
       - name: Test shared protocols
@@ -122,9 +129,11 @@ jobs:
           swift scripts/icons.swift
           xcodegen generate
       - name: Build and test Andy shell on iPhone simulator
+        env:
+          ANDY_SCREENS: ${{ inputs.screens && '1' || '' }}
         run: bash scripts/simulator.sh Andy
       - name: Export Andy simulator screenshots
-        if: always()
+        if: ${{ always() && inputs.screens }}
         run: |
           if [ -d build/Andy.xcresult ]; then
             xcrun xcresulttool export attachments --path build/Andy.xcresult --output-path build/Andy-screenshots

@@ -235,7 +235,8 @@ final class LaunchTests: XCTestCase {
         }
     }
 
-    func testLightLook() {
+    func testLightLook() throws {
+        try XCTSkipUnless(screens, "Only takes screenshots")
         let app = fixtureApp(light: true)
         attach("light-home", app: app)
         open("thr_brief", in: app)
@@ -295,7 +296,11 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
     }
 
+    /// Screenshots are for looking at by eye, so a normal run skips them.
+    private var screens: Bool { ProcessInfo.processInfo.environment["ANDY_SCREENS"] == "1" }
+
     private func attach(_ name: String, app: XCUIApplication) {
+        guard screens else { return }
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
