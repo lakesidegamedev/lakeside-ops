@@ -7,6 +7,7 @@ final class AndyStoreTests: XCTestCase {
     private func fixtures() -> AndyStore {
         let store = AndyStore(fixtures: true)
         store.simulateLatency = false
+        store.openThread("thr_release")
         return store
     }
 
@@ -38,7 +39,6 @@ final class AndyStoreTests: XCTestCase {
         let store = fixtures()
         let original = store.selectedThreadID
         store.askAndy(prompt: "Investigate Sentry group AHD-123")
-        XCTAssertEqual(store.selectedTab, .chat)
         XCTAssertNotEqual(store.selectedThreadID, original)
         XCTAssertEqual(store.draft, "Investigate Sentry group AHD-123")
         XCTAssertNil(store.currentRun)
@@ -94,14 +94,92 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertEqual(store.runningCount, 0)
     }
 
-    func testNewConversationStartsEmpty() {
+    func testNewConversationIsHomeAndTheFirstMessageCreatesIt() async {
         let store = fixtures()
+        let count = store.threads.count
         store.createThread()
-        XCTAssertEqual(store.selectedTab, .chat)
-        XCTAssertNotNil(store.currentThread)
-        XCTAssertTrue(store.currentMessages.isEmpty)
-        XCTAssertNil(store.currentRun)
-        XCTAssertEqual(store.currentThread?.title, "New conversation")
+        XCTAssertNil(store.currentThread)
+        XCTAssertEqual(store.threads.count, count)
+        store.setFullAccess(true)
+        store.setModel("opencode-go/claude-haiku-5-5")
+        await store.send("Look at the queue")
+        XCTAssertEqual(store.threads.count, count + 1)
+        XCTAssertEqual(store.currentThread?.title, "Look at the queue")
+        XCTAssertEqual(store.currentThread?.fullAccess, true)
+        XCTAssertEqual(store.currentThread?.model, "opencode-go/claude-haiku-5-5")
+        XCTAssertEqual(store.options, AndyThreadOptions())
+    }
+
+    func testEveryModelIsOfferedAndSearchable() async {
+        let store = fixtures()
+        store.goHome()
+        await store.loadModels()
+        XCTAssertTrue(store.isChosen(nil))
+        store.setModel("opencode-go/grok-4.7")
+        XCTAssertTrue(store.isChosen("opencode-go/grok-4.7"))
+        XCTAssertFalse(store.isChosen("opencode-go/claude-haiku-5-5"))
+        let found = AndyModelPicker.matching("grok", in: store.modelProviders)
+        XCTAssertEqual(found.map(\.models), [["grok-4.7"]])
+        XCTAssertEqual(AndyModelPicker.matching("ollama", in: store.modelProviders).first?.models.count, 2)
+        XCTAssertTrue(AndyModelPicker.matching("nothing", in: store.modelProviders).isEmpty)
+    }
+
+    func testMostUsedModelsRiseAndOldOnesFade() throws {
+        let providers = [AndyModelProvider(id: "a", name: "A", models: ["one", "two", "three"])]
+        var use = AndyModelUse()
+        XCTAssertEqual(use.top(4, from: providers), [])
+        for _ in 0..<3 { use.record("a/one") }
+        use.record("a/two")
+        use.record("gone/model")
+        XCTAssertEqual(use.top(4, from: providers), ["a/one", "a/two"])
+        for _ in 0..<5 { use.record("a/three") }
+        XCTAssertEqual(use.top(1, from: providers), ["a/three"])
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "andy-model-use-test"))
+        defer { defaults.removePersistentDomain(forName: "andy-model-use-test") }
+        use.save(defaults)
+        XCTAssertEqual(AndyModelUse.load(defaults).top(1, from: providers), ["a/three"])
+    }
+
+    func testDraftsStayWithTheirConversation() {
+        let store = fixtures()
+        store.draft = "half a thought"
+        store.openThread("thr_brief")
+        XCTAssertEqual(store.draft, "")
+        store.openThread("thr_release")
+        XCTAssertEqual(store.draft, "half a thought")
+        store.goHome()
+        XCTAssertEqual(store.draft, "")
+    }
+
+    func testAQueuedMessageGoesOutWhenTheRunEndsAndComesBackWhenStopped() async throws {
+        let store = fixtures()
+        store.queueNext("then check the phone", threadID: "thr_release")
+        store.queueNext("and the tablet", threadID: "thr_release")
+        XCTAssertEqual(store.queued["thr_release"], "then check the phone\nand the tablet")
+        store.stop(runID: "run_waiting")
+        XCTAssertNil(store.queued["thr_release"])
+        XCTAssertEqual(store.draft, "then check the phone\nand the tablet")
+    }
+
+    func testSteeringAddsToTheRunInProgress() async {
+        let store = fixtures()
+        store.openThread("thr_turn")
+        await store.steer("check phase nine first", threadID: "thr_turn")
+        let run = store.activeRun(in: "thr_turn")
+        XCTAssertEqual(run?.progress.last?.label, "Steered: check phase nine first")
+        XCTAssertEqual(store.messages["thr_turn"]?.count, 1)
+    }
+
+    func testChangingASettingLeavesNoLineInTheConversation() async throws {
+        let store = fixtures()
+        store.openThread("thr_brief")
+        let count = store.currentMessages.count
+        store.setReasoning("high")
+        store.setModel("openai-codex/gpt-6-luna")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(store.currentThread?.reasoningEffort, "high")
+        XCTAssertEqual(store.currentThread?.model, "openai-codex/gpt-6-luna")
+        XCTAssertEqual(store.currentMessages.count, count)
     }
 
     func testConnectRejectsAnInsecureAddress() async {
@@ -169,5 +247,71 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertEqual(alert.kindTitle, "Sentry")
         XCTAssertEqual(alert.actionURL?.absoluteString, "https://lakeside-games.sentry.io/issues/123/")
         XCTAssertNil(alert.dismissedAt)
+
+        let desktopJSON = try JSONValue.parse(#"{"url":"https://andy.lakesidegames.net/desktop/?token=1798267484.abc","expiresAt":"2026-12-26T06:44:44.000Z"}"#)
+        let desktop = try XCTUnwrap(AndyWire.desktopSession(desktopJSON))
+        XCTAssertEqual(desktop.url.host, "andy.lakesidegames.net")
+        XCTAssertNotNil(desktop.expiresAt)
+
+        let insecureDesktop = try JSONValue.parse(#"{"url":"http://andy.lakesidegames.net/desktop/?token=abc"}"#)
+        XCTAssertNil(AndyWire.desktopSession(insecureDesktop))
+    }
+
+    func testDesktopOpensInlineInAConversationAndFullElsewhere() async {
+        let store = fixtures()
+        store.openDesktop()
+        XCTAssertTrue(store.showsDesktop(in: "thr_release"))
+        XCTAssertNil(store.panel)
+        store.goHome()
+        store.openDesktop()
+        XCTAssertEqual(store.panel, .desktop)
+        await store.loadDesktopSession()
+        XCTAssertNil(store.desktopError)
+        XCTAssertFalse(store.desktopLoading)
+    }
+
+    func testRunLookupMatchesMessageRunID() async {
+        let store = fixtures()
+        store.openThread("thr_brief")
+        await store.send("What changed?")
+        let last = try? XCTUnwrap(store.currentMessages.last)
+        let linked = last.flatMap { store.run(for: $0) }
+        XCTAssertNotNil(linked)
+        XCTAssertEqual(linked?.status, .done)
+        XCTAssertFalse(linked?.progress.isEmpty ?? true)
+    }
+
+    func testNativeSlashCommandsGoalModeAndSubThreads() async throws {
+        let store = fixtures()
+        store.openThread("thr_brief")
+
+        await store.send("/model opencode-go/gpt-6-luna")
+        XCTAssertEqual(store.currentThread?.model, "opencode-go/gpt-6-luna")
+
+        await store.send("/reasoning high")
+        XCTAssertEqual(store.currentThread?.reasoningEffort, "high")
+
+        await store.send("/goal Verify worker recovery")
+        XCTAssertEqual(store.currentThread?.goal?.status, .active)
+        XCTAssertEqual(store.currentThread?.goal?.objective, "Verify worker recovery")
+
+        await store.send("/subgoal Confirm queue drains")
+        XCTAssertEqual(store.currentThread?.goal?.subgoals.count, 1)
+
+        await store.send("/goal pause")
+        XCTAssertEqual(store.currentThread?.goal?.status, .paused)
+
+        await store.send("/thread Parallel checkout bug")
+        XCTAssertEqual(store.currentThread?.parentThreadID, "thr_brief")
+        XCTAssertEqual(store.currentThread?.title, "Parallel checkout bug")
+        XCTAssertEqual(store.childThreads(of: "thr_brief").count, 1)
+
+        await store.send("/desktop")
+        XCTAssertTrue(store.showsDesktop(in: try XCTUnwrap(store.selectedThreadID)))
+
+        let goalJSON = try JSONValue.parse(#"{"threadId":"thr_1","objective":"Ship v2","status":"active","turnsUsed":2,"maxTurns":10,"subgoals":[{"id":"sg_1","text":"Tests pass","done":true}],"lastSummary":"Done step 1","updatedAt":"2026-12-25T15:00:00.000Z"}"#)
+        let parsedGoal = try XCTUnwrap(AndyWire.goal(goalJSON))
+        XCTAssertEqual(parsedGoal.turnsUsed, 2)
+        XCTAssertEqual(parsedGoal.subgoals.first?.done, true)
     }
 }

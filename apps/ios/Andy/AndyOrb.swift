@@ -1,0 +1,285 @@
+import MetalKit
+import SwiftUI
+
+/// Andy's presence: a glass orb and the slow light behind the screen. Both are
+/// one fragment shader each. They draw only while something is moving, at a
+/// frame rate that matches how much is going on, and stop when off screen.
+enum AndyShaders {
+    static let source = """
+    #include <metal_stdlib>
+    using namespace metal;
+    struct U { float2 R; float t; float energy; float warm; float dark; };
+    vertex float4 andyVertex(uint id [[vertex_id]]) {
+        float2 p = float2((id << 1) & 2, id & 2);
+        return float4(p * 2.0 - 1.0, 0.0, 1.0);
+    }
+    static float hash(float2 p) { p = fract(p * float2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+    static float noise(float2 p) {
+        float2 i = floor(p), f = fract(p); f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+        return mix(mix(hash(i), hash(i + float2(1, 0)), f.x), mix(hash(i + float2(0, 1)), hash(i + float2(1, 1)), f.x), f.y);
+    }
+    static float soft(float2 p) { return noise(p) * 0.66 + noise(p * 1.9 + 7.3) * 0.34; }
+    static float sq(float x) { return x * x; }
+
+    fragment float4 andyVeil(float4 pos [[position]], constant U &u [[buffer(0)]]) {
+        float x = pos.x / u.R.x, y = pos.y / u.R.y, s = u.t * (0.05 + 0.09 * u.energy);
+        float2 w = float2(soft(float2(x * 1.1 + s, y * 1.3 - s * 0.5)), soft(float2(x * 1.2 - s * 0.6, y * 1.1 + s) + 5.2));
+        float ridge = 0.80 - 0.20 * u.energy - 0.26 * (w.x - 0.5) - 0.10 * sin(x * 3.0 + s * 2.0);
+        float body = smoothstep(ridge - 0.34, 1.12, y);
+        float seam = exp(-sq((y - ridge - 0.10 + 0.18 * (w.y - 0.5)) / 0.085)) * (0.35 + 0.65 * w.y);
+        float crown = exp(-sq((y + 0.02) / 0.17)) * (0.35 + 0.65 * w.x);
+        float3 blue = float3(0.125, 0.165, 0.255), violet = float3(0.185, 0.175, 0.255), ice = float3(0.44, 0.52, 0.62);
+        float3 amber = float3(0.42, 0.29, 0.21), rose = float3(0.30, 0.20, 0.20);
+        float3 c = mix(blue, violet, smoothstep(0.34, 0.70, w.x));
+        c = mix(c, mix(rose, amber, smoothstep(0.3, 0.7, w.x)), u.warm * 0.8);
+        float3 l = mix(ice, float3(1.0, 0.72, 0.45), u.warm * 0.8);
+        float3 night = float3(0.018, 0.019, 0.024) + c * body * (0.60 + 0.30 * u.energy) + l * seam * (0.055 + 0.07 * u.energy) + c * crown * 0.22;
+        float3 paper = float3(0.970, 0.971, 0.975);
+        float3 tint = mix(mix(float3(0.855, 0.885, 0.930), float3(0.890, 0.880, 0.925), smoothstep(0.34, 0.70, w.x)), float3(0.945, 0.905, 0.870), u.warm * 0.8);
+        float3 day = mix(paper, tint, clamp(body * 0.95 + crown * 0.35, 0.0, 1.0)) + seam * 0.06;
+        float3 col = mix(day, night, u.dark);
+        col += (hash(pos.xy + fract(u.t)) - 0.5) / 110.0;
+        return float4(col, 1.0);
+    }
+
+    fragment float4 andyOrb(float4 pos [[position]], constant U &u [[buffer(0)]]) {
+        float side = min(u.R.x, u.R.y);
+        float2 p = (pos.xy * 2.0 - u.R) / side * 1.42;
+        float a = atan2(p.y, p.x), wob = 0.010 + 0.045 * u.energy;
+        float edge = 1.0 - wob * (sin(a * 3.0 + u.t * 1.3) + sin(a * 2.0 - u.t * 0.9) + 1.0) * 0.5;
+        float r = length(p) / edge, px = 3.0 / side, mask = 1.0 - smoothstep(1.0 - px, 1.0 + px, r);
+        float z = sqrt(max(0.0, 1.0 - r * r));
+        float3 n = float3(p / edge, z);
+        float s = u.t * (0.18 + 0.45 * u.energy);
+        float2 q = n.xy * 0.62;
+        float2 w = float2(soft(q * 1.5 + float2(s, s * 0.4)), soft(q * 1.5 + float2(-s * 0.5, s * 0.8) + 4.0));
+        float ribbon = n.y * 0.9 + n.x * 0.35 + (w.x - 0.5) * 2.0;
+        float b1 = exp(-sq((ribbon - 0.10) / 0.20)), b2 = exp(-sq((ribbon + 0.42) / 0.26)), b3 = exp(-sq((ribbon - 0.62) / 0.24));
+        float3 blue = float3(0.20, 0.27, 0.40), violet = float3(0.31, 0.30, 0.42), ice = float3(0.70, 0.78, 0.86);
+        float3 amber = float3(0.62, 0.42, 0.28), rose = float3(0.50, 0.33, 0.31);
+        float3 A = mix(ice, float3(0.93, 0.80, 0.68), u.warm), B = mix(violet, rose, u.warm), C = mix(blue, amber, u.warm);
+        float3 ink = mix(float3(0.035, 0.042, 0.058), float3(0.065, 0.048, 0.042), u.warm);
+        float3 c = ink + C * b2 * 0.85 + B * b3 * 0.75 + A * b1 * (0.75 + 0.25 * u.energy) + C * 0.10;
+        c *= 0.62 + 0.45 * z;
+        float fres = pow(1.0 - z, 3.0);
+        float3 film = 0.5 + 0.5 * cos(6.28318 * (float3(0.02, 0.30, 0.54) + 0.62 + n.x * 0.20 - n.y * 0.28));
+        c += mix(float3(0.80, 0.85, 0.92), film, 0.16) * fres * 0.72;
+        float key = smoothstep(0.945, 0.985, dot(n, normalize(float3(-0.42, -0.62, 0.66))));
+        float bloom = pow(max(0.0, dot(n, normalize(float3(-0.40, -0.66, 0.62)))), 7.0);
+        float under = pow(max(0.0, dot(n, normalize(float3(0.35, 0.86, 0.30)))), 7.0);
+        c += key * 0.34 + bloom * 0.17 + under * A * 0.30;
+        float ha = exp(-max(0.0, r - 1.0) * 4.2) * (1.0 - mask) * (1.0 - smoothstep(1.0, 1.42, length(p))) * (0.15 + 0.22 * u.energy) * mix(0.55, 1.0, u.dark);
+        float3 hc = mix(float3(0.42, 0.50, 0.64), amber, u.warm);
+        return float4(clamp(c, 0.0, 1.0) * mask + hc * ha, clamp(mask + ha, 0.0, 1.0));
+    }
+    """
+}
+
+@MainActor
+private final class AndyGPU {
+    static let shared = AndyGPU()
+    let device: MTLDevice?
+    let queue: MTLCommandQueue?
+    private var pipelines: [String: MTLRenderPipelineState] = [:]
+
+    private init() {
+        device = MTLCreateSystemDefaultDevice()
+        queue = device?.makeCommandQueue()
+        guard let device, let library = try? device.makeLibrary(source: AndyShaders.source, options: nil) else { return }
+        for name in ["andyVeil", "andyOrb"] {
+            let descriptor = MTLRenderPipelineDescriptor()
+            descriptor.vertexFunction = library.makeFunction(name: "andyVertex")
+            descriptor.fragmentFunction = library.makeFunction(name: name)
+            descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+            pipelines[name] = try? device.makeRenderPipelineState(descriptor: descriptor)
+        }
+    }
+
+    func pipeline(_ name: String) -> MTLRenderPipelineState? { pipelines[name] }
+    static var ready: Bool { shared.pipeline("andyOrb") != nil && shared.pipeline("andyVeil") != nil }
+}
+
+private struct AndyUniforms {
+    var size: SIMD2<Float>
+    var time: Float
+    var energy: Float
+    var warm: Float
+    var dark: Float
+}
+
+private struct AndyShaderView: UIViewRepresentable {
+    let function: String
+    let scale: CGFloat
+    let energy: Double
+    let warm: Double
+    let dark: Bool
+    let framesPerSecond: Int
+    var offset: Double = 0
+    /// Read on every frame, for values that change too fast for a view update.
+    var liveEnergy: (@MainActor () -> Double)? = nil
+
+    func makeCoordinator() -> Renderer { Renderer(function: function) }
+
+    func makeUIView(context: Context) -> MTKView {
+        let view = MTKView(frame: .zero, device: AndyGPU.shared.device)
+        view.colorPixelFormat = .bgra8Unorm
+        view.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        view.isOpaque = function == "andyVeil"
+        view.backgroundColor = .clear
+        view.autoResizeDrawable = false
+        view.contentMode = .redraw
+        view.isUserInteractionEnabled = false
+        view.delegate = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ view: MTKView, context: Context) {
+        let renderer = context.coordinator
+        renderer.offset = offset
+        renderer.scale = scale
+        renderer.liveEnergy = liveEnergy
+        renderer.target = (Float(energy), Float(warm), dark ? 1 : 0)
+        let still = framesPerSecond == 0
+        view.enableSetNeedsDisplay = still
+        view.isPaused = still
+        if still {
+            renderer.settle()
+            view.setNeedsDisplay()
+        } else {
+            view.preferredFramesPerSecond = framesPerSecond
+        }
+    }
+
+    @MainActor
+    final class Renderer: NSObject, MTKViewDelegate {
+        let function: String
+        var target: (Float, Float, Float) = (0, 0, 1)
+        var current: (Float, Float, Float)?
+        var offset: Double = 0
+        var scale: CGFloat = 1
+        var liveEnergy: (@MainActor () -> Double)?
+        private var clock: Double = 9.4
+        private var last: CFTimeInterval = 0
+
+        init(function: String) { self.function = function }
+
+        func settle() { current = target; last = 0 }
+
+        nonisolated func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+
+        nonisolated func draw(in view: MTKView) {
+            MainActor.assumeIsolated { render(view) }
+        }
+
+        private func render(_ view: MTKView) {
+            let pixels = view.contentScaleFactor * scale
+            let size = CGSize(width: (view.bounds.width * pixels).rounded(), height: (view.bounds.height * pixels).rounded())
+            guard size.width >= 1, size.height >= 1 else { return }
+            if view.drawableSize != size { view.drawableSize = size }
+            let now = CACurrentMediaTime()
+            let step = last == 0 ? 0 : min(0.1, now - last)
+            last = now
+            clock += step
+            var goal = target
+            if let liveEnergy { goal.0 = max(goal.0, Float(liveEnergy())) }
+            var value = current ?? goal
+            let ease = Float(1 - exp(-step * 6))
+            value.0 += (goal.0 - value.0) * ease
+            value.1 += (goal.1 - value.1) * ease * 0.4
+            value.2 = goal.2
+            current = value
+            guard let pipeline = AndyGPU.shared.pipeline(function),
+                  let pass = view.currentRenderPassDescriptor,
+                  let drawable = view.currentDrawable,
+                  let buffer = AndyGPU.shared.queue?.makeCommandBuffer(),
+                  let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+            var uniforms = AndyUniforms(
+                size: SIMD2(Float(size.width), Float(size.height)),
+                time: Float((clock + offset).truncatingRemainder(dividingBy: 4000)),
+                energy: value.0,
+                warm: value.1,
+                dark: value.2
+            )
+            encoder.setRenderPipelineState(pipeline)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<AndyUniforms>.stride, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            encoder.endEncoding()
+            buffer.present(drawable)
+            buffer.commit()
+        }
+    }
+}
+
+struct AndyOrb: View {
+    var size: CGFloat = 34
+    var energy: Double = 0
+    var warm: Double = 0
+    /// Smaller orbs sit still unless Andy is working.
+    var alive = true
+    var liveEnergy: (@MainActor () -> Double)? = nil
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        Group {
+            if AndyGPU.ready {
+                AndyShaderView(
+                    function: "andyOrb",
+                    scale: 1,
+                    energy: energy,
+                    warm: warm,
+                    dark: scheme == .dark,
+                    framesPerSecond: frames,
+                    liveEnergy: liveEnergy
+                )
+            } else {
+                Circle()
+                    .fill(RadialGradient(colors: [AndyTheme.accent, AndyTheme.series[0].opacity(0.5), .black], center: .init(x: 0.35, y: 0.3), startRadius: 1, endRadius: size * 0.5))
+                    .padding(size * 0.15)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    private var frames: Int {
+        if reduceMotion || AndyMotion.frozen || scenePhase != .active || !alive { return 0 }
+        if liveEnergy != nil { return 60 }
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { return 15 }
+        return size > 100 ? 40 : 24
+    }
+}
+
+/// The light behind every screen.
+struct AndyVeil: View {
+    var energy: Double = 0
+    var warm: Double = 0
+    var moving = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        ZStack {
+            AndyTheme.background
+            if AndyGPU.ready {
+                // Soft light has no detail, so a third of the pixels is enough.
+                AndyShaderView(
+                    function: "andyVeil",
+                    scale: 0.34,
+                    energy: energy,
+                    warm: warm,
+                    dark: scheme == .dark,
+                    framesPerSecond: moving && !still ? 20 : 0
+                )
+            }
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+    }
+
+    private var still: Bool {
+        reduceMotion || AndyMotion.frozen || scenePhase != .active || ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+}

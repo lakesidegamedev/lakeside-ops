@@ -1,173 +1,92 @@
 import SwiftUI
 
-/// A smart alert card: what changed, how serious it is, where to look and
-/// one action. It mirrors the useful shape of an Andy #dev-bot alert instead
-/// of dumping raw monitoring text into the chat.
+/// One alert: what changed, where to look, and one thing to do about it.
 struct AndyAlertCard: View {
     @EnvironmentObject private var store: AndyStore
     let alert: AndyAlert
-    var compact = false
-    var onAsk: ((String) -> Void)? = nil
-
     @State private var dismissing = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: alert.severity.symbol)
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(alert.severity.color)
-                    .frame(width: 34, height: 34)
-                    .background(alert.severity.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(alert.kindTitle.uppercased())
-                            .font(.caption2.weight(.bold))
-                            .tracking(0.6)
-                            .foregroundStyle(alert.severity.color)
-                        if let target = alert.targetLabel, !target.isEmpty {
-                            Text(target)
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(AndyTheme.muted)
-                                .lineLimit(1)
-                        }
-                    }
-                    Text(alert.title)
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(AndyTheme.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Circle().fill(alert.severity.color).frame(width: 7, height: 7)
+                Text(alert.kindTitle).font(.footnote.weight(.medium))
+                if let target = alert.targetLabel, !target.isEmpty { Text(target).font(.footnote).lineLimit(1) }
                 Spacer(minLength: 6)
-                Text(AndyFormat.relative(alert.updatedAt))
-                    .font(.caption2)
-                    .foregroundStyle(AndyTheme.muted)
-                    .lineLimit(1)
+                Text(AndyFormat.relative(alert.updatedAt)).font(.caption)
             }
-
-            if !alert.summary.isEmpty {
-                Text(alert.summary)
-                    .font(.caption)
-                    .foregroundStyle(AndyTheme.muted)
-                    .lineLimit(compact ? 3 : nil)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            HStack(spacing: 8) {
-                if let actionURL = alert.actionURL, let label = alert.actionLabel, !label.isEmpty {
-                    Link(destination: actionURL) {
-                        Label(label, systemImage: "arrow.up.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(AndyTheme.accent)
-                            .padding(.horizontal, 11)
-                            .frame(minHeight: 34)
-                            .background(AndyTheme.accent.opacity(0.10), in: Capsule())
-                    }
-                    .accessibilityIdentifier("andy-alert-open")
+            .foregroundStyle(AndyTheme.muted)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(alert.title).font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                if !alert.summary.isEmpty {
+                    Text(alert.summary).font(.footnote).foregroundStyle(AndyTheme.muted).fixedSize(horizontal: false, vertical: true)
                 }
+            }
+            HStack(spacing: 8) {
                 if let prompt = alert.prompt, !prompt.isEmpty {
-                    Button {
-                        if let onAsk {
-                            onAsk(prompt)
-                        } else {
-                            store.askAndy(prompt: prompt)
-                        }
-                    } label: {
-                        Label("Ask Andy", systemImage: "sparkles")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(AndyTheme.text)
-                            .padding(.horizontal, 11)
-                            .frame(minHeight: 34)
-                            .background(AndyTheme.raised, in: Capsule())
-                            .overlay(Capsule().strokeBorder(AndyTheme.border.opacity(0.65), lineWidth: 0.75))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("andy-alert-ask")
+                    Button("Ask Andy") { store.askAndy(prompt: prompt) }
+                        .buttonStyle(AndyPill())
+                        .accessibilityIdentifier("andy-alert-ask")
+                }
+                if let url = alert.actionURL, let label = alert.actionLabel, !label.isEmpty {
+                    Link(label, destination: url)
+                        .buttonStyle(AndyPill(solid: false))
+                        .accessibilityIdentifier("andy-alert-open")
                 }
                 Spacer(minLength: 0)
-                Button {
-                    guard !dismissing else { return }
+                Button("Dismiss") {
                     dismissing = true
                     Task { @MainActor in
                         await store.dismissAlert(id: alert.id)
                         dismissing = false
                     }
-                } label: {
-                    if dismissing {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(width: 34, height: 34)
-                    } else {
-                        Image(systemName: "xmark")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(AndyTheme.muted)
-                            .frame(width: 34, height: 34)
-                            .background(AndyTheme.raised, in: Circle())
-                    }
                 }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(AndyTheme.muted)
                 .buttonStyle(.plain)
                 .disabled(dismissing)
-                .accessibilityLabel("Dismiss alert")
+                .frame(minHeight: 36)
                 .accessibilityIdentifier("andy-alert-dismiss")
             }
         }
-        .padding(14)
+        .padding(17)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .andyCard(radius: 18)
+        .andyCard(radius: 26)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("andy-alert-\(alert.id)")
     }
 }
 
-struct AndyAlertsSheet: View {
-    @EnvironmentObject private var store: AndyStore
+/// A sheet's title row with one way out.
+struct AndySheetHeader: View {
+    let title: String
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    if store.activeAlerts.isEmpty {
-                        VStack(spacing: 10) {
-                            Image(systemName: "checkmark.circle")
-                                .font(.title2)
-                                .foregroundStyle(AndyTheme.healthy)
-                                .accessibilityHidden(true)
-                            Text("All clear")
-                                .font(.callout.weight(.semibold))
-                                .foregroundStyle(AndyTheme.text)
-                            Text("Production alerts and release warnings appear here when they need a look.")
-                                .font(.caption)
-                                .foregroundStyle(AndyTheme.muted)
-                                .multilineTextAlignment(.center)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 44)
-                        .accessibilityIdentifier("andy-alerts-empty")
-                    } else {
-                        ForEach(store.activeAlerts) { alert in
-                            AndyAlertCard(alert: alert, onAsk: { prompt in
-                                store.askAndy(prompt: prompt)
-                                dismiss()
-                            })
-                        }
-                    }
-                }
-                .padding(16)
-            }
-            .andyScreen(background: true)
-            .toolbarBackground(AndyTheme.background, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .navigationTitle("Alerts")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-            .task { await store.refreshAlerts() }
+        HStack {
+            Text(title).font(.system(size: 28, weight: .regular)).tracking(-0.8)
+            Spacer()
+            Button("Done") { dismiss() }.buttonStyle(AndyPill(solid: false)).accessibilityIdentifier("andy-sheet-done")
         }
+        .padding(.top, 8)
+    }
+}
+
+struct AndyAlertsSheet: View {
+    @EnvironmentObject private var store: AndyStore
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 11) {
+                AndySheetHeader(title: "Alerts")
+                if store.activeAlerts.isEmpty {
+                    Text("All clear.").font(.subheadline).foregroundStyle(AndyTheme.muted).accessibilityIdentifier("andy-alerts-empty")
+                }
+                ForEach(store.activeAlerts) { AndyAlertCard(alert: $0) }
+            }
+            .padding(16)
+        }
+        .task { await store.refreshAlerts() }
         .presentationDetents([.medium, .large])
-        .presentationBackground(AndyTheme.background)
     }
 }

@@ -1,145 +1,380 @@
-import Foundation
 import SwiftUI
+import UIKit
 
-/// Block-aware Markdown so paragraphs, headings, lists and code keep their
-/// shape. The previous single AttributedString collapsed headings such as
-/// "#2046" into the paragraph and glued ticket updates together.
+/// A reply drawn for a phone: comfortable text, and real controls for charts,
+/// figures, tables and choices.
 struct AndyMarkdown: View {
     let text: String
     var streaming = false
+    /// Set only for the latest reply, where a choice can still be answered.
+    var onChoose: ((String) -> Void)? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                if block.code {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        Text(block.text)
-                            .font(.system(.footnote, design: .monospaced))
-                            .foregroundStyle(AndyTheme.text)
-                            .textSelection(.enabled)
-                            .padding(12)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(AndyTheme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                } else if let marker = block.marker {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(marker)
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(AndyTheme.muted)
-                            .frame(minWidth: 16, alignment: .leading)
-                            .accessibilityHidden(true)
-                        Text(inline(block.text))
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                } else if block.text.hasPrefix("# ") {
-                    Text(inline(String(block.text.dropFirst(2))))
-                        .font(.system(.headline, design: .rounded).weight(.bold))
-                        .foregroundStyle(AndyTheme.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else if block.text.hasPrefix("## ") {
-                    Text(inline(String(block.text.dropFirst(3))))
-                        .font(.system(.headline, design: .rounded).weight(.semibold))
-                        .fixedSize(horizontal: false, vertical: true)
-                } else if block.text.hasPrefix("### ") {
-                    Text(inline(String(block.text.dropFirst(4))))
-                        .font(.subheadline.weight(.semibold))
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text(inline(block.text))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                }
+        let blocks = AndyBlockParser.parse(text, streaming: streaming)
+        VStack(alignment: .leading, spacing: 13) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                AndyBlockView(block: block, onChoose: index == blocks.count - 1 ? onChoose : nil)
+                    .equatable()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .lineSpacing(2)
-    }
-
-    private func inline(_ value: String) -> AttributedString {
-        (try? AttributedString(
-            markdown: value,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        )) ?? AttributedString(value)
-    }
-
-    private struct Block {
-        var text: String
-        var code: Bool
-        var closed: Bool
-        var marker: String? = nil
-    }
-
-    private func listItem(_ line: String) -> (marker: String, content: String)? {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        if ["- ", "* ", "+ "].contains(where: { trimmed.hasPrefix($0) }) {
-            return ("•", String(trimmed.dropFirst(2)))
-        }
-        let digits = trimmed.prefix(while: { $0.isASCII && $0.isNumber })
-        guard !digits.isEmpty, digits.count <= 4 else { return nil }
-        let rest = trimmed.dropFirst(digits.count)
-        guard rest.hasPrefix(". ") || rest.hasPrefix(") ") else { return nil }
-        return ("\(digits).", String(rest.dropFirst(2)))
-    }
-
-    private var blocks: [Block] {
-        var result: [Block] = []
-        var lines: [String] = []
-        var code = false
-        for line in text.components(separatedBy: "\n") {
-            if line.hasPrefix("```") {
-                if !lines.isEmpty {
-                    result.append(Block(text: lines.joined(separator: "\n"), code: code, closed: true))
-                    lines = []
-                }
-                code.toggle()
-            } else if !code, let item = listItem(line) {
-                if !lines.isEmpty {
-                    result.append(Block(text: lines.joined(separator: "\n"), code: false, closed: true))
-                    lines = []
-                }
-                result.append(Block(text: item.content, code: false, closed: true, marker: item.marker))
-            } else if line.isEmpty && !code {
-                if !lines.isEmpty {
-                    result.append(Block(text: lines.joined(separator: "\n"), code: false, closed: true))
-                    lines = []
-                }
-            } else {
-                lines.append(line)
-            }
-        }
-        if !lines.isEmpty {
-            result.append(Block(text: lines.joined(separator: "\n"), code: code, closed: !code))
-        }
-        return result
+        .font(.system(.body))
+        .lineSpacing(4)
     }
 }
 
-struct AndyTimeMark: View {
-    let date: Date
+private struct AndyBlockView: View, Equatable {
+    let block: AndyBlock
+    let onChoose: ((String) -> Void)?
+
+    static func == (left: AndyBlockView, right: AndyBlockView) -> Bool {
+        left.block == right.block && (left.onChoose == nil) == (right.onChoose == nil)
+    }
 
     var body: some View {
-        Text(label)
-            .font(.caption2.weight(.medium))
-            .foregroundStyle(AndyTheme.muted)
-            .frame(maxWidth: .infinity)
-            .padding(.top, 2)
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    private var label: String {
-        let seconds = Date().timeIntervalSince(date)
-        if seconds >= 0, seconds < 18 * 3600 {
-            let formatter = RelativeDateTimeFormatter()
-            formatter.unitsStyle = .full
-            return formatter.localizedString(for: date, relativeTo: Date())
+        switch block {
+        case .paragraph(let text):
+            Text(inline(text)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        case .heading(let level, let text):
+            Text(inline(text))
+                .font(level <= 1 ? .title3.weight(.semibold) : .body.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 5)
+                .accessibilityAddTraits(.isHeader)
+        case .item(let marker, let text, let depth):
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(marker)
+                    .font(marker == "•" ? .body : .callout.monospacedDigit())
+                    .foregroundStyle(AndyTheme.muted)
+                    .accessibilityHidden(marker == "•")
+                Text(inline(text)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
+            .padding(.leading, CGFloat(depth) * 18)
+            .padding(.top, -4)
+        case .quote(let text):
+            Text(inline(text))
+                .foregroundStyle(AndyTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 14)
+                .overlay(alignment: .leading) { Capsule().fill(AndyTheme.border).frame(width: 2.5) }
+        case .code(let code, let language):
+            AndyCodeBlock(code: code, language: language)
+        case .divider:
+            Rectangle().fill(AndyTheme.hairline).frame(height: 1)
+        case .image(let alt, let url):
+            AndyImageBlock(url: url, title: alt)
+        case .table(let header, let rows):
+            AndyTableBlock(header: header, rows: rows)
+        case .chart(let chart):
+            AndyChartCard(chart: chart)
+        case .stats(let stats):
+            AndyStatsCard(stats: stats)
+        case .choice(let choice):
+            AndyChoiceCard(choice: choice, onChoose: onChoose)
+        case .pending(let kind):
+            HStack(spacing: 9) {
+                AndySpinner(size: 13)
+                Text(pendingLabel(kind)).font(.footnote).foregroundStyle(AndyTheme.muted)
+            }
+            .frame(minHeight: 24)
         }
-        return date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute())
     }
 
-    static func shows(_ message: AndyMessage, after previous: AndyMessage?) -> Bool {
-        guard let previous else { return true }
-        return message.at.timeIntervalSince(previous.at) > 45 * 60
+    private func pendingLabel(_ kind: String) -> String {
+        switch kind {
+        case "chart": return "Drawing a chart"
+        case "stats": return "Adding the figures"
+        case "ask": return "One question"
+        case "table": return "Laying out a table"
+        default: return "Loading an image"
+        }
+    }
+}
+
+func inline(_ value: String) -> AttributedString {
+    (try? AttributedString(
+        markdown: value,
+        options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+    )) ?? AttributedString(value)
+}
+
+/// Up to three columns as a grid. Wider tables become one short group per row,
+/// so nothing needs sideways scrolling.
+private struct AndyTableBlock: View {
+    let header: [String]
+    let rows: [[String]]
+    @State private var expanded = false
+
+    private var shown: [[String]] { expanded ? rows : Array(rows.prefix(8)) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if header.count <= 3 { grid } else { stacked }
+            if rows.count > 8 {
+                Button(expanded ? "Show fewer" : "Show all \(rows.count)") { expanded.toggle() }
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(AndyTheme.accent)
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 40)
+            }
+        }
+        .padding(.horizontal, 15)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .andyCard(radius: 20)
+        .lineSpacing(1)
+    }
+
+    private var grid: some View {
+        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 0) {
+            GridRow {
+                ForEach(Array(header.enumerated()), id: \.offset) { index, title in
+                    Text(inline(title))
+                        .font(.footnote)
+                        .foregroundStyle(AndyTheme.muted)
+                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity, alignment: numeric(index) ? .trailing : .leading)
+                }
+            }
+            ForEach(Array(shown.enumerated()), id: \.offset) { _, row in
+                Rectangle().fill(AndyTheme.hairline).frame(height: 0.7).gridCellColumns(header.count)
+                GridRow {
+                    ForEach(Array(row.enumerated()), id: \.offset) { index, cell in
+                        Text(inline(cell))
+                            .font(.subheadline)
+                            .monospacedDigit()
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: numeric(index) ? .trailing : .leading)
+                            .multilineTextAlignment(numeric(index) ? .trailing : .leading)
+                    }
+                }
+            }
+        }
+    }
+
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(shown.enumerated()), id: \.offset) { index, row in
+                if index > 0 { Rectangle().fill(AndyTheme.hairline).frame(height: 0.7) }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(inline(row[0])).font(.subheadline.weight(.semibold))
+                    ForEach(1..<header.count, id: \.self) { column in
+                        if !row[column].isEmpty {
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Text(inline(header[column])).foregroundStyle(AndyTheme.muted)
+                                Spacer(minLength: 8)
+                                Text(inline(row[column])).monospacedDigit().multilineTextAlignment(.trailing)
+                            }
+                            .font(.footnote)
+                        }
+                    }
+                }
+                .padding(.vertical, 9)
+            }
+        }
+    }
+
+    private func numeric(_ column: Int) -> Bool {
+        guard column > 0, !rows.isEmpty else { return false }
+        return rows.allSatisfy { row in
+            let cell = row[column]
+            return cell.isEmpty || (cell.contains(where: \.isNumber) && cell.count <= 12)
+        }
+    }
+}
+
+/// A choice Andy needs. Tapping answers it; typing something else always works.
+private struct AndyChoiceCard: View {
+    let choice: AndyChoice
+    let onChoose: ((String) -> Void)?
+    @State private var picked: Set<String> = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(inline(choice.question)).font(.body.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            if let onChoose {
+                VStack(spacing: 8) {
+                    ForEach(choice.options, id: \.self) { option in
+                        Button {
+                            AndyHaptics.light()
+                            if choice.multi {
+                                if picked.contains(option) { picked.remove(option) } else { picked.insert(option) }
+                            } else {
+                                onChoose(option)
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Text(option).frame(maxWidth: .infinity, alignment: .leading).lineLimit(3)
+                                if choice.multi {
+                                    Image(systemName: picked.contains(option) ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(picked.contains(option) ? AndyTheme.text : AndyTheme.muted)
+                                }
+                            }
+                            .font(.callout.weight(.medium))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .background(AndyTheme.raised, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(picked.contains(option) ? .isSelected : [])
+                    }
+                }
+                if choice.multi {
+                    Button("Send") { onChoose(choice.options.filter(picked.contains).joined(separator: ", ")) }
+                        .buttonStyle(AndyPill(wide: true))
+                        .disabled(picked.isEmpty)
+                        .opacity(picked.isEmpty ? 0.45 : 1)
+                }
+            } else {
+                Text(choice.options.joined(separator: "  /  ")).font(.footnote).foregroundStyle(AndyTheme.muted)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .andyCard(radius: 26)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("andy-choice")
+    }
+}
+
+private struct AndyCodeBlock: View {
+    let code: String
+    let language: String
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(language.isEmpty ? "Code" : language).font(.caption).foregroundStyle(AndyTheme.muted)
+                Spacer(minLength: 4)
+                Button {
+                    UIPasteboard.general.string = code
+                    AndyHaptics.light()
+                    copied = true
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(1.5))
+                        copied = false
+                    }
+                } label: {
+                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(AndyTheme.muted)
+                        .frame(minHeight: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 4)
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(code)
+                    .font(.system(.footnote, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 13)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .andyCard(radius: 18)
+    }
+}
+
+private struct AndyImageBlock: View {
+    let url: URL
+    let title: String
+    @State private var viewing = false
+
+    var body: some View {
+        Button { viewing = true } label: {
+            AsyncImage(url: url) { phase in
+                switch phase {
+                case .success(let image):
+                    image.resizable().scaledToFit()
+                        .frame(maxHeight: 420)
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                case .failure:
+                    Label(title.isEmpty ? "Open image" : title, systemImage: "photo")
+                        .font(.footnote.weight(.medium))
+                        .padding(14)
+                        .andyCard(radius: 18)
+                default:
+                    HStack(spacing: 9) {
+                        AndySpinner(size: 14)
+                        Text("Loading image").font(.footnote).foregroundStyle(AndyTheme.muted)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 150)
+                    .andyCard(radius: 20)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title.isEmpty ? "Image" : title)
+        .fullScreenCover(isPresented: $viewing) { AndyImageLightbox(url: url, title: title) }
+    }
+}
+
+private struct AndyImageLightbox: View {
+    let url: URL
+    let title: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var zoom: CGFloat = 1
+    @State private var settled: CGFloat = 1
+    @State private var pan: CGSize = .zero
+    @State private var settledPan: CGSize = .zero
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.ignoresSafeArea()
+            AsyncImage(url: url) { phase in
+                if case .success(let image) = phase {
+                    image.resizable().scaledToFit()
+                        .scaleEffect(zoom)
+                        .offset(pan)
+                        .gesture(
+                            MagnifyGesture()
+                                .onChanged { zoom = min(6, max(1, settled * $0.magnification)) }
+                                .onEnded { _ in
+                                    settled = zoom
+                                    if zoom == 1 { withAnimation(.snappy) { pan = .zero }; settledPan = .zero }
+                                }
+                                .simultaneously(with: DragGesture()
+                                    .onChanged { value in
+                                        guard zoom > 1 else { return }
+                                        pan = CGSize(width: settledPan.width + value.translation.width, height: settledPan.height + value.translation.height)
+                                    }
+                                    .onEnded { value in
+                                        settledPan = pan
+                                        if zoom == 1, value.translation.height > 90 { dismiss() }
+                                    })
+                        )
+                        .onTapGesture(count: 2) {
+                            withAnimation(.snappy) {
+                                zoom = zoom > 1 ? 1 : 2.5
+                                settled = zoom
+                                pan = .zero
+                                settledPan = .zero
+                            }
+                        }
+                } else {
+                    AndySpinner(tint: .white, size: 24)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            HStack {
+                AndyRoundButton(symbol: "xmark", label: "Close") { dismiss() }
+                Spacer()
+                ShareLink(item: url) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 18, weight: .medium))
+                        .frame(width: 46, height: 46)
+                        .andyGlass(radius: 23, interactive: true)
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
+        .accessibilityLabel(title)
     }
 }

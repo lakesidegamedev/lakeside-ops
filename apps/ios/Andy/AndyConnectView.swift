@@ -2,7 +2,7 @@ import SwiftUI
 
 struct AndyConnectView: View {
     @EnvironmentObject private var store: AndyStore
-    @State private var server = ""
+    @State private var server = "https://andy.lakesidegames.net"
     @State private var code = ""
     @State private var busy = false
     @FocusState private var focused: Field?
@@ -13,21 +13,21 @@ struct AndyConnectView: View {
 
     var body: some View {
         ZStack {
-            AndyAmbientBackground()
+            AndyVeil(moving: true)
             ScrollView {
                 VStack(spacing: 24) {
                     VStack(spacing: 12) {
-                        AndyMark(size: 78)
+                        AndyOrb(size: 168)
                         Text("Andy")
-                            .font(.system(.largeTitle, design: .rounded).weight(.bold))
+                            .font(.system(size: 34, weight: .regular)).tracking(-1)
                             .foregroundStyle(AndyTheme.text)
                             .accessibilityIdentifier("andy-connect-title")
-                        Text("Your private staff assistant, on your phone.")
+                        Text("Pair this phone once and you are in.")
                             .font(.callout)
                             .foregroundStyle(AndyTheme.muted)
                             .multilineTextAlignment(.center)
                     }
-                    .padding(.top, 42)
+                    .padding(.top, 20)
 
                     VStack(alignment: .leading, spacing: 16) {
                         fieldLabel("Server")
@@ -61,32 +61,14 @@ struct AndyConnectView: View {
                                 .accessibilityIdentifier("andy-connect-error")
                         }
 
-                        Button {
-                            connect()
-                        } label: {
-                            HStack(spacing: 8) {
-                                if busy {
-                                    ProgressView()
-                                        .tint(AndyTheme.onAccent)
-                                } else {
-                                    Image(systemName: "link")
-                                }
-                                Text("Connect")
-                                    .font(.callout.weight(.semibold))
-                                Spacer(minLength: 0)
-                                Image(systemName: "arrow.right")
-                                    .font(.caption.weight(.bold))
-                            }
-                            .foregroundStyle(AndyTheme.onAccent)
-                            .padding(.horizontal, 15)
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .background(AndyTheme.accent, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                        Button { connect() } label: {
+                            if busy { ProgressView().tint(AndyTheme.onPrimary) } else { Text("Connect") }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(AndyPill(wide: true))
                         .disabled(busy)
                         .accessibilityIdentifier("andy-connect")
 
-                        Text("Create a one-time pairing code on your Andy server. This device keeps its own token in Keychain and never stores your server password.")
+                        Text("Get a one-time code from your Andy server. It works once and expires quickly.")
                             .font(.caption)
                             .foregroundStyle(AndyTheme.muted)
                             .fixedSize(horizontal: false, vertical: true)
@@ -100,15 +82,9 @@ struct AndyConnectView: View {
                     Button {
                         store.openPreview()
                     } label: {
-                        Label("Preview the app shell", systemImage: "eye")
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(AndyTheme.text)
-                            .padding(.horizontal, 18)
-                            .frame(minHeight: 44)
-                            .background(AndyTheme.surface, in: Capsule())
-                            .overlay(Capsule().strokeBorder(AndyTheme.border.opacity(0.75), lineWidth: 0.75))
+                        Text("Look around with sample data")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(AndyPill(solid: false))
                     .accessibilityIdentifier("andy-preview")
                     #endif
                 }
@@ -122,9 +98,7 @@ struct AndyConnectView: View {
 
     private func fieldLabel(_ text: String) -> some View {
         Text(text)
-            .font(.caption.weight(.semibold))
-            .textCase(.uppercase)
-            .tracking(0.6)
+            .font(.footnote)
             .foregroundStyle(AndyTheme.muted)
     }
 
@@ -146,10 +120,10 @@ private struct AndyFieldModifier: ViewModifier {
             .foregroundStyle(AndyTheme.text)
             .padding(.horizontal, 14)
             .frame(minHeight: 48)
-            .background(AndyTheme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(AndyTheme.raised, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(AndyTheme.border.opacity(0.55), lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(AndyTheme.hairline, lineWidth: 0.75)
             )
     }
 }

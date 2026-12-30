@@ -12,6 +12,8 @@ packages:
 settings:
   base:
     OPS_SERVER_URL: https://ops.lakesidegames.net
+    # Releases override this one value, which names both Andy and his widget.
+    ANDY_BUNDLE_ID: net.lakesidegames.andy
     SWIFT_VERSION: '5.0'
     CURRENT_PROJECT_VERSION: '1'
     TARGETED_DEVICE_FAMILY: '1,2'
@@ -87,9 +89,10 @@ targets:
   Andy:
     type: application
     platform: iOS
-    sources: [Andy]
+    sources: [Andy, AndyShared]
     dependencies:
       - package: LakesideCore
+      - target: AndyWidgets
     info:
       path: Generated/Andy-Info.plist
       properties:
@@ -97,13 +100,36 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: net.lakesidegames.andy
             CFBundleURLSchemes: [andy]
+        UIBackgroundModes: [audio]
+        NSMicrophoneUsageDescription: Talk with Andy out loud.
+        NSSpeechRecognitionUsageDescription: Turn what you say into messages for Andy. This runs on your phone when it can; otherwise Apple processes the audio.
+        NSCameraUsageDescription: Show Andy something with your camera.
+        CADisableMinimumFrameDurationOnPhone: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: net.lakesidegames.andy
-        MARKETING_VERSION: '2.11.0'
+        PRODUCT_BUNDLE_IDENTIFIER: "$(ANDY_BUNDLE_ID)"
+        MARKETING_VERSION: '3.0.0'
         CURRENT_PROJECT_VERSION: '1'
         INFOPLIST_KEY_CFBundleDisplayName: Andy
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  AndyWidgets:
+    type: app-extension
+    platform: iOS
+    sources: [AndyWidgets, AndyShared]
+    info:
+      path: Generated/AndyWidgets-Info.plist
+      properties:
+        CFBundleDisplayName: Andy
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(ANDY_BUNDLE_ID).widgets"
+        MARKETING_VERSION: '3.0.0'
+        CURRENT_PROJECT_VERSION: '1'
+        INFOPLIST_KEY_CFBundleDisplayName: Andy
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
   AndyTests:
     type: bundle.unit-test
     platform: iOS

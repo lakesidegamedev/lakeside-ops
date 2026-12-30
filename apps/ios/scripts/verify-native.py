@@ -20,8 +20,18 @@ if scheme == 'Andy':
         for row in item.get('CFBundleURLSchemes', [])
     }
     assert 'andy' in schemes, 'Andy URL scheme missing'
-    assert not list((app / 'PlugIns').glob('*.appex')), 'Andy should not bundle the studio widget'
-    print('Verified Andy display name, bundle identifier and deep-link scheme.')
+    for key in ['NSMicrophoneUsageDescription', 'NSSpeechRecognitionUsageDescription', 'NSCameraUsageDescription']:
+        assert info.get(key), 'Andy is missing ' + key
+    assert 'audio' in info.get('UIBackgroundModes', []), 'Andy voice would stop in the background'
+    widgets = list((app / 'PlugIns').glob('*.appex'))
+    assert [row.name for row in widgets] == ['AndyWidgets.appex'], 'Andy should bundle only his own widget'
+    with (widgets[0] / 'Info.plist').open('rb') as file:
+        widget = plistlib.load(file)
+    assert widget['NSExtension']['NSExtensionPointIdentifier'] == 'com.apple.widgetkit-extension'
+    assert widget['CFBundleIdentifier'] == expected_bundle + '.widgets', 'Andy widget identifier changed'
+    for key in ['CFBundleVersion', 'CFBundleShortVersionString']:
+        assert widget[key] == info[key], 'Andy app and widget versions differ: ' + key
+    print('Verified Andy name, identifiers, permissions, deep links and widget.')
     sys.exit(0)
 
 assert info.get('NSSupportsLiveActivities') is True, 'Live Activities capability missing'
