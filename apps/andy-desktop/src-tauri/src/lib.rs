@@ -1,0 +1,92 @@
+//! The window around Andy: what the page may ask for, and everything the
+//! operating system draws (menus, tray, notifications, the quick question).
+mod commands;
+mod shell;
+mod views;
+
+use andy_core::{client::Client, files::Folders, providers::Providers, relay::Relay, settings::Settings, tools::Tools, vault::Vault, Emit};
+use serde_json::Value;
+use std::{sync::{Arc, Mutex}, time::{Duration, Instant, SystemTime}};
+use tauri::{ipc::Channel, Manager, RunEvent, WindowEvent};
+
+pub struct App {
+    pub client: Arc<Client>,
+    pub settings: Arc<Settings>,
+    pub folders: Folders,
+    pub tools: Arc<Tools>,
+    pub relay: Arc<Relay>,
+    pub providers: Arc<Providers>,
+    pub views: views::Views,
+    pub news: Arc<Mutex<Option<Channel<Value>>>>,
+    pub started: Instant,
+    /// Invented data from a test server. Only in development builds.
+    pub sample: Option<String>,
+}
+
+pub fn run() {
+    let started = Instant::now();
+    let sample = if cfg!(debug_assertions) || cfg!(feature = "sample") { std::env::var("ANDY_SAMPLE").ok() } else { None };
+    let mut builder = tauri::Builder::default();
+    if sample.is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| shell::show_main(app)));
+    }
+    let app = builder
+        .plugin(tauri_plugin_window_state::Builder::new().with_denylist(&["quick"]).with_state_flags(tauri_plugin_window_state::StateFlags::all() & !tauri_plugin_window_state::StateFlags::VISIBLE & !tauri_plugin_window_state::StateFlags::DECORATIONS).build())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .invoke_handler(commands::all())
+        .setup(move |app| {
+            let home = match &sample { Some(_) => std::env::temp_dir().join(format!("andy-sample-{}", std::process::id())), None => app.path().app_data_dir()? };
+            let settings = Arc::new(Settings::load(home.join("settings.json")));
+            let vault = Arc::new(if sample.is_some() { Vault::memory() } else { Vault::system() });
+            let news: Arc<Mutex<Option<Channel<Value>>>> = Arc::default();
+            let out = news.clone();
+            let emit: Emit = Arc::new(move |value| { if let Some(channel) = out.lock().unwrap().as_ref() { let _ = channel.send(value); } });
+            // Everything that waits on the network runs on Tauri's own runtime.
+            let _here = tauri::async_runtime::handle();
+            let _inside = _here.inner().enter();
+            let client = Client::new(vault, settings.clone(), emit.clone(), &app.package_info().version.to_string());
+            let tools = Tools::new(client.clone());
+            let relay = Relay::new(tools.clone());
+            if settings.get("relay") == true { let relay = relay.clone(); tauri::async_runtime::spawn(async move { let _ = relay.start().await; }); }
+            app.manage(App {
+                folders: Folders::new(settings.clone()), providers: Providers::new(tools.clone(), emit), views: views::Views::default(),
+                client: client.clone(), settings, tools, relay, news, started, sample,
+            });
+            shell::open_main(app.handle())?;
+            shell::furnish(app.handle());
+            tauri::async_runtime::spawn(notice_sleep(client));
+            Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            // Closing keeps Andy in the tray, where he can still say he needs you.
+            WindowEvent::CloseRequested { api, .. } if window.label() == "main" && window.app_handle().tray_by_id("andy").is_some() => {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+            WindowEvent::Focused(false) if window.label() == "quick" => { let _ = window.hide(); }
+            _ => {}
+        })
+        .build(tauri::generate_context!())
+        .expect("Andy could not start");
+    app.run(|app, event| match event {
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => shell::show_main(app),
+        RunEvent::Exit => { if let Some(state) = app.try_state::<App>() { if let Some(dir) = &state.sample { let _ = (dir, std::fs::remove_dir_all(std::env::temp_dir().join(format!("andy-sample-{}", std::process::id())))); } } }
+        _ => {}
+    });
+}
+
+/// A clock that jumps means the computer was asleep, and every open line is dead.
+async fn notice_sleep(client: Arc<Client>) {
+    let mut last = SystemTime::now();
+    loop {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        let now = SystemTime::now();
+        if now.duration_since(last).unwrap_or_default() > Duration::from_secs(25) { client.wake(); }
+        last = now;
+    }
+}

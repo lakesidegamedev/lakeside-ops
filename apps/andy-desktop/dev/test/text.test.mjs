@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { chosenOf, closed, doing, figure, headline, inline, parse, plain, stepParts, stepRows } from "../../ui/js/text.js";
+import { brand, counted, favourites, modelName } from "../../ui/js/models.js";
+
+const types = (source, streaming) => parse(source, streaming).map((b) => b.type);
+
+test("a reply becomes blocks", () => {
+  assert.deepEqual(types("# Hi\n\nWords\nmore\n\n- one\n  - two\n1. three\n> said\n> more\n---\n![a](https://example.com/a.png)"), ["heading", "paragraph", "item", "item", "item", "quote", "divider", "image"]);
+  assert.equal(parse("- [x] done")[0].marker, "✓");
+  assert.deepEqual(types("| a | b |\n|---|:-:|\n| 1 | 2 |"), ["table"]);
+  assert.deepEqual(types("![a](http://example.com/a.png)"), ["paragraph"]);
+});
+
+test("half a block never looks broken", () => {
+  assert.deepEqual(types("```chart\n{\"type\":", true), ["pending"]);
+  assert.deepEqual(types("| a | b |", true), ["pending"]);
+  assert.deepEqual(types("```js\nlet a", true), ["code"]);
+  assert.equal(closed("**Two things"), "**Two things**");
+  assert.equal(closed("see [the page](https://exa"), "see the page");
+  assert.equal(closed("run `npm"), "run `npm`");
+  assert.equal(closed("**done**"), "**done**");
+});
+
+test("wrong data falls back to code instead of a wrong chart", () => {
+  assert.deepEqual(types('```chart\n{"type":"line","x":["a","b"],"series":[{"name":"n","values":[1]}]}\n```'), ["code"]);
+  assert.deepEqual(types('```chart\n{"type":"line","x":["a","b"],"series":[{"name":"n","values":[1,null]}]}\n```'), ["chart"]);
+  assert.deepEqual(types('```ask\n{"question":"Which?","options":["A","A"]}\n```'), ["code"]);
+});
+
+test("marks inside words", () => {
+  const shape = (s) => inline(s).map((r) => [r.text, ...Object.keys(r).filter((k) => k !== "text")]);
+  assert.deepEqual(shape("a **b** *c* `d`"), [["a "], ["b", "bold"], [" "], ["c", "italic"], [" "], ["d", "code"]]);
+  assert.deepEqual(shape("***both***"), [["both", "italic", "bold"]]);
+  assert.deepEqual(shape("snake_case_name and 2 * 3 * 4"), [["snake_case_name and 2 * 3 * 4"]]);
+  assert.deepEqual(shape("[x](https://a.b) https://c.d/e."), [["x", "link"], [" "], ["https://c.d/e", "link"], ["."]]);
+  assert.deepEqual(shape("**a *b* c**"), [["a ", "bold"], ["b", "italic", "bold"], [" c", "bold"]]);
+  assert.deepEqual(shape("** not bold"), [["** not bold"]]);
+});
+
+test("steps read as what happened, and stay between his words", () => {
+  const steps = [
+    { id: "1", label: "Thinking", state: "done" }, { id: "2", label: "Reading a file", state: "done" }, { id: "3", label: "Reading a file", state: "done" },
+    { id: "4", kind: "update", label: "Found it." }, { id: "5", label: "Running the checks", state: "failed" }, { id: "6", label: "Writing it up", state: "running" }
+  ];
+  const parts = stepParts(stepRows(steps));
+  assert.deepEqual(parts.map((p) => [p.words?.text ?? null, p.steps.map((s) => `${s.text} ${s.count}`)]), [[null, ["Read a file 2"]], ["Found it.", ["Tried running the checks 1"]]]);
+  assert.equal(doing({ status: "running", progress: steps }), "Writing it up…");
+  assert.equal(doing({ status: "running", progress: [] }, true), "Writing to you…");
+});
+
+test("figures, names and headlines", () => {
+  assert.equal(figure(12_345, "$"), "$12.3K");
+  assert.equal(figure(-8, "%"), "-8%");
+  assert.equal(figure(39, "s"), "39 s");
+  assert.equal(modelName("ollama-cloud/deepseek-v4.1-flash:1214"), "DeepSeek V4.1 Flash");
+  assert.equal(modelName("claude-haiku-5-5"), "Claude Haiku 5.5");
+  assert.equal(modelName("gpt-6-luna"), "GPT 6 Luna");
+  assert.equal(brand("opencode-go/claude-haiku-5-5"), "claude");
+  assert.equal(brand("something-new"), null);
+  assert.deepEqual(headline({ moving: 0, waiting: 0, alerts: 0 }), ["All quiet.", "What should we do?"]);
+  assert.deepEqual(headline({ moving: 2, waiting: 1, alerts: 3 }), ["Two things moving.", "One needs you."]);
+  assert.equal(plain("**Hi** there\n\n```js\nx\n```\n- one"), "Hi there one");
+  const use = counted(counted({}, "a/x"), "a/y");
+  assert.deepEqual(favourites(use, [{ id: "a", models: ["x", "y"] }]), ["a/y", "a/x"]);
+});
+
+test("an answer lights the options it names", () => {
+  const one = { options: ["Ship it", "Wait"], multi: false }, many = { options: ["A, with a comma", "B", "C"], multi: true };
+  assert.deepEqual(chosenOf(one, " Ship it "), ["Ship it"]);
+  assert.deepEqual(chosenOf(one, "Something else"), []);
+  assert.deepEqual(chosenOf(many, "A, with a comma, C"), ["A, with a comma", "C"]);
+  assert.deepEqual(chosenOf(many, "B, and more"), []);
+});

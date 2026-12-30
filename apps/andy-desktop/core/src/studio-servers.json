@@ -1,0 +1,8 @@
+[
+  {"key": "ops-knowledge", "path": "/mcp", "name": "Knowledge and code", "about": "Runbooks, decisions, the work board and code search"},
+  {"key": "game", "path": "/game/mcp", "name": "The live game", "about": "Players, companies, elections, turns and the economy"},
+  {"key": "support", "path": "/support/mcp", "name": "Support", "about": "Player tickets and suggestions"},
+  {"key": "comms", "path": "/comms/mcp", "name": "Community", "about": "Discord messages and announcements"},
+  {"key": "reports", "path": "/report-publish/mcp", "name": "Reports", "about": "Read and publish studio reports"},
+  {"key": "security", "path": "/security/mcp", "name": "Security", "about": "Scans and audits"}
+]

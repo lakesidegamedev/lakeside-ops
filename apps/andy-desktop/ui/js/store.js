@@ -1,0 +1,696 @@
+// Everything the window knows. Screens listen for the part they draw and are
+// told once per change, however many things moved at the same moment.
+import { call, listen } from "#native";
+import { counted, modelName } from "./models.js";
+import { plain } from "./text.js";
+
+const ACTIVE = new Set(["queued", "running", "waiting", "stopping"]);
+export const isActive = (run) => ACTIVE.has(run?.status);
+export const STUDIO = "thr_studio_approvals";
+export const LEVELS = [
+  { id: "low", name: "Low", fits: "Quick answers", heat: 0.12 },
+  { id: "medium", name: "Medium", fits: "Everyday questions", heat: 0.3 },
+  { id: "medium_high", name: "Medium high", fits: "Work with several steps", heat: 0.5 },
+  { id: "high", name: "High", fits: "Hard problems", heat: 0.72, burns: true },
+  { id: "max", name: "Max", fits: "The biggest jobs", heat: 1, burns: true }
+];
+export const level = (id) => LEVELS.find((l) => l.id === id) ?? null;
+
+export const store = {
+  boot: null, me: null, can: {}, threads: [], runs: [], messages: new Map(), drafts: new Map(), queued: new Map(),
+  widgets: [], widgetsLoaded: false, refreshing: new Set(), alerts: [], commands: [], providers: [], levels: [],
+  local: [], selected: null, page: "home", options: { model: null, effort: null, fullAccess: false },
+  offline: false, returned: false, error: null, kept: {}, cache: {}, photos: new Map()
+};
+
+// Telling the screens ---------------------------------------------------------------
+
+const ears = new Map();
+let due = null;
+export function on(topic, heard) {
+  if (!ears.has(topic)) ears.set(topic, new Set());
+  ears.get(topic).add(heard);
+  return () => ears.get(topic)?.delete(heard);
+}
+export function tell(...topics) {
+  if (!due) {
+    due = new Set();
+    queueMicrotask(() => {
+      const now = due;
+      due = null;
+      for (const topic of now) for (const heard of [...(ears.get(topic) ?? [])]) { try { heard(topic); } catch (error) { console.error(error); } }
+    });
+  }
+  for (const topic of topics) due.add(topic);
+}
+/** Something that happened once, with its details. */
+export const shout = (topic, detail) => { for (const heard of [...(ears.get(topic) ?? [])]) heard(detail); };
+
+export const keep = (name, value) => { store.kept[name] = value; return call("keep", { name, value }).catch(() => {}); };
+const api = (method, path, { body = null, query = null, key = null } = {}) => call("api", { method, path: "/app/v1" + path, body, query, key });
+export { api };
+
+export function fail(error) {
+  if (!error || error.code === "cancelled" || error.status === 401) return;
+  // Losing touch has its own quiet line. It is not an error to read.
+  if (error.code === "network" && store.offline) return;
+  store.error = error.message || "Something went wrong. Try again.";
+  tell("notice");
+}
+export const clearError = () => { store.error = null; tell("notice"); };
+export const toast = (words) => shout("toast", words);
+
+// Finding things ------------------------------------------------------------------------
+
+export const thread = (id) => store.threads.find((t) => t.id === id) ?? null;
+export const current = () => thread(store.selected);
+export const runOf = (threadId) => store.runs.find((r) => r.threadId === threadId && isActive(r)) ?? null;
+export const runBy = (id) => store.runs.find((r) => r.id === id) ?? null;
+export const messagesOf = (id) => store.messages.get(id) ?? [];
+export const draft = (id) => store.drafts.get(id ?? "home") ?? "";
+export const setDraft = (id, words, loud = true) => { store.drafts.set(id ?? "home", words); if (loud) tell("draft"); };
+export const liveThreads = () => store.threads.filter((t) => !t.archived && runOf(t.id));
+export const pendingApprovals = () => store.runs.filter((r) => isActive(r) && r.approval?.status === "pending").map((r) => r.approval);
+export const moving = () => store.runs.filter((r) => ["queued", "running", "stopping"].includes(r.status)).sort((a, b) => new Date(a.startedAt) - new Date(b.startedAt));
+export const children = (id) => store.threads.filter((t) => !t.archived && t.parentThreadId === id);
+export const chosenEffort = () => { const t = current(); return t ? level(t.effort?.mode)?.id ?? null : store.options.effort; };
+export const chosenModel = () => { const t = current(); return t ? t.model ?? null : store.options.model; };
+export const fullAccess = () => current()?.fullAccess ?? store.options.fullAccess;
+export const modelOf = (run) => run.route?.model ?? thread(run.threadId)?.model ?? store.levels.find((l) => l.id === run.route?.level)?.model ?? null;
+export const deciding = (run) => !run.route && !run.local && (run.status === "queued" || run.status === "running") && run.id.startsWith("run_pending_");
+
+let serial = 0;
+const now = () => new Date().toISOString();
+const byNewest = (a, b) => new Date(b.updatedAt) - new Date(a.updatedAt);
+
+function putThread(next) {
+  const at = store.threads.findIndex((t) => t.id === next.id);
+  if (at < 0) store.threads.unshift(next); else store.threads[at] = { ...store.threads[at], ...next };
+  store.threads.sort(byNewest);
+  tell("threads", "thread:" + next.id);
+}
+function putRun(run) {
+  run.progress ??= [];
+  const at = store.runs.findIndex((r) => r.id === run.id);
+  if (at < 0) store.runs.unshift(run); else store.runs[at] = run;
+  store.runs.sort(byNewest);
+  tell("runs", "thread:" + run.threadId);
+}
+function putMessage(threadId, message) {
+  const list = messagesOf(threadId).slice(), at = list.findIndex((m) => m.id === message.id);
+  if (at < 0) list.push(message); else list[at] = { ...list[at], ...message };
+  store.messages.set(threadId, list);
+  tell("thread:" + threadId);
+}
+const dropMessage = (threadId, id) => { store.messages.set(threadId, messagesOf(threadId).filter((m) => m.id !== id)); tell("thread:" + threadId); };
+
+function summarise(threadId) {
+  const item = thread(threadId);
+  if (!item) return;
+  const last = messagesOf(threadId).findLast((m) => m.role !== "owner" && m.text && m.status !== "streaming");
+  if (last) item.preview = plain(last.text).slice(0, 200);
+  tell("threads");
+}
+
+// Starting --------------------------------------------------------------------------------
+
+export async function begin() {
+  await listen(hear);
+  const boot = await call("boot");
+  store.boot = boot;
+  store.kept = boot.kept ?? {};
+  const cache = store.kept.cache;
+  if (boot.paired && cache) {
+    // Last time's picture, so the window opens full while the news loads.
+    store.me = cache.me ?? null;
+    store.can = cache.me?.capabilities ?? {};
+    store.threads = cache.threads ?? [];
+    store.widgets = cache.widgets ?? [];
+    store.widgetsLoaded = store.widgets.length > 0;
+    store.levels = cache.levels ?? [];
+    for (const [id, list] of cache.messages ?? []) store.messages.set(id, list);
+  }
+  call("chats_load").then((chats) => {
+    store.local = Array.isArray(chats) ? chats : [];
+    for (const chat of store.local) { putThread(chat.thread); store.messages.set(chat.thread.id, chat.messages); for (const run of chat.runs ?? []) store.runs.push(run); }
+    tell("threads", "runs");
+  }).catch(() => {});
+  return boot;
+}
+
+let caching = 0;
+function remember() {
+  clearTimeout(caching);
+  caching = setTimeout(() => {
+    if (!store.boot?.paired) return;
+    const threads = store.threads.filter((t) => !t.local && !t.id.startsWith("thr_pending_")).slice(0, 40);
+    const messages = threads.slice(0, 6).map((t) => [t.id, messagesOf(t.id).filter((m) => m.status !== "streaming" && !m.pending).slice(-30)]).filter(([, list]) => list.length);
+    keep("cache", { me: store.me, threads, widgets: store.widgets, levels: store.levels, messages });
+  }, 4000);
+}
+
+export async function load() {
+  const [me] = await Promise.allSettled([api("GET", "/me"), overview(), loadAlerts(), loadCommands(), loadModels()]);
+  if (me.status === "fulfilled") {
+    store.me = me.value;
+    store.can = me.value.capabilities ?? {};
+    tell("me", "threads");
+    if (store.can.dashboard) loadWidgets();
+  } else if (me.reason?.status !== 401) fail(me.reason);
+  if (store.selected) loadMessages(store.selected);
+}
+
+async function overview() {
+  try {
+    const [threads, runs] = await Promise.all([api("GET", "/threads", { query: { limit: 50 } }), api("GET", "/runs", { query: { status: "recent", limit: 50 } })]);
+    const mine = store.threads.filter((t) => t.local || t.id.startsWith("thr_pending_"));
+    const fresh = (threads.items ?? []).filter((t) => t.id !== STUDIO);
+    // One opened from a link or an older page stays until it is left.
+    const open = current();
+    if (open && !open.local && !fresh.some((t) => t.id === open.id) && !mine.includes(open)) fresh.push(open);
+    store.threads = [...mine, ...fresh].sort(byNewest);
+    takeRuns(runs.items ?? []);
+    tell("threads", "runs");
+    remember();
+  } catch (error) { fail(error); }
+}
+
+function takeRuns(items) {
+  let changed = false;
+  for (const run of items) {
+    const known = runBy(run.id);
+    // The open line knows more than this list does.
+    if (known && isActive(known) && following.has(run.id) && isActive(run)) continue;
+    if (known && known.updatedAt === run.updatedAt && known.status === run.status) continue;
+    putRun(run);
+    changed = true;
+  }
+  for (const run of store.runs) if (isActive(run) && !run.local) follow(run);
+  for (const id of [...store.queued.keys()]) release(id);
+  if (changed) tell("runs", "threads");
+}
+
+export async function refresh() {
+  if (!store.boot?.paired) return;
+  try {
+    const runs = await api("GET", "/runs", { query: { status: "recent", limit: 50 } });
+    takeRuns(runs.items ?? []);
+  } catch { return; }
+  loadAlerts();
+}
+
+export async function loadCommands() { try { store.commands = (await api("GET", "/commands")).items ?? []; tell("commands"); } catch { /* The next visit tries again. */ } }
+export async function loadModels() {
+  try {
+    const value = await api("GET", "/models");
+    store.levels = (value.levels ?? []).map((l) => ({ id: l.id, model: l.model || value.current?.model }));
+    store.providers = (value.providers ?? []).map((p) => ({ id: p.slug, name: p.name || p.slug, models: (p.models ?? []).filter((m) => typeof m === "string" && m) })).filter((p) => p.models.length);
+    tell("models");
+  } catch { /* The picker says so. */ }
+}
+
+export async function loadMessages(id) {
+  if (thread(id)?.local || id.startsWith("thr_pending_")) return;
+  try {
+    let all = [], before = null;
+    while (all.length < 300) {
+      const page = await api("GET", `/threads/${id}/messages`, { query: { limit: all.length ? 100 : 40, before } });
+      const items = page.items ?? [];
+      all = [...items, ...all];
+      if (!before && !messagesOf(id).length) { store.messages.set(id, all); tell("thread:" + id); }
+      before = page.nextCursor;
+      if (!before || !items.length) break;
+    }
+    const mine = messagesOf(id).filter((m) => (m.status === "streaming" || m.pending) && !all.some((o) => o.id === m.id));
+    store.messages.set(id, [...all, ...mine]);
+    tell("thread:" + id);
+    remember();
+  } catch (error) { if (!messagesOf(id).length) fail(error); }
+}
+
+// Going places --------------------------------------------------------------------------------
+
+export function goHome(compose = false) { store.selected = null; store.page = "home"; tell("page"); if (compose) shout("compose"); }
+export function goTo(page) { store.selected = null; store.page = page; tell("page"); if (page === "dashboard") loadWidgets(); }
+export function openThread(id) {
+  if (!thread(id)) return;
+  store.selected = id;
+  store.page = "chat";
+  tell("page");
+  loadMessages(id);
+  const run = runOf(id);
+  if (run && !run.local) follow(run);
+}
+export function startChat(words) { setDraft(null, words); goHome(true); }
+export function askAndy(words) {
+  const open = current();
+  if (!open || open.local || runOf(open.id)) return startChat(words);
+  setDraft(open.id, words);
+  shout("compose");
+}
+
+// Following a run --------------------------------------------------------------------------------
+
+const following = new Set();
+const streaming = new Map();
+function follow(run) {
+  if (following.has(run.id) || run.id.startsWith("run_pending_")) return;
+  following.add(run.id);
+  call("follow", { id: run.id }).catch(() => following.delete(run.id));
+}
+
+async function check(id) {
+  const run = runBy(id);
+  try {
+    const value = await api("GET", "/runs/" + id);
+    putRun(value);
+    if (run) { await loadMessages(run.threadId); summarise(run.threadId); release(run.threadId); }
+  } catch (error) { if (error?.status === 404 && run) { run.status = "failed"; putRun(run); } }
+}
+
+function hear(news) {
+  switch (news.type) {
+    case "run-event": return onEvent(news.runId, news.name, news.data ?? {});
+    case "run-restart": {
+      const run = runBy(news.runId), id = streaming.get(news.runId);
+      // The words come again from the start.
+      if (run && id) putMessage(run.threadId, { id, text: "" });
+      return;
+    }
+    case "run-check": return void check(news.runId);
+    case "run-done": following.delete(news.runId); if (isActive(runBy(news.runId))) check(news.runId); return;
+    case "offline": store.offline = true; store.returned = false; return tell("notice");
+    case "online":
+      if (news.seen) { store.offline = false; store.returned = true; setTimeout(() => { store.returned = false; tell("notice"); }, 2200); }
+      store.offline = false;
+      tell("notice");
+      return void load();
+    case "signed-out": return shout("signed-out");
+    case "local": return onLocal(news);
+    default: return shout(news.type, news);
+  }
+}
+
+function onEvent(id, name, data) {
+  const run = runBy(id);
+  if (!run) return;
+  const at = data.at ?? now(), threadId = run.threadId, topic = "thread:" + threadId;
+  const done = () => { run.endedAt = at; run.updatedAt = at; run.note = null; if (run.approval?.status === "pending") run.approval = { ...run.approval, status: "withdrawn" }; following.delete(id); streaming.delete(id); };
+  switch (name) {
+    case "run.started":
+      if (run.status === "queued") run.status = "running";
+      if (level(data.route?.level)) run.route = data.route;
+      break;
+    case "message.started":
+      if (!data.messageId) return;
+      streaming.set(id, data.messageId);
+      return putMessage(threadId, { id: data.messageId, role: "andy", text: messagesOf(threadId).find((m) => m.id === data.messageId)?.text ?? "", status: "streaming", runId: id, createdAt: at });
+    case "message.delta": {
+      const messageId = data.messageId || streaming.get(id);
+      if (!messageId || !data.delta) return;
+      streaming.set(id, messageId);
+      const known = messagesOf(threadId).find((m) => m.id === messageId);
+      // The words of a reply change in place. Only its own row is redrawn.
+      if (known) { known.text += data.delta; known.status = "streaming"; return tell("words:" + threadId); }
+      return putMessage(threadId, { id: messageId, role: "andy", text: data.delta, status: "streaming", runId: id, createdAt: at });
+    }
+    case "message.completed": {
+      const messageId = data.messageId || streaming.get(id);
+      if (!messageId) return;
+      streaming.delete(id);
+      putMessage(threadId, { id: messageId, role: "andy", text: data.text ?? "", names: data.names ?? [], status: data.status || "final", runId: id, createdAt: at });
+      return summarise(threadId);
+    }
+    case "run.progress": {
+      if (!data.step?.id) return;
+      const steps = run.progress.filter((s) => !s.id.startsWith("step_opt_")), found = steps.findIndex((s) => s.id === data.step.id);
+      if (found < 0) steps.push(data.step); else steps[found] = data.step;
+      run.progress = steps.slice(-80);
+      break;
+    }
+    case "run.update": {
+      // He has gone back to work, so what he just wrote moves up between his steps.
+      if (!data.step?.id) return;
+      const messageId = data.messageId || streaming.get(id);
+      if (messageId) { streaming.delete(id); dropMessage(threadId, messageId); }
+      if (!run.progress.some((s) => s.id === data.step.id)) run.progress = [...run.progress.filter((s) => !s.id.startsWith("step_opt_")), data.step];
+      break;
+    }
+    case "run.note": if (data.note) run.note = data.note; break;
+    case "approval.requested":
+      run.approval = data.approval;
+      run.status = "waiting";
+      shout("needs-you", { title: thread(threadId)?.title || "Andy", body: data.approval?.title || "Andy needs your answer." });
+      break;
+    case "approval.resolved":
+      if (run.approval?.id !== data.approvalId) return;
+      run.approval = { ...run.approval, status: data.status || "withdrawn" };
+      if (run.status === "waiting" && ["approved", "rejected"].includes(data.status)) run.status = "running";
+      break;
+    case "run.completed":
+      run.status = "done"; run.error = null; done();
+      if (data.messageId) run.resultMessageId = data.messageId;
+      if (store.can.dashboard) loadWidgets();
+      shout("finished", { threadId, title: thread(threadId)?.title || "Andy", body: thread(threadId)?.preview || "Andy is done." });
+      release(threadId); remember();
+      break;
+    case "run.failed":
+      run.status = "failed"; run.error = data.error ?? { message: "Andy could not finish this." }; done();
+      shout("finished", { threadId, title: thread(threadId)?.title || "Andy", body: run.error.message || "Andy could not finish this." });
+      release(threadId);
+      break;
+    case "run.cancelled": run.status = "cancelled"; done(); handBack(threadId); break;
+    case "goal.updated": { const item = thread(data.goal?.threadId); if (item) item.goal = data.goal; return tell("threads", topic); }
+    default: return;
+  }
+  run.updatedAt = at;
+  tell("runs", topic);
+}
+
+// Sending ---------------------------------------------------------------------------------------------
+
+export async function send(words, { attachments = [], to = store.selected } = {}) {
+  const text = words.trim();
+  if (!text && !attachments.length) return;
+  if (thread(to)?.local) return sendLocal(thread(to), text);
+  if (text.startsWith("/") && !attachments.length) return command(text, to);
+  const model = chosenModel();
+  if (model) keep("modelUse", counted(store.kept.modelUse, model));
+  let id = to;
+  const stamp = ++serial, title = text.slice(0, 60) || "Picture";
+  const owner = { id: `msg_pending_${stamp}`, role: "owner", text: text || "Sending a picture", createdAt: now(), status: "final", pending: true };
+  const optimistic = (threadId) => {
+    putMessage(threadId, owner);
+    putRun({ id: `run_pending_${stamp}`, threadId, status: "queued", title: text.slice(0, 80), startedAt: owner.createdAt, updatedAt: owner.createdAt, progress: [{ id: `step_opt_${stamp}`, label: "Thinking", state: "running" }] });
+  };
+  if (id && runOf(id)) return queue(id, text);
+  clearError();
+  if (!id) {
+    // The conversation is on screen before the server has heard of it.
+    id = `thr_pending_${stamp}`;
+    putThread({ id, title, preview: "", updatedAt: now(), fullAccess: store.options.fullAccess, model: store.options.model, effort: { mode: store.options.effort ?? "auto" } });
+    optimistic(id);
+    store.selected = id;
+    store.page = "chat";
+    tell("page");
+    try {
+      const body = { title };
+      const { model, effort, fullAccess } = store.options;
+      if (fullAccess) body.fullAccess = true;
+      let made = await api("POST", "/threads", { body });
+      if (model || effort) made = await api("PATCH", "/threads/" + made.id, { body: { ...(model ? { model } : {}), ...(effort ? { effort } : {}) } });
+      store.options = { model: null, effort: null, fullAccess: false };
+      rename(id, made);
+      id = made.id;
+    } catch (error) { undo(id, stamp, text); store.threads = store.threads.filter((t) => t.id !== id); if (store.selected === id) goHome(); tell("threads"); return fail(error); }
+  } else {
+    optimistic(id);
+    const item = thread(id);
+    if (!item.title || item.title === "New conversation") item.title = title;
+    putThread({ ...item, preview: text.slice(0, 120), updatedAt: now() });
+  }
+  try {
+    const answer = await api("POST", `/threads/${id}/messages`, { body: { text, attachments: attachments.map((a) => ({ id: a })) } });
+    if (!answer.message || !answer.run) throw { message: "Andy returned an unexpected response." };
+    const list = messagesOf(id).slice(), at = list.findIndex((m) => m.id === owner.id);
+    // The same row stays on screen; it only learns its real name.
+    if (at >= 0) list[at] = { ...answer.message, row: owner.id };
+    store.messages.set(id, list);
+    const waiting = runBy(`run_pending_${stamp}`), stopping = waiting?.status === "stopping";
+    store.runs = store.runs.filter((r) => r !== waiting);
+    const run = answer.run;
+    if (!run.progress?.length && isActive(run)) run.progress = waiting?.progress ?? [];
+    putRun(run);
+    follow(run);
+    if (stopping) stop(run.id);
+  } catch (error) { undo(id, stamp, text); fail(error); }
+}
+
+function undo(threadId, stamp, words) {
+  dropMessage(threadId, `msg_pending_${stamp}`);
+  store.runs = store.runs.filter((r) => r.id !== `run_pending_${stamp}`);
+  const home = threadId.startsWith("thr_pending_") ? null : threadId;
+  if (!draft(home).trim()) setDraft(home, words);
+  tell("runs", "thread:" + threadId);
+}
+
+/** The server's name for a conversation that was already on screen. */
+function rename(from, made) {
+  store.messages.set(made.id, messagesOf(from));
+  store.messages.delete(from);
+  for (const run of store.runs) if (run.threadId === from) run.threadId = made.id;
+  if (store.drafts.has(from)) { store.drafts.set(made.id, store.drafts.get(from)); store.drafts.delete(from); }
+  store.threads = store.threads.filter((t) => t.id !== from);
+  if (store.selected === from) store.selected = made.id;
+  putThread(made);
+  shout("renamed", { from, to: made.id });
+  tell("threads", "runs");
+}
+
+export async function steer(words, threadId) {
+  const run = runOf(threadId);
+  if (!run) return send(words, { to: threadId });
+  if (!store.can.steer || run.local || run.id.startsWith("run_pending_")) return queue(threadId, words);
+  try { await api("POST", `/runs/${run.id}/steer`, { body: { text: words } }); toast("Andy has it"); }
+  catch { if (runOf(threadId)) queue(threadId, words); else send(words, { to: threadId }); }
+}
+
+export function queue(threadId, words) {
+  const text = words.trim();
+  if (!text) return;
+  store.queued.set(threadId, store.queued.has(threadId) ? store.queued.get(threadId) + "\n" + text : text);
+  tell("queue");
+}
+export function unqueue(threadId) { const words = store.queued.get(threadId); store.queued.delete(threadId); tell("queue"); return words; }
+function release(threadId) {
+  if (!store.queued.has(threadId) || runOf(threadId)) return;
+  // The server closes the finished run a moment after saying so.
+  setTimeout(() => { if (!runOf(threadId) && store.queued.has(threadId)) send(unqueue(threadId), { to: threadId }); }, 400);
+}
+function handBack(threadId) {
+  const words = unqueue(threadId);
+  if (words) setDraft(threadId, [draft(threadId), words].filter(Boolean).join("\n"));
+}
+
+export async function stop(id) {
+  const run = runBy(id);
+  if (!run || run.status === "stopping") return;
+  run.status = "stopping";
+  putRun(run);
+  if (run.local) return void call("local_stop", { chat: run.threadId });
+  if (id.startsWith("run_pending_")) return;
+  try { const next = await api("POST", `/runs/${id}/stop`); if (next?.id) putRun(next); } catch (error) { fail(error); check(id); }
+}
+
+export async function command(text, to = store.selected) {
+  try {
+    let id = to;
+    if (!id) { const made = await api("POST", "/threads", { body: { title: "New conversation" } }); putThread(made); id = made.id; openThread(id); }
+    const value = await api("POST", `/threads/${id}/commands`, { body: { input: text } });
+    if (value.summary) toast(value.summary);
+    if (value.parentMessage) putMessage(id, value.parentMessage);
+    let target = id;
+    if (value.thread) {
+      if (value.action === "archived_thread") { store.threads = store.threads.filter((t) => t.id !== value.thread.id); if (store.selected === value.thread.id) goHome(); tell("threads"); }
+      else putThread(value.thread);
+      if (value.action === "switch_thread") { target = value.thread.id; openThread(target); }
+    }
+    if (value.ownerMessage) putMessage(target, value.ownerMessage);
+    if (value.message) putMessage(target, value.message);
+    if (value.run) { putRun(value.run); if (isActive(value.run)) follow(value.run); }
+    if (value.action === "open_desktop") shout("open-pane", "screen");
+    if (value.action === "reload_messages") { store.messages.set(target, []); loadMessages(target); }
+  } catch (error) { fail(error); }
+}
+
+export async function fork(parentId, title, { history = true, prompt = null } = {}) {
+  try {
+    const body = { title: title.trim() || "Linked conversation", copyHistory: history };
+    if (prompt?.trim()) body.prompt = prompt.trim();
+    const value = await api("POST", `/threads/${parentId}/fork`, { body });
+    if (value.parentMessage) putMessage(parentId, value.parentMessage);
+    if (!value.thread) return;
+    putThread(value.thread);
+    if (value.message) putMessage(value.thread.id, value.message);
+    if (value.run) putRun(value.run);
+    openThread(value.thread.id);
+    toast(`Opened ${value.thread.title}`);
+  } catch (error) { fail(error); }
+}
+
+export async function archive(id) {
+  const item = thread(id);
+  if (!item) return;
+  store.threads = store.threads.filter((t) => t.id !== id);
+  if (store.selected === id) goHome();
+  tell("threads");
+  if (item.local) { store.local = store.local.filter((c) => c.thread.id !== id); saveLocal(); return; }
+  try { await api("PATCH", "/threads/" + id, { body: { archived: true } }); toast("Archived"); }
+  catch (error) { putThread(item); fail(error); }
+}
+
+// Settings of a conversation --------------------------------------------------------------------------
+
+async function change(values, shown) {
+  const item = current();
+  if (!item) { Object.assign(store.options, shown.options); return tell("choice"); }
+  const before = { ...item };
+  putThread({ ...item, ...shown.thread });
+  tell("choice");
+  if (item.local) return;
+  try { putThread(await api("PATCH", "/threads/" + item.id, { body: values })); } catch (error) { putThread(before); fail(error); }
+  tell("choice");
+}
+export const setModel = (model) => change({ model }, { options: { model }, thread: { model, provider: null } });
+export const setEffort = (effort) => change({ effort: effort ?? "auto" }, { options: { effort }, thread: { effort: { mode: effort ?? "auto" } } });
+export const setFullAccess = (on) => change({ fullAccess: on }, { options: { fullAccess: on }, thread: { fullAccess: on } });
+const saveTitle = (id, title) => api("PATCH", "/threads/" + id, { body: { title } }).then(putThread, fail);
+export const renameThread = (id, title) => { const item = thread(id); if (item?.local) { item.title = title; saveLocal(); return tell("threads", "thread:" + id); } return saveTitle(id, title); };
+
+// Approvals, alerts and widgets ------------------------------------------------------------------------
+
+export async function decide(approval, choice) {
+  if (approval.localCall) {
+    const run = runBy(approval.runId);
+    await call("local_answer", { call: approval.localCall, yes: choice === "approve" });
+    if (run) { run.approval = null; run.status = "running"; putRun(run); }
+    return;
+  }
+  const run = runBy(approval.runId);
+  try {
+    const value = await call("decide", { id: approval.id, choice });
+    if (run) {
+      run.approval = value.approval ?? { ...approval, status: choice === "reject" ? "rejected" : "approved" };
+      if (run.status === "waiting") run.status = "running";
+      putRun(run);
+      follow(run);
+    }
+  } catch (error) { if (error?.status === 409) check(approval.runId); throw error; }
+}
+
+const clearing = new Set();
+export async function loadAlerts() {
+  if (store.me?.alerts?.enabled === false) return;
+  try {
+    const items = ((await api("GET", "/alerts", { query: { status: "active", limit: 50 } })).items ?? []).filter((a) => !clearing.has(a.id));
+    if (JSON.stringify(items) !== JSON.stringify(store.alerts)) { store.alerts = items; tell("alerts"); }
+  } catch { /* The next look brings them. */ }
+}
+export async function dismiss(ids) {
+  for (const id of ids) clearing.add(id);
+  store.alerts = store.alerts.filter((a) => !ids.includes(a.id));
+  tell("alerts");
+  try { await api("POST", "/alerts/dismiss", { body: { ids } }); }
+  catch (error) { for (const id of ids) clearing.delete(id); loadAlerts(); fail(error); }
+}
+
+let ordering = 0;
+export async function loadWidgets() {
+  if (!store.can.dashboard) return;
+  try {
+    const items = (await api("GET", "/widgets")).items ?? [];
+    // A move that is not saved yet wins over the server's older order.
+    if (ordering) return;
+    for (const widget of items) if (store.widgets.find((w) => w.id === widget.id)?.updatedAt !== widget.updatedAt) store.refreshing.delete(widget.id);
+    store.widgets = items;
+    store.widgetsLoaded = true;
+    tell("widgets");
+    remember();
+  } catch (error) { if (!store.widgetsLoaded) fail(error); }
+}
+export function moveWidget(id, onto) {
+  const from = store.widgets.findIndex((w) => w.id === id), to = store.widgets.findIndex((w) => w.id === onto);
+  if (from < 0 || to < 0 || from === to) return;
+  const next = store.widgets.slice();
+  next.splice(to, 0, ...next.splice(from, 1));
+  store.widgets = next;
+  tell("widgets");
+  clearTimeout(ordering);
+  ordering = setTimeout(async () => {
+    try { await api("PUT", "/widgets/order", { body: { ids: store.widgets.map((w) => w.id) } }); } catch (error) { fail(error); }
+    ordering = 0;
+  }, 700);
+}
+const widgetCall = (id, method, tail = "", body = null) => api(method, `/widgets/${id}${tail}`, { body }).catch((error) => { fail(error); loadWidgets(); });
+export function resizeWidget(id, size) { store.widgets = store.widgets.map((w) => (w.id === id ? { ...w, size } : w)); tell("widgets"); widgetCall(id, "PATCH", "", { size }); }
+export function removeWidget(id) { store.widgets = store.widgets.filter((w) => w.id !== id); tell("widgets"); widgetCall(id, "DELETE"); }
+export async function refreshWidget(id) {
+  store.refreshing.add(id);
+  tell("widgets");
+  await widgetCall(id, "POST", "/refresh");
+  // The numbers land within a few seconds; look often until they do.
+  for (let i = 0; i < 10 && store.refreshing.has(id); i++) { await new Promise((r) => setTimeout(r, 3000)); await loadWidgets(); }
+  store.refreshing.delete(id);
+  tell("widgets");
+}
+
+/** One message to one player. The same card is the same message, however often it is pressed. */
+export const messagePlayer = (note, words, key) => api("POST", "/player-messages", { body: { to: note.to, text: words, ...(current() && !current().local ? { threadId: store.selected } : {}) }, key });
+
+// Chats with a model on this computer ----------------------------------------------------------------------
+
+export function newLocal(provider, model) {
+  const id = `local_${Date.now().toString(36)}`;
+  const item = { id, title: "New conversation", preview: "", updatedAt: now(), local: { provider, model, servers: [] }, model };
+  store.local.unshift({ thread: item, messages: [], runs: [] });
+  putThread(item);
+  store.messages.set(id, []);
+  openThread(id);
+  shout("compose");
+}
+let saving = 0;
+function saveLocal() {
+  clearTimeout(saving);
+  saving = setTimeout(() => {
+    const chats = store.threads.filter((t) => t.local).slice(0, 200).map((t) => ({ thread: t, messages: messagesOf(t.id).filter((m) => m.status !== "streaming"), runs: store.runs.filter((r) => r.threadId === t.id && !isActive(r)).slice(0, 60) }));
+    call("chats_save", { chats }).catch(fail);
+  }, 600);
+}
+export function setLocal(id, values) { const item = thread(id); item.local = { ...item.local, ...values }; if (values.model) item.model = values.model; saveLocal(); tell("thread:" + id, "threads", "choice"); }
+
+async function sendLocal(item, text) {
+  if (runOf(item.id)) return queue(item.id, text);
+  const stamp = ++serial, at = now();
+  putMessage(item.id, { id: `msg_local_${Date.now()}_${stamp}`, role: "owner", text, createdAt: at, status: "final" });
+  if (item.title === "New conversation") item.title = text.slice(0, 60);
+  putThread({ ...item, preview: text.slice(0, 120), updatedAt: at });
+  putRun({ id: `run_local_${Date.now()}_${stamp}`, local: true, threadId: item.id, status: "running", title: text.slice(0, 80), startedAt: at, updatedAt: at, progress: [], note: `Waiting for ${modelName(item.local.model)}…` });
+  const messages = messagesOf(item.id).filter((m) => m.text).map((m) => ({ role: m.role === "owner" ? "owner" : "andy", text: m.text }));
+  try { await call("local_chat", { ask: { chat: item.id, provider: item.local.provider, model: item.local.model, messages, servers: item.local.servers ?? [] } }); }
+  catch (error) { onLocal({ chat: item.id, kind: "failed", message: error?.message }); }
+}
+
+function onLocal(news) {
+  const run = runOf(news.chat);
+  if (!run) return;
+  const live = messagesOf(news.chat).findLast((m) => m.status === "streaming"), topic = "thread:" + news.chat;
+  const close = (status) => {
+    run.status = status; run.endedAt = now(); run.updatedAt = run.endedAt; run.note = null; run.approval = null;
+    if (live) putMessage(news.chat, { id: live.id, status: status === "done" ? "final" : status });
+    summarise(news.chat); saveLocal(); tell("runs", topic);
+    if (status === "cancelled") handBack(news.chat); else release(news.chat);
+  };
+  switch (news.kind) {
+    case "delta":
+      if (live) { live.text += news.text; return tell("words:" + news.chat); }
+      run.note = null;
+      return putMessage(news.chat, { id: `msg_local_${Date.now()}_${++serial}`, role: "andy", text: news.text, createdAt: now(), status: "streaming", runId: run.id });
+    case "thinking": if (run.note !== "Thinking it over…") { run.note = "Thinking it over…"; tell("runs", topic); } return;
+    case "update":
+      if (live) { run.progress.push({ id: `said_${++serial}`, kind: "update", label: live.text, names: [] }); dropMessage(news.chat, live.id); }
+      return tell("runs", topic);
+    case "step": {
+      const at = run.progress.findIndex((s) => s.id === news.id), step = { id: news.id, label: news.label, state: news.state };
+      if (at < 0) run.progress.push(step); else run.progress[at] = step;
+      run.note = null;
+      return tell("runs", topic);
+    }
+    case "ask":
+      run.status = "waiting";
+      run.approval = { id: news.call, localCall: news.call, runId: run.id, threadId: news.chat, status: "pending", title: `Use ${news.tool.replaceAll("_", " ")}?`, summary: "This model wants to use a studio tool that can change something.", detail: JSON.stringify(news.arguments, null, 2), choices: [{ id: "approve", label: "Allow once", style: "primary" }, { id: "reject", label: "Not now", style: "destructive" }] };
+      return tell("runs", topic);
+    case "done": return close("done");
+    case "stopped": return close("cancelled");
+    case "failed": run.error = { message: news.message || "The model could not answer." }; return close("failed");
+  }
+}

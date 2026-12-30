@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tools-disconnect"
+description = "Enables the tools_disconnect command without any pre-configured scope."
+commands.allow = ["tools_disconnect"]
+
+[[permission]]
+identifier = "deny-tools-disconnect"
+description = "Denies the tools_disconnect command without any pre-configured scope."
+commands.deny = ["tools_disconnect"]

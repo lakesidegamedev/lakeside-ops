@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chats-save"
+description = "Enables the chats_save command without any pre-configured scope."
+commands.allow = ["chats_save"]
+
+[[permission]]
+identifier = "deny-chats-save"
+description = "Denies the chats_save command without any pre-configured scope."
+commands.deny = ["chats_save"]

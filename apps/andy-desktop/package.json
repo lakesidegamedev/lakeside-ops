@@ -1,0 +1,38 @@
+{
+  "name": "andy-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Andy for desktop",
+  "scripts": {
+    "build": "node dev/build.mjs",
+    "test": "node --test dev/test/*.test.mjs",
+    "check": "node dev/build.mjs --harness && node dev/check.mjs",
+    "shots": "node dev/build.mjs --harness && node dev/shots.mjs",
+    "sample": "node dev/server.mjs",
+    "app": "tauri dev",
+    "bundle": "tauri build"
+  },
+  "devDependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-css": "^6.3.1",
+    "@codemirror/lang-html": "^6.4.12",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/lang-python": "^6.2.1",
+    "@codemirror/lang-rust": "^6.0.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/legacy-modes": "^6.5.5",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
+    "@lezer/highlight": "^1.2.5",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/cli": "^2.13.1",
+    "codemirror": "^6.0.2",
+    "esbuild": "^0.28.2",
+    "lucide": "^1.96.0",
+    "playwright-core": "1.60"
+  }
+}

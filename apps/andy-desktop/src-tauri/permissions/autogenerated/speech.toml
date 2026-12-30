@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-speech"
+description = "Enables the speech command without any pre-configured scope."
+commands.allow = ["speech"]
+
+[[permission]]
+identifier = "deny-speech"
+description = "Denies the speech command without any pre-configured scope."
+commands.deny = ["speech"]
