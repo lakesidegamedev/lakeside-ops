@@ -9,12 +9,9 @@ struct AndyThreadRow: Identifiable, Equatable {
     var desktop = false
     var parent: String? = nil
     var ago = ""
+    var pinned = false
 
     var id: String { thread.id }
-
-    func matches(_ text: String) -> Bool {
-        text.isEmpty || thread.title.lowercased().contains(text) || thread.preview.lowercased().contains(text)
-    }
 }
 
 /// The whole list, sorted and ready to draw.
@@ -40,11 +37,15 @@ struct AndyThreadShelf: Equatable {
             } else {
                 row.parent = store.parentThread(of: thread).flatMap { $0.main ? nil : $0.title }
                 row.ago = AndyFormat.relative(thread.updatedAt)
+                row.pinned = store.pins.contains(thread.id)
                 shelf.earlier.append(row)
             }
         }
         shelf.live.sort { rank($0) < rank($1) }
         shelf.earlier.sort { $0.thread.updatedAt > $1.thread.updatedAt }
+        // Pinned ones come first, in the order the pins keep.
+        let rows = Dictionary(shelf.earlier.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        shelf.earlier = store.pins.sorted(shelf.earlier.map(\.thread)).compactMap { rows[$0.id] }
         return shelf
     }
 
@@ -110,6 +111,7 @@ struct AndyThreadsView: View {
     @StateObject private var slide = AndySlide()
     @State private var searching = false
     @State private var query = ""
+    @StateObject private var search = AndySearch()
     @State private var page: AndyThreadsTab? = .chats
     @State private var top: CGFloat = 110
     @FocusState private var focused: Bool
@@ -149,6 +151,7 @@ struct AndyThreadsView: View {
         .background { AndyVeil(energy: keeper.shelf.live.isEmpty ? 0 : 0.25) }
         .foregroundStyle(AndyTheme.text)
         .environment(\.andyResting, !drawer.showing)
+        .onChange(of: query) { _, text in search.look(for: text, in: store) }
         .onAppear { page = paged ? store.threadsTab : .chats }
         .onChange(of: page) { _, now in
             guard let now else { return }
@@ -188,9 +191,12 @@ struct AndyThreadsView: View {
 
     private var chats: some View {
         ScrollView {
-            AndyChatsPage(shelf: keeper.shelf, query: query, watched: drawer.open && tab == .chats, store: store)
-                .equatable()
-                .modifier(AndyPageFrame(top: top))
+            AndyChatsPage(
+                shelf: keeper.shelf, query: query, found: search.page, looking: search.state == .looking,
+                watched: drawer.open && tab == .chats, search: search, store: store
+            )
+            .equatable()
+            .modifier(AndyPageFrame(top: top))
         }
         .scrollDismissesKeyboard(.interactively)
         .refreshable { await store.refreshAll() }
@@ -234,7 +240,7 @@ struct AndyThreadsView: View {
                 }
             }
             if searching {
-                TextField("Search titles and replies", text: $query)
+                TextField(store.canSearch ? "Search every conversation" : "Search titles and replies", text: $query)
                     .focused($focused)
                     .autocorrectionDisabled()
                     .padding(.horizontal, 17)
@@ -293,22 +299,31 @@ private struct AndyPageTabs: View {
 private struct AndyChatsPage: View, Equatable {
     let shelf: AndyThreadShelf
     let query: String
+    /// What the server found inside messages so far.
+    let found: AndySearchPage
+    let looking: Bool
     /// The panel is out and on this page, so the desktop card may show the real screen.
     let watched: Bool
+    let search: AndySearch
     let store: AndyStore
 
     static func == (left: AndyChatsPage, right: AndyChatsPage) -> Bool {
         left.shelf == right.shelf && left.query == right.query && left.watched == right.watched
+            && left.found == right.found && left.looking == right.looking
     }
 
-    private var text: String { query.trimmingCharacters(in: .whitespaces).lowercased() }
+    private func matching(_ rows: [AndyThreadRow]) -> [AndyThreadRow] {
+        guard !query.isEmpty else { return rows }
+        let kept = Set(AndySearchMerge.local(rows.map(\.thread), query: query, hits: found.hits).map(\.id))
+        return rows.filter { kept.contains($0.id) }
+    }
 
     var body: some View {
-        let text = self.text
         VStack(alignment: .leading, spacing: 20) {
             if query.isEmpty, let main = shelf.main { mainRow(main) }
-            cards(shelf.live.filter { $0.matches(text) })
-            list(shelf.earlier.filter { $0.matches(text) })
+            cards(matching(shelf.live))
+            list(matching(shelf.earlier))
+            if !query.isEmpty { AndySearchResults(search: search, known: (shelf.live + shelf.earlier).map(\.thread)) }
             HStack(spacing: 9) {
                 Button { store.panel = .activity } label: { Label("All work", systemImage: "clock.arrow.circlepath") }
                     .accessibilityIdentifier("andy-open-activity")
@@ -412,7 +427,7 @@ private struct AndyChatsPage: View, Equatable {
 
     @ViewBuilder private func list(_ rows: [AndyThreadRow]) -> some View {
         if rows.isEmpty {
-            if !query.isEmpty { Text("Nothing matches \"\(query)\".").font(.footnote).foregroundStyle(AndyTheme.muted).padding(.horizontal, 6) }
+            if !query.isEmpty, found.hits.isEmpty, !looking { Text("Nothing matches \"\(query)\".").font(.footnote).foregroundStyle(AndyTheme.muted).padding(.horizontal, 6) }
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 if !shelf.live.isEmpty { Text("Earlier").font(.footnote).foregroundStyle(AndyTheme.muted).padding(.bottom, 6) }
@@ -431,6 +446,7 @@ private struct AndyChatsPage: View, Equatable {
 
     @ViewBuilder private func menu(_ row: AndyThreadRow) -> some View {
         Button("Open", systemImage: "bubble.left") { store.openThread(row.id) }
+        AndyThreadChoices(thread: row.thread, store: store)
         Button("Branch with history", systemImage: "arrow.triangle.branch") {
             Task { await store.createSubThread(from: row.id, title: "\(row.thread.title) branch", copyHistory: true) }
         }
@@ -449,7 +465,10 @@ private struct AndyThreadLine: View, Equatable {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(row.thread.title.isEmpty ? "New conversation" : row.thread.title).font(.callout.weight(.medium)).lineLimit(1)
+                HStack(spacing: 6) {
+                    if row.pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(AndyTheme.muted).accessibilityLabel("Pinned") }
+                    Text(row.thread.title.isEmpty ? "New conversation" : row.thread.title).font(.callout.weight(.medium)).lineLimit(1)
+                }
                 Text(row.thread.preview).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1)
                 if let parent = row.parent {
                     Label(parent, systemImage: "arrow.triangle.branch").font(.caption).foregroundStyle(AndyTheme.muted).lineLimit(1)

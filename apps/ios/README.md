@@ -119,6 +119,14 @@ question, pinned scope and safe choices; alerts carry the evidence, one action
 or an Ask Andy draft. Launch with `--uitest-fixtures`, or tap **Preview the app
 shell** in a Debug build, to use the fixture data instead of a server.
 
+Recent conversations are kept on the phone, so the app opens on them. A message
+written without a connection waits in an outbox and is sent under one
+idempotency key, so it can never arrive twice. Threads searches inside messages
+when the server offers `search`, and only titles otherwise. A job that takes
+longer than a few seconds shows as a Live Activity. The server cannot send Apple
+pushes for this app, so the card is updated while the app runs and for a short
+while after; later it says that it is not up to date.
+
 ```sh
 xcodegen generate
 bash scripts/simulator.sh Andy
