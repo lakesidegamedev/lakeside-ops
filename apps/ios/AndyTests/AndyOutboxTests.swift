@@ -189,6 +189,26 @@ final class AndyOfflineTests: XCTestCase {
         XCTAssertEqual(AndyStand.posts("/app/v1/threads").count, 1)
     }
 
+    func testTheChoiceIsStillBeingMadeAfterTheServerNamesTheRun() async throws {
+        AndyStand.use { asked in
+            if asked.method == "POST", asked.path == "/app/v1/threads" { return .answer(201, self.thread("thr_1", "Check the harbor")) }
+            if asked.method == "POST", asked.path == "/app/v1/threads/thr_1/messages" {
+                return .answer(202, self.sent("thr_1").replacingOccurrences(of: "\"status\":\"done\"", with: "\"status\":\"running\""))
+            }
+            return .answer(503, "{\"error\":{\"code\":\"unavailable\",\"message\":\"Later\"}}")
+        }
+        let store = store()
+        await store.send("Check the harbor")
+        await eventually("accepted") { store.runs.contains { $0.id == "run_1" } }
+        let run = try XCTUnwrap(store.runs.first { $0.id == "run_1" })
+        XCTAssertTrue(store.isDeciding(run))
+        XCTAssertTrue(store.answerKey(run).hasPrefix("run_pending_"))
+
+        store.receive("run.started", [:], runID: "run_1", threadID: "thr_1")
+        XCTAssertFalse(store.isDeciding(try XCTUnwrap(store.runs.first { $0.id == "run_1" })))
+        store.stepAway()
+    }
+
     func testAChatStartedWithoutAConnectionOutlivesTheAppAndGoesOutOnce() async {
         AndyStand.use { _ in .dropped }
         let first = store()

@@ -82,3 +82,23 @@ final class AndyPerformanceTests: XCTestCase {
         XCTAssertEqual(AndyWatch.soFar(7500), "2 h 5 min")
     }
 }
+
+@MainActor
+final class AndySpinTests: XCTestCase {
+    private let start = Date(timeIntervalSinceReferenceDate: 1000)
+
+    func testAnAnswerStartsOnceAndSettlesOnce() throws {
+        let book = AndySpinBook()
+        let first = try XCTUnwrap(book.start("a", count: 4, at: start))
+        // Asked again after a cancelled task or a thread switch: the same spin, not a new one.
+        XCTAssertEqual(book.start("a", count: 4, at: start.addingTimeInterval(5)), first)
+        let landing = try XCTUnwrap(book.land("a", on: 2, at: start.addingTimeInterval(1)))
+        XCTAssertEqual(book.land("a", on: 3, at: start.addingTimeInterval(1.2)), landing)
+        XCTAssertNotNil(landing.rests)
+        XCTAssertTrue(book.settle("a"))
+        XCTAssertFalse(book.settle("a"))
+        XCTAssertTrue(book.settled("a"))
+        XCTAssertNil(book.start("a", count: 4, at: start.addingTimeInterval(60)))
+        XCTAssertNotNil(book.start("b", count: 4, at: start))
+    }
+}

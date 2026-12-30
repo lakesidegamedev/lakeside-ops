@@ -167,6 +167,8 @@ struct AndyComposer: View {
             level: run?.route?.level,
             deciding: run.map(store.isDeciding) ?? false,
             working: busy,
+            answer: run.map(store.answerKey),
+            book: store.spins,
             light: { glow = $0 }
         ) { showEffort = true }
     }

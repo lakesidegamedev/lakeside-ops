@@ -90,9 +90,11 @@ struct AndyModelReel: View {
     let model: String?
     let deciding: Bool
     let candidates: [String]
+    /// The answer this is deciding, and where its spin is kept.
+    let answer: String
+    let book: AndySpinBook
 
     @State private var motion: AndyReelMotion?
-    @State private var began = Date.distantPast
     @State private var lit = false
     @State private var settled: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -100,6 +102,7 @@ struct AndyModelReel: View {
     @Environment(\.andyResting) private var resting
 
     private struct Moment: Equatable {
+        let answer: String
         let deciding: Bool
         let model: String?
     }
@@ -133,10 +136,10 @@ struct AndyModelReel: View {
         .frame(height: motion == nil && shown == nil ? 0 : 26, alignment: .leading)
         .animation(AndyMotion.settle, value: motion == nil)
         .animation(AndyMotion.settle, value: shown)
-        .task(id: Moment(deciding: deciding, model: model)) { await turn() }
+        .task(id: Moment(answer: answer, deciding: deciding, model: model)) { await turn() }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Model")
-        .accessibilityValue(motion != nil || deciding ? "Choosing" : shown.map(AndyFormat.modelName) ?? "Automatic")
+        .accessibilityValue(motion != nil || (deciding && !book.settled(answer)) ? "Choosing" : shown.map(AndyFormat.modelName) ?? "Automatic")
         .accessibilityIdentifier("andy-model-reel")
     }
 
@@ -161,36 +164,44 @@ struct AndyModelReel: View {
     }
 
     private func turn() async {
-        guard !calm else { motion = nil; settled = model; return }
-        if deciding {
-            if motion == nil || motion?.goal != nil {
-                began = Date()
-                settled = nil
-                motion = AndyReelMotion(count: rows.count, at: began)
-            }
+        guard !calm else {
+            book.settle(answer)
+            motion = nil
+            settled = model
             return
         }
-        if let moving = motion {
-            let brand = AndyBrand(model: model)
-            guard let model, let index = rows.firstIndex(where: { AndyBrand(model: $0) == brand }), index < moving.count else {
-                motion = nil
-                settled = self.model
-                return
-            }
-            if moving.goal == nil {
-                let left = 0.85 - Date().timeIntervalSince(began)
-                if left > 0 { try? await Task.sleep(for: .seconds(left)) }
-                guard !Task.isCancelled else { return }
-                motion?.land(on: index, at: Date())
-            }
-            try? await Task.sleep(for: .seconds(motion?.landing ?? 0))
-            guard !Task.isCancelled else { return }
-            settled = model
-            motion = nil
-        } else {
-            guard settled != model else { return }
-            settled = model
+        if deciding, let spinning = book.start(answer, count: rows.count, at: Date()) {
+            settled = nil
+            motion = spinning
+            return
         }
+        guard let moving = book.motion(answer) else {
+            // It has had its spin, or never needed one.
+            motion = nil
+            settled = model
+            return
+        }
+        let brand = AndyBrand(model: model)
+        guard let model, let index = rows.firstIndex(where: { AndyBrand(model: $0) == brand }), index < moving.count else {
+            book.settle(answer)
+            motion = nil
+            settled = self.model
+            return
+        }
+        motion = moving
+        if moving.goal == nil {
+            let left = 0.85 - Date().timeIntervalSince(book.began(answer) ?? .distantPast)
+            if left > 0 { try? await Task.sleep(for: .seconds(left)) }
+            guard !Task.isCancelled else { return }
+            motion = book.land(answer, on: index, at: Date())
+        }
+        let wait = motion?.rests?.timeIntervalSinceNow ?? 0
+        if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+        guard !Task.isCancelled else { return }
+        settled = model
+        motion = nil
+        // Landed while nobody was looking: no flourish after the fact.
+        guard book.settle(answer), wait > 0 else { return }
         withAnimation(AndyMotion.pop) { lit = true }
         try? await Task.sleep(for: .seconds(1.5))
         withAnimation(AndyMotion.drift) { lit = false }

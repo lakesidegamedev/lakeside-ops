@@ -104,6 +104,56 @@ struct AndyReelMotion: Equatable {
     }
 
     func index(_ row: Int) -> Int { ((row % count) + count) % count }
+
+    /// When a landing drum comes to rest.
+    var rests: Date? { goal == nil ? nil : began.addingTimeInterval(landing) }
+}
+
+/// Where each spinner stands for each answer. It is kept apart from the views,
+/// so leaving a conversation or the app cannot start a spin over: an answer
+/// gets one start and one landing.
+@MainActor
+final class AndySpinBook {
+    private struct Spin {
+        /// Nil once it has settled.
+        var motion: AndyReelMotion?
+        let began: Date
+    }
+
+    private var spins: [String: Spin] = [:]
+    private var order: [String] = []
+
+    func settled(_ key: String) -> Bool { spins[key].map { $0.motion == nil } ?? false }
+
+    func motion(_ key: String) -> AndyReelMotion? { spins[key]?.motion }
+
+    func began(_ key: String) -> Date? { spins[key]?.began }
+
+    /// The spin for this answer, begun the first time it is asked for. Nil once it has settled.
+    func start(_ key: String, count: Int, at now: Date) -> AndyReelMotion? {
+        if let spin = spins[key] { return spin.motion }
+        let motion = AndyReelMotion(count: count, at: now)
+        spins[key] = Spin(motion: motion, began: now)
+        order.append(key)
+        if order.count > 100 { spins[order.removeFirst()] = nil }
+        return motion
+    }
+
+    /// Sends the drum to its answer. Only the first call moves it.
+    func land(_ key: String, on index: Int, at now: Date) -> AndyReelMotion? {
+        guard var motion = spins[key]?.motion else { return nil }
+        motion.land(on: index, at: now)
+        spins[key]?.motion = motion
+        return motion
+    }
+
+    /// True only for the call that brought it to rest.
+    @discardableResult
+    func settle(_ key: String) -> Bool {
+        guard spins[key]?.motion != nil else { return false }
+        spins[key]?.motion = nil
+        return true
+    }
 }
 
 /// Names on a small drum, turning behind a window.
@@ -221,12 +271,14 @@ struct AndyEffortPill: View {
     let level: AndyEffort?
     let deciding: Bool
     let working: Bool
+    /// The answer this is deciding, and where its spin is kept.
+    let answer: String?
+    let book: AndySpinBook
     /// Tells the composer how much light to catch.
     let light: (AndyEffort?) -> Void
     let open: () -> Void
 
     @State private var motion: AndyReelMotion?
-    @State private var began = Date.distantPast
     @State private var burst: Date?
     @State private var punch: CGFloat = 1
     /// The fire outlives the work by a moment so it can die down.
@@ -235,12 +287,13 @@ struct AndyEffortPill: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct Moment: Equatable {
+        let answer: String?
         let deciding: Bool
         let level: AndyEffort?
     }
 
     private var calm: Bool { reduceMotion || AndyMotion.frozen }
-    private var spinning: Bool { motion != nil || (deciding && fixed == nil && !calm) }
+    private var spinning: Bool { motion != nil || (deciding && fixed == nil && !calm && !(answer.map { book.settled($0) } ?? false)) }
     private var hot: AndyEffort? { spinning ? nil : working ? level ?? fixed : fixed }
     private var word: String { hot?.name ?? "Auto" }
     private var alight: AndyEffort? { working && !spinning ? hot : nil }
@@ -286,7 +339,7 @@ struct AndyEffortPill: View {
         .animation(AndyMotion.settle, value: word)
         .animation(AndyMotion.drift, value: working)
         .animation(AndyMotion.settle, value: motion == nil)
-        .task(id: Moment(deciding: deciding, level: level)) { await turn() }
+        .task(id: Moment(answer: answer, deciding: deciding, level: level)) { await turn() }
         .onChange(of: alight, initial: true) { _, now in
             light(now)
             stoke(now)
@@ -313,36 +366,49 @@ struct AndyEffortPill: View {
     }
 
     private func turn() async {
-        guard fixed == nil, !calm else { motion = nil; return }
-        if deciding {
-            if motion == nil || motion?.goal != nil {
-                began = Date()
-                motion = AndyReelMotion(count: AndyEffort.allCases.count, at: began)
-            }
+        guard let answer else { motion = nil; return }
+        guard fixed == nil, !calm else {
+            book.settle(answer)
+            motion = nil
             return
         }
-        guard let moving = motion else { return }
-        guard let level, let index = AndyEffort.allCases.firstIndex(of: level) else { motion = nil; return }
+        if deciding {
+            motion = book.start(answer, count: AndyEffort.allCases.count, at: Date())
+            return
+        }
+        guard let moving = book.motion(answer) else { motion = nil; return }
+        guard let level, let index = AndyEffort.allCases.firstIndex(of: level) else {
+            book.settle(answer)
+            motion = nil
+            return
+        }
+        motion = moving
         if moving.goal == nil {
             // An answer that comes back at once still gets a real spin.
-            let left = 0.85 - Date().timeIntervalSince(began)
+            let left = 0.85 - Date().timeIntervalSince(book.began(answer) ?? .distantPast)
             if left > 0 { try? await Task.sleep(for: .seconds(left)) }
             guard !Task.isCancelled else { return }
-            motion?.land(on: index, at: Date())
+            motion = book.land(answer, on: index, at: Date())
+        }
+        guard let landing = motion, let end = landing.rests, end > Date() else {
+            // It came to rest while nobody was looking.
+            book.settle(answer)
+            motion = nil
+            return
         }
         // One tick for every name that goes by as it slows.
-        var row = Int((motion?.position(Date()) ?? 0).rounded())
-        let end = Date().addingTimeInterval(motion?.landing ?? 0)
+        var row = Int(landing.position(Date()).rounded())
         while Date() < end {
             try? await Task.sleep(for: .milliseconds(33))
             guard !Task.isCancelled else { return }
-            let now = Int((motion?.position(Date()) ?? 0).rounded())
+            let now = Int(landing.position(Date()).rounded())
             if now != row {
                 row = now
                 AndyHaptics.tick()
             }
         }
         motion = nil
+        guard book.settle(answer) else { return }
         burst = Date()
         if level.burns { AndyHaptics.medium() } else { AndyHaptics.light() }
         withAnimation(AndyMotion.press) { punch = 1 + 0.10 * level.heat + 0.02 }

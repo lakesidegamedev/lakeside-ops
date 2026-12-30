@@ -78,6 +78,11 @@ final class AndyStore: ObservableObject {
     /// The server has said what is running, so what this phone knows is not from an earlier day.
     @AndyChanged private(set) var heardRuns = false
     let places = AndyPlaces()
+    let spins = AndySpinBook()
+    /// What a run was called before the server named it.
+    private var answerKeys: [String: String] = [:]
+    /// Sent from here and accepted, but no model has been chosen for it yet.
+    private var choosing: Set<String> = []
 
     private let outboxFile: AndyOutboxFile?
     private var outboxTask: Task<Void, Never>?
@@ -1462,8 +1467,12 @@ final class AndyStore: ObservableObject {
     }
 
     func isDeciding(_ run: AndyRun) -> Bool {
-        run.route == nil && (run.status == .queued || run.status == .running) && (fixtureMode || run.id.hasPrefix("run_pending_"))
+        run.route == nil && (run.status == .queued || run.status == .running)
+            && (fixtureMode || run.id.hasPrefix("run_pending_") || choosing.contains(run.id))
     }
+
+    /// One name for an answer from the moment it is sent, whatever the run is called.
+    func answerKey(_ run: AndyRun) -> String { answerKeys[run.id] ?? run.id }
 
     func viewID(_ threadID: String) -> String { viewIDs[threadID] ?? threadID }
 
@@ -1669,6 +1678,9 @@ final class AndyStore: ObservableObject {
         if run.progress.isEmpty && run.status.isActive {
             run.progress = [AndyProgressStep(id: "step_opt_" + item.id, label: "Thinking", state: .running, at: item.at)]
         }
+        answerKeys[run.id] = item.runID
+        // The choice is still being made until the stream says what it was.
+        if run.route == nil, run.status.isActive { choosing.insert(run.id) }
         upsertRun(run)
         refreshThreadSummary(threadID)
         followLiveRun(runID: run.id, threadID: threadID)
@@ -2638,6 +2650,7 @@ final class AndyStore: ObservableObject {
         let eventAt = AndyWire.date(data["at"]) ?? Date()
         switch event.name {
         case "run.started":
+            choosing.remove(runID)
             if let index = runs.firstIndex(where: { $0.id == runID }) {
                 if runs[index].status == .queued { runs[index].status = .running }
                 if let route = AndyWire.route(data["route"]) { runs[index].route = route }
@@ -2645,6 +2658,7 @@ final class AndyStore: ObservableObject {
             }
             refreshThreadSummary(threadID)
         case "message.started":
+            choosing.remove(runID)
             guard let messageID = nonempty(data["messageId"]) else { break }
             streamingMessageIDs[runID] = messageID
             ensureStreamingMessage(messageID: messageID, threadID: threadID, runID: runID, at: eventAt)
