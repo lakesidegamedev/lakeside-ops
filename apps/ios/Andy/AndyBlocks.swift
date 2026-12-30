@@ -140,8 +140,6 @@ enum AndyBlock: Equatable {
     static let nativeFences: Set<String> = ["chart", "stats", "ask", "widget", "people", "next", "message", "thread", "report"]
 }
 
-/// Turns a reply into blocks the phone can draw. Works line by line, so a
-/// reply that is still streaming never flickers between shapes.
 /// Work done once for each piece of text that will not change.
 final class AndyMemo<Value>: @unchecked Sendable {
     private final class Box {
@@ -161,6 +159,8 @@ final class AndyMemo<Value>: @unchecked Sendable {
     }
 }
 
+/// Turns a reply into blocks the phone can draw. Works line by line, so a
+/// reply that is still streaming never flickers between shapes.
 enum AndyBlockParser {
     private static let finished = AndyMemo<[AndyBlock]>(limit: 400)
 
