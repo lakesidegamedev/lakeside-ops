@@ -54,6 +54,18 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertEqual(rows.map(\.count), [1, 2])
     }
 
+    func testWhatHeSaysSitsBetweenTheStepsAroundIt() {
+        let at = Date()
+        let parts = AndyStepPart.parts(AndyStepRow.rows([
+            AndyProgressStep(id: "a", label: "Checking error reports", state: .done, at: at),
+            AndyProgressStep(id: "b", label: "Found it. I'm fixing it now.", state: .done, at: at, said: []),
+            AndyProgressStep(id: "c", label: "Restarting the game", state: .done, at: at),
+            AndyProgressStep(id: "d", label: "Testing the fix", state: .done, at: at)
+        ]))
+        XCTAssertEqual(parts.map(\.words?.text), [nil, "Found it. I'm fixing it now."])
+        XCTAssertEqual(parts.map { $0.steps.map(\.text) }, [["Checked error reports"], ["Restarted the game", "Tested the fix"]])
+    }
+
     func testTheWorkingLineSaysWhatHeIsDoing() {
         let at = Date()
         var run = AndyRun(id: "r", threadID: "t", threadTitle: "", status: .running, title: "", startedAt: at, updatedAt: at, progress: [

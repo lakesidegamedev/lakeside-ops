@@ -80,7 +80,7 @@ final class AndyAPIClient {
         request.httpMethod = method
         request.setValue(accept, forHTTPHeaderField: "Accept")
         request.setValue("Andy (iOS)", forHTTPHeaderField: "User-Agent")
-        request.setValue("people,next", forHTTPHeaderField: "X-Andy-Draws")
+        request.setValue("people,next,updates", forHTTPHeaderField: "X-Andy-Draws")
         if let token, !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -586,7 +586,8 @@ enum AndyWire {
             id: id,
             label: value["label"].string,
             state: stepState(value["state"].string),
-            at: date(value["updatedAt"]) ?? Date()
+            at: date(value["updatedAt"]) ?? Date(),
+            said: value["kind"].string == "update" ? names(value) : nil
         )
     }
 

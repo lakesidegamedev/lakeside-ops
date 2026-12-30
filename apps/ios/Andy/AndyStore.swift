@@ -2085,11 +2085,21 @@ final class AndyStore: ObservableObject {
                 runs[index].progress[stepIndex] = step
             } else {
                 runs[index].progress.append(step)
-                if runs[index].progress.count > 16 {
-                    runs[index].progress = Array(runs[index].progress.suffix(16))
-                }
+                runs[index].progress = Array(runs[index].progress.suffix(80))
             }
             runs[index].updatedAt = eventAt
+        case "run.update":
+            // He has gone back to work, so what he just wrote moves up between his steps.
+            guard let step = AndyWire.step(data["step"]), let index = runs.firstIndex(where: { $0.id == runID }) else { break }
+            if let messageID = nonempty(data["messageId"]) ?? streamingMessageIDs[runID] {
+                pendingDeltas[messageID] = nil
+                messages[threadID]?.removeAll { $0.id == messageID }
+                streamingMessageIDs[runID] = nil
+            }
+            if !runs[index].progress.contains(where: { $0.id == step.id }) {
+                runs[index].progress.removeAll { $0.id.hasPrefix("step_opt_") }
+                runs[index].progress.append(step)
+            }
         case "run.note":
             guard let note = nonempty(data["note"]), let index = runs.firstIndex(where: { $0.id == runID }) else { break }
             runs[index].note = note
@@ -2368,7 +2378,9 @@ final class AndyStore: ObservableObject {
                 resultMessageID: nil,
                 errorMessage: nil,
                 progress: [
-                    AndyProgressStep(id: "step_turn_1", label: "Reading the last turn record", state: .done, at: ago(minutes: 1)),
+                    AndyProgressStep(id: "step_turn_0", label: "Reading how the last turn ended", state: .done, at: ago(minutes: 1)),
+                    AndyProgressStep(id: "step_turn_say", label: "The turn did finish, but it stopped for four minutes while working out party money. I'm checking what it was waiting for.", state: .done, at: ago(minutes: 1), said: []),
+                    AndyProgressStep(id: "step_turn_1", label: "Comparing it with the turns before", state: .done, at: ago(minutes: 1)),
                     AndyProgressStep(id: "step_turn_2", label: "Checking the worker log", state: .running, at: ago(minutes: 0))
                 ],
                 approval: nil,

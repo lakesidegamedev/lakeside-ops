@@ -342,25 +342,39 @@ struct AndyStepList: View {
     let steps: [AndyProgressStep]
     var collapsed = 3
     var live = false
-    @State private var expanded = false
+    @State private var open: Set<String> = []
 
     var body: some View {
-        let rows = AndyStepRow.rows(steps)
-        let hidden = expanded ? 0 : max(0, rows.count - collapsed)
+        let parts = AndyStepPart.parts(AndyStepRow.rows(steps))
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(parts) { part in
+                VStack(alignment: .leading, spacing: 8) {
+                    if let words = part.words {
+                        AndyMarkdown(text: words.text, names: words.said ?? []).transition(.blurReplace)
+                    }
+                    // Only the newest steps stay open. The earlier ones fold up under what he said.
+                    stepRows(part, shown: part.id == parts.last?.id || !live ? collapsed : 0)
+                }
+            }
+        }
+        .animation(live ? .smooth(duration: 0.35) : nil, value: parts)
+    }
+
+    @ViewBuilder private func stepRows(_ part: AndyStepPart, shown: Int) -> some View {
+        let hidden = open.contains(part.id) ? 0 : max(0, part.steps.count - shown)
         VStack(alignment: .leading, spacing: 7) {
             if hidden > 0 {
-                Button { withAnimation(.snappy(duration: 0.2)) { expanded = true } } label: {
-                    Text("\(hidden) earlier \(hidden == 1 ? "step" : "steps")")
+                Button { withAnimation(.snappy(duration: 0.2)) { _ = open.insert(part.id) } } label: {
+                    Text("\(hidden) \(shown > 0 ? "earlier " : "")\(hidden == 1 ? "step" : "steps")")
                         .font(.footnote).foregroundStyle(AndyTheme.muted).contentTransition(.numericText())
                         .padding(.leading, 27).frame(minHeight: 28).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
-            ForEach(rows.dropFirst(hidden)) { row in
+            ForEach(part.steps.dropFirst(hidden)) { row in
                 AndyStepLine(row: row, live: live).transition(.opacity)
             }
         }
-        .animation(live ? .smooth(duration: 0.35) : nil, value: rows)
     }
 }
 
@@ -463,7 +477,7 @@ struct AndyMessageRow: View, Equatable {
     }
 
     private func summary(_ run: AndyRun) -> String {
-        let count = AndyStepRow.rows(run.progress).reduce(0) { $0 + $1.count }
+        let count = AndyStepRow.rows(run.progress).reduce(0) { $0 + ($1.said == nil ? $1.count : 0) }
         let steps = "\(count) \(count == 1 ? "step" : "steps")"
         guard let end = run.endedAt else { return steps }
         let seconds = Int(end.timeIntervalSince(run.startedAt))
