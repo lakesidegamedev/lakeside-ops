@@ -109,7 +109,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(ANDY_BUNDLE_ID)"
-        MARKETING_VERSION: '3.2.0'
+        MARKETING_VERSION: '3.2.1'
         CURRENT_PROJECT_VERSION: '1'
         INFOPLIST_KEY_CFBundleDisplayName: Andy
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -126,7 +126,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(ANDY_BUNDLE_ID).widgets"
-        MARKETING_VERSION: '3.2.0'
+        MARKETING_VERSION: '3.2.1'
         CURRENT_PROJECT_VERSION: '1'
         INFOPLIST_KEY_CFBundleDisplayName: Andy
         SKIP_INSTALL: YES

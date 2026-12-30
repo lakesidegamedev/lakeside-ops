@@ -74,6 +74,7 @@ struct AndyFollowUps: View {
                     .padding(.vertical, 3)
                 }
                 .scrollClipDisabled()
+                .modifier(AndyAboveBox())
                 .transition(.andyRise)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("andy-next")

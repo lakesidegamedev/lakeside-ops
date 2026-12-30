@@ -7,7 +7,7 @@ final class LaunchTests: XCTestCase {
 
     private func fixtureApp(light: Bool = false, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--uitest-fixtures", "-andy-look", light ? "light" : "dark"] + extra
+        app.launchArguments = ["--uitest-fixtures", "-andy-look", light ? "light" : "dark", "-andy-speak-replies", "NO"] + extra
         app.launch()
         XCTAssertTrue(any("andy-home", in: app).waitForExistence(timeout: 10))
         return app
@@ -113,6 +113,28 @@ final class LaunchTests: XCTestCase {
         // The chat once stopped answering after a scroll. Screenshots or not, it has to answer here.
         XCTAssertTrue(app.buttons["andy-tools"].waitForExistence(timeout: 5))
         attach("choice-answered", app: app)
+    }
+
+    func testRepliesAreReadAloudUntilStopped() {
+        let app = fixtureApp()
+        open("thr_brief", in: app)
+        XCTAssertTrue(any("andy-choice", in: app).waitForExistence(timeout: 5))
+        let stop = app.buttons["andy-read-stop"]
+        // What was already there is not read, only what comes next.
+        app.buttons["andy-tools"].tap()
+        let speak = app.switches["andy-tool-speak"].firstMatch
+        XCTAssertTrue(speak.waitForExistence(timeout: 5))
+        speak.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        expectation(for: NSPredicate(format: "value == %@", "1"), evaluatedWith: speak)
+        waitForExpectations(timeout: 5)
+        attach("speak-replies", app: app)
+        app.buttons["andy-tools"].tap()
+        XCTAssertFalse(stop.exists)
+        app.buttons["Review the release"].tap()
+        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        attach("reading-aloud", app: app)
+        stop.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
     }
 
     func testALongChatScrollsBackAndStillAnswers() {

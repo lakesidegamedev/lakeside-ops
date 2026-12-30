@@ -93,27 +93,32 @@ struct AndyChatView: View {
                 header.onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY.rounded() } action: { store.places.viewTop = $0 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 10) {
-                    // Either the way back down or what could come next, never both, and always in the same room. Were the
-                    // bar to grow with the arrow, the arrow would move the very end of the chat that decides about it.
-                    ZStack {
-                        if !pinned {
-                            Button {
-                                toLatest(proxy)
-                            } label: {
-                                Image(systemName: "arrow.down").font(.system(size: 15, weight: .medium)).frame(width: 40, height: 40).andyGlass(radius: 20, interactive: true)
+                VStack(spacing: 0) {
+                    // Either the way back down or what could come next, never both. The room is only taken while something is in it.
+                    // The arrow growing the bar pushes the end further away and its leaving brings the end closer, so neither undoes itself.
+                    HStack(spacing: 0) {
+                        ZStack {
+                            if !pinned {
+                                Button {
+                                    toLatest(proxy)
+                                } label: {
+                                    Image(systemName: "arrow.down").font(.system(size: 15, weight: .medium)).frame(width: 40, height: 40).andyGlass(radius: 20, interactive: true)
+                                }
+                                .buttonStyle(AndyPress(depth: 0.93, glass: true))
+                                .accessibilityLabel("Latest")
+                                .modifier(AndyAboveBox())
+                                .transition(.andyPop)
                             }
-                            .buttonStyle(AndyPress(depth: 0.93, glass: true))
-                            .accessibilityLabel("Latest")
-                            .transition(.andyPop)
+                            AndyFollowUps(state: followUps, drafts: store.drafts, threadID: thread.id, atEnd: pinned) { [store] step in
+                                Task { await store.send(step) }
+                            }
                         }
-                        AndyFollowUps(state: followUps, drafts: store.drafts, threadID: thread.id, atEnd: pinned) { [store] step in
-                            Task { await store.send(step) }
-                        }
+                        .frame(maxWidth: .infinity)
+                        AndyReadStop()
                     }
-                    .frame(height: 48)
                     AndyComposer(drafts: store.drafts, threadID: thread.id)
                 }
+                .padding(.top, 6)
                 .animation(AndyMotion.quick, value: pinned)
                 .frame(maxWidth: .infinity)
                 .background { AndyFooterFade() }
@@ -475,7 +480,7 @@ struct AndyHeaderFade: View {
         LinearGradient(
             stops: [
                 .init(color: AndyTheme.background, location: 0),
-                .init(color: AndyTheme.background.opacity(0.97), location: 0.84),
+                .init(color: AndyTheme.background, location: 0.84),
                 .init(color: AndyTheme.background.opacity(0), location: 1)
             ],
             startPoint: .top,
@@ -485,6 +490,11 @@ struct AndyHeaderFade: View {
         .ignoresSafeArea(edges: .top)
         .allowsHitTesting(false)
     }
+}
+
+/// The room for one thing just above the message box.
+struct AndyAboveBox: ViewModifier {
+    func body(content: Content) -> some View { content.frame(height: 48).padding(.bottom, 10) }
 }
 
 /// The same at the bottom, so nothing is read through the arrow, the follow-ups or the message box.
@@ -700,6 +710,7 @@ struct AndyMessageRow: View, Equatable {
     private var actions: some View {
         HStack(spacing: 2) {
             action(copied ? "checkmark" : "doc.on.doc", "Copy", "andy-copy-msg") { copy() }
+            AndyReadButton(message: message)
             if latest {
                 action("arrow.triangle.branch", "Branch from here", "andy-branch-msg") { branch() }
             }

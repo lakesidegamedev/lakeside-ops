@@ -4,6 +4,7 @@ import WidgetKit
 struct AndyRootView: View {
     @EnvironmentObject private var store: AndyStore
     @StateObject private var voice = AndyVoice()
+    @StateObject private var reader = AndyReader()
     @StateObject private var desktop = AndyDesktop()
     @ObservedObject private var launch = AndyLaunch.shared
     /// Kept, not watched: it moves on every frame of a drag.
@@ -26,6 +27,8 @@ struct AndyRootView: View {
         .foregroundStyle(AndyTheme.text)
         .tint(AndyTheme.accent)
         .environmentObject(voice)
+        .environmentObject(reader)
+        .onAppear { reader.follow(store, voice: voice) }
         .environmentObject(desktop)
         .environment(\.andyDrawer, drawer)
         .task {
@@ -68,7 +71,7 @@ struct AndyRootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
                 // A spoken conversation carries on with the screen off.
-                if voice.state == .off { store.stepAway() }
+                if voice.state == .off, reader.reading == nil { store.stepAway() }
                 WidgetCenter.shared.reloadAllTimelines()
             } else if phase == .active {
                 store.comeBack()
@@ -166,6 +169,7 @@ struct AndyRootView: View {
                 }
             }
             .environmentObject(store)
+            .environmentObject(reader)
             .foregroundStyle(AndyTheme.text)
             .presentationBackground(AndyTheme.background)
             .presentationCornerRadius(34)

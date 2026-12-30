@@ -7,6 +7,7 @@ import UIKit
 struct AndyComposer: View {
     @EnvironmentObject private var store: AndyStore
     @EnvironmentObject private var voice: AndyVoice
+    @EnvironmentObject private var reader: AndyReader
     @ObservedObject var drafts: AndyDrafts
     let threadID: String?
     var placeholder = "Ask Andy"
@@ -401,6 +402,19 @@ struct AndyComposer: View {
                     .accessibilityIdentifier("andy-tool-effort")
                 }
                 .frame(minHeight: 52)
+                line
+                Toggle(isOn: $reader.on) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "speaker.wave.2").frame(width: 24)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Speak replies").font(.callout.weight(.medium))
+                            Text("Andy reads new answers aloud").font(.caption).foregroundStyle(AndyTheme.muted)
+                        }
+                    }
+                }
+                .tint(AndyTheme.toggle)
+                .frame(minHeight: 60)
+                .accessibilityIdentifier("andy-tool-speak")
                 if store.capabilities.fullAccess {
                     line
                     Toggle(isOn: Binding(get: { store.fullAccess }, set: { store.setFullAccess($0) })) {

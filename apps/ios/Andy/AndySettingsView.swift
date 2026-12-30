@@ -26,6 +26,7 @@ enum AndyAppearance: String, CaseIterable, Identifiable {
 
 struct AndySettingsView: View {
     @EnvironmentObject private var store: AndyStore
+    @EnvironmentObject private var reader: AndyReader
     @AppStorage("andy-look") private var appearance = AndyAppearance.defaultValue
     @AppStorage("andy-voice") private var voice = "george"
     @AppStorage("andy-voice-speed") private var speed = 1.0
@@ -45,6 +46,8 @@ struct AndySettingsView: View {
                     .accessibilityIdentifier("andy-appearance")
                 }
                 section("Voice") {
+                    Toggle("Speak replies in chat", isOn: $reader.on).tint(AndyTheme.toggle).font(.callout).accessibilityIdentifier("andy-speak-replies")
+                    Rectangle().fill(AndyTheme.hairline).frame(height: 0.7)
                     HStack {
                         Text("Andy's voice").font(.callout)
                         Spacer()
