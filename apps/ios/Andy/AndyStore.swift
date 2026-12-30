@@ -13,6 +13,8 @@ final class AndyStore: ObservableObject {
     /// The open conversation. Nothing open means the home screen.
     @Published var selectedThreadID: String?
     @Published var panel: AndyPanel?
+    /// The run whose approval the review sheet shows.
+    @Published private(set) var reviewRunID: String?
     @Published var connectError: String?
     @Published var pairing = false
     @Published var restoring = false
@@ -365,6 +367,28 @@ final class AndyStore: ObservableObject {
                 self.followLiveRun(runID: run.id, threadID: id)
             }
         }
+    }
+
+    /// Opens a run where the owner can act on it. Studio approvals belong to a
+    /// chat that is not in the list, so those open as a sheet.
+    func openRun(_ run: AndyRun) {
+        if threads.contains(where: { $0.id == run.threadID && !$0.archived }), run.threadID != Self.studioApprovals {
+            openThread(run.threadID)
+        } else {
+            reviewRunID = run.id
+            panel = .review
+        }
+    }
+
+    func review(_ approval: AndyApproval) {
+        guard let run = runs.first(where: { $0.id == approval.runID }) else { return }
+        openRun(run)
+    }
+
+    private static let studioApprovals = "thr_studio_approvals"
+
+    var reviewedRun: AndyRun? {
+        runs.first { $0.id == reviewRunID }
     }
 
     func activeRun(in threadID: String) -> AndyRun? {
@@ -2136,6 +2160,35 @@ final class AndyStore: ObservableObject {
                 approval: nil
             )
         ]
+        // A studio approval, whose chat is never in the list.
+        if ProcessInfo.processInfo.arguments.contains("--studio-approval") {
+            runs.insert(AndyRun(
+                id: "ext_release",
+                threadID: Self.studioApprovals,
+                threadTitle: "Studio approvals",
+                status: .waiting,
+                title: "Approve production release PR #4321",
+                startedAt: ago(minutes: 3),
+                updatedAt: ago(minutes: 3),
+                endedAt: nil,
+                resultMessageID: nil,
+                errorMessage: nil,
+                progress: [AndyProgressStep(id: "step_ext_1", label: "Waiting for your decision", state: .running, at: ago(minutes: 3))],
+                approval: AndyApproval(
+                    id: "apr_ext_release",
+                    runID: "ext_release",
+                    threadID: Self.studioApprovals,
+                    revision: 1,
+                    title: "Approve production release PR #4321",
+                    summary: "Promote development -> main for PR #4321 at revision 7906bd03.",
+                    targetLabel: "lakesidegamedev/example#4321",
+                    choices: approval.choices,
+                    status: .pending,
+                    createdAt: ago(minutes: 3),
+                    expiresAt: nil
+                )
+            ), at: 0)
+        }
 
         alerts = [
             AndyAlert(

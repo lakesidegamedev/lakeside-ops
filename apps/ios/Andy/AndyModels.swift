@@ -5,7 +5,7 @@ import LakesideCore
 
 /// Screens that open over the conversation.
 enum AndyPanel: String, Identifiable, Hashable {
-    case threads, desktop, activity, settings, alerts
+    case threads, desktop, activity, settings, alerts, review
 
     var id: String { rawValue }
 }
