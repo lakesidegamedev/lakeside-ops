@@ -42,7 +42,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-${{ github.ref }}-${{ github.event_name }}-${{ inputs.runner || 'macos-26' }}
+  group: ios-${{ github.ref }}-${{ github.event_name }}-${{ inputs.runner || 'macos-26' }}-${{ inputs.release && 'release' || 'test' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
