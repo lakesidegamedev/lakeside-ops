@@ -199,7 +199,7 @@ final class AndyReader: NSObject, ObservableObject {
 
     /// Nil when the server's voice is not there. The phone reads it then.
     private func fetch(_ text: String) async -> Data? {
-        let voice = UserDefaults.standard.string(forKey: "andy-voice") ?? "george"
+        let voice = AndyVoice.chosen(UserDefaults.standard.string(forKey: "andy-voice"))
         guard voice != "phone", let store, store.capabilities.speech else { return nil }
         return try? await store.speech(text, voice: voice, speed: speed)
     }

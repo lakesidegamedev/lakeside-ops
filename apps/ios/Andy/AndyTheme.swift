@@ -27,7 +27,11 @@ enum AndyTheme {
     static let hairline = adaptive(0xFFFFFF, 0x181E2E, darkAlpha: 0.10, lightAlpha: 0.09)
     static let text = adaptive(0xF3F5FB, 0x12172A)
     static let muted = adaptive(0xE2E6F0, 0x18203E, darkAlpha: 0.62, lightAlpha: 0.64)
-    static let accent = adaptive(0xC3D0E0, 0x3D4E6C)
+    static let accent = Color(uiColor: UIColor { traits in
+        let pair = AndyTone.current.accent
+        let hex = traits.userInterfaceStyle == .dark ? pair.dark : pair.light
+        return UIColor(red: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
+    })
     static let primary = adaptive(0xE9ECF1, 0x12172A)
     static let onPrimary = adaptive(0x0A0E1C, 0xFFFFFF)
     static let toggle = adaptive(0x8FA3BD, 0x5B7192)
@@ -44,6 +48,40 @@ enum AndyTheme {
         adaptive(0xCC8A50, 0xB0692A),
         adaptive(0x9A7FD6, 0x7A5CC0)
     ]
+}
+
+/// The colour of Andy: his orb, the light behind the screen and the highlights.
+enum AndyTone: String, CaseIterable, Identifiable {
+    case ice, violet, teal, rose, moss, graphite
+
+    static let key = "andy-tone"
+    static var current: AndyTone { AndyTone(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .ice }
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+
+    var ball: SIMD3<Float> {
+        switch self {
+        case .ice: return SIMD3(0.30, 0.40, 0.61)
+        case .violet: return SIMD3(0.44, 0.32, 0.68)
+        case .teal: return SIMD3(0.16, 0.46, 0.50)
+        case .rose: return SIMD3(0.62, 0.30, 0.44)
+        case .moss: return SIMD3(0.25, 0.47, 0.32)
+        case .graphite: return SIMD3(0.42, 0.44, 0.49)
+        }
+    }
+
+    var accent: (dark: UInt32, light: UInt32) {
+        switch self {
+        case .ice: return (0xC3D0E0, 0x3D4E6C)
+        case .violet: return (0xD3C8EE, 0x57437F)
+        case .teal: return (0xB5DCDC, 0x1F5C61)
+        case .rose: return (0xECC6D3, 0x85405A)
+        case .moss: return (0xC3DDC8, 0x35603F)
+        case .graphite: return (0xD2D5DA, 0x4A4E57)
+        }
+    }
+
+    var swatch: Color { Color(red: min(1, Double(ball.x) * 1.35), green: min(1, Double(ball.y) * 1.35), blue: min(1, Double(ball.z) * 1.35)) }
 }
 
 enum AndyHaptics {

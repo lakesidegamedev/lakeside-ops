@@ -5,11 +5,11 @@ final class LaunchTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func fixtureApp(light: Bool = false, extra: [String] = []) -> XCUIApplication {
+    private func fixtureApp(light: Bool = false, extra: [String] = [], opens: String = "andy-home") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--uitest-fixtures", "-andy-look", light ? "light" : "dark", "-andy-speak-replies", "NO"] + extra
         app.launch()
-        XCTAssertTrue(any("andy-home", in: app).waitForExistence(timeout: 10))
+        XCTAssertTrue(any(opens, in: app).waitForExistence(timeout: 10))
         return app
     }
 
@@ -391,7 +391,7 @@ final class LaunchTests: XCTestCase {
     }
 
     func testOtherPeopleGetOnlyTheWorkboard() {
-        let app = fixtureApp(extra: ["--board-only"])
+        let app = fixtureApp(extra: ["--board-only"], opens: "andy-board")
         XCTAssertTrue(any("andy-board", in: app).waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["andy-threads"].exists)
         XCTAssertFalse(app.buttons["andy-send"].exists)

@@ -23,7 +23,7 @@ struct AndyVoiceView: View {
                     .padding(.horizontal, 60)
                 Spacer(minLength: 12)
                 Button { voice.tap() } label: {
-                    AndyOrb(size: 290, energy: energy, warm: approval == nil ? 0 : 0.8, liveEnergy: { [weak voice] in voice?.level ?? 0 })
+                    AndyOrb(size: 290, energy: energy, warm: approval == nil ? 0 : 0.8, storm: storm, liveEnergy: { [weak voice] in voice?.level ?? 0 })
                 }
                 .buttonStyle(AndyPress())
                 .accessibilityLabel(voice.state == .speaking ? "Interrupt Andy" : "Send")
@@ -81,6 +81,14 @@ struct AndyVoiceView: View {
         }
     }
 
+    private var storm: Double {
+        switch voice.state {
+        case .thinking: return store.currentRun?.storm ?? 1
+        case .speaking: return 0.15
+        default: return 0
+        }
+    }
+
     private var status: String {
         if voice.muted { return "Muted" }
         switch voice.state {
@@ -121,7 +129,7 @@ struct AndyVoiceBar: View {
         HStack(spacing: 10) {
             Button { voice.docked = false } label: {
                 HStack(spacing: 8) {
-                    AndyOrb(size: 46, energy: voice.state == .thinking ? 0.75 : 0.15, liveEnergy: { [weak voice] in voice?.level ?? 0 })
+                    AndyOrb(size: 46, energy: voice.state == .thinking ? 0.75 : 0.15, storm: voice.state == .thinking ? 1 : 0, liveEnergy: { [weak voice] in voice?.level ?? 0 })
                     Text(line).font(.subheadline).foregroundStyle(voice.heard.isEmpty ? AndyTheme.muted : AndyTheme.text).lineLimit(1).truncationMode(.head)
                     Spacer(minLength: 0)
                 }

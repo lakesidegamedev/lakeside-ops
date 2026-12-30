@@ -324,7 +324,7 @@ struct AndyChatView: View {
                     Button("Archive", systemImage: "archivebox", role: .destructive) { Task { await store.archiveThread(thread.id) } }
                 } label: {
                     HStack(spacing: 6) {
-                        AndyOrb(size: 38, energy: run == nil ? 0 : run?.status == .waiting ? 0.35 : 0.85, warm: run?.status == .waiting ? 1 : 0, alive: run != nil && run?.status != .waiting)
+                        AndyOrb(size: 38, energy: run == nil ? 0 : run?.status == .waiting ? 0.35 : 0.85, warm: run?.status == .waiting ? 1 : 0, storm: run?.storm ?? 0, alive: run != nil && run?.status != .waiting)
                         VStack(alignment: .leading, spacing: 0) {
                             Text(thread.title.isEmpty ? "New conversation" : thread.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                             HStack(spacing: 4) {

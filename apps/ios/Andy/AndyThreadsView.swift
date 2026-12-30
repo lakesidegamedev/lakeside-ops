@@ -379,7 +379,7 @@ private struct AndyChatsPage: View, Equatable {
     private func mainRow(_ row: AndyThreadRow) -> some View {
         Button { open(row) } label: {
             HStack(spacing: 13) {
-                AndyOrb(size: 38, energy: row.run == nil || row.run?.status == .waiting ? 0.05 : 0.45, warm: row.run?.status == .waiting ? 0.5 : 0)
+                AndyOrb(size: 38, energy: row.run == nil || row.run?.status == .waiting ? 0.05 : 0.45, warm: row.run?.status == .waiting ? 0.5 : 0, storm: row.run?.storm ?? 0)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(row.thread.title).font(.headline)
                     Text(row.run?.doing ?? (row.thread.preview.isEmpty ? "Ask anything. Long jobs get their own thread." : row.thread.preview))

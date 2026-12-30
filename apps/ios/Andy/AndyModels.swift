@@ -510,6 +510,12 @@ struct AndyRun: Identifiable, Equatable {
     var note: String? = nil
 
     /// What to show while he works.
+    /// How wild his orb is: full while he thinks, mild while a tool runs, calm otherwise.
+    var storm: Double {
+        guard status == .queued || status == .running else { return 0 }
+        return progress.contains { $0.state == .running && !AndyStepWords.isFiller($0.label) } ? 0.3 : 1
+    }
+
     var doing: String {
         if status == .stopping { return "Stopping…" }
         return note ?? progress.last { $0.state == .running && !AndyStepWords.isFiller($0.label) }.map { $0.label + "…" } ?? "Reading your message…"

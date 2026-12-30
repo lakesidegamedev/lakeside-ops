@@ -57,7 +57,7 @@ struct AndyHomeView: View {
         VStack(spacing: 6) {
             if height != .compact {
                 // Shrinking the picture, not the drawing, keeps the keyboard smooth.
-                AndyOrb(size: size, energy: moving.isEmpty ? 0.05 : 0.4, warm: store.needsYouCount > 0 ? 0.18 : 0)
+                AndyOrb(size: size, energy: moving.isEmpty ? 0.05 : 0.4, warm: store.needsYouCount > 0 ? 0.18 : 0, storm: moving.map(\.storm).max() ?? 0)
                     .scaleEffect(compact ? 0.45 : 1)
                     .frame(width: size, height: compact ? size * 0.45 : size)
             }
