@@ -45,6 +45,24 @@ esac
 fi
 # Screenshots only when asked for. xcodebuild hands TEST_RUNNER_ values to the tests without the prefix.
 if [[ -n "${ANDY_SCREENS:-}" ]]; then export TEST_RUNNER_ANDY_SCREENS=1; fi
+# An app that spins for half a minute is stuck. Say where, once, so a failed run explains itself.
+if [[ "$scheme" == "Andy" ]]; then
+  (
+    busy=0
+    while sleep 5; do
+      pid=$(pgrep -x Andy | head -1) || { busy=0; continue; }
+      cpu=$(ps -o %cpu= -p "$pid" | tr ',' '.' | cut -d. -f1 | tr -d ' ')
+      if [[ "${cpu:-0}" -ge 85 ]]; then busy=$((busy + 1)); else busy=0; fi
+      if [[ "$busy" -eq 6 ]]; then
+        echo "STUCK: Andy has used a whole core for 30 seconds"
+        sample "$pid" 3 -mayDie 2>/dev/null | sed -n '1,140p' | cut -c1-230
+        break
+      fi
+    done
+  ) &
+  watcher=$!
+  trap 'kill "$watcher" 2>/dev/null || true' EXIT
+fi
 xcodebuild "${test_args[@]}" -project LakesideOps.xcodeproj -scheme "$scheme" \
   -destination "platform=iOS Simulator,id=$simulator_id" \
   -derivedDataPath "build/$scheme" -resultBundlePath "build/$scheme.xcresult" \

@@ -97,6 +97,8 @@ final class LaunchTests: XCTestCase {
         let reply = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "I checked the current state")).firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 6))
         app.scrollViews.firstMatch.swipeDown()
+        // The chat once stopped answering after a scroll. Screenshots or not, it has to answer here.
+        XCTAssertTrue(app.buttons["andy-tools"].waitForExistence(timeout: 5))
         attach("choice-answered", app: app)
     }
 

@@ -79,22 +79,26 @@ struct AndyChatView: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 10) {
-                    // Either the way back down or what could come next, never both.
-                    if !pinned {
-                        Button {
-                            pinned = true
-                            store.places.set(thread.id, nil)
-                            withAnimation(AndyMotion.settle) { proxy.scrollTo("end", anchor: .bottom) }
-                        } label: {
-                            Image(systemName: "arrow.down").font(.system(size: 15, weight: .medium)).frame(width: 40, height: 40).andyGlass(radius: 20, interactive: true)
+                    // Either the way back down or what could come next, never both, and always in the same room. Were the
+                    // bar to grow with the arrow, the arrow would move the very end of the chat that decides about it.
+                    ZStack {
+                        if !pinned {
+                            Button {
+                                pinned = true
+                                store.places.set(thread.id, nil)
+                                withAnimation(AndyMotion.settle) { proxy.scrollTo("end", anchor: .bottom) }
+                            } label: {
+                                Image(systemName: "arrow.down").font(.system(size: 15, weight: .medium)).frame(width: 40, height: 40).andyGlass(radius: 20, interactive: true)
+                            }
+                            .buttonStyle(AndyPress(depth: 0.93, glass: true))
+                            .accessibilityLabel("Latest")
+                            .transition(.andyPop)
                         }
-                        .buttonStyle(AndyPress(depth: 0.93, glass: true))
-                        .accessibilityLabel("Latest")
-                        .transition(.andyPop)
+                        AndyFollowUps(state: followUps, drafts: store.drafts, threadID: thread.id, atEnd: pinned) { [store] step in
+                            Task { await store.send(step) }
+                        }
                     }
-                    AndyFollowUps(state: followUps, drafts: store.drafts, threadID: thread.id, atEnd: pinned) { [store] step in
-                        Task { await store.send(step) }
-                    }
+                    .frame(height: 48)
                     AndyComposer(drafts: store.drafts, threadID: thread.id)
                 }
                 .animation(AndyMotion.quick, value: pinned)
@@ -175,7 +179,7 @@ struct AndyChatView: View {
         // Everything is drawn a little smaller while the panel comes over it.
         let gap = scroll.gap / (drawer?.track.scale ?? 1)
         // At the end counts however he got there: a glide, a shorter reply or the keyboard closing.
-        let near = gap < (scroll.touching ? 90 : 40)
+        let near = AndyScrollMemory.near(gap: gap, touching: scroll.touching, pinned: pinned)
         if near || scroll.touching {
             if pinned != near { pinned = near }
         }

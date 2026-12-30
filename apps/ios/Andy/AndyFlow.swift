@@ -173,6 +173,9 @@ final class AndyScrollMemory {
     var gap: CGFloat { end - box }
     var opened = Date()
 
+    /// Letting go of the end takes more than coming back to it, so a small change in size never flips it back and forth.
+    static func near(gap: CGFloat, touching: Bool, pinned: Bool) -> Bool { gap < (touching && pinned ? 90 : 40) }
+
     /// New words are followed smoothly. Opening a chat, or its history arriving, goes straight to the end.
     func glides(at now: Date = Date()) -> Bool { gap < 500 && now.timeIntervalSince(opened) > 1.5 }
 }
