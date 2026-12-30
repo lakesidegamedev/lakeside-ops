@@ -123,7 +123,7 @@ struct AndyModelReel: View {
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
                 Text(AndyFormat.modelName(shown))
                     .font(.footnote.weight(.medium))
-                    .foregroundStyle(lit ? AnyShapeStyle(brand?.fill ?? AndyTheme.light) : AnyShapeStyle(AndyTheme.muted))
+                    .foregroundStyle(lit ? (brand.map { AnyShapeStyle($0.fill) } ?? AnyShapeStyle(AndyTheme.text)) : AnyShapeStyle(AndyTheme.muted))
                     .lineLimit(1)
                     .transition(.blurReplace)
             }
