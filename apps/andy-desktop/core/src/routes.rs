@@ -24,6 +24,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("PATCH", "/app/v1/widgets/:id"),
     ("POST", "/app/v1/widgets/:id/refresh"),
     ("DELETE", "/app/v1/widgets/:id"),
+    ("POST", "/app/v1/player-messages"),
 ];
 
 pub fn plain_id(value: &str) -> bool {

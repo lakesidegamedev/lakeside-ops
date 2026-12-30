@@ -42,6 +42,14 @@ pub fn origin(typed: &str) -> Result<String> {
     Ok(url.origin().ascii_serialization())
 }
 
+fn tail(query: Option<&Value>) -> String {
+    let mut tail = url::form_urlencoded::Serializer::new(String::new());
+    for (name, value) in query.and_then(Value::as_object).into_iter().flatten() {
+        if let Some(text) = value.as_str() { tail.append_pair(name, text); } else if !value.is_null() { tail.append_pair(name, &value.to_string()); }
+    }
+    tail.finish()
+}
+
 pub fn http() -> reqwest::Client {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -68,21 +76,21 @@ impl Client {
     fn request(&self, method: Method, base: &str, path: &str, token: Option<&str>) -> RequestBuilder {
         let request = self.http.lock().unwrap().request(method, format!("{base}{path}"))
             .header("User-Agent", format!("Andy (desktop {})", self.version))
-            .header("X-Andy-Draws", "people,next,updates");
+            .header("X-Andy-Draws", "people,next,updates,message");
         match token { Some(token) => request.bearer_auth(token), None => request }
     }
-    async fn send(&self, method: Method, path: &str, body: Body, accept: &str, patience: u64) -> Result<reqwest::Response> {
+    async fn send(&self, method: Method, path: &str, body: Body, accept: &str, patience: u64, key: Option<&str>) -> Result<reqwest::Response> {
         let base = self.server().ok_or_else(|| Error::new(401, "unauthorized", "Connect to Andy first."))?;
         let token = self.token().ok_or_else(|| Error::new(401, "unauthorized", "Connect to Andy first."))?;
-        self.send_to(&base, Some(&token), method, path, body, accept, patience).await
+        self.send_to(&base, Some(&token), method, path, body, accept, patience, key).await
     }
     #[allow(clippy::too_many_arguments)]
-    async fn send_to(&self, base: &str, token: Option<&str>, method: Method, path: &str, body: Body, accept: &str, patience: u64) -> Result<reqwest::Response> {
+    async fn send_to(&self, base: &str, token: Option<&str>, method: Method, path: &str, body: Body, accept: &str, patience: u64, key: Option<&str>) -> Result<reqwest::Response> {
         let mut headers = HeaderMap::new();
         headers.insert("accept", HeaderValue::from_str(accept).unwrap_or(HeaderValue::from_static("*/*")));
         if method != Method::GET {
-            let key = uuid::Uuid::new_v4().to_string();
-            headers.insert(HeaderName::from_static("idempotency-key"), HeaderValue::from_str(&key).unwrap());
+            let key = key.map(String::from).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            headers.insert(HeaderName::from_static("idempotency-key"), HeaderValue::from_str(&key).map_err(|_| Error::refused("That request is not allowed."))?);
         }
         let mut again = true;
         let response = loop {
@@ -114,9 +122,10 @@ impl Client {
         }
         answer
     }
-    async fn json(self: &Arc<Self>, method: Method, path: &str, body: Body, patience: u64) -> Result<Value> {
+    async fn json(self: &Arc<Self>, method: Method, path: &str, body: Body, patience: u64) -> Result<Value> { self.keyed(method, path, body, patience, None).await }
+    async fn keyed(self: &Arc<Self>, method: Method, path: &str, body: Body, patience: u64, key: Option<&str>) -> Result<Value> {
         let answer = async {
-            let response = self.send(method, path, body, "application/json", patience).await?;
+            let response = self.send(method, path, body, "application/json", patience, key).await?;
             response.json::<Value>().await.map_err(|_| Error::new(502, "invalid_response", "Andy returned an unexpected response."))
         }.await;
         self.noted(answer)
@@ -125,7 +134,7 @@ impl Client {
     pub async fn pair(self: &Arc<Self>, server: &str, code: &str, name: &str, model: &str) -> Result<Value> {
         let base = origin(server)?;
         let body = json!({"code": code.trim(), "deviceName": name, "deviceModel": model, "appVersion": self.version});
-        let response = self.send_to(&base, None, Method::POST, "/app/v1/pair", Body::Json(body), "application/json", 20).await?;
+        let response = self.send_to(&base, None, Method::POST, "/app/v1/pair", Body::Json(body), "application/json", 20, None).await?;
         let value = response.json::<Value>().await.unwrap_or_default();
         let token = value["token"].as_str().filter(|t| !t.is_empty()).ok_or_else(|| Error::new(502, "invalid_response", "Andy returned an unexpected response."))?;
         let lasting = self.vault.set(&format!("device:{base}"), token);
@@ -142,21 +151,18 @@ impl Client {
         (self.emit)(json!({"type": "signed-out"}));
     }
     pub async fn sign_out(self: &Arc<Self>) {
-        let _ = self.send(Method::POST, "/app/v1/auth/revoke", Body::None, "application/json", 10).await;
+        let _ = self.send(Method::POST, "/app/v1/auth/revoke", Body::None, "application/json", 10, None).await;
         self.forget();
     }
 
-    pub async fn api(self: &Arc<Self>, method: &str, path: &str, body: Option<Value>, query: Option<Value>) -> Result<Value> {
-        if !allowed(method, path) { return Err(Error::refused("That request is not allowed.")); }
-        let mut tail = url::form_urlencoded::Serializer::new(String::new());
-        for (name, value) in query.as_ref().and_then(Value::as_object).into_iter().flatten() {
-            if let Some(text) = value.as_str() { tail.append_pair(name, text); } else if !value.is_null() { tail.append_pair(name, &value.to_string()); }
-        }
-        let tail = tail.finish();
+    /// A `key` makes a repeat of the same request harmless.
+    pub async fn api(self: &Arc<Self>, method: &str, path: &str, body: Option<Value>, query: Option<Value>, key: Option<&str>) -> Result<Value> {
+        if !allowed(method, path) || !key.is_none_or(plain_id) { return Err(Error::refused("That request is not allowed.")); }
+        let tail = tail(query.as_ref());
         let full = if tail.is_empty() { path.to_string() } else { format!("{path}?{tail}") };
         let method = Method::from_bytes(method.as_bytes()).map_err(|_| Error::refused("That request is not allowed."))?;
         let body = match body { Some(value) if !value.is_null() && method != Method::GET => Body::Json(value), _ => Body::None };
-        self.json(method, &full, body, 90).await
+        self.keyed(method, &full, body, 90, key).await
     }
     pub async fn upload(self: &Arc<Self>, bytes: Vec<u8>, kind: &str) -> Result<Value> {
         if !matches!(kind, "image/png" | "image/jpeg" | "image/webp") { return Err(Error::refused("Add a PNG, JPEG or WebP picture.")); }
@@ -164,7 +170,7 @@ impl Client {
         self.json(Method::POST, "/app/v1/media", Body::Bytes(bytes, kind.into()), 120).await
     }
     pub async fn speech(self: &Arc<Self>, text: &str, voice: &str, speed: f64) -> Result<Vec<u8>> {
-        let response = self.send(Method::POST, "/app/v1/voice/speech", Body::Json(json!({"text": text, "voice": voice, "speed": speed})), "audio/mpeg", 25).await?;
+        let response = self.send(Method::POST, "/app/v1/voice/speech", Body::Json(json!({"text": text, "voice": voice, "speed": speed})), "audio/mpeg", 25, None).await?;
         response.bytes().await.map(|b| b.to_vec()).map_err(|_| Error::network())
     }
     /// A short-lived address for Andy's own screen, checked to be his.
@@ -304,7 +310,7 @@ impl Client {
                 attempt += 1;
                 me.nap(if attempt == 1 { first } else { 4.0 }).await;
                 if !me.paired() { break; }
-                match me.send(Method::GET, "/app/v1/me", Body::None, "application/json", 6).await {
+                match me.send(Method::GET, "/app/v1/me", Body::None, "application/json", 6, None).await {
                     Ok(_) => {
                         let seen = me.offline.swap(false, Ordering::SeqCst);
                         (me.emit)(json!({"type": "online", "seen": seen}));

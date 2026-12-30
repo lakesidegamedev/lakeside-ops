@@ -39,7 +39,7 @@ async fn pair(state: State<'_, App>, server: String, code: String, name: String)
 #[tauri::command]
 async fn sign_out(state: State<'_, App>) -> Result<()> { state.client.sign_out().await; Ok(()) }
 #[tauri::command]
-async fn api(state: State<'_, App>, method: String, path: String, body: Option<Value>, query: Option<Value>) -> Result<Value> { state.client.api(&method, &path, body, query).await }
+async fn api(state: State<'_, App>, method: String, path: String, body: Option<Value>, query: Option<Value>, key: Option<String>) -> Result<Value> { state.client.api(&method, &path, body, query, key.as_deref()).await }
 #[tauri::command]
 async fn upload(state: State<'_, App>, request: Request<'_>) -> Result<Value> {
     let kind = request.headers().get("x-kind").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
