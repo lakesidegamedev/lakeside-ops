@@ -160,7 +160,7 @@ async function main() {
     }
     await runReleaseApprovals({
       inspect: (url, production) => approvalMerge()({ url }, { inspect: true, ...mode(production) }),
-      merge: (input, developer, production) => approvalMerge(developer, production)(input, mode(production)),
+      merge: (input, developer, production, joinRelease) => approvalMerge(developer, production)(input, { ...mode(production), joinRelease }),
       inspectBatch: batchPromoter.inspectBatch,
       promoteBatch: batchPromoter.promoteBatch,
       status: review.release, deliver, remove

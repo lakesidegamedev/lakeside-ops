@@ -77,6 +77,59 @@ test("keeps one card through CI, a changed head, verified approval and the live 
   assert.equal(sent.at(-1).body.embeds[0].description, "Live on the website and turn worker.");
 });
 
+test("a release nobody approves for half an hour takes in the finished fixes", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "andy-join-release-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const minute = 60 * 1000;
+  const release = url.replace("9071", "9080");
+  const fix = "c".repeat(40), another = "d".repeat(40);
+  let releaseHead = "a".repeat(40), releaseStatus = "ready", running = 0;
+  const merges = [];
+  const merged = new Set();
+  await enqueueProductionApproval(9080, origin.channel, dir);
+  await enqueueReleaseApproval(url, origin, { dir, now: 1, publishedHead: fix });
+  await enqueueReleaseApproval(url.replace("9071", "9073"), origin, { dir, now: 1, publishedHead: another });
+  const run = now => runReleaseApprovals({
+    dir, now, report: assert.fail, status: async () => ({ status: "not_live_on_both" }),
+    inspect: async target => target === release ? { status: releaseStatus, head: releaseHead, title: "Release" }
+      : merged.has(target) ? { status: "already_merged" }
+        : { status: "ready", head: target === url ? fix : another, title: "Fix", promotion: release },
+    deliver: async (channel, body, existing) => existing || card,
+    merge: async (input, actor, production, joining) => {
+      assert.equal(++running, 1);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      running -= 1;
+      merges.push([input.url, production, joining]);
+      merged.add(input.url);
+      return { status: "merged" };
+    }
+  });
+  await run(minute);
+  await run(20 * minute);
+  assert.deepEqual(merges, []);
+
+  // A recorded approval keeps the release exactly as it was approved.
+  const click = path.join(dir, `9080-${releaseHead}.click`);
+  await fs.writeFile(click, "{}");
+  await run(32 * minute);
+  assert.deepEqual(merges, []);
+  await fs.rm(click);
+
+  await run(33 * minute);
+  assert.equal(merges.length, 2);
+  assert.ok(merges.every(([, production, joining]) => production === false && joining === true));
+
+  // The changed release checks again, asks again, and the half hour starts over.
+  releaseHead = "b".repeat(40);
+  releaseStatus = "waiting_for_required_checks";
+  await run(35 * minute);
+  releaseStatus = "ready";
+  await run(60 * minute);
+  const entry = JSON.parse(await fs.readFile(path.join(dir, "9080.json"), "utf8"));
+  assert.equal(entry.phase, "ready");
+  assert.equal(entry.readyAt, 60 * minute);
+});
+
 test("requests one separate approval for the checked production revision", async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "andy-production-approval-"));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));

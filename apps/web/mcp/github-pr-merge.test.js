@@ -91,12 +91,12 @@ test("holds on a missing required check or an open promotion", async () => {
   }
 });
 
-test("production card can only land the authorized canonical staging batch", async () => {
-  const nonMain = gitHub({ headRef: "development", baseRef: "staging", files: [] });
+test("production card can only land the authorized canonical development batch", async () => {
+  const nonMain = gitHub({ headRef: "fix/loan", baseRef: "main", files: [] });
   assert.equal((await nonMain.merge({ url, head }, { productionCard: true })).status, "outside_release_card_scope");
   assert.deepEqual(nonMain.writes, []);
 
-  const withMigrations = gitHub({ headRef: "staging", baseRef: "main", files: [{ filename: "src/lib/migrations/registry.ts" }] });
+  const withMigrations = gitHub({ headRef: "development", baseRef: "main", files: [{ filename: "src/lib/migrations/registry.ts" }] });
   const inspected = await withMigrations.merge({ url }, { inspect: true, productionCard: true });
   assert.equal(inspected.status, "ready");
   assert.equal(inspected.migrationsPending, true);
@@ -106,11 +106,19 @@ test("production card can only land the authorized canonical staging batch", asy
   assert.ok(mergedWithMigrations.migrations_pending.includes("migration registry"));
   assert.deepEqual(withMigrations.writes, [{ sha: head, merge_method: "merge" }]);
 
-  const clean = gitHub({ headRef: "staging", baseRef: "main", files: [] });
+  const clean = gitHub({ headRef: "development", baseRef: "main", files: [] });
   const mergedClean = await clean.merge({ url, head }, { productionCard: true });
   assert.equal(mergedClean.status, "merged");
   assert.equal(mergedClean.migrations_pending, undefined);
   assert.deepEqual(clean.writes, [{ sha: head, merge_method: "merge" }]);
+});
+
+test("a finished fix joins an open release only when told to", async () => {
+  const { merge, writes } = gitHub({ promotion: [{ html_url: url }] });
+  assert.equal((await merge({ url, head })).status, "waiting_for_promotion");
+  assert.deepEqual(writes, []);
+  assert.equal((await merge({ url, head }, { joinRelease: true })).status, "merged");
+  assert.equal(writes.length, 1);
 });
 
 test("conditional merges can follow a local review while respecting the live required checks", async () => {
@@ -130,7 +138,7 @@ test("does not claim a merge until GitHub confirms the result", async () => {
 
 test("merges AHDGame release promotes as merge commits without the promotion wait", async () => {
   const workflow = [{ filename: ".github/workflows/ci.yml" }];
-  for (const [headRef, baseRef] of [["development", "staging"], ["staging", "main"]]) {
+  for (const [headRef, baseRef] of [["development", "main"]]) {
     const { merge, writes } = gitHub({ headRef, baseRef, files: workflow, promotion: [{ html_url: url }] });
     const result = await merge({ url, head });
     assert.equal(result.status, "merged");
@@ -143,21 +151,22 @@ test("merges AHDGame release promotes as merge commits without the promotion wai
 test("flags pending migrations on a main release, even past the first page of files", async () => {
   const files = Array.from({ length: 150 }, (_, index) => ({ filename: `src/file-${index}.ts` }));
   files.push({ filename: "src/lib/migrations/registry.ts" });
-  const { merge } = gitHub({ headRef: "staging", baseRef: "main", files });
+  const { merge } = gitHub({ headRef: "development", baseRef: "main", files });
   assert.match((await merge({ url, head })).migrations_pending, /migration registry/);
 });
 
 test("still refuses other AHDGame bases, forks, and unauthorized releases", async () => {
   for (const options of [
     { headRef: "fix/loan", baseRef: "main" },
-    { headRef: "development", baseRef: "main" },
-    { headRef: "staging", baseRef: "main", headRepo: "someone/AHDGame" }
+    { headRef: "development", baseRef: "staging" },
+    { headRef: "staging", baseRef: "main" },
+    { headRef: "development", baseRef: "main", headRepo: "someone/AHDGame" }
   ]) {
     const { merge, writes } = gitHub(options);
     await assert.rejects(merge({ url, head }), /feature PRs into development/);
     assert.deepEqual(writes, []);
   }
-  const denied = gitHub({ headRef: "staging", baseRef: "main", deny: true });
+  const denied = gitHub({ headRef: "development", baseRef: "main", deny: true });
   await assert.rejects(denied.merge({ url, head }), /approval required/);
   assert.deepEqual(denied.writes, []);
 });
@@ -241,7 +250,7 @@ test("named approval and slash approval work for verified developers", async () 
 
 test("accepts natural-language release approvals for AHD release promotes without requiring the PR number", async () => {
   const input = { url, head, message_id: messageId };
-  for (const content of ["Approve release", "approve the release", "Promote to main", "ship the release", "Promote staging to main"]) {
+  for (const content of ["Approve release", "approve the release", "Promote to main", "ship the release"]) {
     const auth = await discord({ fields: { content } })(input);
     assert.equal(auth.releaseApprovalOnly, true);
     const prod = createGitHubMerge({
@@ -254,7 +263,7 @@ test("accepts natural-language release approvals for AHD release promotes withou
         if (route.pathname.endsWith("/files")) return Response.json([]);
         if (options.method === "PUT") return Response.json({ merged: true, sha: receipt });
         return Response.json({
-          head: { sha: head, ref: "staging", repo: { full_name: repo } },
+          head: { sha: head, ref: "development", repo: { full_name: repo } },
           base: { ref: "main", sha: "a".repeat(40) }, merged: options.method !== "GET" ? true : false,
           merge_commit_sha: receipt, html_url: url, state: "open", mergeable: true
         });

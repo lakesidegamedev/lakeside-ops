@@ -59,6 +59,9 @@ async function enqueueReleaseApproval(url, origin, { dir = DIR, now = Date.now()
 
 const QUIET_PHASES = new Set(["queued", "rechecking", "shipping", "live"]);
 const BATCH_GRACE = 90 * 60 * 1000;
+// How long a release may wait for a person before finished fixes stop waiting behind it, and how long they then have to get in.
+const PATIENCE = 30 * 60 * 1000;
+const JOINING = 12 * 60 * 1000;
 
 async function enqueueProductionApproval(number, channel, dir = DIR) {
   if (!pullNumber(REPO + number) || !snowflake(channel)) throw new Error("Invalid production approval target");
@@ -152,11 +155,38 @@ async function readClick(dir, entry, head, now) {
   return click;
 }
 
+// An open release blocks every finished fix. One nobody has approved for half an hour takes them in together: its checks
+// run again and it asks once more. Returns the number of the release that is taking fixes, or null.
+async function releaseTakingFixes(dir, names, now) {
+  const entries = [];
+  for (const name of names) {
+    if (!name.endsWith(".json") || !pullNumber(REPO + name.slice(0, -5))) continue;
+    const entry = await fs.readFile(path.join(dir, name), "utf8").then(JSON.parse).catch(() => null);
+    if (entry && !entry.done) entries.push(entry);
+  }
+  const release = entries.find(entry => entry.production && entry.phase !== "shipping");
+  if (!release) return null;
+  if (release.joinUntil > now) return release.number;
+  if (release.phase !== "ready" || !release.readyAt || now - release.readyAt < PATIENCE) return null;
+  if (!entries.some(entry => !entry.production && ["queued", "approved"].includes(entry.phase))) return null;
+  const clicked = await fs.access(approvalPath(dir, release.number, release.head)).then(() => true, () => false);
+  if (clicked) return null;
+  await save(path.join(dir, `${release.number}.json`), { ...release, joinUntil: now + JOINING });
+  return release.number;
+}
+
 async function runReleaseApprovals({ dir = DIR, inspect, merge, inspectBatch, promoteBatch, status, deliver, remove, now = Date.now(), report = console.error }) {
   const names = await fs.readdir(dir).catch(error => {
     if (error.code === "ENOENT") return [];
     throw error;
   });
+  const taking = await releaseTakingFixes(dir, names, now).catch(error => {
+    report(`Andy AHD release approval joining: ${error.message}`);
+    return null;
+  });
+  // Merges into the same branch at the same moment refuse each other, so fixes go in one after another.
+  let last = Promise.resolve();
+  const inTurn = job => (last = last.then(job, job));
   await Promise.all(names.filter(name => name.endsWith(".json") && (name === "0.json" || pullNumber(REPO + name.slice(0, -5))))
     .map(async name => {
       try {
@@ -300,7 +330,8 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, inspectBatch, pr
           }
           const card = await deliver(entry.channel, body, fresh ? null : entry.card);
           if (!snowflake(card)) throw new Error("Discord did not confirm the approval card ID");
-          await save(file, { ...entry, card, phase, head, done, deadline, ...(button ? { asked: head } : {}) });
+          await save(file, { ...entry, card, phase, head, done, deadline, ...(button ? { asked: head } : {}),
+            ...(phase === "ready" ? { readyAt: (entry.asked === head && entry.readyAt) || now } : {}) });
           if (previous && previous !== card) await remove?.(entry.channel, previous).catch(() => {});
         }
 
@@ -359,14 +390,16 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, inspectBatch, pr
             }
             return update("ready", detail, { head, title, button: true });
           }
-          if (candidate.promotion) {
+          const joining = !entry.production && taking !== null && pullNumber(candidate.promotion) === taking;
+          if (candidate.promotion && !joining) {
             if (canMergePublished) {
               return update("queued", `Checks passed. Andy will merge this fix after the [open promotion](${candidate.promotion}).`, { head, title });
             }
             // Say the click counted, and take the button away, or it looks broken until the release is out.
             return update("approved", `Approved. This merges by itself once the [open release](${candidate.promotion}) is out. Nothing more to do.`, { head, title });
           }
-          const result = await merge({ url, head }, developer, entry.production === true);
+          const result = await (entry.production ? merge({ url, head }, developer, true)
+            : inTurn(() => merge({ url, head }, developer, false, joining)));
           if (["merged", "already_merged"].includes(result.status)) {
             let detail = entry.production ? "Approved and merged. Andy is checking the live website and turn worker."
               : "Merged to development. Production ships after a Developer approves the release batch.";
