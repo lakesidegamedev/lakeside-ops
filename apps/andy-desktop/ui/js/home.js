@@ -9,7 +9,7 @@ import { arrive, fadeIn, swap } from "./motion.js";
 import { elapsed, pill, stateRing, ticker } from "./parts.js";
 import { alertsSheet, reviewSheet } from "./sheets.js";
 import { moving, on, openThread, pendingApprovals, store, STUDIO, thread } from "./store.js";
-import { ago, doing, headline } from "./text.js";
+import { ago, doing, headline, storm } from "./text.js";
 
 export function openRun(run) { if (thread(run.threadId) && run.threadId !== STUDIO) openThread(run.threadId); else reviewSheet(run.id); }
 
@@ -34,7 +34,7 @@ export function home() {
     const [one, two] = headline({ moving: going.length, waiting: waiting.length, alerts: alerts.length });
     swap(first, one);
     swap(second, two);
-    orb.set({ energy: going.length ? 0.4 : 0.05, warm: waiting.length ? 0.18 : 0, alive: true, working: going.length > 0 });
+    orb.set({ storm: Math.max(0, ...going.map(storm)), energy: going.length ? 0.4 : 0.05, warm: waiting.length ? 0.18 : 0, alive: true, working: going.length > 0 });
     const shown = waiting.slice(0, 2).map((approval) => {
       const look = presented(approval), run = store.runs.find((r) => r.approval === approval);
       return row("a" + approval.id, look.headline + thread(approval.threadId)?.title, () => line({ ring: stateRing("waiting"), title: thread(approval.threadId)?.title || look.kind, detail: look.headline, trail: pill("Review", (e) => { e.stopPropagation(); openRun(run); }), act: () => openRun(run) }));

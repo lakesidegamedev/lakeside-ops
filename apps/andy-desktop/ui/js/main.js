@@ -16,7 +16,7 @@ import { applyLook, applyZoom, connectScreen, localToolsSheet, settingsSheet } f
 import { rail } from "./rail.js";
 import { sidebar } from "./side.js";
 import { archive, begin, fork, goHome, goTo, load, moving, on, openThread, refresh, runOf, setLocal, shout, startChat, stop, store, tell, thread, toast, waitingCount } from "./store.js";
-import { doing } from "./text.js";
+import { doing, storm } from "./text.js";
 import { dashboard } from "./widgets.js";
 import { workPane } from "./work.js";
 
@@ -58,7 +58,7 @@ function plate() {
   say(title, item.title || "New conversation");
   swap(status, run ? (run.status === "waiting" ? "Needs your answer" : doing(run)) : item.local ? `${modelName(item.local.model)}, on this computer` : item.model ? modelName(item.model) : "Ready");
   status.classList.toggle("on", Boolean(run) && run.status !== "waiting");
-  orb.set({ energy: run ? (run.status === "waiting" ? 0.35 : 0.85) : 0.05, warm: run?.status === "waiting" ? 1 : 0, alive: true, working: Boolean(run) && run.status !== "waiting" });
+  orb.set({ storm: storm(run), energy: run ? (run.status === "waiting" ? 0.35 : 0.85) : 0.05, warm: run?.status === "waiting" ? 1 : 0, alive: true, working: Boolean(run) && run.status !== "waiting" });
 }
 function flipSide(open = !root.classList.contains("no-side") ? false : true) { root.classList.toggle("no-side", !open); store.kept.sidebar = open; call("keep", { name: "sidebar", value: open }).catch(() => {}); }
 

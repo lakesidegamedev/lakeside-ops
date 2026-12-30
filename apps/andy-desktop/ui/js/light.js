@@ -2,6 +2,7 @@
 // never when the window is hidden, and not once the desk has gone quiet.
 import { calm, onFrame } from "./motion.js";
 import * as shaders from "./shaders.js";
+import { tone } from "./tones.js";
 
 const WHOLE = new Float32Array([-1, -1, 3, -1, -1, 3]);
 const lights = new Set();
@@ -27,7 +28,7 @@ export class Light {
     this.canvas = document.createElement("canvas");
     this.canvas.className = "light " + className;
     this.canvas.setAttribute("aria-hidden", "true");
-    this.goal = { energy: 0, warm: 0 };
+    this.goal = { energy: 0, warm: 0, storm: 0 };
     this.now = null;
     this.alive = false;
     this.working = false;
@@ -66,7 +67,7 @@ export class Light {
     const at = gl.getAttribLocation(program, "at");
     gl.enableVertexAttribArray(at);
     gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
-    this.spots = Object.fromEntries(["R", "T", "E", "W", "D", "F"].map((name) => [name, gl.getUniformLocation(program, name)]));
+    this.spots = Object.fromEntries(["R", "T", "E", "W", "D", "F", "S", "K"].map((name) => [name, gl.getUniformLocation(program, name)]));
     return gl;
   }
 
@@ -77,9 +78,9 @@ export class Light {
     return box;
   }
 
-  /** energy: how hard Andy works. warm: he waits on the owner. alive: whether to move at all. */
-  set({ energy = this.goal.energy, warm = this.goal.warm, alive = this.alive, working = this.working }) {
-    this.goal = { energy, warm };
+  /** energy: how hard Andy works. storm: he is thinking, not running a tool. warm: he waits on the owner. alive: whether to move at all. */
+  set({ energy = this.goal.energy, warm = this.goal.warm, storm = this.goal.storm, alive = this.alive, working = this.working }) {
+    this.goal = { energy, warm, storm };
     this.alive = alive;
     this.working = working;
     this.wake();
@@ -100,7 +101,7 @@ export class Light {
     });
   }
 
-  settled() { return Math.abs(this.now.energy - this.goal.energy) < 0.004 && Math.abs(this.now.warm - this.goal.warm) < 0.004; }
+  settled() { return Math.abs(this.now.energy - this.goal.energy) < 0.004 && Math.abs(this.now.warm - this.goal.warm) < 0.004 && Math.abs(this.now.storm - this.goal.storm) < 0.004; }
 
   paint(step, jump) {
     const gl = this.prepare();
@@ -115,13 +116,16 @@ export class Light {
     const ease = 1 - Math.exp(-step * 6);
     this.now.energy += (this.goal.energy - this.now.energy) * ease;
     this.now.warm += (this.goal.warm - this.now.warm) * ease * 0.4;
-    this.flow += step * (this.name === "flame" ? 1.05 : this.name === "orb" ? 0.18 + 0.5 * this.now.energy : 0.05 + 0.09 * this.now.energy);
+    this.now.storm += (this.goal.storm - this.now.storm) * ease * 0.35;
+    this.flow += step * (this.name === "flame" ? 1.05 : this.name === "orb" ? 0.18 + 0.3 * this.now.energy + 0.55 * this.now.storm : 0.05 + 0.09 * this.now.energy);
     gl.viewport(0, 0, width, height);
     gl.uniform2f(this.spots.R, width, height);
     gl.uniform1f(this.spots.T, this.clock % 4000);
     gl.uniform1f(this.spots.E, this.now.energy);
     gl.uniform1f(this.spots.W, this.now.warm);
     gl.uniform1f(this.spots.D, document.documentElement.classList.contains("light") ? 0 : 1);
+    gl.uniform1f(this.spots.S, this.now.storm);
+    gl.uniform3fv(this.spots.K, tone());
     gl.uniform1f(this.spots.F, this.flow % 4000);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }

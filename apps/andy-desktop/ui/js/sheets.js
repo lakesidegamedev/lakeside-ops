@@ -8,6 +8,7 @@ import { Light, repaint } from "./light.js";
 import { fadeIn, leave, spring } from "./motion.js";
 import { ask, line, openLink, pill, segments, sheet, spinner, stateRing, ticker, toggle } from "./parts.js";
 import { StepList } from "./steps.js";
+import { TONE_LIST, applyTone } from "./tones.js";
 import { VOICES, chosenVoice } from "./voice.js";
 import { askAndy, dismiss, isActive, keep, loadAlerts, on, openThread, refresh, runBy, stop, store, STUDIO, thread } from "./store.js";
 import { ago, webLink } from "./text.js";
@@ -87,10 +88,19 @@ const watching = matchMedia("(prefers-color-scheme: light)");
 export function applyLook(look = store.kept.look ?? "dark") {
   const light = look === "light" || (look === "system" && watching.matches);
   document.documentElement.classList.toggle("light", light);
+  applyTone(store.kept.tone);
   repaint();
 }
 watching.addEventListener("change", () => applyLook());
 export function setLook(look) { store.kept.look = look; keep("look", look); call("set_look", { look }).catch(() => {}); applyLook(look); }
+
+function tones() {
+  const row = h("div.tones", { role: "radiogroup", "aria-label": "Colour" });
+  const mark = (id) => { for (const b of row.children) b.setAttribute("aria-checked", String(b.dataset.tone === id)); };
+  for (const { id, name, swatch } of TONE_LIST) row.append(h("button.tone", { role: "radio", title: name, "aria-label": name, "data-tone": id, style: { background: swatch }, onclick: () => { store.kept.tone = id; keep("tone", id); applyLook(); mark(id); } }));
+  mark(store.kept.tone ?? "ice");
+  return row;
+}
 
 const section = (title, ...rows) => h("section.setting", null, h("h4.group", null, title), h("div.card.facts", null, rows));
 
@@ -103,7 +113,7 @@ export function settingsSheet(at) {
     const zoom = segments([["0.9", "Small"], ["1", "Normal"], ["1.12", "Large"]], String(store.kept.zoom ?? 1), (next) => { keep("zoom", Number(next)); applyZoom(); });
     const local = h("div.providers"), tools = h("div.tools-setting");
     body.append(
-      section("Look", h("div.fact.tall", null, segments([["system", "System"], ["light", "Light"], ["dark", "Dark"]], store.kept.look ?? "dark", setLook)), h("div.fact", null, h("span", null, "Text size"), h("div.half", null, zoom))),
+      section("Look", h("div.fact.tall", null, segments([["system", "System"], ["light", "Light"], ["dark", "Dark"]], store.kept.look ?? "dark", setLook)), h("div.fact", null, h("span", null, "Colour"), tones()), h("div.fact", null, h("span", null, "Text size"), h("div.half", null, zoom))),
       section("Voice", h("div.fact", null, h("span", null, "Andy's voice"), h("div.half", null, h("select.pick", { "aria-label": "Andy's voice", onchange: (e) => keep("voice", e.target.value) }, VOICES.map(([id, name]) => h("option", { value: id, selected: id === chosenVoice() }, name))))), h("div.fact", null, h("span", null, "Speed"), h("div.half.row", null, speed, shown))),
       h("section.setting", { id: "local" }, h("h4.group", null, "Models without Andy"), local),
       h("section.setting", { id: "tools" }, h("h4.group", null, "Studio tools"), tools),
@@ -183,7 +193,7 @@ export function connectScreen(done) {
       button.disabled = true;
       button.replaceChildren(spinner(16));
       wrong.textContent = "";
-      orb.set({ energy: 0.7 });
+      orb.set({ energy: 0.7, storm: 1 });
       try {
         const value = await call("pair", { server: server.value, code: code.value, name: boot.name });
         store.boot = { ...(await call("boot")), sample: boot.sample };
@@ -191,7 +201,7 @@ export function connectScreen(done) {
         await leave(node, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(1.04)" }]);
         orb.end();
         done();
-      } catch (error) { wrong.textContent = error?.message ?? "That did not work. Try again."; button.disabled = false; button.replaceChildren("Connect"); orb.set({ energy: 0.05 }); code.select(); }
+      } catch (error) { wrong.textContent = error?.message ?? "That did not work. Try again."; button.disabled = false; button.replaceChildren("Connect"); orb.set({ energy: 0.05, storm: 0 }); code.select(); }
     } }, h("label.field-label", null, h("span.foot.muted", null, "Server"), server), h("label.field-label", null, h("span.foot.muted", null, "Pairing code"), code), wrong, button, h("p.tiny.muted", null, "Get a one-time code from your Andy server. It works once and expires quickly."))));
   orb.set({ energy: 0.05, alive: true });
   document.querySelector(".stage").append(node);

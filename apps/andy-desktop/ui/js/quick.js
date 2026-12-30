@@ -3,10 +3,12 @@ import { call } from "#native";
 import { h } from "./dom.js";
 import { Light } from "./light.js";
 import { icon } from "./icons.js";
+import { applyTone } from "./tones.js";
 
 const boot = await call("boot"), look = boot.kept?.look ?? "dark";
 document.documentElement.classList.toggle("light", look === "light" || (look === "system" && matchMedia("(prefers-color-scheme: light)").matches));
 document.documentElement.classList.toggle("on-glass", Boolean(boot.glass));
+applyTone(boot.kept?.tone);
 const orb = new Light("orb", { className: "small-orb" });
 const box = h("input", { placeholder: boot.paired ? "Ask Andy" : "Pair this computer in Andy first", disabled: !boot.paired, spellcheck: "true", "aria-label": "Ask Andy" });
 const send = h("button.send", { "aria-label": "Send", onclick: go }, icon("up", 19, 2.2));
