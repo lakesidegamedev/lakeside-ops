@@ -181,7 +181,7 @@ struct AndyChartCard: View {
             RuleMark(y: .value("Goal", target))
                 .foregroundStyle(AndyTheme.muted)
                 .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-                .annotation(position: .top, alignment: .leading, spacing: 2) {
+                .annotation(position: .top, alignment: chart.targetClearsStart ? .leading : .trailing, spacing: 2) {
                     Text("Goal \(chart.label(target))").font(.caption2).foregroundStyle(AndyTheme.muted)
                 }
         }

@@ -448,25 +448,25 @@ struct AndyDesktopControl: View {
 
     private var controls: some View {
         VStack(spacing: 10) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 2) {
-                    ForEach(keys, id: \.0) { name, symbol in keyButton(name) { desktop.key(symbol) } }
-                    ForEach(["ctrl", "alt"], id: \.self) { name in
-                        keyButton(name, on: desktop.modifiers.contains(name)) {
-                            if desktop.modifiers.contains(name) { desktop.modifiers.remove(name) } else { desktop.modifiers.insert(name) }
+            HStack(spacing: 4) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 2) {
+                        ForEach(keys, id: \.0) { name, symbol in keyButton(name) { desktop.key(symbol) } }
+                        ForEach(["ctrl", "alt"], id: \.self) { name in
+                            keyButton(name, on: desktop.modifiers.contains(name)) {
+                                if desktop.modifiers.contains(name) { desktop.modifiers.remove(name) } else { desktop.modifiers.insert(name) }
+                            }
+                        }
+                        symbolButton("arrow.left", "Left") { desktop.key(0xff51) }
+                        symbolButton("arrow.up", "Up") { desktop.key(0xff52) }
+                        symbolButton("arrow.down", "Down") { desktop.key(0xff54) }
+                        symbolButton("arrow.right", "Right") { desktop.key(0xff53) }
+                        symbolButton("doc.on.clipboard", "Paste") {
+                            if let text = UIPasteboard.general.string { desktop.paste(text) }
                         }
                     }
-                    symbolButton("arrow.left", "Left") { desktop.key(0xff51) }
-                    symbolButton("arrow.up", "Up") { desktop.key(0xff52) }
-                    symbolButton("arrow.down", "Down") { desktop.key(0xff54) }
-                    symbolButton("arrow.right", "Right") { desktop.key(0xff53) }
-                    symbolButton("doc.on.clipboard", "Paste") {
-                        if let text = UIPasteboard.general.string { desktop.paste(text) }
-                    }
+                    .padding(.horizontal, 8)
                 }
-                .padding(.horizontal, 8)
-            }
-            .safeAreaInset(edge: .trailing, spacing: 0) {
                 Button { typing.toggle() } label: {
                     Image(systemName: typing ? "keyboard.chevron.compact.down" : "keyboard")
                         .font(.system(size: 18, weight: .medium))
@@ -478,6 +478,7 @@ struct AndyDesktopControl: View {
                 .accessibilityLabel(typing ? "Hide keyboard" : "Keyboard")
                 .padding(.trailing, 6)
             }
+            .clipShape(Capsule())
             .frame(height: 54)
             .andyGlass(radius: 27)
 

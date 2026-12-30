@@ -202,10 +202,16 @@ struct AndyChatView: View {
                             .padding(.horizontal, 13)
                             .frame(maxWidth: 190)
                             .frame(height: 35)
-                            .background(on ? AndyTheme.raised : .clear, in: Capsule())
                             .andyGlass(radius: 18, interactive: true)
+                            .overlay {
+                                if on { Capsule().fill(AndyTheme.text.opacity(0.09)).allowsHitTesting(false) }
+                            }
+                            .overlay {
+                                if on { Capsule().strokeBorder(AndyTheme.text.opacity(0.45), lineWidth: 1).allowsHitTesting(false) }
+                            }
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(on ? .isSelected : [])
                         .accessibilityIdentifier("andy-rail-\(item.id)")
                     }
                 }
@@ -254,8 +260,8 @@ struct AndyHeaderFade: View {
     var body: some View {
         LinearGradient(
             stops: [
-                .init(color: AndyTheme.background.opacity(0.96), location: 0),
-                .init(color: AndyTheme.background.opacity(0.82), location: 0.65),
+                .init(color: AndyTheme.background, location: 0),
+                .init(color: AndyTheme.background.opacity(0.97), location: 0.84),
                 .init(color: AndyTheme.background.opacity(0), location: 1)
             ],
             startPoint: .top,

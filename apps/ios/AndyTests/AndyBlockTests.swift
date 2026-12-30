@@ -56,6 +56,14 @@ final class AndyBlockTests: XCTestCase {
         XCTAssertEqual(try chart("s").label(39), "39 s")
     }
 
+    func testTheGoalLabelKeepsClearOfTheLine() throws {
+        func chart(_ values: String) throws -> AndyChart {
+            try XCTUnwrap(AndyChart(JSONValue.parse(#"{"type":"line","target":45,"x":["a","b","c","d","e","f"],"series":[{"name":"n","values":[\#(values)]}]}"#)))
+        }
+        XCTAssertFalse(try chart("47,45,46,43,40,39").targetClearsStart)
+        XCTAssertTrue(try chart("30,33,38,41,44,46").targetClearsStart)
+    }
+
     func testHeadlineSaysHowThingsStand() {
         XCTAssertEqual(AndyHeadline.lines(moving: 2, waiting: 1, alerts: 0).0, "Two things moving.")
         XCTAssertEqual(AndyHeadline.lines(moving: 2, waiting: 1, alerts: 3).1, "One needs you.")
