@@ -28,12 +28,17 @@ on:
         type: choice
         options: [full, owner, redesign, computer, connection, metrics, review, critic]
         default: full
+      runner:
+        description: Mac to build on. Pick another when this one has a long queue
+        type: choice
+        options: [macos-26, macos-latest, macos-15]
+        default: macos-26
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-${{ github.ref }}-${{ github.event_name }}
+  group: ios-${{ github.ref }}-${{ github.event_name }}-${{ inputs.runner || 'macos-26' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -59,13 +64,15 @@ jobs:
   simulator:
     needs: changes
     if: ${{ needs.changes.outputs.run == 'true' && !(github.event_name == 'workflow_dispatch' && (inputs.skip_simulator || inputs.skip_lakeside_simulator)) }}
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     defaults:
       run:
         working-directory: apps/ios
     timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
+      - name: Use an Xcode with the iOS 26 SDK
+        run: bash scripts/xcode.sh
       - name: Install project generator
         run: brew install xcodegen
       - name: Test shared protocols
@@ -97,13 +104,15 @@ jobs:
   andy-simulator:
     needs: changes
     if: ${{ needs.changes.outputs.run == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.skip_simulator) }}
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     defaults:
       run:
         working-directory: apps/ios
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Use an Xcode with the iOS 26 SDK
+        run: bash scripts/xcode.sh
       - name: Install project generator
         run: brew install xcodegen
       - name: Test shared protocols
@@ -133,13 +142,15 @@ jobs:
   testflight:
     if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.release && ((inputs.release_target == 'andy' && (needs.andy-simulator.result == 'success' || needs.andy-simulator.result == 'skipped')) || (inputs.release_target == 'lakesideops' && (needs.simulator.result == 'success' || needs.simulator.result == 'skipped'))) }}
     needs: [simulator, andy-simulator]
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     defaults:
       run:
         working-directory: apps/ios
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Use an Xcode with the iOS 26 SDK
+        run: bash scripts/xcode.sh
       - name: Install project generator
         run: brew install xcodegen
       - name: Generate project and icons
