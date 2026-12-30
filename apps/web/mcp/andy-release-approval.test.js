@@ -57,6 +57,12 @@ test("keeps one card through CI, a changed head, verified approval and the live 
   await click(head, origin.developer);
   await run(113);
   assert.equal(merges.length, 0);
+  // The click counts while another release is open: the button goes and the card says what it waits for.
+  assert.deepEqual(sent.at(-1).body.components, []);
+  assert.ok(sent.at(-1).body.embeds[0].description.startsWith("Approved."));
+  const said = sent.length;
+  await run(113);
+  assert.equal(sent.length, said);
   candidate = { status: "ready", head, title: "Sector prices" };
   await run(114);
   await run(115);
@@ -65,8 +71,9 @@ test("keeps one card through CI, a changed head, verified approval and the live 
   released = { status: "live" };
   await run(116);
   await run(117);
-  assert.equal(sent.length, 5);
-  assert.equal(sent.filter(message => !message.existing).length, 1);
+  assert.equal(sent.length, 6);
+  // One new message for each revision that asked for a decision.
+  assert.equal(sent.filter(message => !message.existing).length, 2);
   assert.equal(sent.at(-1).body.embeds[0].description, "Live on the website and turn worker.");
 });
 
@@ -97,7 +104,7 @@ test("requests one separate approval for the checked production revision", async
   await click(firstHead);
   candidate = { ...candidate, head };
   await run(101);
-  assert.equal(sent[1].existing, card);
+  assert.equal(sent[1].existing, null);
   assert.deepEqual(merges, []);
   await click(head);
   await run(102);
@@ -139,7 +146,7 @@ test("one batch approval covers development -> staging -> main and resets cleanl
   const firstHead = "a".repeat(40);
   const secondHead = "b".repeat(40);
   let batchState = { status: "ready", head: firstHead, commits: 2, migrationsPending: false };
-  let promoteResult = { status: "waiting", devStagingPr: 501, detail: "Waiting for checks on development -> staging (#501)." };
+  let promoteResult = { status: "waiting", mainPr: 501, detail: "Waiting for checks on development -> staging (#501)." };
   let released = { status: "not_live_on_both" };
   const sent = [];
   const promoteCalls = [];
@@ -152,6 +159,9 @@ test("one batch approval covers development -> staging -> main and resets cleanl
     deliver: async (channel, body, existing) => { sent.push({ body, existing }); return existing || card; }
   });
 
+  // The automatic promotion gets a head start before anybody is asked.
+  await run(-24 * 60 * 60 * 1000);
+  assert.equal(sent.length, 0);
   await run(100);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].body.components[0].components[0].custom_id, `andy_release:0:${firstHead}`);
@@ -174,7 +184,7 @@ test("one batch approval covers development -> staging -> main and resets cleanl
   promoteResult = { status: "merged", stagingMainPr: 502, migrationsPending: true };
   await run(104);
   assert.equal(promoteCalls.length, 2);
-  assert.equal(promoteCalls[1].devStagingPr, 501);
+  assert.equal(promoteCalls[1].mainPr, 501);
   assert.ok(sent.at(-1).body.embeds[0].description.includes("Approved and merged (#502)"));
   assert.ok(sent.at(-1).body.embeds[0].description.includes("pending migrations"));
 

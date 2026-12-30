@@ -141,7 +141,7 @@ function approvalPath(dir, number, head) {
 }
 
 async function readClick(dir, entry, head, now) {
-  if (entry.phase !== "ready" || entry.head !== head) return null;
+  if (!["ready", "approved"].includes(entry.phase) || entry.head !== head) return null;
   const click = await fs.readFile(approvalPath(dir, entry.number, head), "utf8").then(JSON.parse).catch(error => {
     if (error.code === "ENOENT") return null;
     throw error;
@@ -363,7 +363,8 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, inspectBatch, pr
             if (canMergePublished) {
               return update("queued", `Checks passed. Andy will merge this fix after the [open promotion](${candidate.promotion}).`, { head, title });
             }
-            return;
+            // Say the click counted, and take the button away, or it looks broken until the release is out.
+            return update("approved", `Approved. This merges by itself once the [open release](${candidate.promotion}) is out. Nothing more to do.`, { head, title });
           }
           const result = await merge({ url, head }, developer, entry.production === true);
           if (["merged", "already_merged"].includes(result.status)) {
@@ -378,7 +379,7 @@ async function runReleaseApprovals({ dir = DIR, inspect, merge, inspectBatch, pr
           }
           return;
         }
-        if (entry.phase === "ready" || entry.phase === "queued") {
+        if (entry.phase === "ready" || entry.phase === "queued" || (entry.phase === "approved" && entry.head !== candidate.head)) {
           const detail = entry.head !== candidate.head
             ? "The pull request changed. Andy is waiting for checks on the new revision."
             : "Andy is waiting until this pull request can merge.";
