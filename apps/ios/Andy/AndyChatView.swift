@@ -21,25 +21,20 @@ struct AndyChatView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 20) {
                     family
-                    let rows = messages
-                    let lastID = rows.last?.id
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, message in
-                        VStack(alignment: .leading, spacing: 20) {
-                            if AndyTimeMark.shows(message, after: index == 0 ? nil : rows[index - 1]) { AndyTimeMark(date: message.at) }
-                            AndyMessageRow(
-                                message: message,
-                                run: finishedRun(message),
-                                latest: message.id == lastID && run == nil,
-                                store: store
-                            )
-                            .equatable()
-                        }
+                    // His steps sit between what was asked and what he is writing, and stay put until he is done.
+                    let rows = Array(messages.enumerated())
+                    let asked = messages.lastIndex { $0.role == .owner } ?? -1
+                    ForEach(rows.prefix(asked + 1), id: \.element.id) { row($0.offset, $0.element) }
+                    if let run, !AndyStepRow.rows(run.progress).isEmpty {
+                        AndyStepList(steps: run.progress, collapsed: 3, live: true).id(run.id).transition(.opacity)
                     }
+                    ForEach(rows.dropFirst(asked + 1), id: \.element.id) { row($0.offset, $0.element) }
                     if store.showsDesktop(in: thread.id) { AndyDesktopInline(threadID: thread.id).padding(.horizontal, -8) }
                     if let run {
-                        if run.status != .waiting, !(writing && AndyWorking.idle(run)) {
+                        if run.status != .waiting {
                             AndyWorking(
                                 run: run,
+                                writing: writing,
                                 deciding: store.isDeciding(run),
                                 model: store.model(for: run),
                                 candidates: store.effortLevels.map(\.model)
@@ -95,7 +90,20 @@ struct AndyChatView: View {
         .sheet(isPresented: $showNewThread) { AndyNewThreadSheet(parent: thread) }
     }
 
-    /// Andy's words are on their way, which says enough on its own.
+    private func row(_ index: Int, _ message: AndyMessage) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            if AndyTimeMark.shows(message, after: index == 0 ? nil : messages[index - 1]) { AndyTimeMark(date: message.at) }
+            AndyMessageRow(
+                message: message,
+                run: finishedRun(message),
+                latest: message.id == messages.last?.id && run == nil,
+                store: store
+            )
+            .equatable()
+        }
+    }
+
+    /// Andy's words are on their way.
     private var writing: Bool {
         messages.last.map { $0.role == .andy && $0.status == .streaming } ?? false
     }
@@ -306,20 +314,18 @@ struct AndyHeaderFade: View {
 /// What Andy is doing right now, with the finished steps above it.
 struct AndyWorking: View {
     let run: AndyRun
+    var writing = false
     var deciding = false
     var model: String?
     var candidates: [String] = []
 
-    private var label: String { run.doing }
-
-    /// Nothing to report beyond thinking.
-    static func idle(_ run: AndyRun) -> Bool {
-        run.status != .stopping && (run.progress.last { $0.state == .running }.map { AndyStepWords.isFiller($0.label) } ?? true)
+    private var label: String {
+        let busy = run.progress.contains { $0.state == .running && !AndyStepWords.isFiller($0.label) }
+        return writing && !busy && run.status != .stopping ? "Writing to you…" : run.doing
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            AndyStepList(steps: run.progress, collapsed: 3, live: true)
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 AndySpinner(size: 17).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
                 AndyShimmerText(text: label)
@@ -350,10 +356,9 @@ struct AndyStepList: View {
             ForEach(parts) { part in
                 VStack(alignment: .leading, spacing: 8) {
                     if let words = part.words {
-                        AndyMarkdown(text: words.text, names: words.said ?? []).transition(.blurReplace)
+                        AndyMarkdown(text: words.text, names: words.said ?? []).transition(.identity)
                     }
-                    // Only the newest steps stay open. The earlier ones fold up under what he said.
-                    stepRows(part, shown: part.id == parts.last?.id || !live ? collapsed : 0)
+                    stepRows(part, shown: collapsed)
                 }
             }
         }
@@ -365,7 +370,7 @@ struct AndyStepList: View {
         VStack(alignment: .leading, spacing: 7) {
             if hidden > 0 {
                 Button { withAnimation(.snappy(duration: 0.2)) { _ = open.insert(part.id) } } label: {
-                    Text("\(hidden) \(shown > 0 ? "earlier " : "")\(hidden == 1 ? "step" : "steps")")
+                    Text("\(hidden) earlier \(hidden == 1 ? "step" : "steps")")
                         .font(.footnote).foregroundStyle(AndyTheme.muted).contentTransition(.numericText())
                         .padding(.leading, 27).frame(minHeight: 28).contentShape(Rectangle())
                 }
