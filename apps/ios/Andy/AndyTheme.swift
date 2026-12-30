@@ -28,7 +28,7 @@ enum AndyTheme {
     static let text = adaptive(0xF3F5FB, 0x12172A)
     static let muted = adaptive(0xE2E6F0, 0x18203E, darkAlpha: 0.62, lightAlpha: 0.64)
     static let accent = Color(uiColor: UIColor { traits in
-        let pair = AndyTone.current.accent
+        let pair = AndyHue.current.accent
         let hex = traits.userInterfaceStyle == .dark ? pair.dark : pair.light
         return UIColor(red: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
     })
@@ -51,11 +51,11 @@ enum AndyTheme {
 }
 
 /// The colour of Andy: his orb, the light behind the screen and the highlights.
-enum AndyTone: String, CaseIterable, Identifiable {
+enum AndyHue: String, CaseIterable, Identifiable {
     case ice, violet, teal, rose, moss, graphite
 
     static let key = "andy-tone"
-    static var current: AndyTone { AndyTone(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .ice }
+    static var current: AndyHue { AndyHue(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .ice }
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
 

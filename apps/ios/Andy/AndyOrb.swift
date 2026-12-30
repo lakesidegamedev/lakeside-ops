@@ -162,7 +162,7 @@ private struct AndyShaderView: UIViewRepresentable {
     var offset: Double = 0
     var storm: Double = 0
     /// Asked for here so a new colour redraws a light that is holding still.
-    @AppStorage(AndyTone.key) private var tone = AndyTone.ice.rawValue
+    @AppStorage(AndyHue.key) private var tone = AndyHue.ice.rawValue
     /// Read on every frame, for values that change too fast for a view update.
     var liveEnergy: (@MainActor () -> Double)? = nil
 
@@ -185,7 +185,7 @@ private struct AndyShaderView: UIViewRepresentable {
         let renderer = context.coordinator
         renderer.offset = offset
         renderer.stormGoal = Float(storm)
-        renderer.tone = (AndyTone(rawValue: tone) ?? .ice).ball
+        renderer.tone = (AndyHue(rawValue: tone) ?? .ice).ball
         renderer.scale = scale
         renderer.liveEnergy = liveEnergy
         renderer.target = (Float(energy), Float(warm), dark ? 1 : 0)
@@ -207,7 +207,7 @@ private struct AndyShaderView: UIViewRepresentable {
         var current: (Float, Float, Float)?
         var offset: Double = 0
         var stormGoal: Float = 0
-        var tone = AndyTone.ice.ball
+        var tone = AndyHue.ice.ball
         private var storm: Float = 0
         var scale: CGFloat = 1
         var liveEnergy: (@MainActor () -> Double)?

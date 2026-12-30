@@ -28,7 +28,7 @@ struct AndySettingsView: View {
     @EnvironmentObject private var store: AndyStore
     @EnvironmentObject private var reader: AndyReader
     @AppStorage("andy-look") private var appearance = AndyAppearance.defaultValue
-    @AppStorage(AndyTone.key) private var tone = AndyTone.ice.rawValue
+    @AppStorage(AndyHue.key) private var tone = AndyHue.ice.rawValue
     @AppStorage("andy-voice") private var voice = "peter"
     @AppStorage("andy-voice-speed") private var speed = 1.0
     @State private var confirmSignOut = false
@@ -47,7 +47,7 @@ struct AndySettingsView: View {
                         Text("Colour").font(.callout)
                         Spacer()
                         HStack(spacing: 4) {
-                            ForEach(AndyTone.allCases) { item in
+                            ForEach(AndyHue.allCases) { item in
                                 Button { tone = item.rawValue; AndyHaptics.tick() } label: {
                                     Circle().fill(item.swatch).frame(width: 24, height: 24)
                                         .overlay(Circle().strokeBorder(AndyTheme.text, lineWidth: tone == item.rawValue ? 2 : 0).padding(-4))
