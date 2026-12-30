@@ -169,6 +169,8 @@ struct AndyAccessRows: View {
             }
             .font(.callout)
             .padding(.top, 10)
+            // The group cuts off what touches its edge, and a switch does.
+            .padding(.trailing, 3)
         } label: {
             VStack(alignment: .leading, spacing: 3) {
                 Text(person.name).font(.callout).foregroundStyle(AndyTheme.text)
@@ -198,6 +200,8 @@ struct AndyAccessRows: View {
             }
             .font(.callout)
             .padding(.top, 10)
+            // The group cuts off what touches its edge, and a switch does.
+            .padding(.trailing, 3)
         } label: {
             Text("What a \(tier.id) can use").font(.callout).foregroundStyle(AndyTheme.text)
         }

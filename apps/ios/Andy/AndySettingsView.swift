@@ -63,7 +63,7 @@ struct AndySettingsView: View {
                     Text("Say \"Talk to Andy\" to Siri, or put that shortcut on the Action button.")
                         .font(.footnote).foregroundStyle(AndyTheme.muted).fixedSize(horizontal: false, vertical: true)
                 }
-                if let usage { section("Usage, last 7 days", id: "usage") { AndyUsageRows(usage: usage) } }
+                if let usage { section("This app, last 7 days", id: "usage") { AndyUsageRows(usage: usage) } }
                 if let usage, !usage.providers.isEmpty {
                     section("Plans and limits", id: "plans") { AndyPlanRows(usage: $usage) }
                     section("Recent requests", id: "requests") { AndyRequestRows(rooms: usage.rooms) }
