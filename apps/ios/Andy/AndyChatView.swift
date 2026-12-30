@@ -24,12 +24,14 @@ struct AndyChatView: View {
                     family
                     // His steps sit between what was asked and what he is writing, and stay put until he is done.
                     let rows = Array(messages.enumerated())
-                    let asked = messages.lastIndex { $0.role == .owner } ?? -1
+                    // A follow-up he starts by himself has no question, so it comes after everything said before it.
+                    let asked = messages.lastIndex { $0.role == .owner || (run != nil && $0.runID != run?.id && $0.status != .streaming) } ?? -1
                     ForEach(rows.prefix(asked + 1), id: \.element.id) { row($0.offset, $0.element) }
                     if let run, !AndyStepRow.rows(run.progress).isEmpty {
                         AndyStepList(steps: run.progress, collapsed: 3, live: true).id(run.id).transition(.opacity)
                     }
                     ForEach(rows.dropFirst(asked + 1), id: \.element.id) { row($0.offset, $0.element) }
+                    AndyWatches(thread: thread)
                     if store.showsDesktop(in: thread.id) { AndyDesktopInline(threadID: thread.id).padding(.horizontal, -8) }
                     if let run {
                         if run.status != .waiting {
@@ -117,6 +119,7 @@ struct AndyChatView: View {
                 store: store
             )
             .equatable()
+            AndyWatches(thread: thread, message: message.id)
         }
     }
 
