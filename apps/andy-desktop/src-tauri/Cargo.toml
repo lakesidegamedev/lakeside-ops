@@ -28,6 +28,9 @@ tauri-plugin-window-state = "2"
 tokio = { version = "1", features = ["time", "sync"] }
 url = "2"
 
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+
 [features]
 # Lets a finished build open against a test server with invented data.
 sample = []

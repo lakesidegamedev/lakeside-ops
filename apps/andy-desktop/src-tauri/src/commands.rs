@@ -111,7 +111,12 @@ fn window_do(app: AppHandle, window: Window, what: String) {
     let _ = match what.as_str() {
         "minimize" => window.minimize(),
         "maximize" => if window.is_maximized().unwrap_or(false) { window.unmaximize() } else { window.maximize() },
-        "fullscreen" => window.set_fullscreen(!window.is_fullscreen().unwrap_or(false)),
+        "fullscreen" => {
+            let leaving = window.is_fullscreen().unwrap_or(false);
+            let done = window.set_fullscreen(!leaving);
+            if leaving { shell::wipe_frame(&window); }
+            done
+        }
         "close" => window.close(),
         "quick" => { shell::quick(&app); Ok(()) }
         _ => Ok(()),

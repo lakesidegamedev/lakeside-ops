@@ -15,6 +15,37 @@ pub fn say_window(window: &tauri::Window) {
     say(window.app_handle(), json!({"type": "window", "full": window.is_fullscreen().unwrap_or(false), "max": window.is_maximized().unwrap_or(false)}));
 }
 
+/// Windows paints its own title bar behind the page on the way back from the
+/// full screen, and the glass lets it show through. The frame is asked for again
+/// and what was painted is wiped.
+#[cfg(windows)]
+pub fn wipe_frame(window: &tauri::Window) {
+    use windows::Win32::{Foundation::RECT, Graphics::Gdi::{GetDC, PatBlt, ReleaseDC, BLACKNESS}, UI::WindowsAndMessaging::GetClientRect};
+    let window = window.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        let _ = window.set_shadow(false);
+        let _ = window.set_shadow(true);
+        for wait in [30, 400] {
+            tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+            let shown = window.clone();
+            let _ = window.run_on_main_thread(move || {
+                let Ok(handle) = shown.hwnd() else { return };
+                let mut area = RECT::default();
+                // Black with no alpha is clear glass.
+                unsafe {
+                    if GetClientRect(handle, &mut area).is_err() { return; }
+                    let canvas = GetDC(Some(handle));
+                    let _ = PatBlt(canvas, 0, 0, area.right, area.bottom, BLACKNESS);
+                    ReleaseDC(Some(handle), canvas);
+                }
+            });
+        }
+    });
+}
+#[cfg(not(windows))]
+pub fn wipe_frame(_: &tauri::Window) {}
+
 pub fn theme(app: &AppHandle) -> Option<Theme> {
     match app.state::<App>().settings.text("look").as_deref() { Some("light") => Some(Theme::Light), Some("dark") => Some(Theme::Dark), _ => None }
 }
