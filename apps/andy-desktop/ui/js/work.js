@@ -8,6 +8,8 @@ import { ask, menu, pill, plainIcon, segments, spinner, topSheet } from "./parts
 import { askAndy, draft, fail, keep, on, setDraft, shout, store } from "./store.js";
 
 const TABS = [["code", "Code"], ["preview", "Localhost"], ["screen", "His screen"]];
+// Room for the tabs next to the window's own buttons.
+const LEAST = 450;
 let pane = null;
 
 /** Keeps a native web view exactly over its place in the page, and out of the way of everything else. */
@@ -36,8 +38,8 @@ export function workPane() {
   const node = h("section.work", { "aria-label": "Workspace", hidden: true }, handle, h("header.work-head", { "data-tauri-drag-region": true }, tabs, h("span.grow", { "data-tauri-drag-region": true }), plainIcon("x", "Close", () => pane.close(), 16)), body);
   const screens = {};
   const views = { preview: new Window("preview"), screen: new Window("screen") };
-  let width = clamp(kept.width ?? Math.round(innerWidth * 0.42), 340, 1400);
-  const fit = () => { node.style.width = Math.min(width, innerWidth - (innerWidth < 1100 ? 420 : 640)) + "px"; };
+  let width = clamp(kept.width ?? Math.round(innerWidth * 0.42), LEAST, 1400);
+  const fit = () => { const side = innerWidth > 980 && !document.documentElement.classList.contains("no-side") ? 286 : 0; node.style.width = Math.max(LEAST, Math.min(width, innerWidth - side - 380)) + "px"; };
   fit();
   addEventListener("resize", fit);
   handle.onpointerdown = (event) => {
@@ -45,7 +47,7 @@ export function workPane() {
     handle.setPointerCapture(event.pointerId);
     const from = event.clientX, was = node.offsetWidth;
     node.classList.add("sizing");
-    handle.onpointermove = (move) => { width = clamp(was + from - move.clientX, 340, innerWidth - 420); fit(); };
+    handle.onpointermove = (move) => { width = clamp(was + from - move.clientX, LEAST, innerWidth - 380); fit(); };
     handle.onpointerup = () => { handle.onpointermove = handle.onpointerup = null; node.classList.remove("sizing"); keep("pane", { ...store.kept.pane, width }); };
   };
   pane = {

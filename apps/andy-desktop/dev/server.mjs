@@ -40,7 +40,7 @@ const MODELS = { current: { provider: "gemini", model: "gemini-4-hydrogen" }, le
   { slug: "ollama-cloud", name: "Ollama Cloud", models: ["deepseek-v4-pro", "deepseek-v4-flash", "qwen3.5-coder", "kimi-k3", "glm-5", "minimax-m3", "mistral-large-3", "llama-5-70b"] }] };
 const COMMANDS = [["goal", "target", "Set a goal and keep working until it is met", "goal"], ["tickets", "ticket", "Go through open support tickets", ""], ["deploy", "shippingbox", "Check what is live", ""], ["branch", "arrow.triangle.branch", "Continue in a copy of this conversation", "optional name"], ["retry", "arrow.clockwise", "Try the last message again", ""], ["compress", "archivebox", "Shorten what Andy remembers of this conversation", ""], ["reasoning", "brain", "How long Andy thinks", "level", ["low", "medium", "high"]], ["stop", "stop", "Stop what Andy is doing", ""]].map(([name, icon, description, argHint, choices = []]) => ({ name, icon, description, argHint, choices }));
 
-export function sample({ long = 0, quick = 1 } = {}) {
+export function sample({ long = 0, quick = 1, quiet = false } = {}) {
   const token = "sample-token-for-tests-only", seen = [];
   const threads = [
     { id: "thr_turn", title: "Turn health check", preview: "Check why the last turn paused.", updatedAt: ago(1), effort: { mode: "auto" }, goal: { threadId: "thr_turn", objective: "Find why the last turn paused and verify worker health", status: "active", turnsUsed: 1, maxTurns: 10, subgoals: [{ id: "g1", text: "Inspect last turn record", done: true }, { id: "g2", text: "Confirm worker log and retry state", done: false }] } },
@@ -68,6 +68,7 @@ export function sample({ long = 0, quick = 1 } = {}) {
     { id: "run_brief", threadId: "thr_brief", status: "done", title: "Morning brief", startedAt: ago(28), updatedAt: ago(24), endedAt: ago(24), progress: [step("b1", "Checked overnight activity"), step("b2", "Read the turn record")] },
     { id: "run_failed", threadId: "thr_deploy", status: "failed", title: "Verify the worker deploy", startedAt: ago(60), updatedAt: ago(56), endedAt: ago(56), error: { message: "The deploy check timed out before it could confirm the worker build." }, progress: [step("d1", "Checking the live worker build", "failed")] }
   ];
+  if (quiet) runs.splice(0, 2);
   let alerts = [
     { id: "al_1", kind: "sentry", severity: "critical", title: "New error group: Checkout timeout", summary: "7 events in the last hour. Most affected players never reach the payment step.", targetLabel: "EX-123", actionLabel: "Open the report", actionUrl: "https://example.com/issues/123", prompt: "Investigate EX-123 (Checkout timeout) and report the cause.", createdAt: ago(12), updatedAt: ago(12) },
     { id: "al_2", kind: "deploy", severity: "warning", title: "Worker is one build behind", summary: "The website updated 40 minutes ago. The worker has not picked it up.", targetLabel: "worker", prompt: "Check why the worker is one build behind.", createdAt: ago(41), updatedAt: ago(38) }
@@ -230,7 +231,7 @@ export function sample({ long = 0, quick = 1 } = {}) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const fake = sample({ long: Number(process.env.ANDY_LONG ?? 0), quick: Number(process.env.ANDY_QUICK ?? 1) });
+  const fake = sample({ long: Number(process.env.ANDY_LONG ?? 0), quick: Number(process.env.ANDY_QUICK ?? 1), quiet: process.env.ANDY_QUIET === "1" });
   fake.tools = process.env.ANDY_TOOLS === "1";
   console.log("Sample Andy at " + (await fake.start(Number(process.env.PORT ?? 4177))) + ", pairing code ABCD-EFGH");
 }

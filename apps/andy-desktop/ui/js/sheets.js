@@ -170,7 +170,7 @@ export function localToolsSheet(id, setLocal) {
 
 export function connectScreen(done) {
   const boot = store.boot, orb = new Light("orb", { className: "hero" }), wrong = h("p.foot.warn", { role: "alert" });
-  const server = h("input", { value: boot.server ?? "https://andy.lakesidegames.net", spellcheck: "false", "aria-label": "Server" });
+  const server = h("input", { value: boot.server ?? boot.sample ?? "https://andy.lakesidegames.net", spellcheck: "false", "aria-label": "Server" });
   const code = h("input", { placeholder: "ABCD-EFGH", spellcheck: "false", autocomplete: "one-time-code", autofocus: true, "aria-label": "Pairing code", oninput: () => { code.value = code.value.toUpperCase(); } });
   const button = pill("Connect", () => {}, { wide: true });
   button.type = "submit";
@@ -185,7 +185,7 @@ export function connectScreen(done) {
       try {
         const value = await call("pair", { server: server.value, code: code.value, name: boot.name });
         store.boot = { ...(await call("boot")), sample: boot.sample };
-        if (!value.lasting) store.error = "This computer's key store did not answer, so you will need to pair again next time.";
+        if (!value.lasting && !boot.sample) store.error = "This computer's key store did not answer, so you will need to pair again next time.";
         await leave(node, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(1.04)" }]);
         orb.end();
         done();

@@ -7,6 +7,7 @@ on:
         type: boolean
         default: false
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - apps/andy-desktop/**
       - .github/workflows/andy-desktop.yml
@@ -35,12 +36,12 @@ jobs:
       - run: npx playwright-core install --with-deps chromium
       - run: npm run check
       - run: cargo test --locked -p andy-core
-  # Mac machines are scarce, so a Mac build is always asked for by hand.
+  # Mac machines are scarce, so a Mac build is asked for by hand or with the mac-build label.
   app:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.mac && '["windows-latest","macos-latest"]' || '["windows-latest"]') }}
+        os: ${{ fromJSON((inputs.mac || contains(github.event.pull_request.labels.*.name, 'mac-build')) && '["windows-latest","macos-latest"]' || '["windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
