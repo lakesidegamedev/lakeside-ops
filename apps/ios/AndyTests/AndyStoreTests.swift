@@ -511,4 +511,65 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertEqual(many.picked(in: "Fast, cheap, Later"), ["Fast, cheap", "Later"])
         XCTAssertEqual(many.picked(in: "Safe and sound"), [])
     }
+
+    func testAWatchReadsWhatItKnowsAndSurvivesWhatItDoesNot() throws {
+        let value = try JSONValue.parse("""
+        {"id":"wch_1","threadId":"thr_side","threadTitle":"Bond prices","parentThreadId":"thr_main","messageId":"msg_1","goal":"merge",
+         "pull":{"number":42,"url":"https://github.com/lakesidegamedev/example/pull/42"},"state":"watching","title":"Watching PR #42",
+         "line":"I'll check it.","steps":[{"key":"checks","label":"Checks running","state":"done"},{"key":"merge","label":"Merging","state":"now"},
+         {"key":"later","label":"Something new","state":"unheard"},{"key":"broken"}],
+         "startedAt":"2026-12-30T15:00:00Z","endedAt":null,"runId":null,"approvalRunId":null}
+        """)
+        let watch = try XCTUnwrap(AndyWatch(value))
+        XCTAssertEqual(watch.steps.map(\.state), [.done, .now, .next])
+        XCTAssertEqual(watch.parentThreadID, "thr_main")
+        XCTAssertEqual(watch.pull?.lastPathComponent, "42")
+        XCTAssertTrue(watch.active)
+        XCTAssertNil(watch.runID)
+        XCTAssertNil(watch.endedAt)
+        var newer = value.object
+        newer["state"] = .string("unheard")
+        newer["pull"] = .null
+        XCTAssertEqual(AndyWatch(.object(newer))?.active, false)
+        XCTAssertNil(AndyWatch(.object(newer))?.pull)
+        newer["startedAt"] = .null
+        XCTAssertNil(AndyWatch(.object(newer)))
+        XCTAssertEqual(AndyWatch.lasted(95), "1:35")
+        XCTAssertEqual(AndyWatch.lasted(7500), "2 h 5 min")
+    }
+
+    func testAWatchSitsUnderItsReplyAndInTheMainChat() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        func said(_ id: String, _ after: TimeInterval) -> AndyMessage {
+            AndyMessage(id: id, role: .andy, text: "Done.", at: start.addingTimeInterval(after), status: .final)
+        }
+        let messages = [said("one", 0), said("two", 100), said("three", 200)]
+        func place(_ watch: AndyWatch, thread: String = "thr_side", main: Bool = false) -> String? {
+            AndyWatch.placed([watch], thread: thread, main: main, messages: messages).first?.key
+        }
+        var watch = AndyWatch(id: "wch_1", threadID: "thr_side", parentThreadID: "thr_main", messageID: "two", title: "Watching PR #42",
+                              state: .watching, startedAt: start.addingTimeInterval(90))
+        XCTAssertEqual(place(watch), "two")
+        XCTAssertEqual(place(watch, thread: "thr_main", main: true), "")
+        XCTAssertNil(place(watch, thread: "thr_other", main: true))
+        watch.messageID = "unwritten"
+        XCTAssertEqual(place(watch), "")
+        watch.state = .done
+        watch.endedAt = start.addingTimeInterval(150)
+        XCTAssertEqual(place(watch), "one")
+        XCTAssertEqual(place(watch, thread: "thr_main", main: true), "two")
+        watch.approvalRunID = "ext_1"
+        XCTAssertEqual(place(watch, thread: "thr_main", main: true), "")
+        watch.state = .replaced
+        XCTAssertNil(place(watch, thread: "thr_main", main: true))
+    }
+
+    func testAnOlderServerOffersNoWatches() async {
+        XCTAssertFalse(AndyWire.capabilities(.object(["chat": .bool(true)])).watches)
+        XCTAssertTrue(AndyWire.capabilities(.object(["watches": .bool(true)])).watches)
+        let store = fixtures()
+        XCTAssertTrue(store.watches.isEmpty)
+        await store.refreshWatches()
+        XCTAssertTrue(store.watches.isEmpty)
+    }
 }

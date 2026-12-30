@@ -283,6 +283,30 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons["andy-rail-thr_main"].waitForExistence(timeout: 5))
     }
 
+    func testAWatchedFixShowsWhatHappensNext() {
+        let app = fixtureApp(extra: ["--watching"])
+        open("thr_brief", in: app)
+        XCTAssertTrue(app.buttons["andy-watch-wch_checks"].waitForExistence(timeout: 5))
+        XCTAssertEqual(any("andy-watch-step-checks", in: app).value as? String, "Now")
+        XCTAssertEqual(any("andy-watch-step-ready", in: app).value as? String, "Not yet")
+        XCTAssertTrue(any("andy-watch-line-wch_checks", in: app).label.contains("ask you to promote"))
+        XCTAssertFalse(app.buttons["andy-watch-review-wch_checks"].exists)
+        attach("watching", app: app)
+    }
+
+    func testAWatchInASideThreadShowsInTheMainChatAndOpensTheApproval() {
+        let app = fixtureApp(extra: ["--main-chat", "--watching", "--studio-approval"])
+        app.buttons["andy-threads"].tap()
+        XCTAssertTrue(app.buttons["andy-main-chat"].waitForExistence(timeout: 5))
+        app.buttons["andy-main-chat"].tap()
+        let review = app.buttons["andy-watch-review-wch_ready"]
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["andy-watch-wch_checks"].exists)
+        attach("watch-ready", app: app)
+        review.tap()
+        XCTAssertTrue(app.buttons["andy-approval-approve"].waitForExistence(timeout: 5))
+    }
+
     func testDashboardHoldsWidgetsAndChoosingEffortSticks() {
         let app = fixtureApp()
         app.buttons["andy-threads"].tap()
