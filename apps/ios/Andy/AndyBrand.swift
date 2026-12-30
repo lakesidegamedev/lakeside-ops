@@ -129,8 +129,8 @@ struct AndyModelReel: View {
             }
         }
         .frame(height: motion == nil && shown == nil ? 0 : 26, alignment: .leading)
-        .animation(.smooth(duration: 0.4), value: motion == nil)
-        .animation(.smooth(duration: 0.3), value: shown)
+        .animation(AndyMotion.settle, value: motion == nil)
+        .animation(AndyMotion.settle, value: shown)
         .task(id: Moment(deciding: deciding, model: model)) { await turn() }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Model")
@@ -189,8 +189,8 @@ struct AndyModelReel: View {
             guard settled != model else { return }
             settled = model
         }
-        withAnimation(.spring(duration: 0.35, bounce: 0.5)) { lit = true }
+        withAnimation(AndyMotion.pop) { lit = true }
         try? await Task.sleep(for: .seconds(1.5))
-        withAnimation(.easeOut(duration: 1.1)) { lit = false }
+        withAnimation(AndyMotion.drift) { lit = false }
     }
 }

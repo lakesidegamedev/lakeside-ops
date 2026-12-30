@@ -88,8 +88,13 @@ struct AndySpinner: View {
     var size: CGFloat = 16
     @State private var turning = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.andyResting) private var resting
 
     var body: some View {
+        ring.id(resting)
+    }
+
+    private var ring: some View {
         Circle()
             .strokeBorder(
                 AngularGradient(colors: [tint.opacity(0.04), tint], center: .center),
@@ -98,7 +103,8 @@ struct AndySpinner: View {
             .frame(width: size, height: size)
             .rotationEffect(.degrees(turning ? 360 : 0))
             .onAppear {
-                guard !reduceMotion, !AndyMotion.frozen else { return }
+                turning = false
+                guard !resting, !reduceMotion, !AndyMotion.frozen else { return }
                 withAnimation(.linear(duration: 1.3).repeatForever(autoreverses: false)) { turning = true }
             }
             .accessibilityHidden(true)
@@ -134,12 +140,13 @@ struct AndyShimmerText: View {
     var dim: Color = AndyTheme.muted
     var active = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.andyResting) private var resting
 
     var body: some View {
         Text(text)
             .foregroundStyle(dim)
             .overlay {
-                if active, !reduceMotion, !AndyMotion.frozen { AndySweep(text: text, color: full).id(text) }
+                if active, !resting, !reduceMotion, !AndyMotion.saving, !AndyMotion.frozen { AndySweep(text: text, color: full).id(text) }
             }
     }
 }
@@ -253,7 +260,7 @@ struct AndyRoundButton: View {
                 icon.andyGlass(radius: 23, interactive: true)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress(depth: 0.93, glass: !bright))
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
     }
@@ -276,20 +283,26 @@ struct AndyPill: ButtonStyle {
             .background(solid ? AndyTheme.primary : AndyTheme.raised, in: Capsule())
             .contentShape(Capsule())
             .opacity(configuration.isPressed ? 0.7 : 1)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !AndyMotion.calm ? 0.96 : 1)
+            .animation(AndyMotion.press, value: configuration.isPressed)
     }
 }
 
 /// Minutes and seconds since a moment, ticking once a second.
 struct AndyElapsed: View {
     let since: Date
+    @Environment(\.andyResting) private var resting
 
     var body: some View {
-        TimelineView(.periodic(from: since, by: 1)) { context in
-            Text(AndyFormat.minutes(context.date.timeIntervalSince(since)))
-                .monospacedDigit()
+        Group {
+            if resting { time(Date()) } else {
+                TimelineView(.periodic(from: since, by: 1)) { time($0.date) }
+            }
         }
         .accessibilityHidden(true)
+    }
+
+    private func time(_ now: Date) -> some View {
+        Text(AndyFormat.minutes(now.timeIntervalSince(since))).monospacedDigit()
     }
 }

@@ -53,7 +53,7 @@ private struct AndyRunCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
-            Button { withAnimation(.snappy(duration: 0.22)) { open.toggle() } } label: {
+            Button { withAnimation(AndyMotion.quick) { open.toggle() } } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 11) {
                     AndyStateRing(status: run.status, size: 16)
                     VStack(alignment: .leading, spacing: 3) {
@@ -65,7 +65,7 @@ private struct AndyRunCard: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AndyPress())
             if let error = run.errorMessage, !error.isEmpty {
                 Text(error).font(.footnote).foregroundStyle(AndyTheme.danger).fixedSize(horizontal: false, vertical: true)
             }

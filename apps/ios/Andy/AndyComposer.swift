@@ -33,10 +33,10 @@ struct AndyComposer: View {
     var body: some View {
         VStack(spacing: 9) {
             if let problem = store.lastError ?? voice.problem {
-                notice(problem).transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .scale(scale: 0.9).combined(with: .opacity)))
+                notice(problem).transition(.andyRise)
             } else if store.offline || store.returned {
                 AndyReconnecting(back: store.returned) { store.dismissOffline() }
-                    .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .scale(scale: 0.9).combined(with: .opacity)))
+                    .transition(.andyRise)
             }
             if let threadID, let next = store.queued[threadID] { queuedRow(next, threadID: threadID) }
             if drafts[threadID].hasPrefix("/") {
@@ -44,17 +44,17 @@ struct AndyComposer: View {
                     drafts[threadID] = completed
                     if submit { self.send() } else { typing = true }
                 }
-                .transition(.opacity)
+                .transition(.andyRise)
             }
-            if showBelt { belt.transition(.move(edge: .bottom).combined(with: .opacity)) }
+            if showBelt { belt.transition(.andyRise) }
             if voice.active && voice.docked { AndyVoiceBar() } else { field }
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
-        .animation(.snappy(duration: 0.28), value: showBelt)
-        .animation(.spring(duration: 0.4, bounce: 0.22), value: store.lastError ?? voice.problem)
-        .animation(.spring(duration: 0.4, bounce: 0.22), value: store.offline || store.returned)
-        .animation(.snappy(duration: 0.22), value: photos)
+        .animation(AndyMotion.settle, value: showBelt)
+        .animation(AndyMotion.settle, value: store.lastError ?? voice.problem)
+        .animation(AndyMotion.settle, value: store.offline || store.returned)
+        .animation(AndyMotion.quick, value: photos)
         .onChange(of: store.focusComposerToken) { _, _ in
             guard threadID == store.selectedThreadID else { return }
             Task { @MainActor in
@@ -93,7 +93,7 @@ struct AndyComposer: View {
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AndyPress())
                 .accessibilityLabel(showBelt ? "Close tools" : "Tools")
                 .accessibilityIdentifier("andy-tools")
 
@@ -110,7 +110,7 @@ struct AndyComposer: View {
         }
         .andyGlass(radius: 29)
         .overlay { spill }
-        .animation(.smooth(duration: 0.8), value: glow)
+        .animation(AndyMotion.drift, value: glow)
     }
 
     /// Light from the Effort pill falling on the glass around it.
@@ -183,7 +183,7 @@ struct AndyComposer: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress())
         .accessibilityLabel("Talk to Andy")
         .accessibilityIdentifier("andy-mic")
     }
@@ -197,7 +197,7 @@ struct AndyComposer: View {
                 .background(quiet ? AndyTheme.raised : AndyTheme.primary, in: Circle())
                 .padding(.leading, 4)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress())
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
     }
@@ -241,7 +241,7 @@ struct AndyComposer: View {
             } label: {
                 Image(systemName: "xmark").font(.caption.weight(.medium)).foregroundStyle(AndyTheme.muted).frame(width: 34, height: 34).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AndyPress())
             .accessibilityLabel("Take it back")
         }
         .padding(.leading, 15)
@@ -264,7 +264,7 @@ struct AndyComposer: View {
             } label: {
                 Image(systemName: "xmark").font(.caption.weight(.medium)).frame(width: 44, height: 44).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AndyPress())
             .accessibilityLabel("Dismiss")
             .accessibilityIdentifier("andy-error-dismiss")
         }
@@ -291,7 +291,7 @@ struct AndyComposer: View {
                                 Button { upload(photo) } label: {
                                     Image(systemName: "arrow.clockwise").foregroundStyle(.white).frame(width: 66, height: 66).background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(AndyPress())
                                 .accessibilityLabel("Try the upload again")
                             } else if photo.mediaID == nil {
                                 AndySpinner(tint: .white, size: 18)
@@ -302,7 +302,7 @@ struct AndyComposer: View {
                                 Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
                                     .frame(width: 20, height: 20).background(.black.opacity(0.6), in: Circle()).padding(4)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(AndyPress())
                             .accessibilityLabel("Remove photo")
                         }
                 }
@@ -376,7 +376,7 @@ struct AndyComposer: View {
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(AndyPress())
                     .accessibilityIdentifier("andy-tool-model")
                 }
                 .frame(minHeight: 52)
@@ -395,7 +395,7 @@ struct AndyComposer: View {
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(AndyPress())
                     .accessibilityIdentifier("andy-tool-effort")
                 }
                 .frame(minHeight: 52)
@@ -450,7 +450,7 @@ struct AndyComposer: View {
             .background(AndyTheme.raised, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress())
         .accessibilityIdentifier(identifier)
     }
 
@@ -476,7 +476,7 @@ struct AndyComposer: View {
             .frame(minHeight: 38)
             .background(AndyTheme.raised, in: Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress())
     }
 }
 
@@ -540,14 +540,14 @@ private struct AndyReconnecting: View {
                 Button(action: hide) {
                     Image(systemName: "xmark").font(.caption.weight(.medium)).foregroundStyle(AndyTheme.muted).frame(width: 44, height: 44).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AndyPress())
                 .accessibilityLabel("Dismiss")
                 .accessibilityIdentifier("andy-offline-dismiss")
             }
         }
         .padding(.leading, 16)
         .andyGlass(radius: 22)
-        .animation(.spring(duration: 0.4, bounce: 0.3), value: back)
+        .animation(AndyMotion.settle, value: back)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("andy-offline")
     }
@@ -593,7 +593,7 @@ struct AndySlashPalette: View {
                             .padding(.vertical, 8)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(AndyPress())
                         .accessibilityIdentifier("andy-slash-\(command.name)")
                         if let rest, !command.choices.isEmpty {
                             ScrollView(.horizontal, showsIndicators: false) {

@@ -301,7 +301,7 @@ struct AndyPeopleCard: View {
             if !found.isEmpty {
                 HStack(spacing: -11) {
                     ForEach(found) { name in
-                        Button { open(name) } label: { AndyFace(name: name, size: 36) }.buttonStyle(.plain).accessibilityHidden(true)
+                        Button { open(name) } label: { AndyFace(name: name, size: 36) }.buttonStyle(AndyPress()).accessibilityHidden(true)
                     }
                 }
             }
@@ -317,7 +317,7 @@ struct AndyPeopleCard: View {
                             }
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(AndyPress())
                         .accessibilityIdentifier("andy-person-\(name.key)")
                     } else {
                         Text(who).font(.subheadline.weight(.semibold))
@@ -369,7 +369,7 @@ struct AndyNameSheet: View {
                             if !facts.isEmpty { rule }
                             row("Discord") {
                                 if let discord = name.discord, let url = discord.url {
-                                    Button { UIApplication.shared.open(url) } label: { AndyDiscordBadge(discord: discord, small: false) }.buttonStyle(.plain)
+                                    Button { UIApplication.shared.open(url) } label: { AndyDiscordBadge(discord: discord, small: false) }.buttonStyle(AndyPress())
                                 } else {
                                     Text("Not linked").foregroundStyle(AndyTheme.muted)
                                 }

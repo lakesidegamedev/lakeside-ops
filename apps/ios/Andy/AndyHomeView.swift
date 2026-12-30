@@ -29,7 +29,7 @@ struct AndyHomeView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
-            .animation(.smooth(duration: 0.3), value: compact)
+            .animation(AndyMotion.settle, value: compact)
             .onChange(of: area.size, initial: true) { old, new in
                 tallest = old.width == new.width ? max(tallest, new.height) : new.height
             }
@@ -104,7 +104,7 @@ struct AndyHomeView: View {
                     .contentShape(Rectangle())
                     .andyCard(radius: 24)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AndyPress())
                 .accessibilityIdentifier("andy-alert-chip")
             }
             if approvals.isEmpty, moving.isEmpty, store.activeAlerts.isEmpty, let last = store.rootThreads.first {
@@ -142,7 +142,7 @@ struct AndyHomeView: View {
             .contentShape(Rectangle())
             .andyCard(radius: 24)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress(depth: 0.98, opens: true))
         .accessibilityIdentifier(identifier)
     }
 }

@@ -260,6 +260,7 @@ struct AndyOrb: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.andyResting) private var resting
 
     var body: some View {
         Group {
@@ -284,9 +285,11 @@ struct AndyOrb: View {
     }
 
     private var frames: Int {
-        if reduceMotion || AndyMotion.frozen || scenePhase != .active || !alive { return 0 }
+        if reduceMotion || resting || AndyMotion.frozen || scenePhase != .active || !alive { return 0 }
+        // Sparing the battery, a quiet orb holds still.
+        if AndyMotion.saving, liveEnergy == nil, energy < 0.1 { return 0 }
         // Anything between 30 and 60 shows as uneven steps on the phone's screen.
-        return ProcessInfo.processInfo.isLowPowerModeEnabled && liveEnergy == nil ? 30 : 60
+        return AndyMotion.saving && liveEnergy == nil ? 30 : 60
     }
 }
 
@@ -301,18 +304,19 @@ struct AndyFlame: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.andyResting) private var resting
 
     var body: some View {
         Group {
             if AndyGPU.shared.pipeline("andyFlame") != nil {
-                let still = reduceMotion || AndyMotion.frozen || scenePhase != .active
+                let still = reduceMotion || resting || AndyMotion.frozen || scenePhase != .active
                 AndyShaderView(
                     function: "andyFlame",
                     scale: 1,
                     energy: caught || still ? heat : 0,
                     warm: 0,
                     dark: scheme == .dark,
-                    framesPerSecond: still ? 0 : 60
+                    framesPerSecond: still ? 0 : AndyMotion.saving ? 30 : 60
                 )
             }
         }
@@ -330,6 +334,7 @@ struct AndyVeil: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.andyResting) private var resting
 
     var body: some View {
         ZStack {
@@ -351,6 +356,6 @@ struct AndyVeil: View {
     }
 
     private var still: Bool {
-        reduceMotion || AndyMotion.frozen || scenePhase != .active || ProcessInfo.processInfo.isLowPowerModeEnabled
+        reduceMotion || resting || AndyMotion.frozen || scenePhase != .active || AndyMotion.saving
     }
 }

@@ -188,16 +188,21 @@ private struct AndyHalo: View {
     let tint: Color
     let heat: Double
     @State private var full = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.andyResting) private var resting
 
     var body: some View {
+        breath.id(resting)
+    }
+
+    private var breath: some View {
         Capsule()
             .fill(tint)
             .blur(radius: 7 + 9 * heat)
             .opacity((full ? 0.62 : 0.34) * heat + 0.05)
             .scaleEffect(full ? 1.1 : 0.98)
             .onAppear {
-                guard !reduceMotion, !AndyMotion.frozen else { return }
+                full = false
+                guard !resting, !AndyMotion.calm, !AndyMotion.saving, !AndyMotion.frozen else { return }
                 withAnimation(.easeInOut(duration: 1.7 - 0.8 * heat).repeatForever(autoreverses: true)) { full = true }
             }
             .allowsHitTesting(false)
@@ -272,11 +277,11 @@ struct AndyEffortPill: View {
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress())
         .fixedSize(horizontal: true, vertical: false)
-        .animation(.spring(duration: 0.45, bounce: 0.3), value: word)
-        .animation(.smooth(duration: 0.6), value: working)
-        .animation(.spring(duration: 0.4, bounce: 0.3), value: motion == nil)
+        .animation(AndyMotion.settle, value: word)
+        .animation(AndyMotion.drift, value: working)
+        .animation(AndyMotion.settle, value: motion == nil)
         .task(id: Moment(deciding: deciding, level: level)) { await turn() }
         .onChange(of: alight, initial: true) { _, now in
             light(now)
@@ -336,9 +341,9 @@ struct AndyEffortPill: View {
         motion = nil
         burst = Date()
         if level.burns { AndyHaptics.medium() } else { AndyHaptics.light() }
-        withAnimation(.easeOut(duration: 0.09)) { punch = 1 + 0.16 * level.heat + 0.03 }
+        withAnimation(AndyMotion.press) { punch = 1 + 0.10 * level.heat + 0.02 }
         try? await Task.sleep(for: .milliseconds(90))
-        withAnimation(.spring(duration: 0.55, bounce: 0.55)) { punch = 1 }
+        withAnimation(AndyMotion.pop) { punch = 1 }
         try? await Task.sleep(for: .seconds(AndyBurst.length))
         burst = nil
     }
@@ -369,7 +374,7 @@ struct AndyEffortSheet: View {
                     .contentShape(Rectangle())
                     .andyCard(radius: 22)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AndyPress())
                 .padding(.top, 20)
                 .accessibilityIdentifier("andy-effort-model")
                 if store.chosenModel != nil {
@@ -418,7 +423,7 @@ struct AndyEffortSheet: View {
             .frame(minHeight: 58)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress())
         .overlay(alignment: .bottom) { Rectangle().fill(AndyTheme.hairline).frame(height: 0.7) }
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .accessibilityIdentifier("andy-effort-\(effort?.rawValue ?? "auto")")

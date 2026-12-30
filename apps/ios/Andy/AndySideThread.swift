@@ -80,7 +80,7 @@ struct AndyThreadCard: View {
                 proposal.transition(.opacity)
             }
         }
-        .animation(.smooth(duration: 0.35), value: store.sideThread(card)?.id)
+        .animation(AndyMotion.settle, value: store.sideThread(card)?.id)
         .onAppear {
             guard title.isEmpty else { return }
             title = offer.title
@@ -123,7 +123,7 @@ struct AndyThreadCard: View {
                         .disabled(starting || title.trimmingCharacters(in: .whitespaces).isEmpty || goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .accessibilityIdentifier("andy-offer-start")
                     Button(editing ? "Done" : "Edit") {
-                        withAnimation(.snappy(duration: 0.2)) { editing.toggle() }
+                        withAnimation(AndyMotion.quick) { editing.toggle() }
                         focused = editing
                     }
                     .buttonStyle(AndyPill(solid: false))
@@ -199,9 +199,9 @@ struct AndyThreadLive: View {
             .frame(maxWidth: .infinity, minHeight: 62)
             .contentShape(Rectangle())
             .andyCard(radius: 22)
-            .animation(.smooth(duration: 0.3), value: run?.doing)
+            .animation(AndyMotion.settle, value: run?.doing)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress(depth: 0.98, opens: true))
         .accessibilityIdentifier("andy-side-\(thread.id)")
     }
 }
@@ -234,7 +234,7 @@ struct AndyThreadReportCard: View {
             .contentShape(Rectangle())
             .andyCard(radius: 22)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress())
         .accessibilityIdentifier("andy-report-\(report.thread)")
     }
 }

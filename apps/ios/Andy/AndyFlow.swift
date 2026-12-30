@@ -120,7 +120,7 @@ struct AndyStepLine: View {
         .accessibilityElement(children: .combine)
         .onAppear {
             guard animates else { return }
-            withAnimation(.spring(duration: 0.5, bounce: 0.5)) { popped = true }
+            withAnimation(AndyMotion.pop) { popped = true }
         }
     }
 }
@@ -165,13 +165,12 @@ struct AndyLaunchUp: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .scaleEffect(x: landed ? 1 : 1.12, y: landed ? 1 : 0.82, anchor: .bottomTrailing)
-            .offset(y: landed ? 0 : 74)
-            .blur(radius: landed ? 0 : 3)
-            .opacity(landed ? 1 : 0.2)
+            .scaleEffect(landed ? 1 : 0.94, anchor: .bottomTrailing)
+            .offset(y: landed ? 0 : 46)
+            .opacity(landed ? 1 : 0)
             .onAppear {
                 guard !landed else { return }
-                if flies { withAnimation(.spring(duration: 0.52, bounce: 0.3)) { landed = true } } else { landed = true }
+                if flies { withAnimation(AndyMotion.arrive) { landed = true } } else { landed = true }
             }
     }
 }
@@ -193,7 +192,7 @@ extension EnvironmentValues {
     }
 }
 
-/// Cards tip up into place one after another the first time they are seen.
+/// Cards rise into place one after another the first time they are seen.
 struct AndyArrive: ViewModifier {
     let index: Int
     var visible = true
@@ -204,13 +203,11 @@ struct AndyArrive: ViewModifier {
         content
             .environment(\.andyDrawn, here)
             .opacity(here ? 1 : 0)
-            .scaleEffect(here || reduceMotion ? 1 : 0.9, anchor: .top)
-            .rotation3DEffect(.degrees(here || reduceMotion ? 0 : -18), axis: (x: 1, y: 0, z: 0), anchor: .top, perspective: 0.6)
-            .offset(y: here || reduceMotion ? 0 : 34)
-            .blur(radius: here || reduceMotion ? 0 : 5)
+            .scaleEffect(here || reduceMotion ? 1 : 0.97, anchor: .top)
+            .offset(y: here || reduceMotion ? 0 : 16)
             .onChange(of: visible, initial: true) { _, now in
                 guard now, !here else { return }
-                withAnimation(.spring(duration: 0.62, bounce: 0.24).delay(Double(min(index, 9)) * 0.06)) { here = true }
+                withAnimation(AndyMotion.arrive.delay(Double(min(index, 8)) * 0.035)) { here = true }
             }
     }
 }
@@ -246,16 +243,21 @@ struct AndySheen: View {
 struct AndyPulse: View {
     let tint: Color
     @State private var out = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.andyResting) private var resting
 
     var body: some View {
+        ripple.id(resting)
+    }
+
+    private var ripple: some View {
         ZStack {
             Circle().fill(tint.opacity(out ? 0 : 0.5)).frame(width: 9, height: 9).scaleEffect(out ? 3.1 : 1)
             Circle().fill(tint).frame(width: 8, height: 8)
             Circle().fill(.white.opacity(0.85)).frame(width: 3, height: 3)
         }
         .onAppear {
-            guard !reduceMotion, !AndyMotion.frozen else { return }
+            out = false
+            guard !resting, !AndyMotion.calm, !AndyMotion.saving, !AndyMotion.frozen else { return }
             withAnimation(.easeOut(duration: 1.9).repeatForever(autoreverses: false)) { out = true }
         }
         .accessibilityHidden(true)

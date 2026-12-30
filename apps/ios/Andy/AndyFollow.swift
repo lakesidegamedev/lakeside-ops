@@ -61,7 +61,7 @@ struct AndyFollowUps: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(Array(state.steps.enumerated()), id: \.element) { index, step in
-                            AndyFollowUpButton(text: step, delay: reduceMotion || AndyMotion.frozen ? 0 : Double(index) * 0.07) {
+                            AndyFollowUpButton(text: step, delay: reduceMotion || AndyMotion.frozen ? 0 : Double(index) * 0.05) {
                                 AndyHaptics.light()
                                 state.used()
                                 onChoose(step)
@@ -72,12 +72,12 @@ struct AndyFollowUps: View {
                     .padding(.vertical, 3)
                 }
                 .scrollClipDisabled()
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 10)))
+                .transition(.andyRise)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("andy-next")
             }
         }
-        .animation(.smooth(duration: 0.4), value: shown)
+        .animation(AndyMotion.settle, value: shown)
     }
 }
 
@@ -98,10 +98,10 @@ private struct AndyFollowUpButton: View {
                 .contentShape(Capsule())
                 .andyGlass(radius: 21, interactive: true)
         }
-        .buttonStyle(.plain)
-        .scaleEffect(landed || delay == 0 ? 1 : 0.86)
+        .buttonStyle(AndyPress(depth: 0.95, glass: true))
+        .scaleEffect(landed || delay == 0 ? 1 : 0.94)
         .opacity(landed || delay == 0 ? 1 : 0)
-        .onAppear { withAnimation(.spring(duration: 0.45, bounce: 0.28).delay(delay)) { landed = true } }
+        .onAppear { withAnimation(AndyMotion.arrive.delay(delay)) { landed = true } }
     }
 }
 
@@ -165,7 +165,7 @@ struct AndyPlayerNoteCard: View {
             HStack(spacing: 9) {
                 if stage == .sent {
                     Label("Sent", systemImage: "checkmark").font(.subheadline.weight(.semibold)).foregroundStyle(AndyTheme.healthy)
-                        .transition(.scale(scale: 0.8).combined(with: .opacity))
+                        .transition(.andyPop)
                 } else {
                     if store.canMessagePlayers {
                         Button(stage == .sending ? "Sending" : "Send") { send() }
@@ -174,7 +174,7 @@ struct AndyPlayerNoteCard: View {
                             .accessibilityIdentifier("andy-note-send")
                     }
                     Button(editing ? "Done" : "Edit") {
-                        withAnimation(.snappy(duration: 0.2)) { editing.toggle() }
+                        withAnimation(AndyMotion.quick) { editing.toggle() }
                         focused = editing
                     }
                     .buttonStyle(AndyPill(solid: false))
@@ -191,7 +191,7 @@ struct AndyPlayerNoteCard: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .andyCard(radius: 22)
-        .animation(.smooth(duration: 0.3), value: stage)
+        .animation(AndyMotion.settle, value: stage)
         .onAppear {
             if text.isEmpty { text = note.text }
             if store.sentNotes.contains(note.key) { stage = .sent }

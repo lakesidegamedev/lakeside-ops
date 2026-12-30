@@ -148,7 +148,7 @@ private struct AndyTableBlock: View {
                 Button(expanded ? "Show fewer" : "Show all \(rows.count)") { expanded.toggle() }
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(AndyTheme.accent)
-                    .buttonStyle(.plain)
+                    .buttonStyle(AndyPress())
                     .frame(minHeight: 40)
             }
         }
@@ -251,7 +251,7 @@ private struct AndyChoiceCard: View {
                             .background(AndyTheme.raised, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(AndyPress())
                         .accessibilityAddTraits(picked.contains(option) ? .isSelected : [])
                     }
                 }
@@ -327,7 +327,7 @@ private struct AndyCodeBlock: View {
                         .frame(minHeight: 32)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AndyPress())
             }
             .padding(.horizontal, 14)
             .padding(.top, 4)
@@ -372,7 +372,7 @@ private struct AndyImageBlock: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress())
         .accessibilityLabel(title.isEmpty ? "Image" : title)
         .fullScreenCover(isPresented: $viewing) { AndyImageLightbox(url: url, title: title) }
     }
@@ -400,7 +400,7 @@ private struct AndyImageLightbox: View {
                                 .onChanged { zoom = min(6, max(1, settled * $0.magnification)) }
                                 .onEnded { _ in
                                     settled = zoom
-                                    if zoom == 1 { withAnimation(.snappy) { pan = .zero }; settledPan = .zero }
+                                    if zoom == 1 { withAnimation(AndyMotion.settle) { pan = .zero }; settledPan = .zero }
                                 }
                                 .simultaneously(with: DragGesture()
                                     .onChanged { value in
@@ -413,7 +413,7 @@ private struct AndyImageLightbox: View {
                                     })
                         )
                         .onTapGesture(count: 2) {
-                            withAnimation(.snappy) {
+                            withAnimation(AndyMotion.settle) {
                                 zoom = zoom > 1 ? 1 : 2.5
                                 settled = zoom
                                 pan = .zero

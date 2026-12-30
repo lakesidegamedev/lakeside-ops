@@ -89,12 +89,12 @@ struct AndyModelPicker: View {
                     if !all, provider.models.count > Self.shown {
                         Button {
                             AndyHaptics.light()
-                            withAnimation(.snappy) { _ = expanded.insert(provider.id) }
+                            withAnimation(AndyMotion.quick) { _ = expanded.insert(provider.id) }
                         } label: {
                             Text("\(provider.models.count - Self.shown) more").font(.footnote.weight(.medium)).foregroundStyle(AndyTheme.muted)
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(AndyPress())
                         .accessibilityIdentifier("andy-more-\(provider.id)")
                     }
                 }
@@ -107,7 +107,7 @@ struct AndyModelPicker: View {
             }
             .padding(16)
         }
-        .animation(.snappy(duration: 0.25), value: needle)
+        .animation(AndyMotion.quick, value: needle)
         .scrollDismissesKeyboard(.immediately)
         .background(AndyTheme.background.ignoresSafeArea())
         .foregroundStyle(AndyTheme.text)
@@ -144,7 +144,7 @@ struct AndyModelPicker: View {
             .frame(minHeight: 46)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress())
         .overlay(alignment: .bottom) { Rectangle().fill(AndyTheme.hairline).frame(height: 0.7) }
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .accessibilityIdentifier(value.map { "andy-\(section)-\($0)" } ?? "andy-model-default")

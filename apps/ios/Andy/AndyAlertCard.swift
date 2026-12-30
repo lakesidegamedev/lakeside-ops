@@ -39,7 +39,7 @@ struct AndyAlertCard: View {
                 }
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(AndyTheme.muted)
-                .buttonStyle(.plain)
+                .buttonStyle(AndyPress())
                 .frame(minHeight: 36)
                 .accessibilityIdentifier("andy-alert-dismiss")
             }
@@ -94,7 +94,7 @@ struct AndyAlertsSheet: View {
                 }
             }
             .padding(16)
-            .animation(.snappy(duration: 0.3), value: store.activeAlerts.map(\.id))
+            .animation(AndyMotion.settle, value: store.activeAlerts.map(\.id))
         }
         .task { await store.refreshAlerts() }
         .presentationDetents([.medium, .large])
