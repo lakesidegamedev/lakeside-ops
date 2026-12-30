@@ -13,7 +13,7 @@ struct AndyMarkdown: View {
     var onChoose: ((String) -> Void)? = nil
 
     var body: some View {
-        let blocks = AndyBlockParser.parse(text, streaming: streaming)
+        let blocks = AndyBlockParser.parse(text, streaming: streaming).filter { if case .next = $0 { return false } else { return true } }
         VStack(alignment: .leading, spacing: 13) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 AndyBlockView(block: block, soft: soft && index == blocks.count - 1, onChoose: index == blocks.count - 1 ? onChoose : nil)
@@ -78,8 +78,11 @@ private struct AndyBlockView: View, Equatable {
             AndyChoiceCard(choice: choice, onChoose: onChoose)
         case .people(let rows):
             AndyPeopleCard(rows: rows)
-        case .next(let steps):
-            AndyNextCard(steps: steps, onChoose: onChoose)
+        case .next:
+            // Shown above the message box instead, by AndyFollowUps.
+            EmptyView()
+        case .message(let note):
+            AndyPlayerNoteCard(note: note)
         case .widget(let id):
             AndyWidgetInline(id: id)
         case .pending(let kind):

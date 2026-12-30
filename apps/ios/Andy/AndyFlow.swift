@@ -127,15 +127,11 @@ struct AndyStepLine: View {
 
 /// Keeps the end of the conversation in view until the owner scrolls away.
 struct AndyScrollWatch: ViewModifier {
-    let gap: (CGFloat) -> Void
     let touching: (Bool) -> Void
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
             content
-                .onScrollGeometryChange(for: CGFloat.self) { area in
-                    (area.contentSize.height + area.contentInsets.bottom - area.containerSize.height - area.contentOffset.y).rounded()
-                } action: { _, value in gap(value) }
                 .onScrollPhaseChange { _, phase in
                     touching(phase == .tracking || phase == .interacting || phase == .decelerating)
                 }
@@ -148,7 +144,10 @@ struct AndyScrollWatch: ViewModifier {
 /// Changes many times a second while scrolling, so it is kept out of view state.
 final class AndyScrollMemory {
     var touching = false
-    var gap: CGFloat = 0
+    /// Where the last words end and where the message box begins, on screen.
+    var end: CGFloat = 0
+    var box: CGFloat = 0
+    var gap: CGFloat { end - box }
 }
 
 /// A message just sent leaves the box and springs up into place.

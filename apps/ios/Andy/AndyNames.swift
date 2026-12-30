@@ -341,37 +341,6 @@ struct AndyPeopleCard: View {
     }
 }
 
-/// What Andy can do next, one tap away.
-struct AndyNextCard: View {
-    let steps: [String]
-    let onChoose: ((String) -> Void)?
-
-    var body: some View {
-        if let onChoose {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(steps, id: \.self) { step in
-                    Button {
-                        AndyHaptics.light()
-                        onChoose(step)
-                    } label: {
-                        HStack(spacing: 10) {
-                            Text(step).font(.callout.weight(.medium)).multilineTextAlignment(.leading)
-                            Image(systemName: "arrow.up").font(.caption.weight(.bold)).foregroundStyle(AndyTheme.muted)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 11)
-                        .background(AndyTheme.raised, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("andy-next")
-        }
-    }
-}
-
 /// Everything known about one name, and what can be done with it.
 struct AndyNameSheet: View {
     let name: AndyName

@@ -200,6 +200,21 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons["andy-mic"].waitForExistence(timeout: 5))
     }
 
+    func testAMessageForAPlayerIsSentByATap() {
+        let app = fixtureApp()
+        let composer = any("andy-composer", in: app)
+        composer.tap()
+        composer.typeText("Can they delete the account now?")
+        app.buttons["andy-send"].tap()
+        let send = app.buttons["andy-note-send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Check nobody else is stuck"].waitForExistence(timeout: 5))
+        attach("player-note", app: app)
+        send.tap()
+        XCTAssertTrue(any("andy-note", in: app).staticTexts["Sent"].waitForExistence(timeout: 5))
+        attach("player-note-sent", app: app)
+    }
+
     func testNamesInAReplyOpenTheirCard() {
         for light in [false, true] {
             let app = fixtureApp(light: light)

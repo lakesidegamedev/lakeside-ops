@@ -66,6 +66,26 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertEqual(parts.map { $0.steps.map(\.text) }, [["Checked error reports"], ["Restarted the game", "Tested the fix"]])
     }
 
+    func testAMessageForAPlayerKeepsOneKeyAndFollowUpsAreFound() throws {
+        let text = """
+        Fixed.
+
+        ```message
+        {"to":"Riley Sampleton","text":"Hi Riley."}
+        ```
+
+        ```next
+        ["Check others","Watch it"]
+        ```
+        """
+        XCTAssertEqual(AndyFollowUpState.steps(in: text), ["Check others", "Watch it"])
+        guard case .message(let note) = AndyBlockParser.parse(text)[1] else { return XCTFail("No message") }
+        XCTAssertEqual(note.to, "Riley Sampleton")
+        XCTAssertEqual(note.key, try XCTUnwrap(AndyPlayerNote(.object(["to": .string("Riley Sampleton"), "text": .string("Hi Riley.")]))).key)
+        XCTAssertEqual(note.key.count, 37)
+        XCTAssertNil(AndyPlayerNote(.object(["to": .string("Riley Sampleton")])))
+    }
+
     func testTheWorkingLineSaysWhatHeIsDoing() {
         let at = Date()
         var run = AndyRun(id: "r", threadID: "t", threadTitle: "", status: .running, title: "", startedAt: at, updatedAt: at, progress: [

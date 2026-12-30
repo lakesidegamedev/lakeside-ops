@@ -8,6 +8,7 @@ struct AndyChatView: View {
     /// Following the newest words. Only the owner's own scrolling turns it off.
     @State private var pinned = true
     @State private var scroll = AndyScrollMemory()
+    @StateObject private var followUps = AndyFollowUpState()
     @State private var showNewThread = false
     @State private var showModels = false
 
@@ -46,15 +47,18 @@ struct AndyChatView: View {
                     }
                     if let failure { trouble(failure) }
                     Color.clear.frame(height: 4).id("end")
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY.rounded() } action: {
+                            scroll.end = $0
+                            settle(proxy: proxy)
+                        }
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
             }
             .modifier(AndyScrollWatch(
-                gap: { settle($0, proxy: proxy) },
                 touching: { now in
                     scroll.touching = now
-                    if !now { settle(scroll.gap, proxy: proxy) }
+                    if now { followUps.show() } else { settle(proxy: proxy) }
                 }
             ))
             .defaultScrollAnchor(.bottom)
@@ -73,9 +77,16 @@ struct AndyChatView: View {
                         .accessibilityLabel("Latest")
                         .transition(.scale.combined(with: .opacity))
                     }
+                    AndyFollowUps(state: followUps, drafts: store.drafts, threadID: thread.id) { [store] step in
+                        Task { await store.send(step) }
+                    }
                     AndyComposer(drafts: store.drafts, threadID: thread.id)
                 }
                 .animation(.snappy(duration: 0.2), value: pinned)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY.rounded() } action: {
+                    scroll.box = $0
+                    settle(proxy: proxy)
+                }
             }
             .onChange(of: tail) { _, _ in
                 if #unavailable(iOS 18.0) { proxy.scrollTo("end", anchor: .bottom) }
@@ -86,6 +97,7 @@ struct AndyChatView: View {
                 withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) }
             }
         }
+        .onChange(of: suggested, initial: true) { _, next in followUps.offer(next) }
         .sheet(isPresented: $showModels) { AndyModelPicker().environmentObject(store) }
         .sheet(isPresented: $showNewThread) { AndyNewThreadSheet(parent: thread) }
     }
@@ -108,10 +120,18 @@ struct AndyChatView: View {
         messages.last.map { $0.role == .andy && $0.status == .streaming } ?? false
     }
 
+    /// The newest reply, once he is done with it. Its follow-ups float above the message box.
+    private var suggested: AndyMessage? {
+        guard run == nil, let last = messages.last, last.role == .andy, last.status == .final else { return nil }
+        return last
+    }
+
     /// The view moved, grew or shrank. Stay with the newest words unless the
     /// owner is reading further up.
-    private func settle(_ gap: CGFloat, proxy: ScrollViewProxy) {
-        scroll.gap = gap
+    private func settle(proxy: ScrollViewProxy) {
+        // Before iOS 18 a finger on the screen cannot be told apart from new words arriving.
+        guard #available(iOS 18.0, *) else { return }
+        let gap = scroll.gap
         // At the end counts however he got there: a glide, a shorter reply or the keyboard closing.
         let near = gap < (scroll.touching ? 90 : 40)
         if near || scroll.touching {

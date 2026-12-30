@@ -589,6 +589,16 @@ final class AndyStore: ObservableObject {
         }
     }
 
+    var canMessagePlayers: Bool { client == nil || capabilities.playerMessages }
+    var sentNotes: [String] { UserDefaults.standard.stringArray(forKey: "andy-sent-notes") ?? [] }
+
+    func sendNote(_ note: AndyPlayerNote, text: String) async throws {
+        // Preview only.
+        guard let client else { return }
+        try await client.messagePlayer(note.to, text: text, threadID: selectedThreadID, key: note.key)
+        UserDefaults.standard.set(Array((sentNotes + [note.key]).suffix(200)), forKey: "andy-sent-notes")
+    }
+
     func send(_ text: String, attachments: [String] = [], voice: Bool = false) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard connected, !trimmed.isEmpty || !attachments.isEmpty else { return }
@@ -1727,7 +1737,7 @@ final class AndyStore: ObservableObject {
         let reply = fixtureReply(for: prompt)
         if var list = messages[threadID], let index = list.firstIndex(where: { $0.id == messageID }) {
             list[index].text = reply
-            if prompt.lowercased().contains("alt ring") { list[index].names = Self.fixtureNames }
+            if prompt.lowercased().contains("alt ring") || prompt.lowercased().contains("delete") { list[index].names = Self.fixtureNames }
             list[index].status = .final
             list[index].at = finishedAt
             messages[threadID] = list
@@ -1802,6 +1812,19 @@ final class AndyStore: ObservableObject {
 
             ```next
             ["Pull their login history","Check the banned account"]
+            ```
+            """
+        }
+        if lower.contains("delete") {
+            return """
+            **Riley can delete the account now.** The button was failing because an old sale was still open, and that sale has closed.
+
+            ```message
+            {"to":"Riley Sampleton","reason":"Could not delete the account. It works now.","text":"Hi Riley, it's the studio. Deleting your account failed the other day because of a fault on our side. It's fixed, so you can go ahead whenever you like. Sorry for the trouble."}
+            ```
+
+            ```next
+            ["Check nobody else is stuck","Watch for it for a week"]
             ```
             """
         }

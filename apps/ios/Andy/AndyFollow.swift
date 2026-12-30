@@ -1,0 +1,216 @@
+import CryptoKit
+import LakesideCore
+import SwiftUI
+
+/// What could come next after a reply. Shown for a while, then out of the way,
+/// and back again when the owner scrolls.
+@MainActor
+final class AndyFollowUpState: ObservableObject {
+    static let stay: Duration = .seconds(15)
+    @Published private(set) var steps: [String] = []
+    @Published private(set) var visible = false
+    private var source: String?
+    private var timer: Task<Void, Never>?
+
+    func offer(_ message: AndyMessage?) {
+        guard message?.id != source else { return }
+        source = message?.id
+        timer?.cancel()
+        visible = false
+        steps = message.map { Self.steps(in: $0.text) } ?? []
+        show()
+    }
+
+    func show() {
+        guard !steps.isEmpty else { return }
+        if !visible { visible = true }
+        timer?.cancel()
+        // Someone using VoiceOver needs longer than a glance to reach them.
+        guard !UIAccessibility.isVoiceOverRunning, !AndyMotion.frozen else { return }
+        timer = Task { [weak self] in
+            try? await Task.sleep(for: Self.stay)
+            guard !Task.isCancelled else { return }
+            self?.visible = false
+        }
+    }
+
+    func used() {
+        timer?.cancel()
+        visible = false
+        steps = []
+    }
+
+    nonisolated static func steps(in text: String) -> [String] {
+        for case .next(let steps) in AndyBlockParser.parse(text).reversed() { return steps }
+        return []
+    }
+}
+
+struct AndyFollowUps: View {
+    @ObservedObject var state: AndyFollowUpState
+    @ObservedObject var drafts: AndyDrafts
+    let threadID: String
+    let onChoose: (String) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var shown: Bool { state.visible && drafts[threadID].isEmpty }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if shown {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(state.steps.enumerated()), id: \.element) { index, step in
+                            AndyFollowUpButton(text: step, delay: reduceMotion || AndyMotion.frozen ? 0 : Double(index) * 0.07) {
+                                AndyHaptics.light()
+                                state.used()
+                                onChoose(step)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 3)
+                }
+                .scrollClipDisabled()
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 10)))
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("andy-next")
+            }
+        }
+        .animation(.smooth(duration: 0.4), value: shown)
+    }
+}
+
+private struct AndyFollowUpButton: View {
+    let text: String
+    let delay: Double
+    let action: () -> Void
+    @State private var landed = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(text)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(AndyTheme.text)
+                .lineLimit(1)
+                .padding(.horizontal, 16)
+                .frame(height: 42)
+                .contentShape(Capsule())
+                .andyGlass(radius: 21, interactive: true)
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(landed || delay == 0 ? 1 : 0.86)
+        .opacity(landed || delay == 0 ? 1 : 0)
+        .onAppear { withAnimation(.spring(duration: 0.45, bounce: 0.28).delay(delay)) { landed = true } }
+    }
+}
+
+/// Words Andy has ready for one player.
+struct AndyPlayerNote: Equatable {
+    let to: String
+    let reason: String?
+    let text: String
+
+    init?(_ value: JSONValue) {
+        guard let to = nonempty(value["to"]), let text = nonempty(value["text"]), text.count <= 1800 else { return nil }
+        self.to = to
+        self.text = text
+        reason = nonempty(value["reason"])
+    }
+
+    /// The same card is the same message, however often it is drawn or tapped.
+    var key: String {
+        "note-" + SHA256.hash(data: Data((to + "\n" + text).utf8)).prefix(16).map { String($0 >> 4, radix: 16) + String($0 & 15, radix: 16) }.joined()
+    }
+}
+
+struct AndyPlayerNoteCard: View {
+    enum Stage: Equatable { case ready, sending, sent, failed(String) }
+
+    let note: AndyPlayerNote
+    @EnvironmentObject private var store: AndyStore
+    @Environment(\.andyNames) private var names
+    @State private var text = ""
+    @State private var stage = Stage.ready
+    @State private var editing = false
+    @FocusState private var focused: Bool
+
+    private var person: AndyName? { names.first { $0.name == note.to && $0.round } }
+    private var words: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(spacing: 12) {
+                if let person { AndyFace(name: person, size: 38) }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 7) {
+                        Text(note.to).font(.subheadline.weight(.semibold))
+                        if let discord = person?.discord { AndyDiscordBadge(discord: discord) }
+                    }
+                    if let reason = note.reason {
+                        Text(reason).font(.footnote).foregroundStyle(AndyTheme.muted).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            if editing {
+                TextField("Message", text: $text, axis: .vertical)
+                    .font(.callout)
+                    .lineLimit(2...12)
+                    .focused($focused)
+                    .accessibilityIdentifier("andy-note-text")
+            } else {
+                Text(text.isEmpty ? note.text : text).font(.callout).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+            }
+            if case .failed(let why) = stage { Text(why).font(.footnote).foregroundStyle(AndyTheme.warning).fixedSize(horizontal: false, vertical: true) }
+            HStack(spacing: 9) {
+                if stage == .sent {
+                    Label("Sent", systemImage: "checkmark").font(.subheadline.weight(.semibold)).foregroundStyle(AndyTheme.healthy)
+                        .transition(.scale(scale: 0.8).combined(with: .opacity))
+                } else {
+                    if store.canMessagePlayers {
+                        Button(stage == .sending ? "Sending" : "Send") { send() }
+                            .buttonStyle(AndyPill())
+                            .disabled(stage == .sending || words.isEmpty)
+                            .accessibilityIdentifier("andy-note-send")
+                    }
+                    Button(editing ? "Done" : "Edit") {
+                        withAnimation(.snappy(duration: 0.2)) { editing.toggle() }
+                        focused = editing
+                    }
+                    .buttonStyle(AndyPill(solid: false))
+                    .disabled(stage == .sending)
+                    .accessibilityIdentifier("andy-note-edit")
+                    Button("Copy") {
+                        UIPasteboard.general.string = words
+                        AndyHaptics.light()
+                    }
+                    .buttonStyle(AndyPill(solid: false))
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .andyCard(radius: 22)
+        .animation(.smooth(duration: 0.3), value: stage)
+        .onAppear {
+            if text.isEmpty { text = note.text }
+            if store.sentNotes.contains(note.key) { stage = .sent }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("andy-note")
+    }
+
+    private func send() {
+        editing = false
+        stage = .sending
+        Task {
+            do {
+                try await store.sendNote(note, text: words)
+                AndyHaptics.light()
+                stage = .sent
+            } catch {
+                stage = .failed((error as? AndyAPIError)?.message ?? "This did not send. Try again in a moment.")
+            }
+        }
+    }
+}

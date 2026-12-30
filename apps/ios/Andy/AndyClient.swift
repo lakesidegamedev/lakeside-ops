@@ -80,7 +80,7 @@ final class AndyAPIClient {
         request.httpMethod = method
         request.setValue(accept, forHTTPHeaderField: "Accept")
         request.setValue("Andy (iOS)", forHTTPHeaderField: "User-Agent")
-        request.setValue("people,next,updates", forHTTPHeaderField: "X-Andy-Draws")
+        request.setValue("people,next,updates,message", forHTTPHeaderField: "X-Andy-Draws")
         if let token, !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -250,6 +250,13 @@ final class AndyAPIClient {
                 idempotencyKey: UUID().uuidString
             )
         )
+    }
+
+    /// The key stays the same for one message, so a second tap can never send it twice.
+    func messagePlayer(_ name: String, text: String, threadID: String?, key: String) async throws {
+        var body: [String: JSONValue] = ["to": .string(name), "text": .string(text)]
+        if let threadID { body["threadId"] = .string(threadID) }
+        _ = try await send(makeRequest(path: "/app/v1/player-messages", method: "POST", body: body, idempotencyKey: key))
     }
 
     func steerRun(runID: String, text: String) async throws -> JSONValue {
@@ -471,7 +478,8 @@ enum AndyWire {
             fullAccess: value["fullAccess"].bool,
             attachments: value["attachments"].bool,
             steer: value["steer"].bool,
-            dashboard: value["dashboard"].bool
+            dashboard: value["dashboard"].bool,
+            playerMessages: value["playerMessages"].bool
         )
     }
 

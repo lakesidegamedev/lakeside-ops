@@ -17,8 +17,9 @@ struct AndyCapabilities: Equatable {
     var attachments = false
     var steer = false
     var dashboard = false
+    var playerMessages = false
 
-    static let everything = AndyCapabilities(speech: true, fullAccess: true, attachments: true, steer: true, dashboard: true)
+    static let everything = AndyCapabilities(speech: true, fullAccess: true, attachments: true, steer: true, dashboard: true, playerMessages: true)
 }
 
 /// A photo waiting in the composer. It uploads as soon as it is picked.
