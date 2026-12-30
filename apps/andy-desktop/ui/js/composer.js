@@ -29,7 +29,7 @@ export class Composer {
     this.box = h("textarea", { rows: 1, "aria-label": "Message", spellcheck: "true", maxlength: 32_000, oninput: () => this.typed(), onkeydown: (event) => this.key(event), onpaste: (event) => this.pasted(event) });
     this.plus = h("button.bare.plus", { "aria-label": "Tools", title: "Tools", onclick: () => this.belt() }, icon("plus", 21, 1.6));
     this.trail = h("div.trail");
-    this.strip = h("div.strip");
+    this.strip = h("div.photos");
     this.spill = h("i.spill", { "aria-hidden": "true" });
     this.effort = new EffortPill((now) => { style(this.field, { "--spill": now?.heat ?? 0 }); if (now) this.field.dataset.level = now.id; }, effortSheet);
     this.field = h("div.field.glass", null, this.spill, this.strip, h("div.field-row", null, this.plus, this.box, this.trail));

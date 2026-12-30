@@ -6,7 +6,7 @@ import { chartCard, statsCard } from "./charts.js";
 import { calm, onFrame } from "./motion.js";
 import { face, discordBadge, isPerson, peopleCard, rich } from "./names.js";
 import { copy, openLink, pill, sheet, spinner } from "./parts.js";
-import { closed, inline, isDigit, pace, parse } from "./text.js";
+import { chosenOf, closed, inline, isDigit, pace, parse } from "./text.js";
 import { inlineWidget } from "./widgets.js";
 import { keep, messagePlayer, store } from "./store.js";
 
@@ -41,9 +41,14 @@ function lightbox(url, alt) {
 }
 
 /** A choice Andy needs. Pressing answers it; typing something else always works. */
-function choice(item, choose) {
+function choice(item, choose, answer) {
   const card = h("div.card.choice", null, h("div.strong", null, rich(item.question)));
-  if (!choose) { card.append(h("p.foot.muted", null, item.options.join("  /  "))); return card; }
+  if (!choose) {
+    const chosen = answer == null ? [] : chosenOf(item, answer);
+    for (const option of item.options) { const mine = chosen.includes(option); card.append(h("div.answered", { "data-mine": String(mine) }, icon(mine ? "circle-check" : "circle", 16, 2), h("span.grow", null, option))); }
+    if (answer != null && !chosen.length) card.append(h("p.foot.muted", null, "You answered in your own words."));
+    return card;
+  }
   const picked = new Set();
   const send = pill("Send", () => choose(item.options.filter((o) => picked.has(o)).join(", ")), { wide: true, disabled: true });
   for (const option of item.options) {
@@ -122,7 +127,7 @@ function draw(block, soft, options) {
     case "people": return peopleCard(block.rows, options.names ?? []);
     case "message": return playerNote(block, options.names ?? []);
     case "widget": return inlineWidget(block.id);
-    case "ask": return choice(block, options.choose);
+    case "ask": return choice(block, options.choose, options.answer);
     case "pending": return h("div.waiting.foot.muted", null, spinner(13), PENDING[block.kind] ?? "One moment");
     default: return null;
   }
@@ -134,14 +139,14 @@ export class Words {
     this.node = h("div.words");
     this.parts = [];
   }
-  show(text, { streaming = false, soft = false, names = [], choose = null } = {}) {
+  show(text, { streaming = false, soft = false, names = [], choose = null, answer = null } = {}) {
     const blocks = parse(text, streaming).filter((b) => b.type !== "next");
     const seen = new Set(), last = blocks.length - 1, named = names.map((n) => n.name).join("\n");
     const next = blocks.map((block, index) => {
       const fading = soft && index === last, chooser = index === last && block.type === "ask" ? choose : null;
-      const is = JSON.stringify(block) + fading + Boolean(chooser) + named, known = this.parts[index];
+      const is = JSON.stringify(block) + fading + Boolean(chooser) + named + (block.type === "ask" ? answer : ""), known = this.parts[index];
       if (known?.is === is) return known;
-      return { is, node: draw(block, fading, { names, seen, choose: chooser }) };
+      return { is, node: draw(block, fading, { names, seen, choose: chooser, answer }) };
     });
     this.parts = next;
     arrange(this.node, next.map((p) => p.node));
@@ -188,7 +193,7 @@ export class Reply {
     // Never half of a two part character.
     const code = this.text.charCodeAt(end - 1);
     if (code >= 0xd800 && code < 0xdc00) end++;
-    this.words.show(this.text.slice(0, end), { streaming: !done, soft, names: done ? this.options.names : [], choose: done ? this.options.choose : null });
+    this.words.show(this.text.slice(0, end), { streaming: !done, soft, names: done ? this.options.names : [], choose: done ? this.options.choose : null, answer: this.options.answer });
   }
   end() { this.stop?.(); this.stop = null; }
 }

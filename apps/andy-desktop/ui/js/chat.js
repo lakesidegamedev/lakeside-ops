@@ -34,10 +34,10 @@ class Row {
     this.id = message.id;
   }
   /** Everything this row shows. The same again means nothing to do. */
-  update(message, { before, run, latest }) {
+  update(message, { before, run, latest, answer }) {
     const settled = run && !isActive(run) ? run : null;
-    const is = [message.id, message.text.length, message.text.slice(-24), message.status, message.names?.length ?? 0, settled?.id, settled?.status, settled?.progress?.length, latest, before?.createdAt].join("|");
-    this.now = { message, before, run: settled, latest };
+    const is = [message.id, message.text.length, message.text.slice(-24), message.status, message.names?.length ?? 0, settled?.id, settled?.status, settled?.progress?.length, latest, answer, before?.createdAt].join("|");
+    this.now = { message, before, run: settled, latest, answer };
     this.stale = this.stale || is !== this.is;
     this.is = is;
     if (this.built && this.stale) this.build();
@@ -45,14 +45,14 @@ class Row {
   }
   words(message) { this.reply?.update(message); }
   build() {
-    const { message, before, run, latest } = this.now;
+    const { message, before, run, latest, answer } = this.now;
     this.stale = false;
     this.node.style.height = "";
     if (!this.built) this.node.classList.remove("away");
     this.built = true;
     const time = timeMark(message, before);
     if (message.role === "owner") return void this.node.replaceChildren(...[time, ownerRow(message)].filter(Boolean));
-    const options = { names: message.names ?? [], choose: latest ? (answer) => send(answer) : null };
+    const options = { names: message.names ?? [], choose: latest ? (words) => send(words) : null, answer };
     if (this.reply) this.reply.update(message, options); else this.reply = new Reply(message, options);
     const parts = [time];
     if (run && stepRows(run.progress ?? []).length) parts.push(this.summary(run));
@@ -123,6 +123,7 @@ export class Chat {
     this.id = id;
     this.rows = new Map();
     this.pinned = true;
+    this.began = performance.now();
     this.column = h("div.column", { role: "log", "aria-label": "Conversation" });
     this.scroller = h("div.scroller", { tabindex: "-1" }, this.column);
     this.latest = h("button.round.glass.latest", { "aria-label": "Latest", title: "Latest", onclick: () => this.follow(true) }, icon("down", 17, 2));
@@ -167,7 +168,7 @@ export class Chat {
       let row = this.rows.get(key);
       const fresh = !row;
       if (!row) { row = new Row(message); this.rows.set(key, row); this.watch.observe(row.node); }
-      row.update(message, { before: messages[i - 1], run: message.role === "owner" ? null : runBy(message.runId), latest: i === messages.length - 1 && !run });
+      row.update(message, { before: messages[i - 1], run: message.role === "owner" ? null : runBy(message.runId), latest: i === messages.length - 1 && !run, answer: message.role !== "owner" && messages[i + 1]?.role === "owner" ? messages[i + 1].text : null });
       if (!row.built && (i >= messages.length - 8 || message.status === "streaming")) row.build();
       wanted.push(row.node);
       if (fresh && this.opened && message.pending) { this.pinned = true; launch(row.node.lastChild); } else if (fresh && this.opened && message.role !== "owner") fadeIn(row.node, 0, { duration: 220, easing: "ease-out" });
@@ -239,7 +240,8 @@ export class Chat {
   let() { if (this.gap > 0 || this.scroller.scrollTop > 0) { this.pinned = false; this.stop?.(); this.stop = null; } }
   follow(now) { this.pinned = now; this.latest.hidden = true; this.glide(); }
   glide() {
-    if (!this.opened || calm()) return this.jump();
+    // New words are followed smoothly. Opening a chat, or its history arriving, goes straight to the end.
+    if (!this.opened || calm() || (!this.stop && (this.gap > 500 || performance.now() - this.began < 1500))) return this.jump();
     if (this.stop) return;
     this.stop = onFrame((step) => {
       const gap = this.gap;

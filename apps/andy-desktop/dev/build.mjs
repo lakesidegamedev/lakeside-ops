@@ -13,6 +13,7 @@ await mkdir(out, { recursive: true });
 await build({
   entryPoints: { main: path.join(root, "ui/js/main.js"), quick: path.join(root, "ui/js/quick.js"), app: path.join(root, "ui/css/app.css") },
   outdir: out, bundle: true, splitting: true, format: "esm", minify: !harness, target: ["chrome113", "safari17"], logLevel: "warning",
+  external: ["logos/*"],
   define: { HARNESS: String(harness) },
   alias: harness ? { "#native": path.join(root, "dev/native.js") } : { "#native": path.join(root, "ui/js/native.js") }
 });

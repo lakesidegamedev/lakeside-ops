@@ -330,3 +330,15 @@ export function headline({ moving, waiting, alerts }) {
     : moving ? "Nothing needs you." : "What should we do?";
   return [first, second];
 }
+
+/** The options an answer names. Empty when the owner answered in their own words. */
+export function chosenOf({ options, multi }, answer) {
+  let rest = answer.trim();
+  if (options.includes(rest)) return [rest];
+  const found = [];
+  if (multi) for (const option of options) {
+    if (rest === option) return [...found, option];
+    if (rest.startsWith(option + ", ")) { found.push(option); rest = rest.slice(option.length + 2); }
+  }
+  return [];
+}

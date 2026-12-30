@@ -21,7 +21,7 @@ function rolling(value) {
   let index = 0;
   for (const c of value) {
     if (!isDigit(c) || calm()) { node.append(h("span", { "aria-hidden": "true" }, c)); continue; }
-    const drum = h("span.drum", { "aria-hidden": "true" }, h("span.strip", { style: { "--to": Number(c), transitionDelay: 90 + index++ * 35 + "ms" } }, "0123456789".split("").map((d) => h("span", null, d))));
+    const drum = h("span.drum", { "aria-hidden": "true" }, h("span.wheel", { style: { "--to": Number(c), transitionDelay: 90 + index++ * 35 + "ms" } }, "0123456789".split("").map((d) => h("span", null, d))));
     node.append(drum);
   }
   return node;
