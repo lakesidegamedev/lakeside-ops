@@ -657,7 +657,8 @@ enum AndyWire {
             errorMessage: nonempty(value["error"]["message"]),
             progress: value["progress"].array.compactMap { Self.step($0) },
             approval: value["approval"].object.isEmpty ? nil : Self.approval(value["approval"]),
-            route: Self.route(value["route"])
+            route: Self.route(value["route"]),
+            note: nonempty(value["note"])
         )
     }
 

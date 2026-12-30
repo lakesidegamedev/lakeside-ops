@@ -420,7 +420,11 @@ enum AndyStepWords {
         "Rendering": "Made", "Drawing": "Drew", "Inspecting": "Inspected", "Closing": "Closed", "Updating": "Updated",
         "Escalating": "Escalated", "Capturing": "Captured", "Launching": "Launched", "Clicking": "Clicked",
         "Typing": "Typed", "Sending": "Sent", "Scrolling": "Scrolled", "Controlling": "Used", "Working": "Worked",
-        "Finding": "Found", "Using": "Used", "Waiting": "Waited", "Looking": "Looked"
+        "Finding": "Found", "Using": "Used", "Waiting": "Waited", "Looking": "Looked", "Asking": "Asked",
+        "Building": "Built", "Cleaning": "Cleaned", "Collecting": "Collected", "Comparing": "Compared",
+        "Confirming": "Confirmed", "Counting": "Counted", "Fixing": "Fixed", "Marking": "Marked",
+        "Restarting": "Restarted", "Reviewing": "Reviewed", "Saving": "Saved", "Setting": "Set",
+        "Testing": "Tested", "Writing": "Wrote"
     ]
 
     static func finished(_ label: String, failed: Bool) -> String {

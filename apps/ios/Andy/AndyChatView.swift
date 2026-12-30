@@ -104,10 +104,13 @@ struct AndyChatView: View {
     /// owner is reading further up.
     private func settle(_ gap: CGFloat, proxy: ScrollViewProxy) {
         scroll.gap = gap
-        if scroll.touching {
-            let near = gap < 90
+        // At the end counts however he got there: a glide, a shorter reply or the keyboard closing.
+        let near = gap < (scroll.touching ? 90 : 40)
+        if near || scroll.touching {
             if pinned != near { pinned = near }
-        } else if pinned, gap > 3 {
+        }
+        if scroll.touching { return }
+        if pinned, gap > 3 {
             withAnimation(.smooth(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) }
         }
     }
@@ -208,7 +211,7 @@ struct AndyChatView: View {
         switch run.status {
         case .waiting: return "Needs your answer"
         case .stopping: return "Stopping"
-        default: return run.progress.last { $0.state == .running }?.label ?? "Working"
+        default: return "Working"
         }
     }
 
@@ -307,8 +310,7 @@ struct AndyWorking: View {
     var model: String?
     var candidates: [String] = []
 
-    private var current: AndyProgressStep? { run.progress.last { $0.state == .running } }
-    private var label: String { current?.label ?? (run.status == .stopping ? "Stopping" : "Thinking") }
+    private var label: String { run.doing }
 
     /// Nothing to report beyond thinking.
     static func idle(_ run: AndyRun) -> Bool {
@@ -318,11 +320,12 @@ struct AndyWorking: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             AndyStepList(steps: run.progress, collapsed: 3, live: true)
-            HStack(spacing: 10) {
-                AndySpinner(size: 17)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                AndySpinner(size: 17).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
                 AndyShimmerText(text: label)
                     .font(.subheadline)
-                    .lineLimit(2)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
                     .id(label)
                     .transition(.blurReplace)
                 AndyElapsed(since: run.startedAt).font(.footnote).foregroundStyle(AndyTheme.muted)

@@ -147,7 +147,7 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(model.waitForExistence(timeout: 5))
         model.tap()
         app.buttons["andy-sheet-done"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["grok-4.7"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Grok 4.7"].firstMatch.waitForExistence(timeout: 5))
         attach("model-in-chat", app: app)
         app.buttons["andy-thread-menu"].tap()
         XCTAssertTrue(app.buttons["andy-menu-model"].waitForExistence(timeout: 5))
@@ -165,6 +165,18 @@ final class LaunchTests: XCTestCase {
         attach("typing", app: app)
         XCTAssertLessThan(last.frame.maxY, composer.frame.minY)
         XCTAssertFalse(app.buttons["Latest"].exists)
+    }
+
+    func testTheDownArrowLeavesOnceYouAreAtTheEnd() {
+        let app = fixtureApp()
+        open("thr_brief", in: app)
+        XCTAssertTrue(app.buttons["Go through tickets"].waitForExistence(timeout: 5))
+        let latest = app.buttons["Latest"]
+        for _ in 0..<3 where !latest.exists { app.swipeDown() }
+        XCTAssertTrue(latest.waitForExistence(timeout: 5))
+        for _ in 0..<6 where latest.exists { app.swipeUp(velocity: .fast) }
+        XCTAssertTrue(latest.waitForNonExistence(timeout: 5))
+        attach("at-the-end", app: app)
     }
 
     func testCommandsFilterAsYouType() {

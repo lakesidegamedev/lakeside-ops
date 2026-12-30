@@ -2090,6 +2090,9 @@ final class AndyStore: ObservableObject {
                 }
             }
             runs[index].updatedAt = eventAt
+        case "run.note":
+            guard let note = nonempty(data["note"]), let index = runs.firstIndex(where: { $0.id == runID }) else { break }
+            runs[index].note = note
         case "approval.requested":
             guard let approval = AndyWire.approval(data["approval"]),
                   let index = runs.firstIndex(where: { $0.id == runID }) else { break }
@@ -2369,7 +2372,8 @@ final class AndyStore: ObservableObject {
                     AndyProgressStep(id: "step_turn_2", label: "Checking the worker log", state: .running, at: ago(minutes: 0))
                 ],
                 approval: nil,
-                route: AndyRoute(level: .high, model: "gemini-4-hydrogen")
+                route: AndyRoute(level: .high, model: "gemini-4-hydrogen"),
+                note: "Checking what stopped the last turn before it finished…"
             ),
             AndyRun(
                 id: "run_waiting",

@@ -464,6 +464,14 @@ struct AndyRun: Identifiable, Equatable {
     var progress: [AndyProgressStep]
     var approval: AndyApproval? = nil
     var route: AndyRoute? = nil
+    /// One plain sentence on what Andy is doing right now, renewed as he works.
+    var note: String? = nil
+
+    /// What to show while he works.
+    var doing: String {
+        if status == .stopping { return "Stopping…" }
+        return note ?? progress.last { $0.state == .running && !AndyStepWords.isFiller($0.label) }.map { $0.label + "…" } ?? "Reading your message…"
+    }
 }
 
 struct AndyConnection: Equatable {

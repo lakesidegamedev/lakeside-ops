@@ -86,7 +86,7 @@ struct AndyVoiceView: View {
         switch voice.state {
         case .off, .starting: return "Starting"
         case .listening: return "Listening"
-        case .thinking: return store.currentRun?.progress.last { $0.state == .running }?.label ?? "Thinking"
+        case .thinking: return store.currentRun?.doing ?? "Reading your message…"
         case .speaking: return "Talk any time"
         }
     }

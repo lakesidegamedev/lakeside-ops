@@ -54,6 +54,20 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertEqual(rows.map(\.count), [1, 2])
     }
 
+    func testTheWorkingLineSaysWhatHeIsDoing() {
+        let at = Date()
+        var run = AndyRun(id: "r", threadID: "t", threadTitle: "", status: .running, title: "", startedAt: at, updatedAt: at, progress: [
+            AndyProgressStep(id: "a", label: "Thinking", state: .running, at: at)
+        ])
+        XCTAssertEqual(run.doing, "Reading your message…")
+        run.progress.append(AndyProgressStep(id: "b", label: "Checking error reports", state: .running, at: at))
+        XCTAssertEqual(run.doing, "Checking error reports…")
+        run.note = "Checking which problems are still happening…"
+        XCTAssertEqual(run.doing, "Checking which problems are still happening…")
+        run.status = .stopping
+        XCTAssertEqual(run.doing, "Stopping…")
+    }
+
     func testAReplyThatWasNotWatchedShowsAtOnce() {
         XCTAssertEqual(AndyPacer("Done.", streaming: false).shown, "Done.")
     }

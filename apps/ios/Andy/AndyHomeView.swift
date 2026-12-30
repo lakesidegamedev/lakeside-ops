@@ -86,7 +86,7 @@ struct AndyHomeView: View {
                 } action: { store.review(approval) }
             }
             ForEach(running) { run in
-                row(ring: run.status, title: threadTitle(run.threadID, else: run.title), detail: run.progress.last { $0.state == .running }?.label ?? "Working", identifier: "andy-home-run-\(run.id)") {
+                row(ring: run.status, title: threadTitle(run.threadID, else: run.title), detail: run.doing, identifier: "andy-home-run-\(run.id)") {
                     AndyElapsed(since: run.startedAt).font(.footnote).foregroundStyle(AndyTheme.muted)
                 } action: { store.openRun(run) }
             }
