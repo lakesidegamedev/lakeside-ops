@@ -1,3 +1,4 @@
+import LakesideCore
 import SwiftUI
 
 /// A side thread Andy offers in the main chat, before it exists.
