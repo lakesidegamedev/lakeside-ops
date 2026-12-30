@@ -108,7 +108,7 @@ jobs:
     defaults:
       run:
         working-directory: apps/ios
-    timeout-minutes: 25
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - name: Use an Xcode with the iOS 26 SDK
@@ -146,7 +146,7 @@ jobs:
     defaults:
       run:
         working-directory: apps/ios
-    timeout-minutes: 30
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - name: Use an Xcode with the iOS 26 SDK
