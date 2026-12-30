@@ -5,8 +5,11 @@ struct AndyChatView: View {
     @EnvironmentObject private var store: AndyStore
     @EnvironmentObject private var desktop: AndyDesktop
     let thread: AndyThread
-    @State private var atBottom = true
+    /// Following the newest words. Only the owner's own scrolling turns it off.
+    @State private var pinned = true
+    @State private var scroll = AndyScrollMemory()
     @State private var showNewThread = false
+    @State private var showModels = false
 
     private var run: AndyRun? { store.activeRun(in: thread.id) }
     private var messages: [AndyMessage] {
@@ -34,39 +37,36 @@ struct AndyChatView: View {
                     }
                     if store.showsDesktop(in: thread.id) { AndyDesktopInline(threadID: thread.id).padding(.horizontal, -8) }
                     if let run {
-                        if run.status != .waiting { AndyWorking(run: run) }
+                        if run.status != .waiting, !(writing && AndyWorking.idle(run)) {
+                            AndyWorking(run: run).transition(.opacity)
+                        }
                         if let approval = run.approval, approval.status == .pending {
                             AndyApprovalCard(approval: approval).padding(.horizontal, -6)
                         }
                     }
                     if let failure { trouble(failure) }
-                    Color.clear.frame(height: 1).id("end")
+                    Color.clear.frame(height: 4).id("end")
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
-                .padding(.bottom, 12)
-                .background {
-                    GeometryReader { area in
-                        Color.clear.preference(key: AndyBottomKey.self, value: area.frame(in: .named("andy-chat")).maxY)
-                    }
-                }
             }
-            .coordinateSpace(name: "andy-chat")
+            .modifier(AndyScrollWatch(
+                gap: { settle($0, proxy: proxy) },
+                touching: { now in
+                    scroll.touching = now
+                    if !now { settle(scroll.gap, proxy: proxy) }
+                }
+            ))
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
-            .background {
-                GeometryReader { area in
-                    Color.clear.onPreferenceChange(AndyBottomKey.self) { bottom in
-                        let near = bottom < area.size.height + 140
-                        Task { @MainActor in if atBottom != near { atBottom = near } }
-                    }
-                }
-            }
             .safeAreaInset(edge: .top, spacing: 0) { header }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 10) {
-                    if !atBottom {
-                        Button { withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) } } label: {
+                    if !pinned {
+                        Button {
+                            pinned = true
+                            withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) }
+                        } label: {
                             Image(systemName: "arrow.down").font(.system(size: 15, weight: .medium)).frame(width: 40, height: 40).andyGlass(radius: 20, interactive: true)
                         }
                         .buttonStyle(.plain)
@@ -75,14 +75,36 @@ struct AndyChatView: View {
                     }
                     AndyComposer(drafts: store.drafts, threadID: thread.id)
                 }
-                .animation(.snappy(duration: 0.2), value: atBottom)
+                .animation(.snappy(duration: 0.2), value: pinned)
             }
-            .onChange(of: tail) { _, _ in if atBottom { proxy.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: tail) { _, _ in
+                if #unavailable(iOS 18.0) { proxy.scrollTo("end", anchor: .bottom) }
+            }
             .onChange(of: messages.last?.id) { _, _ in
-                if messages.last?.role == .owner { withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) } }
+                guard messages.last?.role == .owner else { return }
+                pinned = true
+                withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) }
             }
         }
+        .sheet(isPresented: $showModels) { AndyModelPicker().environmentObject(store) }
         .sheet(isPresented: $showNewThread) { AndyNewThreadSheet(parent: thread) }
+    }
+
+    /// Andy's words are on their way, which says enough on its own.
+    private var writing: Bool {
+        messages.last.map { $0.role == .andy && $0.status == .streaming } ?? false
+    }
+
+    /// The view moved, grew or shrank. Stay with the newest words unless the
+    /// owner is reading further up.
+    private func settle(_ gap: CGFloat, proxy: ScrollViewProxy) {
+        scroll.gap = gap
+        if scroll.touching {
+            let near = gap < 90
+            if pinned != near { pinned = near }
+        } else if pinned, gap > 3 {
+            withAnimation(.smooth(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) }
+        }
     }
 
     /// A run that ended without a word still has to say why.
@@ -125,6 +147,12 @@ struct AndyChatView: View {
                 AndyRoundButton(symbol: "line.3.horizontal", label: "Threads", identifier: "andy-threads") { store.panel = .threads }
                 Spacer(minLength: 0)
                 Menu {
+                    Button { showModels = true } label: {
+                        Label("Model", systemImage: "cpu")
+                        Text(modelName)
+                    }
+                    .accessibilityIdentifier("andy-menu-model")
+                    Divider()
                     Button("Rename", systemImage: "pencil") {
                         store.drafts[thread.id] = "/title "
                         store.focusComposerToken += 1
@@ -138,10 +166,10 @@ struct AndyChatView: View {
                     Button("Archive", systemImage: "archivebox", role: .destructive) { Task { await store.archiveThread(thread.id) } }
                 } label: {
                     HStack(spacing: 6) {
-                        AndyOrb(size: 38, energy: run == nil ? 0 : 0.7, warm: run?.status == .waiting ? 1 : 0, alive: run != nil)
+                        AndyOrb(size: 38, energy: run == nil ? 0 : run?.status == .waiting ? 0.35 : 0.85, warm: run?.status == .waiting ? 1 : 0, alive: run != nil)
                         VStack(alignment: .leading, spacing: 0) {
                             Text(thread.title.isEmpty ? "New conversation" : thread.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                            Text(status).font(.caption2).foregroundStyle(AndyTheme.muted).lineLimit(1)
+                            AndyShimmerText(text: status, active: run != nil && run?.status != .waiting).font(.caption2).lineLimit(1)
                                 .accessibilityIdentifier("andy-connection-mode")
                         }
                         Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(AndyTheme.muted).padding(.leading, 3)
@@ -166,12 +194,11 @@ struct AndyChatView: View {
         .background { AndyHeaderFade() }
     }
 
+    private var modelName: String { thread.model.map(AndyFormat.model) ?? "Default model" }
+
     private var status: String {
         guard let run else {
-            var parts = [String]()
-            if thread.fullAccess { parts.append("Full access") }
-            if let model = thread.model { parts.append(AndyFormat.model(model)) }
-            return parts.isEmpty ? "Ready" : parts.joined(separator: ", ")
+            return thread.fullAccess ? modelName + ", full access" : modelName
         }
         switch run.status {
         case .waiting: return "Needs your answer"
@@ -250,11 +277,6 @@ struct AndyChatView: View {
     }
 }
 
-private struct AndyBottomKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
-}
-
 /// Text fades out under the floating buttons instead of colliding with them.
 struct AndyHeaderFade: View {
     var body: some View {
@@ -278,19 +300,27 @@ struct AndyWorking: View {
     let run: AndyRun
 
     private var current: AndyProgressStep? { run.progress.last { $0.state == .running } }
-    private var done: [AndyProgressStep] { run.progress.filter { $0.state == .done || $0.state == .failed } }
+    private var label: String { current?.label ?? (run.status == .stopping ? "Stopping" : "Thinking") }
+
+    /// Nothing to report beyond thinking.
+    static func idle(_ run: AndyRun) -> Bool {
+        run.status != .stopping && (run.progress.last { $0.state == .running }.map { AndyStepWords.isFiller($0.label) } ?? true)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            AndyStepList(steps: done, collapsed: 3)
-            HStack(spacing: 11) {
+            AndyStepList(steps: run.progress, collapsed: 3, live: true)
+            HStack(spacing: 10) {
                 AndySpinner(size: 17)
-                AndyShimmerText(text: current?.label ?? (run.status == .stopping ? "Stopping" : "Thinking"))
+                AndyShimmerText(text: label)
                     .font(.subheadline)
                     .lineLimit(2)
+                    .id(label)
+                    .transition(.blurReplace)
                 AndyElapsed(since: run.startedAt).font(.footnote).foregroundStyle(AndyTheme.muted)
             }
         }
+        .animation(.smooth(duration: 0.35), value: label)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("andy-working")
     }
@@ -299,29 +329,26 @@ struct AndyWorking: View {
 struct AndyStepList: View {
     let steps: [AndyProgressStep]
     var collapsed = 3
+    var live = false
     @State private var expanded = false
 
     var body: some View {
-        let hidden = expanded ? 0 : max(0, steps.count - collapsed)
+        let rows = AndyStepRow.rows(steps)
+        let hidden = expanded ? 0 : max(0, rows.count - collapsed)
         VStack(alignment: .leading, spacing: 7) {
             if hidden > 0 {
                 Button { withAnimation(.snappy(duration: 0.2)) { expanded = true } } label: {
                     Text("\(hidden) earlier \(hidden == 1 ? "step" : "steps")")
-                        .font(.footnote).foregroundStyle(AndyTheme.muted).padding(.leading, 26).frame(minHeight: 28).contentShape(Rectangle())
+                        .font(.footnote).foregroundStyle(AndyTheme.muted).contentTransition(.numericText())
+                        .padding(.leading, 27).frame(minHeight: 28).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
-            ForEach(steps.dropFirst(hidden)) { step in
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Image(systemName: step.state == .failed ? "exclamationmark" : step.state == .stopped ? "minus" : "checkmark")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(step.state == .failed ? AndyTheme.danger : AndyTheme.accent)
-                        .frame(width: 16)
-                    Text(step.label).font(.footnote).foregroundStyle(AndyTheme.muted).fixedSize(horizontal: false, vertical: true)
-                }
-                .accessibilityElement(children: .combine)
+            ForEach(rows.dropFirst(hidden)) { row in
+                AndyStepLine(row: row, live: live).transition(.opacity)
             }
         }
+        .animation(live ? .smooth(duration: 0.35) : nil, value: rows)
     }
 }
 
@@ -381,7 +408,7 @@ struct AndyMessageRow: View, Equatable {
 
     private var andy: some View {
         VStack(alignment: .leading, spacing: 11) {
-            if let run, !run.progress.isEmpty {
+            if let run, !AndyStepRow.rows(run.progress).isEmpty {
                 Button { withAnimation(.snappy(duration: 0.22)) { showSteps.toggle() } } label: {
                     HStack(spacing: 6) {
                         Text(summary(run))
@@ -396,7 +423,7 @@ struct AndyMessageRow: View, Equatable {
                 .accessibilityIdentifier("andy-steps")
                 if showSteps { AndyStepList(steps: run.progress, collapsed: 40) }
             }
-            AndyMarkdown(
+            AndyReplyText(
                 text: message.text,
                 streaming: message.status == .streaming,
                 onChoose: latest ? { [store] answer in Task { await store.send(answer) } } : nil
@@ -422,7 +449,7 @@ struct AndyMessageRow: View, Equatable {
     }
 
     private func summary(_ run: AndyRun) -> String {
-        let count = run.progress.count
+        let count = AndyStepRow.rows(run.progress).reduce(0) { $0 + $1.count }
         let steps = "\(count) \(count == 1 ? "step" : "steps")"
         guard let end = run.endedAt else { return steps }
         let seconds = Int(end.timeIntervalSince(run.startedAt))

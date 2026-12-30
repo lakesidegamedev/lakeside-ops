@@ -119,59 +119,40 @@ struct AndyStateRing: View {
     }
 }
 
+/// Words with a slow band of light passing through them while Andy works. Core
+/// Animation moves the band, so it stays smooth while a reply streams in.
 struct AndyShimmerText: View {
     let text: String
     var full: Color = AndyTheme.text
     var dim: Color = AndyTheme.muted
     var active = true
-    @State private var width: CGFloat = 0
-    @State private var onScreen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
-
-    static let period: CGFloat = 220
-    static let duration: Double = 2.2
 
     var body: some View {
-        if !active || reduceMotion {
-            Text(text).foregroundStyle(dim)
-        } else {
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: AndyMotion.frozen || !onScreen || scenePhase != .active)) { context in
-                Text(text).foregroundStyle(style(AndyMotion.phase(context.date, period: Self.duration)))
+        Text(text)
+            .foregroundStyle(dim)
+            .overlay {
+                if active, !reduceMotion, !AndyMotion.frozen { AndySweep(text: text, color: full).id(text) }
             }
-            .background {
-                GeometryReader { geometry in
-                    Color.clear
-                        .onAppear { width = geometry.size.width }
-                        .onChange(of: geometry.size.width) { _, next in width = next }
-                }
-            }
-            .onAppear { onScreen = true }
-            .onDisappear { onScreen = false }
-        }
     }
+}
 
-    private func style(_ phase: Double) -> AnyShapeStyle {
-        guard width >= 1 else { return AnyShapeStyle(dim) }
-        return AnyShapeStyle(gradient(phase: phase, width: width))
-    }
+private struct AndySweep: View {
+    let text: String
+    let color: Color
+    @State private var moved = false
 
-    private func gradient(phase: Double, width: CGFloat) -> LinearGradient {
-        let start = CGFloat(phase) * Self.period - Self.period
-        let tiles = max(1, Int(((width - start) / Self.period).rounded(.up)))
-        let span = CGFloat(tiles) * Self.period
-        var stops: [Gradient.Stop] = []
-        for index in 0..<tiles {
-            let base = CGFloat(index) / CGFloat(tiles)
-            stops.append(Gradient.Stop(color: dim, location: base))
-            stops.append(Gradient.Stop(color: full, location: base + 0.5 / CGFloat(tiles)))
+    var body: some View {
+        GeometryReader { area in
+            let band = max(70, area.size.width * 0.7)
+            LinearGradient(colors: [color.opacity(0), color, color.opacity(0)], startPoint: .leading, endPoint: .trailing)
+                .frame(width: band)
+                .offset(x: moved ? area.size.width : -band)
+                .onAppear { withAnimation(.linear(duration: 1.7).repeatForever(autoreverses: false)) { moved = true } }
         }
-        stops.append(Gradient.Stop(color: dim, location: 1))
-        return LinearGradient(
-            stops: stops,
-            startPoint: UnitPoint(x: start / width, y: 0.5),
-            endPoint: UnitPoint(x: (start + span) / width, y: 0.5)
-        )
+        .mask(alignment: .topLeading) { Text(text) }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

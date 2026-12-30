@@ -172,6 +172,13 @@ final class AndyVoice: NSObject, ObservableObject {
             engine.attach(player)
             engine.connect(player, to: engine.mainMixerNode, format: playFormat)
             wired = true
+            player.installTap(onBus: 0, bufferSize: 1024, format: nil) { @Sendable [weak self] buffer, _ in
+                let loudness = AndyVoice.loudness(buffer, gain: 6)
+                Task { @MainActor [weak self] in
+                    guard let self, self.state == .speaking else { return }
+                    self.level = max(loudness, self.level * 0.8)
+                }
+            }
             NotificationCenter.default.addObserver(self, selector: #selector(engineChanged), name: .AVAudioEngineConfigurationChange, object: engine)
             NotificationCenter.default.addObserver(self, selector: #selector(interrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil)
         }
@@ -196,12 +203,17 @@ final class AndyVoice: NSObject, ObservableObject {
                   let target = copy.floatChannelData?[0] else { return }
             copy.frameLength = buffer.frameLength
             target.update(from: source, count: Int(buffer.frameLength))
-            var sum: Float = 0
-            for index in 0..<Int(buffer.frameLength) { sum += source[index] * source[index] }
-            let loudness = min(1, Double((sum / Float(buffer.frameLength)).squareRoot()) * 11)
+            let loudness = AndyVoice.loudness(buffer, gain: 11)
             Task { @MainActor [weak self] in self?.hear(copy, loudness: loudness) }
         }
         tapped = true
+    }
+
+    nonisolated private static func loudness(_ buffer: AVAudioPCMBuffer, gain: Double) -> Double {
+        guard let source = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return 0 }
+        var sum: Float = 0
+        for index in 0..<Int(buffer.frameLength) { sum += source[index] * source[index] }
+        return min(1, Double((sum / Float(buffer.frameLength)).squareRoot()) * gain)
     }
 
     private func hear(_ buffer: AVAudioPCMBuffer, loudness: Double) {
@@ -325,7 +337,7 @@ final class AndyVoice: NSObject, ObservableObject {
                 try? await Task.sleep(for: .milliseconds(120))
                 guard let self, self.active else { return }
                 if self.state == .speaking {
-                    self.level = self.player.isPlaying ? 0.35 + 0.3 * abs(sin(Date().timeIntervalSinceReferenceDate * 5.1)) : self.level * 0.8
+                    if !self.player.isPlaying { self.level *= 0.8 }
                 } else {
                     self.level *= 0.9
                 }

@@ -106,4 +106,24 @@ final class AndyBlockTests: XCTestCase {
         XCTAssertEqual(glance.items.first?.title, "Release")
         XCTAssertEqual(glance.headline, "One needs you")
     }
+
+    func testHalfWrittenMarksNeverShow() {
+        XCTAssertEqual(AndyLoose.closed("This is **bo"), "This is **bo**")
+        XCTAssertEqual(AndyLoose.closed("This is **"), "This is ")
+        XCTAssertEqual(AndyLoose.closed("This is **bold*"), "This is **bold**")
+        XCTAssertEqual(AndyLoose.closed("This is **bold** and"), "This is **bold** and")
+        XCTAssertEqual(AndyLoose.closed("**two "), "**two** ")
+        XCTAssertEqual(AndyLoose.closed("Run `npm te"), "Run `npm te`")
+        XCTAssertEqual(AndyLoose.closed("See [the pull"), "See the pull")
+        XCTAssertEqual(AndyLoose.closed("See [the pull](https://exa"), "See the pull")
+        XCTAssertEqual(AndyLoose.closed("See [it](https://a.b)"), "See [it](https://a.b)")
+    }
+
+    func testRepliesCatchUpWithoutStalling() {
+        XCTAssertEqual(AndyPace.step(waiting: 0), 0)
+        XCTAssertEqual(AndyPace.step(waiting: 1), 1)
+        var waiting = 400, frames = 0
+        while waiting > 0 { waiting -= AndyPace.step(waiting: waiting); frames += 1 }
+        XCTAssertLessThan(frames, 45)
+    }
 }

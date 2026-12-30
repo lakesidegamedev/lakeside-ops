@@ -35,6 +35,29 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertFalse(store.activeAlerts.contains { $0.id == first.id })
     }
 
+    func testClearingAlertsEmptiesTheList() async {
+        let store = fixtures()
+        await store.clearAlerts()
+        XCTAssertEqual(store.alertCount, 0)
+    }
+
+    func testFinishedStepsReadAsDoneAndRepeatsJoin() {
+        let at = Date()
+        let rows = AndyStepRow.rows([
+            AndyProgressStep(id: "a", label: "Running a host command", state: .failed, at: at),
+            AndyProgressStep(id: "b", label: "Running a host command", state: .done, at: at),
+            AndyProgressStep(id: "c", label: "Running a host command", state: .done, at: at),
+            AndyProgressStep(id: "d", label: "Thinking", state: .done, at: at),
+            AndyProgressStep(id: "e", label: "Reading source files", state: .running, at: at)
+        ])
+        XCTAssertEqual(rows.map(\.text), ["Tried running a host command", "Ran a host command"])
+        XCTAssertEqual(rows.map(\.count), [1, 2])
+    }
+
+    func testAReplyThatWasNotWatchedShowsAtOnce() {
+        XCTAssertEqual(AndyPacer("Done.", streaming: false).shown, "Done.")
+    }
+
     func testAskAndyStartsAFreshConversationWhenCurrentThreadIsBusy() {
         let store = fixtures()
         let original = store.selectedThreadID
