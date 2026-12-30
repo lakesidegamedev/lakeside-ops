@@ -91,8 +91,12 @@ struct AndyChatView: View {
             .onChange(of: tail) { _, _ in
                 if #unavailable(iOS 18.0) { proxy.scrollTo("end", anchor: .bottom) }
             }
-            .onChange(of: messages.last?.id) { _, _ in
-                guard messages.last?.role == .owner else { return }
+            // The history arrived, or older messages were added above it.
+            .onChange(of: messages.first?.id) { _, _ in
+                if pinned, !scroll.touching { jump(proxy) }
+            }
+            .onChange(of: messages.last?.id) { old, _ in
+                guard old != nil, messages.last?.role == .owner else { return }
                 pinned = true
                 withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) }
             }
@@ -139,8 +143,19 @@ struct AndyChatView: View {
         }
         if scroll.touching { return }
         if pinned, gap > 3 {
-            withAnimation(.smooth(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) }
+            if scroll.glides() {
+                withAnimation(.smooth(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) }
+            } else {
+                jump(proxy)
+            }
         }
+    }
+
+    /// To the newest words at once, with nothing scrolling past.
+    private func jump(_ proxy: ScrollViewProxy) {
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { proxy.scrollTo("end", anchor: .bottom) }
     }
 
     /// A run that ended without a word still has to say why.

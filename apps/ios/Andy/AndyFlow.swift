@@ -148,6 +148,10 @@ final class AndyScrollMemory {
     var end: CGFloat = 0
     var box: CGFloat = 0
     var gap: CGFloat { end - box }
+    var opened = Date()
+
+    /// New words are followed smoothly. Opening a chat, or its history arriving, goes straight to the end.
+    func glides(at now: Date = Date()) -> Bool { gap < 500 && now.timeIntervalSince(opened) > 1.5 }
 }
 
 /// A message just sent leaves the box and springs up into place.

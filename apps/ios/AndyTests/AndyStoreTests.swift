@@ -461,4 +461,16 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertEqual(AndyWidgetGrid.rows([.small, .small, .medium, .small, .large, .small, .small, .small]), [[0, 1], [2], [3], [4], [5, 6], [7]])
         XCTAssertEqual(AndyBlockParser.parse("```widget\n{\"id\":\"wid_players\"}\n```"), [.widget("wid_players")])
     }
+
+    func testOpeningAChatGoesStraightToTheEnd() {
+        let scroll = AndyScrollMemory()
+        let opened = Date(timeIntervalSince1970: 1_000)
+        scroll.opened = opened
+        scroll.box = 700
+        scroll.end = 760
+        XCTAssertFalse(scroll.glides(at: opened.addingTimeInterval(0.4)))
+        XCTAssertTrue(scroll.glides(at: opened.addingTimeInterval(3)))
+        scroll.end = 9_000
+        XCTAssertFalse(scroll.glides(at: opened.addingTimeInterval(3)))
+    }
 }
