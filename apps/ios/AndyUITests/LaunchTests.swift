@@ -77,6 +77,18 @@ final class LaunchTests: XCTestCase {
         for section in ["plans", "requests", "people"] { XCTAssertTrue(app.staticTexts["andy-settings-\(section)"].waitForExistence(timeout: 5), section) }
         XCTAssertTrue(app.staticTexts["Preview data. No server is connected."].exists)
         attach("settings", app: app)
+        // The rows of a plan and a person open in place.
+        let plan = any("andy-plan-claude", in: app), person = any("andy-access-person-usr_sample", in: app)
+        for _ in 0..<4 where !plan.isHittable { app.swipeUp() }
+        plan.tap()
+        XCTAssertTrue(app.staticTexts["Tokens a day"].waitForExistence(timeout: 5))
+        attach("settings-plans", app: app)
+        for _ in 0..<5 where !person.isHittable { app.swipeUp() }
+        attach("settings-requests", app: app)
+        person.tap()
+        XCTAssertTrue(app.buttons["New pairing code"].waitForExistence(timeout: 5))
+        app.swipeUp()
+        attach("settings-people", app: app)
     }
 
     func testAlertsAreOneTapFromHome() {
