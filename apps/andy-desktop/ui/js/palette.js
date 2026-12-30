@@ -28,7 +28,7 @@ export function palette() {
     let items = [], at = 0, files = [], round = 0;
     const go = (title, sign, act, note, group = "Go to") => ({ title, sign, act, note, group });
     const places = [
-      go("New conversation", "compose", () => goHome(true)), go("Dashboard", "dashboard", () => goTo("dashboard")), go("All work", "activity", activitySheet), go("Alerts", "bell", alertsSheet),
+      go("New conversation", "compose", () => goHome(true)), go("Workboard", "board", () => goTo("board")), go("Dashboard", "dashboard", () => goTo("dashboard")), go("All work", "activity", activitySheet), go("Alerts", "bell", alertsSheet),
       go("Code", "code", () => shout("open-pane", "code")), go("Localhost", "globe", () => shout("open-pane", "preview")), go("His screen", "monitor", () => shout("open-pane", "screen")),
       go("Model", "cpu", modelSheet), go("Effort", "gauge", effortSheet), go("Open a folder", "folder", () => shout("menu", { id: "folder" })), go("Settings", "settings", () => settingsSheet()), go("Studio tools", "plug", () => settingsSheet("tools"))
     ];

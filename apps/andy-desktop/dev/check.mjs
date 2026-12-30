@@ -73,6 +73,35 @@ await check("approving settles it", {}, async (p) => {
   await p.click('.approval .pill:has-text("Approve merge")');
   await p.waitForSelector(".settled[data-status=approved]");
 });
+await check("the workboard shows every decision, where it was, and who made it", {}, async (p) => {
+  await p.click('[data-go="Workboard"]');
+  await p.waitForSelector(".board .approval");
+  assert.equal(await p.locator(".board .discord-place").count(), 2);
+  assert.match(await p.textContent(".decided"), /Approved by Morgan Testwell on Discord/);
+  assert.equal(await p.locator(".board .approval .face").count(), 2);
+  await p.click('.board-acts .pill:has-text("Who can see it")');
+  await p.click('.person:has-text("Riley")');
+  await p.click('.sheet .pill:has-text("Save")');
+  await p.waitForFunction(() => document.querySelectorAll(".board .approval .face").length === 3);
+  if (process.env.SHOT) { await pause(900); await p.screenshot({ path: process.env.SHOT }); }
+  await p.click('.board .approval .pill:has-text("Approve")');
+  await p.waitForFunction(() => !document.querySelector(".board .approval"));
+});
+await check("people talk in a shared thread", {}, async (p) => {
+  await p.click('[data-go="Workboard"]');
+  await p.click(".shared-row");
+  await p.waitForSelector(".posts .post >> nth=1");
+  await p.fill(".shared textarea", "Thanks, merging it.");
+  if (process.env.SHOT) { await pause(500); await p.screenshot({ path: process.env.SHOT + ".thread.png" }); }
+  await p.keyboard.press("Enter");
+  await p.waitForSelector('.post[data-mine="true"]:has-text("Thanks, merging it.")');
+  await p.click('.shared .pill:has-text("Close")');
+  await p.click('.board-head .pill:has-text("New")');
+  await p.fill('.sheet input[aria-label="Title"]', "Banner colours");
+  await p.click('.person:has-text("Morgan")');
+  await p.click('.sheet .pill:has-text("Start")');
+  await p.waitForSelector('.shared h3:has-text("Banner colours")');
+});
 await check("dismissed alerts stay gone", {}, async (p) => {
   await p.click(".home-row.thin");
   await p.click('.pill:has-text("Clear all")');

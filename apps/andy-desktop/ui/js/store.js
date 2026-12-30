@@ -18,7 +18,7 @@ export const level = (id) => LEVELS.find((l) => l.id === id) ?? null;
 
 export const store = {
   boot: null, me: null, can: {}, threads: [], runs: [], messages: new Map(), drafts: new Map(), queued: new Map(),
-  widgets: [], widgetsLoaded: false, refreshing: new Set(), alerts: [], commands: [], providers: [], levels: [],
+  board: null, boardMissing: false, widgets: [], widgetsLoaded: false, refreshing: new Set(), alerts: [], commands: [], providers: [], levels: [],
   local: [], selected: null, page: "home", options: { model: null, effort: null, fullAccess: false },
   offline: false, returned: false, error: null, kept: {}, cache: {}, photos: new Map()
 };
@@ -156,6 +156,8 @@ export async function load() {
     store.can = me.value.capabilities ?? {};
     tell("me", "threads");
     if (store.can.dashboard) loadWidgets();
+    // Someone else's computer has the Workboard and nothing else.
+    if (guest()) { goTo("board"); store.offline = false; store.error = null; tell("notice"); }
   } else if (me.reason?.status !== 401) fail(me.reason);
   if (store.selected) loadMessages(store.selected);
 }
@@ -172,7 +174,8 @@ async function overview() {
     takeRuns(runs.items ?? []);
     tell("threads", "runs");
     remember();
-  } catch (error) { fail(error); }
+    loadBoard();
+  } catch (error) { if (error?.status !== 404) fail(error); }
 }
 
 function takeRuns(items) {
@@ -195,8 +198,9 @@ export async function refresh() {
   try {
     const runs = await api("GET", "/runs", { query: { status: "recent", limit: 50 } });
     takeRuns(runs.items ?? []);
-  } catch { return; }
+  } catch { if (guest()) loadBoard(); return; }
   loadAlerts();
+  loadBoard();
 }
 
 export async function loadCommands() { try { store.commands = (await api("GET", "/commands")).items ?? []; tell("commands"); } catch { /* The next visit tries again. */ } }
@@ -231,7 +235,7 @@ export async function loadMessages(id) {
 // Going places --------------------------------------------------------------------------------
 
 export function goHome(compose = false) { store.selected = null; store.page = "home"; tell("page"); if (compose) shout("compose"); }
-export function goTo(page) { store.selected = null; store.page = page; tell("page"); if (page === "dashboard") loadWidgets(); }
+export function goTo(page) { store.selected = null; store.page = page; tell("page"); if (page === "dashboard") loadWidgets(); if (page === "board") loadBoard(); }
 export function openThread(id) {
   if (!thread(id)) return;
   store.selected = id;
@@ -559,6 +563,7 @@ export async function decide(approval, choice) {
   const run = runBy(approval.runId);
   try {
     const value = await call("decide", { id: approval.id, choice });
+    loadBoard();
     if (run) {
       run.approval = value.approval ?? { ...approval, status: choice === "reject" ? "rejected" : "approved" };
       if (run.status === "waiting") run.status = "running";
@@ -567,6 +572,25 @@ export async function decide(approval, choice) {
     }
   } catch (error) { if (error?.status === 409) check(approval.runId); throw error; }
 }
+
+/** Everyone but the owner sees the Workboard only. */
+export const guest = () => Boolean(store.me) && !store.can.chat && Boolean(store.can.board);
+
+/** What waits for a decision here: the steps in chats, and whatever only the Workboard has. */
+export const waitingCount = () => new Set([...pendingApprovals().map((a) => a.id), ...(store.board?.decisions ?? []).filter((d) => d.canDecide).map((d) => d.id)]).size;
+export function takeBoard(value) {
+  store.board = value;
+  store.boardMissing = false;
+  tell("board");
+}
+export async function loadBoard() {
+  try {
+    const fresh = await api("GET", "/board");
+    if (JSON.stringify(fresh) !== JSON.stringify(store.board)) { store.board = fresh; store.boardMissing = false; tell("board"); }
+  } catch (error) { if (error?.status === 404 && !store.boardMissing) { store.boardMissing = true; tell("board"); } }
+}
+export const boardThread = (id) => api("GET", `/board/threads/${id}`);
+export async function startShared(body) { const made = await api("POST", "/board/threads", { body }); loadBoard(); return made; }
 
 const clearing = new Set();
 export async function loadAlerts() {

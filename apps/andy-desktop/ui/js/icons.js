@@ -16,7 +16,7 @@ const SET = {
   gauge: Gauge, branch: GitBranch, globe: Globe, home: House, image: Image, key: Key, dashboard: LayoutDashboard, list: List, "list-plus": ListPlus, lock: Lock,
   expand: Maximize2, menu: Menu, chat: MessageCircle, mic: Mic, minus: Minus, monitor: Monitor, moon: Moon, octagon: OctagonAlert, sidebar: PanelLeft,
   pane: PanelRight, pencil: Pencil, play: Play, plug: Plug, plus: Plus, redo: Redo2, refresh: RefreshCw, save: Save, search: Search, send: Send,
-  settings: Settings, sparkle: Sparkle, stop: Square, compose: SquarePen, sun: Sun, target: Target, terminal: Terminal, trash: Trash2, warning: TriangleAlert,
+  board: Users, settings: Settings, sparkle: Sparkle, stop: Square, compose: SquarePen, sun: Sun, target: Target, terminal: Terminal, trash: Trash2, warning: TriangleAlert,
   undo: Undo2, volume: Volume2, wand: WandSparkles, wrench: Wrench, x: X, bolt: Zap, chart: ChartLine, info: Info, history: History, text: AlignLeft
 };
 

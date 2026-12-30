@@ -7,7 +7,7 @@ import { elapsed, menu, stateRing, ticker } from "./parts.js";
 import { activitySheet, settingsSheet } from "./sheets.js";
 import { renameSheet } from "./rename.js";
 import { linkedSheet } from "./chat.js";
-import { archive, fork, goHome, goTo, isActive, on, openThread, pendingApprovals, runOf, store, thread } from "./store.js";
+import { archive, fork, goHome, goTo, guest, isActive, on, openThread, runOf, store, thread, waitingCount } from "./store.js";
 import { ago, doing } from "./text.js";
 import { modelMark } from "./parts.js";
 
@@ -23,12 +23,12 @@ export function threadMenu(id) {
 
 export function sidebar(openPalette) {
   const list = h("nav.threads", { "aria-label": "Conversations" }), rows = new Map(), heads = new Map();
-  const count = h("span.count.number");
+  const count = h("span.count.number"), needed = h("span.count.number.needs");
   const jump = (name, title, act, extra) => h("button.side-row", { onclick: act, "data-go": title }, icon(name, 17), h("span.grow", null, title), extra);
   const node = h("aside.side", null,
     h("div.side-top", { "data-tauri-drag-region": true }),
     h("button.search.side-search", { onclick: openPalette }, icon("search", 15), h("span.grow", null, "Search or go to"), h("kbd", null, store.boot.platform === "macos" ? "Cmd K" : "Ctrl K")),
-    h("div.side-links", null, jump("compose", "New", () => goHome(true)), jump("dashboard", "Dashboard", () => goTo("dashboard"))),
+    h("div.side-links", null, jump("compose", "New", () => goHome(true)), jump("board", "Workboard", () => goTo("board"), needed), jump("dashboard", "Dashboard", () => goTo("dashboard"))),
     list,
     h("div.side-foot", null, jump("activity", "All work", activitySheet, count), jump("settings", "Settings", () => settingsSheet())));
 
@@ -66,13 +66,14 @@ export function sidebar(openPalette) {
     for (const [title, items] of [["Now", live], ["Today", today], ["Earlier", older]]) if (items.length) wanted.push(head(title), ...items.map(row));
     arrange(list, wanted);
     for (const id of rows.keys()) if (!all.some((t) => t.id === id)) rows.delete(id);
-    const busy = store.runs.filter(isActive).length, needs = pendingApprovals().length;
-    say(count, needs ? String(needs) : busy ? String(busy) : "");
-    count.classList.toggle("needs", needs > 0);
-    for (const link of node.querySelectorAll(".side-links .side-row")) link.setAttribute("aria-current", String(link.dataset.go === "Dashboard" ? store.page === "dashboard" : store.page === "home"));
+    const busy = store.runs.filter(isActive).length, needs = waitingCount() || (store.board?.threads ?? []).filter((t) => t.unread).length;
+    say(count, busy ? String(busy) : "");
+    say(needed, needs ? String(needs) : "");
+    node.classList.toggle("guest", guest());
+    for (const link of node.querySelectorAll(".side-links .side-row")) link.setAttribute("aria-current", String(store.page === ({ Dashboard: "dashboard", Workboard: "board" }[link.dataset.go] ?? "home")));
     drawn = true;
   }
-  for (const topic of ["threads", "runs", "page"]) on(topic, draw);
+  for (const topic of ["threads", "runs", "page", "board", "me"]) on(topic, draw);
   // The same row keeps its place when the server gives the conversation its name.
   on("renamed", ({ from, to }) => { const known = rows.get(from); if (known) { rows.delete(from); known.id = to; known.node.dataset.id = to; rows.set(to, known); } });
   draw();

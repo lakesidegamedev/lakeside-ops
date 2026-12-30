@@ -2,6 +2,7 @@
 import { call } from "#native";
 import { h, say } from "./dom.js";
 import { icon } from "./icons.js";
+import { board } from "./board.js";
 import { Chat, linkedSheet } from "./chat.js";
 import { home } from "./home.js";
 import { Light } from "./light.js";
@@ -13,7 +14,7 @@ import { palette } from "./palette.js";
 import { renameSheet } from "./rename.js";
 import { applyLook, applyZoom, connectScreen, localToolsSheet, settingsSheet } from "./sheets.js";
 import { sidebar } from "./side.js";
-import { archive, begin, fork, goHome, goTo, load, moving, on, openThread, pendingApprovals, refresh, runOf, setLocal, shout, startChat, stop, store, tell, thread, toast } from "./store.js";
+import { archive, begin, fork, goHome, goTo, load, moving, on, openThread, refresh, runOf, setLocal, shout, startChat, stop, store, tell, thread, toast, waitingCount } from "./store.js";
 import { doing } from "./text.js";
 import { dashboard } from "./widgets.js";
 import { workPane } from "./work.js";
@@ -31,7 +32,7 @@ const mac = boot.platform === "macos";
 const controls = !mac && h("div.window-controls", null, [["minimize", "minus", "Minimize"], ["maximize", "stop", "Maximize"], ["close", "x", "Close"]].map(([what, sign, label]) => h("button", { "data-what": what, "aria-label": label, title: label, onclick: () => call("window_do", { what }) }, icon(sign, what === "maximize" ? 11 : 15, what === "maximize" ? 2 : 1.6))));
 const frame = h("div.frame");
 document.body.append(veil.canvas, frame, ...(controls ? [controls] : []));
-const breathe = () => { const going = store.boot.paired && moving().length > 0; veil.set({ energy: going ? 0.25 : 0, warm: pendingApprovals().length ? 0.12 : 0, alive: true, working: false }); };
+const breathe = () => { const going = store.boot.paired && moving().length > 0; veil.set({ energy: going ? 0.25 : 0, warm: waitingCount() ? 0.12 : 0, alive: true, working: false }); };
 
 // The strip along the top -----------------------------------------------------------------------
 
@@ -51,7 +52,7 @@ function plate() {
   const item = thread(store.selected), run = item && runOf(item.id);
   nameplate.hidden = !item;
   heading.hidden = Boolean(item) || store.page === "home";
-  say(heading, store.page === "dashboard" ? "Dashboard" : "");
+  say(heading, store.page === "dashboard" ? "Dashboard" : store.page === "board" ? "Workboard" : "");
   if (!item) return;
   say(title, item.title || "New conversation");
   swap(status, run ? (run.status === "waiting" ? "Needs your answer" : doing(run)) : item.local ? `${modelName(item.local.model)}, on this computer` : item.model ? modelName(item.model) : "Ready");
@@ -71,6 +72,7 @@ function show() {
   const old = shown;
   if (store.page === "chat" && thread(store.selected)) shown = new Chat(store.selected);
   else if (store.page === "dashboard") { const grid = dashboard(); shown = { node: h("div.dashboard", null, grid.node), end: grid.end }; }
+  else if (store.page === "board") shown = board();
   else shown = home();
   page.append(shown.node);
   if (old) {
@@ -87,10 +89,11 @@ let counted = -1;
 function attention() {
   breathe();
   plate();
-  const count = pendingApprovals().length;
+  const count = waitingCount();
   if (count !== counted) call("attention", { count: (counted = count) }).catch(() => {});
 }
 on("runs", attention);
+on("board", attention);
 on("threads", plate);
 on("page", show);
 on("toast", showToast);

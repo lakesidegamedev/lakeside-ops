@@ -25,6 +25,13 @@ const ROUTES: &[(&str, &str)] = &[
     ("POST", "/app/v1/widgets/:id/refresh"),
     ("DELETE", "/app/v1/widgets/:id"),
     ("POST", "/app/v1/player-messages"),
+    ("GET", "/app/v1/board"),
+    ("PUT", "/app/v1/board/decisions/:id/people"),
+    ("POST", "/app/v1/board/threads"),
+    ("GET", "/app/v1/board/threads/:id"),
+    ("DELETE", "/app/v1/board/threads/:id"),
+    ("POST", "/app/v1/board/threads/:id/posts"),
+    ("PUT", "/app/v1/board/threads/:id/people"),
 ];
 
 pub fn plain_id(value: &str) -> bool {
@@ -49,6 +56,7 @@ mod tests {
     fn only_listed_requests_pass() {
         assert!(allowed("GET", "/app/v1/threads/thr_1/messages"));
         assert!(allowed("PUT", "/app/v1/widgets/order"));
+        assert!(allowed("POST", "/app/v1/board/threads/brd_1/posts"));
         for (method, path) in [
             ("DELETE", "/app/v1/threads/thr_1"),
             ("GET", "/app/v1/threads/../me"),

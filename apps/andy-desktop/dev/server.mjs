@@ -138,6 +138,17 @@ export function sample({ long = 0, quick = 1, quiet = false } = {}) {
     return { message, run };
   }
 
+  // The Workboard: one step waiting, one already decided on Discord, and one thread with someone else.
+  const crew = [{ id: "owner", name: "Sam Sample", tier: "owner", avatarUrl: null }, { id: "usr_1", name: "Morgan Testwell", tier: "developer", avatarUrl: null }, { id: "usr_2", name: "Riley Sampleton", tier: "creator", avatarUrl: null }];
+  const post = { kind: "discord", label: "#dev-bot", url: "https://discord.com/channels/1/2/3" }, app = (who, seen) => ({ kind: "app", person: who, seen });
+  const shared = [{ id: "brd_1", title: "Runoff pages for Russia", decisionId: null, createdBy: "owner", members: ["owner", "usr_1"], updatedAt: ago(12), working: false, unread: true, last: { author: "usr_1", text: "The first round page links to the runoff now." } }];
+  const said = { brd_1: [{ id: "1", author: "owner", text: "Can you look at the runoff pages?", at: ago(40) }, { id: "2", author: "usr_1", text: "The first round page links to the runoff now.", at: ago(12) }] };
+  const whole = (id) => ({ thread: shared.find((t) => t.id === id), posts: said[id] });
+  let shares = ["usr_1"];
+  const board = () => ({ me: "owner", people: crew, threads: shared, decisions: [
+    { ...approval, ...(runs.find((r) => r.id === "run_waiting")?.approval ?? {}), studio: true, places: [app("owner", true), ...shares.map((who) => app(who, false)), post], decidedBy: null, decidedAt: null, sharedWith: shares, canDecide: runs.find((r) => r.id === "run_waiting")?.approval?.status === "pending" },
+    { ...approval, id: "apr_old", runId: "ext_old", title: "Release the latest game update", status: "approved", studio: true, places: [app("owner", true), app("usr_1", true), post], decidedBy: { person: "usr_1", name: "Morgan Testwell", avatarUrl: null, where: "discord" }, decidedAt: ago(95), sharedWith: [], canDecide: false }] });
+
   const problem = (status, code, message) => ({ status, value: { error: { code, message } } });
   function route(method, parts, query, body, key) {
     const [kind, id, what] = parts, thread = threads.find((t) => t.id === id), run = runs.find((r) => r.id === id), widget = widgets.find((w) => w.id === id);
@@ -179,6 +190,17 @@ export function sample({ long = 0, quick = 1, quiet = false } = {}) {
         setTimeout(() => { const text = status === "approved" ? "Merged. The worker is picking it up now." : "Left alone. Nothing was merged.", messageId = `msg_a${++serial}`; messages[owner.threadId].push(person(messageId, "andy", text, 0, { runId: owner.id })); tellRun(owner.id, "message.completed", { messageId, text }); Object.assign(owner, { status: "done", endedAt: new Date().toISOString() }); tellRun(owner.id, "run.completed", { messageId }); over(owner.id); }, 1500 / quick);
         return { approval: owner.approval };
       }
+      case "GET board": return board();
+      case "PUT board/:id/apr_release": shares = body.people; return board();
+      case "GET board/:id/brd_1": shared[0].unread = false; return whole("brd_1");
+      case "POST board/:id": {
+        const made = { id: "brd_2", title: body.title, decisionId: body.decisionId ?? null, createdBy: "owner", members: ["owner", ...body.people], updatedAt: new Date().toISOString(), working: false, unread: false, last: null };
+        shared.unshift(made);
+        said.brd_2 = body.text ? [{ id: "9", author: "owner", text: body.text, at: made.updatedAt }] : [];
+        return whole("brd_2");
+      }
+      case "GET board/:id/brd_2": return whole("brd_2");
+      case "POST board/:id/brd_1": said.brd_1.push({ id: `p${++serial}`, author: "owner", text: body.text, at: new Date().toISOString() }); return whole("brd_1");
       case "GET tools": return self.tools ? { servers: [{ key: "engine", name: "Game engine", about: "Turns, health and the economy's pulse" }, { key: "support", name: "Support", about: "Player tickets and suggestions" }] } : problem(404, "not_found", "Not offered.");
       default: return problem(404, "not_found", "There is nothing here.");
     }
