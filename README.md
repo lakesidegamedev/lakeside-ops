@@ -76,6 +76,7 @@ configured peers add PC/VPS task inspection and handoffs to Keir.
 | `apps/web` | Keir portal and optional studio dashboard |
 | `apps/agent` | Keir runtime, policy modules and Rust task harness |
 | `apps/desktop` | Desktop Keir app with isolated sessions per server |
+| `apps/andy-desktop` | Andy for Windows and Mac |
 | `apps/ios` | Native SwiftUI app and shared protocol package |
 | `bin` | `lakeside` setup, portal, auth and task commands |
 | `apps/cli` | Lakeside Code terminal and agent coordination adapters |

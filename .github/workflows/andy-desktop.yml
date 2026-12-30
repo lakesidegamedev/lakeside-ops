@@ -1,0 +1,61 @@
+name: Andy desktop
+on:
+  workflow_dispatch:
+    inputs:
+      mac:
+        description: Build for Mac as well (Apple silicon)
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - apps/andy-desktop/**
+      - .github/workflows/andy-desktop.yml
+permissions:
+  contents: read
+concurrency:
+  group: andy-desktop-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    working-directory: apps/andy-desktop
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/andy-desktop/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright-core install --with-deps chromium
+      - run: npm run check
+      - run: cargo test --locked -p andy-core
+  # Mac machines are scarce, so a Mac build is always asked for by hand.
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.mac && '["windows-latest","macos-latest"]' || '["windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/andy-desktop/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npx tauri build --bundles ${{ runner.os == 'macOS' && 'dmg' || 'nsis' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Andy-${{ matrix.os }}
+          path: |
+            apps/andy-desktop/target/release/bundle/nsis/*.exe
+            apps/andy-desktop/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
