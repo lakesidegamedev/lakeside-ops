@@ -36,7 +36,7 @@ export function palette() {
     function draw() {
       const needle = box.value.trim().toLowerCase();
       const threads = store.threads.filter((t) => !t.archived).map((t) => ({ ...go(t.title || "New conversation", "chat", () => openThread(t.id), runOf(t.id) ? "Working" : null, "Conversations"), more: t.preview }));
-      const commands = store.commands.map((c) => ({ ...go("/" + c.name, null, () => { if (c.argHint && !c.argHint.startsWith("optional")) { setDraft(store.selected, `/${c.name} `); shout("compose"); } else command("/" + c.name); }, c.description, "Commands"), apple: c.icon }));
+      const commands = store.commands.map((c) => ({ ...go("/" + c.name, null, () => { if (c.argHint && !c.argHint.includes("optional")) { setDraft(store.selected, `/${c.name} `); shout("compose"); } else command("/" + c.name); }, c.description, "Commands"), apple: c.icon }));
       const pool = needle ? [...threads, ...places, ...commands] : [...threads.slice(0, 6), ...places];
       items = needle ? pool.map((item) => ({ item, points: Math.max(score(needle, item.title), item.more?.toLowerCase().includes(needle) ? 30 : 0) })).filter((x) => x.points).sort((a, b) => b.points - a.points).slice(0, 14).map((x) => x.item) : pool;
       items = [...items, ...files.map((f) => go(f.path.split("/").at(-1), "file", () => openFile(f.folder, f.path), f.path, "Files"))];

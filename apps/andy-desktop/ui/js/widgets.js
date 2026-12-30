@@ -33,12 +33,12 @@ function number(item, size) {
     text(item?.label) && h("div.foot.muted", null, text(item.label)));
 }
 
-function block(item, { small, tall }) {
+function block(item, { small, tall, shared = false }) {
   const color = "var(--accent-now)";
   switch (item?.type) {
     case "figure": return number(item, small ? 30 : 36);
     case "figures": { const items = list(item.items); return h("div.figures", { style: { "--columns": small ? 1 : items.length === 4 ? 2 : Math.min(3, items.length) } }, items.map((i) => number(i, small ? 20 : 24))); }
-    case "chart": { const made = readChart(item, item.style); return made && embedded(made, color, small ? 62 : tall ? 176 : 116, !small); }
+    case "chart": { const made = readChart(item, item.style); return made && embedded(made, color, small ? 62 : tall ? 176 : shared ? 74 : 116, !small); }
     case "list": {
       const items = list(item.items).slice(0, small ? 3 : tall ? 8 : 5);
       if (!items.length) return h("div.sub.muted", null, text(item.empty));
@@ -66,9 +66,9 @@ function block(item, { small, tall }) {
 
 export function widgetCard(widget, refreshing = false) {
   const small = widget.size === "small", tall = widget.size === "large";
-  const card = h("article.card.widget", { "data-id": widget.id, "data-size": widget.size, "data-accent": ACCENTS.has(widget.accent) ? widget.accent : "plain" },
+  const card = h("article.card.widget", { "data-id": widget.id, "data-size": widget.size, "data-tall": tall && list(widget.blocks).some((b) => b?.type === "chart" || list(b?.items).length > 4) ? "yes" : null, "data-accent": ACCENTS.has(widget.accent) ? widget.accent : "plain" },
     h("div.widget-head", null, h("span.widget-icon", null, appleIcon(widget.symbol, 14, 2)), h("span.clip.grow", null, widget.title), refreshing ? spinner(12) : !small && widget.updatedAt && ticker(() => ago(widget.updatedAt), "tiny")),
-    h("div.widget-body", null, list(widget.blocks).map((item) => block(item, { small, tall }))),
+    h("div.widget-body", null, list(widget.blocks).map((item) => block(item, { small, tall, shared: widget.blocks.length > 1 }))),
     widget.error && h("div.foot.warn", null, icon("warning", 13), small ? "Not updating" : widget.error), h("i.sheen", { "aria-hidden": "true" }));
   return card;
 }

@@ -4,3 +4,4 @@ dist/
 dev/out/
 ui/vendor/
 src-tauri/gen/
+dev/shots/

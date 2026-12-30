@@ -80,7 +80,7 @@ export function rich(source, { names = [], seen = new Set(), runs = null } = {})
     if (run.name) {
       const name = run.name, first = !seen.has(name.kind + name.id);
       seen.add(name.kind + name.id);
-      node = h("button.name", { onclick: () => nameSheet(name) }, first && name.kind !== "party" && face(name, 19), run.text, first && name.discord && discordBadge(name.discord), first && name.ticker && h("span.ticker", null, name.ticker));
+      node = h("span.name", { role: "button", tabindex: "0", onclick: () => nameSheet(name), onkeydown: (event) => { if (event.key === "Enter" && event.target === event.currentTarget) nameSheet(name); } }, first && name.kind !== "party" && face(name, 19), run.text, first && name.discord && discordBadge(name.discord), first && name.ticker && h("span.ticker", null, name.ticker));
     } else if (run.code) node = h("code", null, run.text);
     else if (run.link && webLink(run.link)) { const url = webLink(run.link); node = h("a", { href: url, title: url, onclick: (event) => { event.preventDefault(); openLink(url); } }, run.text); }
     else node = document.createTextNode(run.text);

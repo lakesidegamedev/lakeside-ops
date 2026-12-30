@@ -198,7 +198,7 @@ export class Composer {
     const item = this.found[this.at], typed = this.box.value.trim();
     if (!item) return false;
     if (enter && typed.includes(" ")) return false;
-    if (!item.argHint || (enter && typed === "/" + item.name && item.argHint.startsWith("optional"))) { setDraft(this.id, ""); command("/" + item.name, this.id); return true; }
+    if (!item.argHint || (enter && typed === "/" + item.name && item.argHint.includes("optional"))) { setDraft(this.id, ""); command("/" + item.name, this.id); return true; }
     setDraft(this.id, `/${item.name} `);
     this.focus();
     return true;

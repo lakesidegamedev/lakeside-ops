@@ -7,6 +7,8 @@
   "scripts": {
     "build": "node dev/build.mjs",
     "test": "node --test dev/test/*.test.mjs",
+    "check": "node dev/build.mjs --harness && node dev/check.mjs",
+    "shots": "node dev/build.mjs --harness && node dev/shots.mjs",
     "sample": "node dev/server.mjs",
     "app": "tauri dev",
     "bundle": "tauri build"

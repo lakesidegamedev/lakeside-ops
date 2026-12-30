@@ -43,6 +43,7 @@ export function sidebar(openPalette) {
       rows.set(item.id, known);
       if (drawn) fadeIn(button, -8);
     }
+    known.at = item.updatedAt;
     if (known.is !== is) {
       known.is = is;
       known.sign.replaceChildren(run ? stateRing(run.status, 14) : item.local ? modelMark(item.local.model, 14) : "");
@@ -51,7 +52,6 @@ export function sidebar(openPalette) {
       known.node.classList.toggle("live", Boolean(run));
       known.node.classList.toggle("needs", waiting);
     }
-    known.at = item.updatedAt;
     say(known.title, item.title || "New conversation");
     if (run) swap(known.under, waiting ? "Needs your answer" : doing(run)); else say(known.under, item.preview || "");
     known.under.hidden = !run && !item.preview;

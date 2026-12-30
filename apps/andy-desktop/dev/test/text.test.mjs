@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { closed, doing, figure, headline, inline, parse, plain, stepParts, stepRows } from "../../ui/js/text.js";
+import { chosenOf, closed, doing, figure, headline, inline, parse, plain, stepParts, stepRows } from "../../ui/js/text.js";
 import { brand, counted, favourites, modelName } from "../../ui/js/models.js";
 
 const types = (source, streaming) => parse(source, streaming).map((b) => b.type);
@@ -63,4 +63,12 @@ test("figures, names and headlines", () => {
   assert.equal(plain("**Hi** there\n\n```js\nx\n```\n- one"), "Hi there one");
   const use = counted(counted({}, "a/x"), "a/y");
   assert.deepEqual(favourites(use, [{ id: "a", models: ["x", "y"] }]), ["a/y", "a/x"]);
+});
+
+test("an answer lights the options it names", () => {
+  const one = { options: ["Ship it", "Wait"], multi: false }, many = { options: ["A, with a comma", "B", "C"], multi: true };
+  assert.deepEqual(chosenOf(one, " Ship it "), ["Ship it"]);
+  assert.deepEqual(chosenOf(one, "Something else"), []);
+  assert.deepEqual(chosenOf(many, "A, with a comma, C"), ["A, with a comma", "C"]);
+  assert.deepEqual(chosenOf(many, "B, and more"), []);
 });

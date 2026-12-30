@@ -98,10 +98,9 @@ export function sample({ long = 0, quick = 1 } = {}) {
     const progress = (id, label, state = "running") => { const s = step(`${run.id}_${id}`, label, state); const at = run.progress.findIndex((x) => x.id === s.id); if (at < 0) run.progress.push(s); else run.progress[at] = s; tellRun(run.id, "run.progress", { step: s }); };
     const note = (words) => { run.note = words; tellRun(run.id, "run.note", { note: words }); };
     const write = async (words, pause = 26) => { const messageId = `msg_a${++serial}`; tellRun(run.id, "message.started", { messageId }); for (let i = 0; i < words.length && !stopped(); i += 7) { tellRun(run.id, "message.delta", { messageId, delta: words.slice(i, i + 7) }); await nap(pause); } return messageId; };
-    await nap(1300);
+    await nap(120);
     if (stopped()) return;
     run.status = "running";
-    run.route = hard ? { level: "high", model: "claude-sonnet-5.6" } : { level: "medium", model: "gemini-4-flash" };
     tellRun(run.id, "run.started", { route: run.route });
     note(hard ? "Looking for accounts that share a device…" : "Looking at what is running right now…");
     progress("a", hard ? "Looking up shared devices" : "Checking what is live"); await nap(900);
@@ -128,7 +127,8 @@ export function sample({ long = 0, quick = 1 } = {}) {
     over(run.id);
   }
   function ask(threadId, text) {
-    const message = person(`msg_o${++serial}`, "owner", text, 0), run = { id: `run_${++serial}`, threadId, status: "queued", title: text.slice(0, 80), startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), progress: [] };
+    const low = text.toLowerCase(), route = low.includes("alt ring") || low.includes("long") ? { level: "high", model: "claude-sonnet-5.6" } : { level: "medium", model: "gemini-4-flash" };
+    const message = person(`msg_o${++serial}`, "owner", text, 0), run = { id: `run_${++serial}`, threadId, status: "queued", title: text.slice(0, 80), startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), progress: [], route };
     (messages[threadId] ??= []).push(message);
     runs.unshift(run);
     const thread = threads.find((t) => t.id === threadId);
@@ -186,6 +186,7 @@ export function sample({ long = 0, quick = 1 } = {}) {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://localhost"), parts = url.pathname.split("/").filter(Boolean);
     if (parts[0] === "desktop") { response.setHeader("content-type", "text/html"); return response.end("<title>His screen</title><body style='margin:0;background:#203040;color:#fff;font:20px system-ui;display:grid;place-items:center;height:100vh'>Andy's screen"); }
+    if (parts[0] === "favicon.ico") { response.statusCode = 204; return response.end(); }
     if (parts[0] !== "app") {
       const file = path.join(OUT, path.normalize(url.pathname === "/" ? "index.html" : url.pathname));
       if (!file.startsWith(OUT)) { response.statusCode = 403; return response.end(); }
@@ -212,6 +213,8 @@ export function sample({ long = 0, quick = 1 } = {}) {
       return void response.on("close", () => { clearInterval(beat); lines.get(id)?.delete(response); });
     }
     if (inside[0] === "voice") { response.setHeader("content-type", "audio/mpeg"); return response.end(Buffer.from([0xff, 0xfb, 0x90, 0])); }
+    // Deciding how hard to work takes a moment, and the answer waits for it.
+    if (request.method === "POST" && inside[0] === "threads" && inside[2] === "messages") await wait(1400 / quick);
     const kind = request.headers["content-type"] ?? "", body = kind.startsWith("application/json") && raw.length ? JSON.parse(raw) : {};
     const value = route(request.method, inside, url.searchParams, body, request.headers["idempotency-key"]);
     if (value.status && value.value?.error) reply(value.status, value.value); else reply(200, value);

@@ -1,0 +1,131 @@
+// Drives the window in a browser: what must always hold, and what it costs.
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+import { readdir } from "node:fs/promises";
+import { homedir } from "node:os";
+import path from "node:path";
+import { sample } from "./server.mjs";
+
+const cache = path.join(homedir(), ".cache/ms-playwright");
+const find = async () => path.join(cache, (await readdir(cache)).filter((n) => n.startsWith("chromium-")).sort().at(-1), "chrome-linux64/chrome");
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM ?? (await find()), args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+let failed = 0;
+async function check(name, options, act) {
+  const fake = sample(options), url = await fake.start(), page = await browser.newPage({ viewport: { width: 1280, height: 820 } }), errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  try { await page.goto(url + "/?" + (options.query ?? "")); await page.waitForSelector(".composer"); await pause(600); await act(page, fake); assert.deepEqual(errors, []); console.log("ok  ", name); }
+  catch (error) { failed++; console.log("FAIL", name, "\n    ", error.message.split("\n").slice(0, 6).join("\n     ")); }
+  await page.close();
+  await fake.stop();
+}
+const ask = async (p, words) => { await p.fill(".composer textarea", words); await p.keyboard.press("Enter"); };
+const open = (p, id) => p.click(`.side [data-id="${id}"]`);
+const gap = (p) => p.evaluate(() => { const s = [...document.querySelectorAll(".scroller")].at(-1); return s.scrollHeight - s.clientHeight - s.scrollTop; });
+
+await check("opening a chat starts at the newest words", { long: 300 }, async (p) => {
+  await p.evaluate(() => { window.tops = []; const watch = () => { const s = document.querySelector(".chat:not(.going) .scroller"); if (s?.querySelector(".message")) window.tops.push(s.scrollHeight - s.clientHeight - s.scrollTop); if (window.tops.length < 60) requestAnimationFrame(watch); }; requestAnimationFrame(watch); });
+  await open(p, "thr_long");
+  await pause(2200);
+  const seen = await p.evaluate(() => window.tops);
+  // The very first frames may come before the first layout. Nothing may scroll past after that.
+  assert.ok(seen.slice(3).every((g) => g < 60), "gaps while opening: " + seen.map(Math.round).join(" "));
+  const [rows, built] = await p.evaluate(() => [document.querySelectorAll(".message").length, document.querySelectorAll(".message > *").length && [...document.querySelectorAll(".message")].filter((m) => m.childElementCount).length]);
+  assert.ok(rows >= 290 && built < 60, `${built} of ${rows} rows drawn`);
+});
+await check("steps stay on screen the whole time he works", {}, async (p) => {
+  await p.evaluate(() => { window.lost = []; let most = 0; const look = () => { const live = document.querySelector(".chat:not(.going) .steps"), n = live ? live.querySelectorAll(".step").length : 0, working = document.querySelector(".chat:not(.going) .working"); if (working) { if (n < most) window.lost.push([most, n]); most = Math.max(most, n); const last = document.querySelector(".chat:not(.going) .column").lastElementChild; if (last !== working) window.lost.push("working line is not last"); } requestAnimationFrame(look); }; look(); });
+  await ask(p, "Any alt ring worth a look?");
+  await p.waitForSelector(".step-part .said");
+  const order = await p.evaluate(() => [...document.querySelector(".steps").querySelectorAll(".step, .said")].map((n) => (n.classList.contains("said") ? "said" : "step")).join(" "));
+  assert.equal(order.startsWith("step step said"), true, order);
+  await p.waitForSelector(".follow", { timeout: 20_000 });
+  assert.deepEqual(await p.evaluate(() => window.lost), []);
+  assert.equal(await gap(p) < 4, true);
+  await p.click(".summary");
+  assert.equal(await p.locator(".finished-steps .step").count(), 4);
+});
+await check("a new chat keeps its place when the server names it", {}, async (p) => {
+  await ask(p, "How is it going?");
+  await p.waitForSelector(".bubble");
+  await p.evaluate(() => { window.first = document.querySelector(".chat:not(.going) .message"); });
+  await p.waitForFunction(() => window.andy.store.selected?.startsWith("thr_") && !window.andy.store.selected.includes("pending"));
+  await pause(2500);
+  assert.equal(await p.evaluate(() => window.first.isConnected), true);
+});
+await check("a player message is sent once, however often it is pressed", {}, async (p, fake) => {
+  await open(p, "thr_ring");
+  await p.click('.note .pill:has-text("Send")');
+  await p.waitForSelector(".note .sent");
+  assert.equal(fake.notes.size, 1);
+  assert.equal([...fake.notes.keys()][0].startsWith("note-"), true);
+  await open(p, "thr_brief"); await open(p, "thr_ring");
+  await p.waitForSelector(".note .sent");
+});
+await check("an answered question keeps the choice lit", {}, async (p) => {
+  await open(p, "thr_brief");
+  await p.click('.option:has-text("Go through tickets")');
+  await p.waitForSelector('.answered[data-mine="true"]:has-text("Go through tickets")');
+});
+await check("approving settles it", {}, async (p) => {
+  await open(p, "thr_release");
+  await p.click('.approval .pill:has-text("Approve merge")');
+  await p.waitForSelector(".settled[data-status=approved]");
+});
+await check("dismissed alerts stay gone", {}, async (p) => {
+  await p.click(".home-row.thin");
+  await p.click('.pill:has-text("Clear all")');
+  await p.waitForSelector('text="All clear."');
+  await p.keyboard.press("Escape");
+  await pause(400);
+  assert.equal(await p.locator(".home-row.thin").count(), 0);
+});
+await check("widgets can be carried to a new place", {}, async (p, fake) => {
+  await p.click('[data-go="Dashboard"]');
+  await pause(1200);
+  const a = await p.locator('[data-id="wid_players"]').boundingBox(), b = await p.locator('[data-id="wid_turns"]').boundingBox();
+  await p.mouse.move(a.x + 60, a.y + 60); await p.mouse.down(); await p.mouse.move(a.x + 120, a.y + 70, { steps: 4 }); await p.mouse.move(b.x + 80, b.y + 80, { steps: 8 }); await pause(100); await p.mouse.up();
+  await pause(1300);
+  assert.equal(fake.seen.some((r) => r.method === "PUT" && r.path.endsWith("/widgets/order")), true);
+  assert.notEqual(await p.evaluate(() => window.andy.store.widgets[0].id), "wid_players");
+});
+await check("less motion means none", { }, async (p) => {
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  await ask(p, "How is it going?");
+  await pause(500);
+  assert.equal(await p.locator(".fire, .reel").count(), 0);
+});
+await check("files open, change and save", { query: "folder=1" }, async (p) => {
+  await p.keyboard.press("Control+e");
+  await p.click(".leaf:has-text('README.md')");
+  await p.waitForSelector(".editor-holder");
+  await pause(300);
+  await p.keyboard.type("Hello ");
+  await p.waitForSelector(".unsaved");
+  await p.keyboard.press("Control+s");
+  await p.waitForSelector(".unsaved", { state: "detached" });
+});
+
+// What it costs -----------------------------------------------------------------------------------
+async function cost(name, options, before, during, ms) {
+  const fake = sample(options), url = await fake.start(), page = await browser.newPage({ viewport: { width: 1280, height: 820 } }), tools = await page.context().newCDPSession(page);
+  await page.goto(url);
+  await page.waitForSelector(".composer");
+  await before(page);
+  await tools.send("Performance.enable");
+  const read = async () => Object.fromEntries((await tools.send("Performance.getMetrics")).metrics.map((m) => [m.name, m.value]));
+  await page.evaluate(() => { window.steps = []; window.long = 0; new PerformanceObserver((l) => { window.long += l.getEntries().length; }).observe({ entryTypes: ["longtask"] }); });
+  const a = await read(), began = Date.now();
+  await during(page);
+  await pause(ms);
+  const b = await read(), wall = (Date.now() - began) / 1000, part = (n) => ((b[n] - a[n]) * 1000 / wall).toFixed(1);
+  console.log(`cost ${name}: ${part("ScriptDuration")} ms script, ${part("RecalcStyleDuration")} ms style, ${part("LayoutDuration")} ms layout, ${part("TaskDuration")} ms main thread in all, for each second; ${await page.evaluate(() => window.long)} long tasks; ${(b.JSHeapUsedSize / 1e6).toFixed(1)} MB heap; ${b.Nodes} nodes`);
+  await page.close();
+  await fake.stop();
+}
+await cost("at rest, nothing running", {}, async (p) => { await p.evaluate(() => { window.andy.store.runs.length = 0; window.andy.goTo("dashboard"); }); await pause(24_000); }, async () => {}, 5000);
+await cost("writing a long reply in a 300 message chat", { long: 300 }, async (p) => { await open(p, "thr_long"); await pause(1500); await ask(p, "Tell me the long version"); await p.waitForSelector(".working"); await pause(7500); }, async () => {}, 6000);
+await cost("scrolling 300 messages", { long: 300 }, async (p) => { await open(p, "thr_long"); await pause(1800); await p.mouse.move(800, 400); }, async (p) => { for (let i = 0; i < 60; i++) { await p.mouse.wheel(0, -400); await pause(16); } }, 300);
+await browser.close();
+if (failed) process.exit(1);

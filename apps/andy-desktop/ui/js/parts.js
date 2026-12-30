@@ -65,7 +65,8 @@ const sheets = [];
 /** A glass card over the window. `build` fills it and may return a function to run as it closes. */
 export function sheet(title, build, { wide = false, className = "" } = {}) {
   const before = document.activeElement;
-  const body = h("div.sheet-body");
+  const body = h("div.sheet-body"), add = body.append.bind(body);
+  body.append = (...parts) => add(...parts.filter((part) => part != null && part !== false));
   const card = h(`section.sheet${wide ? ".wide" : ""}${className ? "." + className : ""}`, { role: "dialog", "aria-modal": "true", "aria-label": title },
     title && h("header.sheet-head", null, h("h2", null, title), pill("Done", () => close(), { quiet: true })), body);
   const back = h("div.backdrop", { onpointerdown: (event) => { if (event.target === back) close(); } }, card);
