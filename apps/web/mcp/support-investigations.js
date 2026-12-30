@@ -122,11 +122,15 @@ async function scan(db, now = new Date(), { cursor, subjectKey } = {}) {
   const allowedCharacters = new Set(charIds.map(id)), allowedCorporations = new Set(corpIds.map(id));
   const scopedCharIds = subjectKey?.startsWith("pair:") ? characters.filter(c => allowedUsers.has(id(c.userId)) && subjectKey.split(":").slice(1).includes(id(c.userId))).map(c => c._id) : subjectKey ? charIds.filter(value => id(value) === subjectKey.split(":")[1]) : charIds;
   const subjectIds = subjectKey ? [...scopedCharIds,...corpIds.filter(value => id(value) === subjectKey.split(":")[1])] : [...charIds,...corpIds];
+  // The log holds about 20 million rows. Ids are made when a row is written, so the id floor (an hour early for clock
+  // drift) lets the flagged index stop at the window; the exact time and turn limits below still decide.
+  const { ObjectId } = require("mongodb");
+  const oldest = ObjectId.createFromTime(Math.floor(financialSince.getTime() / 1000) - 3600);
   const [accounts, transactions] = await Promise.all([
     db.collection("suspiciousCharacters").find({ characterId: { $in: cursor ? [] : scopedCharIds }, pool: { $ne: "resolved" }, dismissed: { $ne: true }, flagCount: { $gt: 0 }, lastUpdated: { $gte: since } },
       { projection: { characterId: 1, characterName: 1, userId: 1, flags: 1, suppressedFlags: 1 }, maxTimeMS: 20000 }).sort({ lastUpdated: -1 }).limit(501).toArray(),
-    db.collection("financialTxLog").find({ ...(cursor ? { _id: { $lt: new (require("mongodb").ObjectId)(cursor) } } : {}), subjectId: { $in: subjectIds }, flagged: true, createdAt: { $gte: financialSince }, turn: { $gte: Math.max(0, game.currentTurn - 12), $lte: game.currentTurn }, subjectType: { $in: ["character", "corporation"] } },
-      { projection: { subjectId: 1, subjectName: 1, subjectType: 1, suspectFlags: 1, type: 1, turn: 1, createdAt: 1, amount: 1, currencyCode: 1, anchorAmount: 1, counterpartyType: 1, counterpartyId: 1 }, maxTimeMS: 20000 }).sort({ _id: -1 }).limit(10001).toArray(),
+    db.collection("financialTxLog").find({ _id: { $gte: oldest, ...(cursor ? { $lt: new ObjectId(cursor) } : {}) }, subjectId: { $in: subjectIds }, flagged: true, createdAt: { $gte: financialSince }, turn: { $gte: Math.max(0, game.currentTurn - 12), $lte: game.currentTurn }, subjectType: { $in: ["character", "corporation"] } },
+      { projection: { subjectId: 1, subjectName: 1, subjectType: 1, suspectFlags: 1, type: 1, turn: 1, createdAt: 1, amount: 1, currencyCode: 1, anchorAmount: 1, counterpartyType: 1, counterpartyId: 1 }, maxTimeMS: 20000, ...(subjectKey ? {} : { hint: { flagged: 1, _id: -1 } }) }).sort({ _id: -1 }).limit(10001).toArray(),
   ]);
   const observed = auditCandidates(accounts.slice(0,500).filter(a => allowedCharacters.has(id(a.characterId))),
     transactions.slice(0,10000).filter(t => (t.subjectType === "character" ? allowedCharacters : allowedCorporations).has(id(t.subjectId))), now);
