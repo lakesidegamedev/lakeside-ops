@@ -267,6 +267,22 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons["andy-new-chat"].exists)
     }
 
+    func testAnOfferInTheMainChatBecomesItsOwnThread() {
+        let app = fixtureApp(extra: ["--main-chat"])
+        app.buttons["andy-threads"].tap()
+        XCTAssertTrue(app.buttons["andy-main-chat"].waitForExistence(timeout: 5))
+        app.buttons["andy-main-chat"].tap()
+        XCTAssertTrue(app.buttons["andy-offer-start"].waitForExistence(timeout: 5))
+        attach("offer", app: app)
+        app.buttons["andy-offer-start"].tap()
+        let live = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "andy-side-")).firstMatch
+        XCTAssertTrue(live.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["andy-offer-start"].exists)
+        live.tap()
+        XCTAssertTrue(app.buttons["andy-thread-menu"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["andy-rail-thr_main"].waitForExistence(timeout: 5))
+    }
+
     func testDashboardHoldsWidgetsAndChoosingEffortSticks() {
         let app = fixtureApp()
         app.buttons["andy-threads"].tap()

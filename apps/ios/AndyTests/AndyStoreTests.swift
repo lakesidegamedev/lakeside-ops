@@ -27,6 +27,35 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertEqual(approval?.targetURL?.absoluteString, "https://github.com/lakesidegamedev/example/pull/1234")
     }
 
+    func testOffersAreNumberedAndABrokenOneIsNotCounted() {
+        let text = "```thread\n{\"title\":\"One\",\"goal\":\"First\",\"effort\":\"high\"}\n```\n```thread\nbroken\n```\n```thread\n{\"title\":\"Two\",\"goal\":\"Second\"}\n```"
+        let offers = AndyBlockParser.parse(text).compactMap { block -> AndyThreadOffer? in if case .thread(let offer) = block { return offer } else { return nil } }
+        XCTAssertEqual(offers.map(\.title), ["One", "Two"])
+        XCTAssertEqual(offers.map(\.index), [0, 1])
+        XCTAssertEqual(offers.map(\.effort), [.high, nil])
+        XCTAssertEqual(AndyText.plain("```report\n{\"thread\":\"thr_a\",\"title\":\"Bank lending\",\"state\":\"done\",\"line\":\"Banks lend again.\"}\n```"), "Bank lending: Banks lend again.")
+    }
+
+    func testWordsStoppedAndSentAgainShowOnce() {
+        func message(_ id: String, _ role: AndyMessageRole, _ text: String, _ status: AndyMessageStatus = .final) -> AndyMessage {
+            AndyMessage(id: id, role: role, text: text, at: Date(), status: status)
+        }
+        let stopped = [message("1", .owner, "Go"), message("2", .andy, "Stopped before Andy answered.", .cancelled), message("3", .owner, "Go"), message("4", .andy, "Done.")]
+        XCTAssertEqual(AndyTranscript.shown(stopped).map(\.id), ["3", "4"])
+        let answered = [message("1", .owner, "Go"), message("2", .andy, "Done."), message("3", .owner, "Go")]
+        XCTAssertEqual(AndyTranscript.shown(answered).map(\.id), ["1", "2", "3"])
+    }
+
+    func testReadMarksForgetNothingAndStartQuiet() {
+        let defaults = UserDefaults(suiteName: "andy-marks-test")!
+        defaults.removePersistentDomain(forName: "andy-marks-test")
+        var marks = AndyReadMarks(defaults: defaults)
+        XCTAssertFalse(marks.isNew("a", Date().addingTimeInterval(-600)))
+        XCTAssertTrue(marks.isNew("a", Date().addingTimeInterval(60)))
+        marks.read("a", at: Date().addingTimeInterval(120), defaults: defaults)
+        XCTAssertFalse(AndyReadMarks(defaults: defaults).isNew("a", Date().addingTimeInterval(60)))
+    }
+
     func testDismissingAnAlertRemovesItFromTheActiveList() async {
         let store = fixtures()
         let first = try! XCTUnwrap(store.activeAlerts.first)

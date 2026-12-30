@@ -83,6 +83,10 @@ private struct AndyBlockView: View, Equatable {
             EmptyView()
         case .message(let note):
             AndyPlayerNoteCard(note: note)
+        case .thread(let offer):
+            AndyThreadCard(offer: offer)
+        case .report(let report):
+            AndyThreadReportCard(report: report)
         case .widget(let id):
             AndyWidgetInline(id: id)
         case .pending(let kind):
@@ -114,6 +118,7 @@ private struct AndyBlockView: View, Equatable {
         case "widget": return "Placing the widget"
         case "people": return "Looking up the names"
         case "next": return "Lining up what is next"
+        case "thread": return "Setting up a thread"
         case "table": return "Laying out a table"
         default: return "Loading an image"
         }

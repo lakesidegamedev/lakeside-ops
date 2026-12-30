@@ -40,6 +40,9 @@ final class AndyStore: ObservableObject {
     @Published private(set) var returned = false
     @Published private(set) var effortLevels: [AndyEffortLevel] = []
     @Published var threadsTab = AndyThreadsTab.chats
+    /// The next message from Home starts a side chat instead of joining the main one.
+    @Published private(set) var fresh = false
+    @Published private var marks = AndyReadMarks()
     @Published private(set) var widgets: [AndyWidget] = []
     @Published private(set) var widgetsLoaded = false
     @Published private(set) var refreshingWidgets: Set<String> = []
@@ -415,7 +418,9 @@ final class AndyStore: ObservableObject {
     }
 
     /// Home doubles as the new conversation: the first message creates it.
-    func goHome(compose: Bool = false) {
+    func goHome(compose: Bool = false, fresh: Bool = false) {
+        if let id = selectedThreadID { marks.read(id) }
+        self.fresh = fresh
         selectedThreadID = nil
         panel = nil
         if compose { focusComposerToken += 1 }
@@ -423,7 +428,7 @@ final class AndyStore: ObservableObject {
 
     func createThread() {
         guard connected else { return }
-        goHome(compose: true)
+        goHome(compose: true, fresh: true)
     }
 
     private func createFixtureThread() {
@@ -471,6 +476,7 @@ final class AndyStore: ObservableObject {
             if let effort = chosen.effort { settings["effort"] = .string(effort.rawValue) }
             await saveSettings(settings, threadID: thread.id)
             options = AndyThreadOptions()
+            fresh = false
             if select {
                 selectedThreadID = thread.id
                 panel = nil
@@ -484,6 +490,9 @@ final class AndyStore: ObservableObject {
 
     func openThread(_ id: String) {
         guard threads.contains(where: { $0.id == id }) else { return }
+        if let id = selectedThreadID { marks.read(id) }
+        marks.read(id)
+        fresh = false
         selectedThreadID = id
         panel = nil
         guard !fixtureMode else { return }
@@ -538,6 +547,56 @@ final class AndyStore: ObservableObject {
         return threads.first { $0.id == parentID }
     }
 
+    var mainThread: AndyThread? { threads.first { $0.main && !$0.archived } }
+
+    func sideThread(_ card: String) -> AndyThread? { threads.first { $0.card == card && !$0.archived } }
+
+    func isNew(_ thread: AndyThread) -> Bool {
+        thread.id != selectedThreadID && activeRun(in: thread.id) == nil && marks.isNew(thread.id, thread.updatedAt)
+    }
+
+    /// Starts the thread behind an offer. The offer itself turns into the live card.
+    func startSideThread(card: String, title: String, goal: String, effort: AndyEffort?, named: Bool) async throws {
+        guard let parentID = selectedThreadID else { return }
+        if fixtureMode {
+            serial += 1
+            var thread = AndyThread(id: "thr_side_\(serial)", title: title, preview: goal, updatedAt: Date(), parentThreadID: parentID)
+            thread.card = card
+            upsertThread(thread)
+            return
+        }
+        guard let client else { return }
+        let value = try await client.startSideThread(parentID: parentID, card: card, title: title, goal: goal, effort: effort?.rawValue, named: named)
+        guard let thread = AndyWire.thread(value["thread"]) else { return }
+        upsertThread(thread)
+        if let run = AndyWire.run(value["run"]) {
+            upsertRun(run)
+            followLiveRun(runID: run.id, threadID: thread.id)
+        }
+    }
+
+    private func refreshMain() async {
+        guard capabilities.mainChat, !fixtureMode, mainThread == nil, let client,
+              let value = try? await client.mainThread(), let thread = AndyWire.thread(value) else { return }
+        upsertThread(thread)
+    }
+
+    /// A finished job can rename its conversation, open a side thread or report to the main chat a moment later.
+    private func catchUp(after threadID: String) {
+        guard capabilities.mainChat, !fixtureMode else { return }
+        Task { [weak self] in
+            for wait in [1.5, 5] {
+                try? await Task.sleep(for: .seconds(wait))
+                guard let self, let client = self.client, let value = try? await client.threads(limit: 50) else { return }
+                for thread in self.listed(value) { self.upsertThread(thread) }
+                await self.refreshRuns()
+                if let main = self.mainThread, self.selectedThreadID == main.id, threadID != main.id, self.activeRun(in: main.id) == nil {
+                    await self.loadMessages(main.id)
+                }
+            }
+        }
+    }
+
     var rootThreads: [AndyThread] {
         let ids = Set(threads.filter { !$0.archived }.map(\.id))
         return threads
@@ -547,7 +606,8 @@ final class AndyStore: ObservableObject {
 
     /// Threads worth one tap from the header: moving, waiting, or this one.
     func railThreads(current: String) -> [AndyThread] {
-        threads.filter { !$0.archived && ($0.id == current || activeRun(in: $0.id) != nil) }.sorted { $0.title < $1.title }
+        threads.filter { !$0.archived && ($0.id == current || $0.main || activeRun(in: $0.id) != nil) }
+            .sorted { $0.main != $1.main ? $0.main : $0.title < $1.title }
     }
 
     func refreshAll() async {
@@ -607,6 +667,21 @@ final class AndyStore: ObservableObject {
             return
         }
         countModelUse()
+        if selectedThreadID == nil, !fresh, capabilities.mainChat {
+            await refreshMain()
+            if let main = mainThread, attachments.isEmpty || activeRun(in: main.id) == nil {
+                let chosen = options
+                options = AndyThreadOptions()
+                openThread(main.id)
+                if let effort = chosen.effort { setEffort(effort) }
+                if let model = chosen.model { setModel(model) }
+                if chosen.fullAccess { setFullAccess(true) }
+                if activeRun(in: main.id) != nil {
+                    await steer(trimmed, threadID: main.id)
+                    return
+                }
+            }
+        }
         if fixtureMode {
             await sendFixture(trimmed)
         } else {
@@ -1886,6 +1961,7 @@ final class AndyStore: ObservableObject {
             runs = runs.filter { $0.id.hasPrefix("run_pending_") }
                 + runsValue["items"].array.compactMap(AndyWire.run).sorted { $0.updatedAt > $1.updatedAt }
             AndyCache.save("threads", threadsValue)
+            await refreshMain()
             if let current = selectedThreadID, !threads.contains(where: { $0.id == current }) {
                 selectedThreadID = nil
             }
@@ -1916,7 +1992,9 @@ final class AndyStore: ObservableObject {
                 cursor = next
             }
             if let existing = messages[threadID] {
-                for message in existing where message.status == .streaming {
+                // Words sent while this page was on its way are newer than anything on it.
+                let newest = collected.last?.at ?? .distantPast
+                for message in existing where message.status == .streaming || message.id.hasPrefix("msg_pending_") || message.at > newest {
                     if !collected.contains(where: { $0.id == message.id }) {
                         collected.append(message)
                     }
@@ -2161,6 +2239,7 @@ final class AndyStore: ObservableObject {
             touchThread(threadID, at: eventAt)
             refreshThreadSummary(threadID)
             releaseQueued(threadID: threadID)
+            catchUp(after: threadID)
             if capabilities.dashboard { Task { [weak self] in await self?.loadWidgets() } }
         case "run.failed":
             guard let index = runs.firstIndex(where: { $0.id == runID }) else { break }
@@ -2210,6 +2289,14 @@ final class AndyStore: ObservableObject {
         if thread != threads[threadIndex] { threads[threadIndex] = thread }
     }
 
+    private static let offerFixture = """
+    **This is a bigger job**, so I would give it its own thread and keep this chat free.
+
+    ```thread
+    {"title":"Bank lending","goal":"Find out why banks stopped lending this week, fix the cause and check it on the next two turns.","effort":"high"}
+    ```
+    """
+
     private static let briefFixture = """
     Turns are quicker than last week, and one release needs you.
 
@@ -2244,6 +2331,8 @@ final class AndyStore: ObservableObject {
             isPreview: true,
             capabilities: .everything
         )
+        let withMain = ProcessInfo.processInfo.arguments.contains("--main-chat")
+        connection?.capabilities.mainChat = withMain
 
         let releaseThread = AndyThread(
             id: "thr_release",
@@ -2303,6 +2392,11 @@ final class AndyStore: ObservableObject {
             activeRunID: nil
         )
         threads = [turnThread, releaseThread, workerSubThread, briefThread, deployThread]
+        if withMain {
+            var main = AndyThread(id: "thr_main", title: "Main chat", preview: "Bank lending deserves its own thread.", updatedAt: ago(minutes: 3))
+            main.main = true
+            threads.insert(main, at: 0)
+        }
 
         messages = [
             "thr_release": [
@@ -2322,6 +2416,10 @@ final class AndyStore: ObservableObject {
                     status: .final,
                     runID: "run_waiting"
                 )
+            ],
+            "thr_main": [
+                AndyMessage(id: "msg_main_1", role: .owner, text: "Banks have stopped lending. Can you sort it?", at: ago(minutes: 4), status: .final),
+                AndyMessage(id: "msg_main_2", role: .andy, text: Self.offerFixture, at: ago(minutes: 3), status: .final)
             ],
             "thr_brief": [
                 AndyMessage(

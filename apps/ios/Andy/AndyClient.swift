@@ -80,7 +80,7 @@ final class AndyAPIClient {
         request.httpMethod = method
         request.setValue(accept, forHTTPHeaderField: "Accept")
         request.setValue("Andy (iOS)", forHTTPHeaderField: "User-Agent")
-        request.setValue("people,next,updates,message", forHTTPHeaderField: "X-Andy-Draws")
+        request.setValue("people,next,updates,message,thread", forHTTPHeaderField: "X-Andy-Draws")
         if let token, !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -199,6 +199,14 @@ final class AndyAPIClient {
                 idempotencyKey: UUID().uuidString
             )
         )
+    }
+
+    func mainThread() async throws -> JSONValue { try await send(makeRequest(path: "/app/v1/threads/main")) }
+
+    func startSideThread(parentID: String, card: String, title: String, goal: String, effort: String?, named: Bool) async throws -> JSONValue {
+        var body: [String: JSONValue] = ["card": .string(card), "title": .string(title), "goal": .string(goal), "named": .bool(named)]
+        if let effort { body["effort"] = .string(effort) }
+        return try await send(makeRequest(path: "/app/v1/threads/\(parentID)/cards", method: "POST", body: body, idempotencyKey: UUID().uuidString))
     }
 
     func patchThread(threadID: String, title: String? = nil, archived: Bool? = nil, fullAccess: Bool? = nil, extra: [String: JSONValue] = [:]) async throws -> JSONValue {
@@ -479,7 +487,8 @@ enum AndyWire {
             attachments: value["attachments"].bool,
             steer: value["steer"].bool,
             dashboard: value["dashboard"].bool,
-            playerMessages: value["playerMessages"].bool
+            playerMessages: value["playerMessages"].bool,
+            mainChat: value["mainChat"].bool
         )
     }
 
@@ -559,7 +568,9 @@ enum AndyWire {
             reasoningEffort: nonempty(value["reasoningEffort"]),
             goal: value["goal"].object.isEmpty ? nil : Self.goal(value["goal"]),
             fullAccess: value["fullAccess"].bool,
-            effort: AndyEffort(rawValue: value["effort"]["mode"].string)
+            effort: AndyEffort(rawValue: value["effort"]["mode"].string),
+            main: value["main"].bool,
+            card: nonempty(value["card"])
         )
     }
 

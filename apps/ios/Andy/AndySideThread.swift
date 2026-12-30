@@ -1,0 +1,278 @@
+import SwiftUI
+
+/// A side thread Andy offers in the main chat, before it exists.
+struct AndyThreadOffer: Equatable {
+    let title: String
+    let goal: String
+    let effort: AndyEffort?
+    /// Its place among the offers in the same reply.
+    var index = 0
+
+    init?(_ value: JSONValue) {
+        guard let title = nonempty(value["title"]), let goal = nonempty(value["goal"]) else { return nil }
+        self.title = title
+        self.goal = goal
+        effort = AndyEffort(rawValue: value["effort"].string)
+    }
+
+    /// Gives every offer in a reply its number.
+    static func numbered(_ blocks: [AndyBlock]) -> [AndyBlock] {
+        var next = 0
+        return blocks.map { block in
+            guard case .thread(var offer) = block else { return block }
+            offer.index = next
+            next += 1
+            return .thread(offer)
+        }
+    }
+}
+
+/// How a side thread ended, shown in the main chat.
+struct AndyThreadReport: Equatable {
+    let thread: String
+    let title: String
+    let line: String
+    let worked: Bool
+
+    init?(_ value: JSONValue) {
+        guard let thread = nonempty(value["thread"]), let title = nonempty(value["title"]) else { return nil }
+        self.thread = thread
+        self.title = title
+        line = value["line"].string
+        worked = value["state"].string != "failed"
+    }
+}
+
+private struct AndyMessageKey: EnvironmentKey { static let defaultValue = "" }
+
+extension EnvironmentValues {
+    /// The reply a card belongs to.
+    var andyMessage: String {
+        get { self[AndyMessageKey.self] }
+        set { self[AndyMessageKey.self] = newValue }
+    }
+}
+
+/// The offer, then the live thread once it is started. It is the same card all along.
+struct AndyThreadCard: View {
+    static let decline = "Do it here instead."
+
+    let offer: AndyThreadOffer
+    @EnvironmentObject private var store: AndyStore
+    @Environment(\.andyMessage) private var message
+    @Environment(\.andyAnswer) private var answer
+    @State private var title = ""
+    @State private var goal = ""
+    @State private var effort: AndyEffort?
+    @State private var editing = false
+    @State private var starting = false
+    @State private var trouble: String?
+    @FocusState private var focused: Bool
+
+    private var card: String { "\(message):\(offer.index)" }
+
+    var body: some View {
+        Group {
+            if let thread = store.sideThread(card) {
+                AndyThreadLive(thread: thread).transition(.opacity)
+            } else {
+                proposal.transition(.opacity)
+            }
+        }
+        .animation(.smooth(duration: 0.35), value: store.sideThread(card)?.id)
+        .onAppear {
+            guard title.isEmpty else { return }
+            title = offer.title
+            goal = offer.goal
+            effort = offer.effort
+        }
+    }
+
+    private var proposal: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            Label("New thread", systemImage: "bubble.left.and.bubble.right").font(.footnote).foregroundStyle(AndyTheme.muted)
+            if editing {
+                TextField("Title", text: $title).font(.headline).focused($focused).accessibilityIdentifier("andy-offer-title")
+                TextField("What he should do", text: $goal, axis: .vertical).font(.callout).lineLimit(3...12).accessibilityIdentifier("andy-offer-goal")
+            } else {
+                Text(title.isEmpty ? offer.title : title).font(.headline)
+                Text(goal.isEmpty ? offer.goal : goal).font(.callout).foregroundStyle(AndyTheme.muted).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+            }
+            Menu {
+                Button("Auto") { effort = nil }
+                ForEach(AndyEffort.allCases) { level in Button(level.name) { effort = level } }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("Effort: \(effort?.name ?? "Auto")")
+                    Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(effort?.tint ?? AndyTheme.muted)
+                .frame(minHeight: 30)
+                .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("andy-offer-effort")
+            if let trouble { Text(trouble).font(.footnote).foregroundStyle(AndyTheme.warning).fixedSize(horizontal: false, vertical: true) }
+            if answer == Self.decline {
+                Text("Kept in this chat").font(.footnote).foregroundStyle(AndyTheme.muted)
+            } else {
+                HStack(spacing: 9) {
+                    Button(starting ? "Starting" : "Start") { start() }
+                        .buttonStyle(AndyPill())
+                        .disabled(starting || title.trimmingCharacters(in: .whitespaces).isEmpty || goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("andy-offer-start")
+                    Button(editing ? "Done" : "Edit") {
+                        withAnimation(.snappy(duration: 0.2)) { editing.toggle() }
+                        focused = editing
+                    }
+                    .buttonStyle(AndyPill(solid: false))
+                    .disabled(starting)
+                    .accessibilityIdentifier("andy-offer-edit")
+                    if answer == nil, !editing {
+                        Button("Keep it here") { Task { await store.send(Self.decline) } }
+                            .buttonStyle(AndyPill(solid: false))
+                            .disabled(starting)
+                            .accessibilityIdentifier("andy-offer-keep")
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .andyCard(radius: 22)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("andy-offer")
+    }
+
+    private func start() {
+        AndyHaptics.light()
+        editing = false
+        focused = false
+        starting = true
+        trouble = nil
+        Task {
+            do {
+                try await store.startSideThread(card: card, title: title, goal: goal, effort: effort, named: title != offer.title)
+            } catch {
+                trouble = (error as? AndyAPIError)?.message ?? "This did not start. Try again in a moment."
+            }
+            starting = false
+        }
+    }
+}
+
+/// A side thread seen from the main chat: what it is doing, what it needs, or how it ended.
+struct AndyThreadLive: View {
+    let thread: AndyThread
+    @EnvironmentObject private var store: AndyStore
+
+    private var run: AndyRun? { store.activeRun(in: thread.id) }
+
+    var body: some View {
+        Button {
+            AndyHaptics.light()
+            store.openThread(thread.id)
+        } label: {
+            HStack(spacing: 13) {
+                if let run { AndyStateRing(status: run.status) } else {
+                    Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 15)).foregroundStyle(AndyTheme.muted).frame(width: 18)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(thread.title).font(.callout.weight(.semibold)).lineLimit(1)
+                    Text(run?.approval.flatMap { $0.status == .pending ? $0.smart.headline : nil } ?? run?.doing ?? thread.preview)
+                        .font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(2).multilineTextAlignment(.leading)
+                        .contentTransition(.opacity)
+                }
+                Spacer(minLength: 8)
+                if run?.status == .waiting {
+                    Text("Review").font(.footnote.weight(.semibold)).foregroundStyle(AndyTheme.onPrimary)
+                        .padding(.horizontal, 15).frame(height: 34).background(AndyTheme.primary, in: Capsule())
+                } else if let run {
+                    AndyElapsed(since: run.startedAt).font(.footnote).foregroundStyle(AndyTheme.muted)
+                } else {
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(AndyTheme.muted)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 62)
+            .contentShape(Rectangle())
+            .andyCard(radius: 22)
+            .animation(.smooth(duration: 0.3), value: run?.doing)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("andy-side-\(thread.id)")
+    }
+}
+
+struct AndyThreadReportCard: View {
+    let report: AndyThreadReport
+    @EnvironmentObject private var store: AndyStore
+
+    var body: some View {
+        Button {
+            AndyHaptics.light()
+            store.openThread(report.thread)
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: report.worked ? "checkmark" : "exclamationmark.triangle")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(report.worked ? AndyTheme.healthy : AndyTheme.warning)
+                    .frame(width: 20, height: 22)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(report.title).font(.callout.weight(.semibold))
+                    if !report.line.isEmpty {
+                        Text(report.line).font(.callout).foregroundStyle(AndyTheme.muted).lineSpacing(2).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 6)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(AndyTheme.muted).padding(.top, 5)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .andyCard(radius: 22)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("andy-report-\(report.thread)")
+    }
+}
+
+/// Which messages are worth showing.
+enum AndyTranscript {
+    /// Words stopped before an answer and then sent again show once.
+    static func shown(_ messages: [AndyMessage]) -> [AndyMessage] {
+        let list = messages.filter { !($0.role == .andy && $0.text.isEmpty) }
+        var hidden: Set<String> = []
+        for (index, message) in list.enumerated() where message.role == .owner {
+            guard let next = list[(index + 1)...].firstIndex(where: { $0.role == .owner }), list[next].text == message.text else { continue }
+            let between = list[(index + 1)..<next]
+            guard !between.isEmpty, between.allSatisfy({ $0.status == .cancelled || $0.status == .failed }) else { continue }
+            hidden.insert(message.id)
+            hidden.formUnion(between.map(\.id))
+        }
+        return hidden.isEmpty ? list : list.filter { !hidden.contains($0.id) }
+    }
+}
+
+/// Which conversations have news the owner has not opened.
+struct AndyReadMarks {
+    private static let key = "andy-read-marks"
+    private static let since = "andy-read-since"
+    private var marks: [String: Double]
+    private let start: Double
+
+    init(defaults: UserDefaults = .standard) {
+        marks = defaults.dictionary(forKey: Self.key) as? [String: Double] ?? [:]
+        if defaults.double(forKey: Self.since) == 0 { defaults.set(Date().timeIntervalSince1970, forKey: Self.since) }
+        start = defaults.double(forKey: Self.since)
+    }
+
+    func isNew(_ id: String, _ updated: Date) -> Bool { updated.timeIntervalSince1970 > (marks[id] ?? start) + 1 }
+
+    mutating func read(_ id: String, at date: Date = Date(), defaults: UserDefaults = .standard) {
+        marks[id] = date.timeIntervalSince1970
+        if marks.count > 300 { marks = Dictionary(uniqueKeysWithValues: marks.sorted { $0.value > $1.value }.prefix(200).map { ($0.key, $0.value) }) }
+        defaults.set(marks, forKey: Self.key)
+    }
+}

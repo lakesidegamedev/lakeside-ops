@@ -14,7 +14,7 @@ struct AndyThreadsView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     private var live: [AndyThread] {
-        store.threads.filter { !$0.archived && store.activeRun(in: $0.id) != nil }.sorted { rank($0) < rank($1) }
+        store.threads.filter { !$0.archived && !$0.main && store.activeRun(in: $0.id) != nil }.sorted { rank($0) < rank($1) }
     }
 
     private func rank(_ thread: AndyThread) -> Int {
@@ -23,7 +23,7 @@ struct AndyThreadsView: View {
     }
 
     private var earlier: [AndyThread] {
-        let rest = store.threads.filter { !$0.archived && store.activeRun(in: $0.id) == nil }.sorted { $0.updatedAt > $1.updatedAt }
+        let rest = store.threads.filter { !$0.archived && !$0.main && store.activeRun(in: $0.id) == nil }.sorted { $0.updatedAt > $1.updatedAt }
         return matching(rest)
     }
 
@@ -87,6 +87,7 @@ struct AndyThreadsView: View {
     private var chats: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                if query.isEmpty, let main = store.mainThread { mainRow(main) }
                 cards
                 list
                 HStack(spacing: 9) {
@@ -197,6 +198,31 @@ struct AndyThreadsView: View {
         }
     }
 
+    private func mainRow(_ thread: AndyThread) -> some View {
+        let run = store.activeRun(in: thread.id)
+        return Button {
+            AndyHaptics.light()
+            store.openThread(thread.id)
+        } label: {
+            HStack(spacing: 13) {
+                AndyOrb(size: 38, energy: run == nil ? 0.05 : 0.45, warm: run?.status == .waiting ? 0.5 : 0)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(thread.title).font(.headline)
+                    Text(run?.doing ?? (thread.preview.isEmpty ? "Ask anything. Long jobs get their own thread." : thread.preview))
+                        .font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                if store.isNew(thread) { AndyNewDot() }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 70)
+            .contentShape(Rectangle())
+            .andyCard(radius: 26)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("andy-main-chat")
+    }
+
     private func card(_ thread: AndyThread, desktop: Bool) -> some View {
         let run = store.activeRun(in: thread.id)
         return VStack(alignment: .leading, spacing: 10) {
@@ -271,11 +297,12 @@ struct AndyThreadsView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(thread.title.isEmpty ? "New conversation" : thread.title).font(.callout.weight(.medium)).lineLimit(1)
                 Text(thread.preview).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1)
-                if let parent = store.parentThread(of: thread) {
+                if let parent = store.parentThread(of: thread), !parent.main {
                     Label(parent.title, systemImage: "arrow.triangle.branch").font(.caption).foregroundStyle(AndyTheme.muted).lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
+            if store.isNew(thread) { AndyNewDot() }
             Text(AndyFormat.relative(thread.updatedAt)).font(.caption).foregroundStyle(AndyTheme.muted)
         }
         .padding(.vertical, 11)
@@ -292,6 +319,12 @@ struct AndyThreadsView: View {
             Button("Stop", systemImage: "stop.fill", role: .destructive) { store.stop(runID: run.id) }
         }
         Button("Archive", systemImage: "archivebox", role: .destructive) { Task { await store.archiveThread(thread.id) } }
+    }
+}
+
+struct AndyNewDot: View {
+    var body: some View {
+        Circle().fill(AndyTheme.accent).frame(width: 8, height: 8).shadow(color: AndyTheme.accent.opacity(0.6), radius: 4).accessibilityLabel("New")
     }
 }
 

@@ -18,6 +18,7 @@ struct AndyCapabilities: Equatable {
     var steer = false
     var dashboard = false
     var playerMessages = false
+    var mainChat = false
 
     static let everything = AndyCapabilities(speech: true, fullAccess: true, attachments: true, steer: true, dashboard: true, playerMessages: true)
 }
@@ -167,6 +168,10 @@ struct AndyThread: Identifiable, Equatable {
     var fullAccess = false
     /// Nil lets Andy decide for each message.
     var effort: AndyEffort? = nil
+    /// The one chat that always stays.
+    var main = false
+    /// The offer this side thread was started from.
+    var card: String? = nil
 }
 
 enum AndyStepState: Equatable {

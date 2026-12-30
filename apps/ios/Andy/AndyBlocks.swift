@@ -130,12 +130,14 @@ enum AndyBlock: Equatable {
     case next([String])
     /// Words for a player, sent only when the owner taps.
     case message(AndyPlayerNote)
+    case thread(AndyThreadOffer)
+    case report(AndyThreadReport)
     /// A dashboard widget, by its id.
     case widget(String)
     /// Something still arriving that would look broken half finished.
     case pending(String)
 
-    static let nativeFences: Set<String> = ["chart", "stats", "ask", "widget", "people", "next", "message"]
+    static let nativeFences: Set<String> = ["chart", "stats", "ask", "widget", "people", "next", "message", "thread", "report"]
 }
 
 /// Turns a reply into blocks the phone can draw. Works line by line, so a
@@ -220,7 +222,7 @@ enum AndyBlockParser {
                 out.append(fenced(fence, language: language))
             }
         }
-        return out
+        return AndyThreadOffer.numbered(out)
     }
 
     private static func fenced(_ lines: [String], language: String) -> AndyBlock {
@@ -247,6 +249,10 @@ enum AndyBlockParser {
             if !steps.isEmpty { return .next(Array(steps.prefix(3))) }
         case "message":
             if let note = AndyPlayerNote(value) { return .message(note) }
+        case "thread":
+            if let offer = AndyThreadOffer(value) { return .thread(offer) }
+        case "report":
+            if let report = AndyThreadReport(value) { return .report(report) }
         case "widget":
             if let id = nonempty(value["id"]) { return .widget(id) }
         default:
@@ -325,6 +331,8 @@ enum AndyText {
             switch block {
             case .paragraph(let text), .heading(_, let text), .item(_, let text, _), .quote(let text): return bare(text)
             case .choice(let choice): return choice.question
+            case .thread(let offer): return offer.title
+            case .report(let report): return report.title + ": " + report.line
             default: return nil
             }
         }

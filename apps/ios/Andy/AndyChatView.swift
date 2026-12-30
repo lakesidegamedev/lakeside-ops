@@ -14,7 +14,7 @@ struct AndyChatView: View {
 
     private var run: AndyRun? { store.activeRun(in: thread.id) }
     private var messages: [AndyMessage] {
-        (store.messages[thread.id] ?? []).filter { !($0.role == .andy && $0.text.isEmpty) }
+        AndyTranscript.shown(store.messages[thread.id] ?? [])
     }
 
     var body: some View {
@@ -235,7 +235,7 @@ struct AndyChatView: View {
                 }
                 .accessibilityIdentifier("andy-thread-menu")
                 Spacer(minLength: 0)
-                AndyRoundButton(symbol: "square.and.pencil", label: "New conversation", identifier: "andy-new-chat") { store.createThread() }
+                AndyRoundButton(symbol: "square.and.pencil", label: "New side chat", identifier: "andy-new-chat") { store.createThread() }
             }
             .padding(.horizontal, 16)
             rail
@@ -301,8 +301,9 @@ struct AndyChatView: View {
 
     /// Where this conversation came from and what grew out of it.
     @ViewBuilder private var family: some View {
-        let children = store.childThreads(of: thread.id)
-        let parent = store.parentThread(of: thread)
+        // The main chat has a card for each of its threads, and is always one tap away above.
+        let children = thread.main ? [] : store.childThreads(of: thread.id)
+        let parent = store.parentThread(of: thread).flatMap { $0.main ? nil : $0 }
         if parent != nil || !children.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 if let parent { link(parent, symbol: "arrow.turn.left.up", note: "Part of", identifier: "andy-parent-thread-link") }
@@ -500,6 +501,7 @@ struct AndyMessageRow: View, Equatable {
                 onChoose: latest ? { [store] answer in Task { await store.send(answer) } } : nil
             )
             .environment(\.andyAnswer, answer)
+            .environment(\.andyMessage, message.id)
             if message.status == .failed || message.status == .cancelled {
                 HStack(spacing: 10) {
                     Text(message.status == .failed ? "This did not finish." : "Stopped.").font(.footnote).foregroundStyle(message.status == .failed ? AndyTheme.danger : AndyTheme.muted)

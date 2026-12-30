@@ -47,7 +47,7 @@ struct AndyHomeView: View {
             .padding(.horizontal, 16)
             .padding(.top, 2)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { AndyComposer(drafts: store.drafts, threadID: nil) }
+        .safeAreaInset(edge: .bottom, spacing: 0) { AndyComposer(drafts: store.drafts, threadID: nil, placeholder: store.fresh && store.capabilities.mainChat ? "Start a side chat" : "Ask Andy") }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("andy-home")
     }
