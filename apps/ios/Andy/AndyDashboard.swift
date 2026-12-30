@@ -210,9 +210,15 @@ enum AndyThreadsTab: String, CaseIterable, Hashable {
     var title: String { self == .chats ? "Chats" : "Dashboard" }
 }
 
-struct AndyDashboard: View {
+/// Given its widgets instead of watching the store, so a reply being written
+/// elsewhere never redraws it.
+struct AndyDashboard: View, Equatable {
     let visible: Bool
-    @EnvironmentObject private var store: AndyStore
+    let widgets: [AndyWidget]
+    let loaded: Bool
+    let refreshing: Set<String>
+    /// Held for its actions only.
+    let store: AndyStore
     @State private var dragged: String?
 
     private let ideas = [
@@ -221,13 +227,17 @@ struct AndyDashboard: View {
         "Make me a small widget with players online today."
     ]
 
+    static func == (left: AndyDashboard, right: AndyDashboard) -> Bool {
+        left.visible == right.visible && left.widgets == right.widgets && left.loaded == right.loaded && left.refreshing == right.refreshing
+    }
+
     var body: some View {
-        if store.widgets.isEmpty {
-            if store.widgetsLoaded { empty } else { AndySpinner(size: 22).frame(maxWidth: .infinity).padding(.top, 90) }
+        if widgets.isEmpty {
+            if loaded { empty } else { AndySpinner(size: 22).frame(maxWidth: .infinity).padding(.top, 90) }
         } else {
             AndyWidgetGrid {
-                ForEach(Array(store.widgets.enumerated()), id: \.element.id) { index, widget in
-                    AndyWidgetCard(widget: widget, refreshing: store.refreshingWidgets.contains(widget.id))
+                ForEach(Array(widgets.enumerated()), id: \.element.id) { index, widget in
+                    AndyWidgetCard(widget: widget, refreshing: refreshing.contains(widget.id))
                         .equatable()
                         .modifier(AndyArrive(index: index, visible: visible))
                         .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
@@ -240,12 +250,12 @@ struct AndyDashboard: View {
                         }
                         .onDrop(of: [.plainText], delegate: AndyWidgetDrop(target: widget.id, dragged: $dragged, store: store))
                         .layoutValue(key: AndyWidgetSpan.self, value: widget.size)
-                        .transition(.scale(scale: 0.92).combined(with: .opacity))
+                        .transition(.andyPop)
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("andy-widget-\(widget.id)")
                 }
             }
-            .animation(.spring(duration: 0.46, bounce: 0.26), value: store.widgets.map { "\($0.id)\($0.size.rawValue)" })
+            .animation(AndyMotion.settle, value: widgets.map { "\($0.id)\($0.size.rawValue)" })
         }
     }
 
@@ -267,7 +277,7 @@ struct AndyDashboard: View {
                     .contentShape(Rectangle())
                     .andyCard(radius: 22)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AndyPress())
                 .modifier(AndyArrive(index: index, visible: visible))
             }
         }
@@ -281,7 +291,7 @@ struct AndyDashboard: View {
     }
 
     @ViewBuilder private func menu(_ widget: AndyWidget) -> some View {
-        let index = store.widgets.firstIndex { $0.id == widget.id } ?? 0
+        let index = widgets.firstIndex { $0.id == widget.id } ?? 0
         Button("Ask about this", systemImage: "bubble.left") { ask(widget) }
         Button("Change it", systemImage: "wand.and.stars") { store.startChat("Change the \"\(widget.title)\" widget: ") }
         Button("Update now", systemImage: "arrow.clockwise") { store.refreshWidget(widget.id) }
@@ -293,10 +303,10 @@ struct AndyDashboard: View {
             }
         }
         if index > 0 {
-            Button("Move up", systemImage: "arrow.up") { store.moveWidget(widget.id, onto: store.widgets[index - 1].id) }
+            Button("Move up", systemImage: "arrow.up") { store.moveWidget(widget.id, onto: widgets[index - 1].id) }
         }
-        if index < store.widgets.count - 1 {
-            Button("Move down", systemImage: "arrow.down") { store.moveWidget(widget.id, onto: store.widgets[index + 1].id) }
+        if index < widgets.count - 1 {
+            Button("Move down", systemImage: "arrow.down") { store.moveWidget(widget.id, onto: widgets[index + 1].id) }
         }
         Button("Remove", systemImage: "trash", role: .destructive) { store.removeWidget(widget.id) }
     }
@@ -336,7 +346,7 @@ struct AndyWidgetInline: View {
                 } label: {
                     AndyWidgetCard(widget: widget, refreshing: false).equatable().contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AndyPress())
                 .modifier(AndyArrive(index: 1))
                 .accessibilityHint("Opens the dashboard")
             } else if store.widgetsLoaded {
@@ -479,8 +489,8 @@ private struct AndyWidgetBlockView: View {
             }
             if !figure.label.isEmpty { Text(figure.label).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(2) }
         }
-        .animation(.smooth(duration: 0.55), value: figure.value)
-        .animation(.spring(duration: 0.9, bounce: 0.12).delay(0.14), value: drawn)
+        .animation(AndyMotion.drift, value: figure.value)
+        .animation(AndyMotion.draw.delay(0.14), value: drawn)
         .accessibilityElement(children: .combine)
     }
 
@@ -501,7 +511,7 @@ private struct AndyWidgetBlockView: View {
         .contentShape(Rectangle())
         .overlay(alignment: .top) { if !first { Rectangle().fill(AndyTheme.hairline).frame(height: 0.7) } }
         .accessibilityElement(children: .combine)
-        if let url = row.url { Link(destination: url) { content }.buttonStyle(.plain) } else { content }
+        if let url = row.url { Link(destination: url) { content }.buttonStyle(AndyPress()) } else { content }
     }
 
     private func dial(_ value: Double, _ label: String, _ detail: String) -> some View {
@@ -514,8 +524,8 @@ private struct AndyWidgetBlockView: View {
         .frame(width: side, height: side)
         .padding(4)
         .shadow(color: color.opacity(0.35), radius: 8)
-        .animation(.smooth(duration: 0.8), value: value)
-        .animation(.spring(duration: 1.2, bounce: 0.18).delay(0.14), value: drawn)
+        .animation(AndyMotion.drift, value: value)
+        .animation(AndyMotion.draw.delay(0.14), value: drawn)
         let words = VStack(alignment: small ? .center : .leading, spacing: 2) {
             if !label.isEmpty { Text(label).font(small ? .footnote : .subheadline.weight(.medium)).lineLimit(2) }
             if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(AndyTheme.muted).lineLimit(2) }
@@ -540,8 +550,8 @@ private struct AndyWidgetBlockView: View {
                 }
             }
             .frame(height: 7)
-            .animation(.smooth(duration: 0.8), value: value)
-            .animation(.spring(duration: 1.1, bounce: 0.16).delay(0.14), value: drawn)
+            .animation(AndyMotion.drift, value: value)
+            .animation(AndyMotion.draw.delay(0.14), value: drawn)
             if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(AndyTheme.muted).lineLimit(1) }
         }
         .accessibilityElement(children: .combine)

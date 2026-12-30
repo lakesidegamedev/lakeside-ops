@@ -11,13 +11,15 @@ struct AndyChatView: View {
     @StateObject private var followUps = AndyFollowUpState()
     @State private var showNewThread = false
     @State private var showModels = false
+    @Environment(\.andyDrawer) private var drawer
 
     private var run: AndyRun? { store.activeRun(in: thread.id) }
-    private var messages: [AndyMessage] {
-        AndyTranscript.shown(store.messages[thread.id] ?? [])
-    }
 
     var body: some View {
+        // Worked out once for each redraw. A reply being written redraws this many times a second.
+        let messages = AndyTranscript.shown(store.messages[thread.id] ?? [])
+        let run = self.run
+        let next = suggested(messages, run)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 20) {
@@ -25,17 +27,17 @@ struct AndyChatView: View {
                     // His steps sit between what was asked and what he is writing, and stay put until he is done.
                     let rows = Array(messages.enumerated())
                     let asked = messages.lastIndex { $0.role == .owner } ?? -1
-                    ForEach(rows.prefix(asked + 1), id: \.element.id) { row($0.offset, $0.element) }
+                    ForEach(rows.prefix(asked + 1), id: \.element.id) { row($0.offset, $0.element, in: messages, idle: run == nil) }
                     if let run, !AndyStepRow.rows(run.progress).isEmpty {
                         AndyStepList(steps: run.progress, collapsed: 3, live: true).id(run.id).transition(.opacity)
                     }
-                    ForEach(rows.dropFirst(asked + 1), id: \.element.id) { row($0.offset, $0.element) }
+                    ForEach(rows.dropFirst(asked + 1), id: \.element.id) { row($0.offset, $0.element, in: messages, idle: run == nil) }
                     if store.showsDesktop(in: thread.id) { AndyDesktopInline(threadID: thread.id).padding(.horizontal, -8) }
                     if let run {
                         if run.status != .waiting {
                             AndyWorking(
                                 run: run,
-                                writing: writing,
+                                writing: messages.last.map { $0.role == .andy && $0.status == .streaming } ?? false,
                                 deciding: store.isDeciding(run),
                                 model: store.model(for: run),
                                 candidates: store.effortLevels.map(\.model)
@@ -45,7 +47,7 @@ struct AndyChatView: View {
                             AndyApprovalCard(approval: approval).padding(.horizontal, -6)
                         }
                     }
-                    if let failure { trouble(failure) }
+                    if let reason = failure(messages, run) { trouble(reason) }
                     Color.clear.frame(height: 4).id("end")
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY.rounded() } action: {
                             scroll.end = $0
@@ -69,26 +71,26 @@ struct AndyChatView: View {
                     if !pinned {
                         Button {
                             pinned = true
-                            withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) }
+                            withAnimation(AndyMotion.settle) { proxy.scrollTo("end", anchor: .bottom) }
                         } label: {
                             Image(systemName: "arrow.down").font(.system(size: 15, weight: .medium)).frame(width: 40, height: 40).andyGlass(radius: 20, interactive: true)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(AndyPress(depth: 0.93, glass: true))
                         .accessibilityLabel("Latest")
-                        .transition(.scale.combined(with: .opacity))
+                        .transition(.andyPop)
                     }
                     AndyFollowUps(state: followUps, drafts: store.drafts, threadID: thread.id) { [store] step in
                         Task { await store.send(step) }
                     }
                     AndyComposer(drafts: store.drafts, threadID: thread.id)
                 }
-                .animation(.snappy(duration: 0.2), value: pinned)
+                .animation(AndyMotion.quick, value: pinned)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY.rounded() } action: {
                     scroll.box = $0
                     settle(proxy: proxy)
                 }
             }
-            .onChange(of: tail) { _, _ in
+            .onChange(of: tail(messages, run)) { _, _ in
                 if #unavailable(iOS 18.0) { proxy.scrollTo("end", anchor: .bottom) }
             }
             // The history arrived, or older messages were added above it.
@@ -98,21 +100,21 @@ struct AndyChatView: View {
             .onChange(of: messages.last?.id) { old, _ in
                 guard old != nil, messages.last?.role == .owner else { return }
                 pinned = true
-                withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) }
+                withAnimation(AndyMotion.settle) { proxy.scrollTo("end", anchor: .bottom) }
             }
         }
-        .onChange(of: suggested, initial: true) { _, next in followUps.offer(next) }
+        .onChange(of: next, initial: true) { _, next in followUps.offer(next) }
         .sheet(isPresented: $showModels) { AndyModelPicker().environmentObject(store) }
         .sheet(isPresented: $showNewThread) { AndyNewThreadSheet(parent: thread) }
     }
 
-    private func row(_ index: Int, _ message: AndyMessage) -> some View {
+    private func row(_ index: Int, _ message: AndyMessage, in messages: [AndyMessage], idle: Bool) -> some View {
         VStack(alignment: .leading, spacing: 20) {
             if AndyTimeMark.shows(message, after: index == 0 ? nil : messages[index - 1]) { AndyTimeMark(date: message.at) }
             AndyMessageRow(
                 message: message,
                 run: finishedRun(message),
-                latest: message.id == messages.last?.id && run == nil,
+                latest: idle && message.id == messages.last?.id,
                 answer: message.role == .andy && index + 1 < messages.count && messages[index + 1].role == .owner ? messages[index + 1].text : nil,
                 store: store
             )
@@ -120,13 +122,8 @@ struct AndyChatView: View {
         }
     }
 
-    /// Andy's words are on their way.
-    private var writing: Bool {
-        messages.last.map { $0.role == .andy && $0.status == .streaming } ?? false
-    }
-
     /// The newest reply, once he is done with it. Its follow-ups float above the message box.
-    private var suggested: AndyMessage? {
+    private func suggested(_ messages: [AndyMessage], _ run: AndyRun?) -> AndyMessage? {
         guard run == nil, let last = messages.last, last.role == .andy, last.status == .final else { return nil }
         return last
     }
@@ -136,7 +133,8 @@ struct AndyChatView: View {
     private func settle(proxy: ScrollViewProxy) {
         // Before iOS 18 a finger on the screen cannot be told apart from new words arriving.
         guard #available(iOS 18.0, *) else { return }
-        let gap = scroll.gap
+        // Everything is drawn a little smaller while the panel comes over it.
+        let gap = scroll.gap / (drawer?.track.scale ?? 1)
         // At the end counts however he got there: a glide, a shorter reply or the keyboard closing.
         let near = gap < (scroll.touching ? 90 : 40)
         if near || scroll.touching {
@@ -145,7 +143,7 @@ struct AndyChatView: View {
         if scroll.touching { return }
         if pinned, gap > 3 {
             if scroll.glides() {
-                withAnimation(.smooth(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) }
+                withAnimation(AndyMotion.follow) { proxy.scrollTo("end", anchor: .bottom) }
             } else {
                 jump(proxy)
             }
@@ -160,7 +158,7 @@ struct AndyChatView: View {
     }
 
     /// A run that ended without a word still has to say why.
-    private var failure: String? {
+    private func failure(_ messages: [AndyMessage], _ run: AndyRun?) -> String? {
         guard run == nil, messages.last?.role == .owner,
               let last = store.runs.first(where: { $0.threadID == thread.id }), last.status == .failed else { return nil }
         return last.errorMessage ?? "Andy could not finish this."
@@ -176,7 +174,7 @@ struct AndyChatView: View {
     }
 
     /// Changes whenever something is added at the end.
-    private var tail: Int {
+    private func tail(_ messages: [AndyMessage], _ run: AndyRun?) -> Int {
         var hash = Hasher()
         hash.combine(messages.last?.id)
         hash.combine(messages.last?.text.count)
@@ -289,7 +287,7 @@ struct AndyChatView: View {
                                 if on { Capsule().strokeBorder(AndyTheme.text.opacity(0.45), lineWidth: 1).allowsHitTesting(false) }
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(AndyPress(depth: 0.95, glass: true))
                         .accessibilityAddTraits(on ? .isSelected : [])
                         .accessibilityIdentifier("andy-rail-\(item.id)")
                     }
@@ -325,7 +323,7 @@ struct AndyChatView: View {
             .frame(minHeight: 32)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress())
         .accessibilityIdentifier(identifier)
     }
 }
@@ -375,7 +373,7 @@ struct AndyWorking: View {
             }
             AndyModelReel(model: model, deciding: deciding, candidates: candidates).padding(.leading, 23)
         }
-        .animation(.smooth(duration: 0.35), value: label)
+        .animation(AndyMotion.settle, value: label)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("andy-working")
     }
@@ -399,22 +397,22 @@ struct AndyStepList: View {
                 }
             }
         }
-        .animation(live ? .smooth(duration: 0.35) : nil, value: parts)
+        .animation(live ? AndyMotion.settle : nil, value: parts)
     }
 
     @ViewBuilder private func stepRows(_ part: AndyStepPart, shown: Int) -> some View {
         let hidden = open.contains(part.id) ? 0 : max(0, part.steps.count - shown)
         VStack(alignment: .leading, spacing: 7) {
             if hidden > 0 {
-                Button { withAnimation(.snappy(duration: 0.2)) { _ = open.insert(part.id) } } label: {
+                Button { withAnimation(AndyMotion.quick) { _ = open.insert(part.id) } } label: {
                     Text("\(hidden) earlier \(hidden == 1 ? "step" : "steps")")
                         .font(.footnote).foregroundStyle(AndyTheme.muted).contentTransition(.numericText())
                         .padding(.leading, 27).frame(minHeight: 28).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AndyPress())
             }
             ForEach(part.steps.dropFirst(hidden)) { row in
-                AndyStepLine(row: row, live: live).transition(.opacity)
+                AndyStepLine(row: row, live: live).transition(.andyRise)
             }
         }
     }
@@ -480,7 +478,7 @@ struct AndyMessageRow: View, Equatable {
     private var andy: some View {
         VStack(alignment: .leading, spacing: 11) {
             if let run, !AndyStepRow.rows(run.progress).isEmpty {
-                Button { withAnimation(.snappy(duration: 0.22)) { showSteps.toggle() } } label: {
+                Button { withAnimation(AndyMotion.quick) { showSteps.toggle() } } label: {
                     HStack(spacing: 6) {
                         Text(summary(run))
                         Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).rotationEffect(.degrees(showSteps ? 90 : 0))
@@ -490,7 +488,7 @@ struct AndyMessageRow: View, Equatable {
                     .frame(minHeight: 28)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AndyPress())
                 .accessibilityIdentifier("andy-steps")
                 if showSteps { AndyStepList(steps: run.progress, collapsed: 40) }
             }
@@ -546,7 +544,7 @@ struct AndyMessageRow: View, Equatable {
         Button(action: perform) {
             Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(AndyTheme.muted).frame(width: 38, height: 34).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress())
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
     }
@@ -597,7 +595,7 @@ private struct AndyGoalBanner: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
-            Button { withAnimation(.snappy(duration: 0.24)) { expanded.toggle() } } label: {
+            Button { withAnimation(AndyMotion.quick) { expanded.toggle() } } label: {
                 HStack(spacing: 11) {
                     ZStack {
                         Circle().stroke(AndyTheme.border, lineWidth: 2.4)
@@ -613,7 +611,7 @@ private struct AndyGoalBanner: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AndyPress())
             if expanded {
                 ForEach(goal.subgoals) { item in
                     HStack(alignment: .firstTextBaseline, spacing: 11) {
