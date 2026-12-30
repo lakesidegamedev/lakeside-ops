@@ -75,9 +75,9 @@ struct AndyVoiceView: View {
 
     private var energy: Double {
         switch voice.state {
-        case .speaking: return 0.45
-        case .thinking: return 0.5
-        default: return 0.12
+        case .speaking: return 0.22
+        case .thinking: return 0.7
+        default: return 0.1
         }
     }
 
@@ -121,7 +121,7 @@ struct AndyVoiceBar: View {
         HStack(spacing: 10) {
             Button { voice.docked = false } label: {
                 HStack(spacing: 8) {
-                    AndyOrb(size: 46, energy: 0.2, liveEnergy: { [weak voice] in voice?.level ?? 0 })
+                    AndyOrb(size: 46, energy: voice.state == .thinking ? 0.75 : 0.15, liveEnergy: { [weak voice] in voice?.level ?? 0 })
                     Text(line).font(.subheadline).foregroundStyle(voice.heard.isEmpty ? AndyTheme.muted : AndyTheme.text).lineLimit(1).truncationMode(.head)
                     Spacer(minLength: 0)
                 }

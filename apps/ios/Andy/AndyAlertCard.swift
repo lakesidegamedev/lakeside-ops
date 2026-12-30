@@ -4,7 +4,6 @@ import SwiftUI
 struct AndyAlertCard: View {
     @EnvironmentObject private var store: AndyStore
     let alert: AndyAlert
-    @State private var dismissing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -35,16 +34,12 @@ struct AndyAlertCard: View {
                 }
                 Spacer(minLength: 0)
                 Button("Dismiss") {
-                    dismissing = true
-                    Task { @MainActor in
-                        await store.dismissAlert(id: alert.id)
-                        dismissing = false
-                    }
+                    AndyHaptics.light()
+                    Task { await store.dismissAlert(id: alert.id) }
                 }
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(AndyTheme.muted)
                 .buttonStyle(.plain)
-                .disabled(dismissing)
                 .frame(minHeight: 36)
                 .accessibilityIdentifier("andy-alert-dismiss")
             }
@@ -82,9 +77,24 @@ struct AndyAlertsSheet: View {
                 if store.activeAlerts.isEmpty {
                     Text("All clear.").font(.subheadline).foregroundStyle(AndyTheme.muted).accessibilityIdentifier("andy-alerts-empty")
                 }
-                ForEach(store.activeAlerts) { AndyAlertCard(alert: $0) }
+                if store.alertCount > 1 {
+                    HStack {
+                        Text("\(store.alertCount) open").font(.subheadline).foregroundStyle(AndyTheme.muted)
+                        Spacer()
+                        Button("Clear all") {
+                            AndyHaptics.medium()
+                            Task { await store.clearAlerts() }
+                        }
+                        .buttonStyle(AndyPill())
+                        .accessibilityIdentifier("andy-alerts-clear")
+                    }
+                }
+                ForEach(store.activeAlerts) { alert in
+                    AndyAlertCard(alert: alert).transition(.opacity.combined(with: .scale(scale: 0.96)))
+                }
             }
             .padding(16)
+            .animation(.snappy(duration: 0.3), value: store.activeAlerts.map(\.id))
         }
         .task { await store.refreshAlerts() }
         .presentationDetents([.medium, .large])

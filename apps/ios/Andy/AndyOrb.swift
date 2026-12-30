@@ -8,7 +8,7 @@ enum AndyShaders {
     static let source = """
     #include <metal_stdlib>
     using namespace metal;
-    struct U { float2 R; float t; float energy; float warm; float dark; };
+    struct U { float2 R; float t; float energy; float warm; float dark; float flow; float spare; };
     vertex float4 andyVertex(uint id [[vertex_id]]) {
         float2 p = float2((id << 1) & 2, id & 2);
         return float4(p * 2.0 - 1.0, 0.0, 1.0);
@@ -22,7 +22,7 @@ enum AndyShaders {
     static float sq(float x) { return x * x; }
 
     fragment float4 andyVeil(float4 pos [[position]], constant U &u [[buffer(0)]]) {
-        float x = pos.x / u.R.x, y = pos.y / u.R.y, s = u.t * (0.05 + 0.09 * u.energy);
+        float x = pos.x / u.R.x, y = pos.y / u.R.y, s = u.flow;
         float2 w = float2(soft(float2(x * 1.1 + s, y * 1.3 - s * 0.5)), soft(float2(x * 1.2 - s * 0.6, y * 1.1 + s) + 5.2));
         float ridge = 0.80 - 0.20 * u.energy - 0.26 * (w.x - 0.5) - 0.10 * sin(x * 3.0 + s * 2.0);
         float body = smoothstep(ridge - 0.34, 1.12, y);
@@ -46,11 +46,13 @@ enum AndyShaders {
         float side = min(u.R.x, u.R.y);
         float2 p = (pos.xy * 2.0 - u.R) / side * 1.42;
         float a = atan2(p.y, p.x), wob = 0.010 + 0.045 * u.energy;
-        float edge = 1.0 - wob * (sin(a * 3.0 + u.t * 1.3) + sin(a * 2.0 - u.t * 0.9) + 1.0) * 0.5;
+        // Breathes while Andy thinks and swells with his voice.
+        float beat = 0.5 + 0.5 * sin(u.t * 3.1), pulse = u.energy * beat;
+        float edge = (0.92 + 0.07 * u.energy + 0.045 * pulse) * (1.0 - wob * (sin(a * 3.0 + u.t * 1.3) + sin(a * 2.0 - u.t * 0.9) + 1.0) * 0.5);
         float r = length(p) / edge, px = 3.0 / side, mask = 1.0 - smoothstep(1.0 - px, 1.0 + px, r);
         float z = sqrt(max(0.0, 1.0 - r * r));
         float3 n = float3(p / edge, z);
-        float s = u.t * (0.18 + 0.45 * u.energy);
+        float s = u.flow;
         float2 q = n.xy * 0.62;
         float2 w = float2(soft(q * 1.5 + float2(s, s * 0.4)), soft(q * 1.5 + float2(-s * 0.5, s * 0.8) + 4.0));
         float ribbon = n.y * 0.9 + n.x * 0.35 + (w.x - 0.5) * 2.0;
@@ -68,8 +70,9 @@ enum AndyShaders {
         float bloom = pow(max(0.0, dot(n, normalize(float3(-0.40, -0.66, 0.62)))), 7.0);
         float under = pow(max(0.0, dot(n, normalize(float3(0.35, 0.86, 0.30)))), 7.0);
         c += key * 0.34 + bloom * 0.17 + under * A * 0.30;
-        float ha = exp(-max(0.0, r - 1.0) * 4.2) * (1.0 - mask) * (1.0 - smoothstep(1.0, 1.42, length(p))) * (0.15 + 0.22 * u.energy) * mix(0.55, 1.0, u.dark);
-        float3 hc = mix(float3(0.42, 0.50, 0.64), amber, u.warm);
+        c += (A * 0.26 + C * 0.30) * pulse * (0.25 + 0.75 * z);
+        float ha = exp(-max(0.0, r - 1.0) * (4.2 - 1.7 * u.energy)) * (1.0 - mask) * (1.0 - smoothstep(1.0, 1.42, length(p))) * (0.15 + 0.30 * u.energy + 0.55 * pulse) * mix(0.55, 1.0, u.dark);
+        float3 hc = mix(mix(float3(0.42, 0.50, 0.64), float3(0.60, 0.72, 0.92), u.energy), amber, u.warm);
         return float4(clamp(c, 0.0, 1.0) * mask + hc * ha, clamp(mask + ha, 0.0, 1.0));
     }
     """
@@ -105,6 +108,8 @@ private struct AndyUniforms {
     var energy: Float
     var warm: Float
     var dark: Float
+    var flow: Float
+    var spare: Float = 0
 }
 
 private struct AndyShaderView: UIViewRepresentable {
@@ -159,6 +164,7 @@ private struct AndyShaderView: UIViewRepresentable {
         var scale: CGFloat = 1
         var liveEnergy: (@MainActor () -> Double)?
         private var clock: Double = 9.4
+        private var flow: Double = 1.7
         private var last: CFTimeInterval = 0
 
         init(function: String) { self.function = function }
@@ -184,10 +190,13 @@ private struct AndyShaderView: UIViewRepresentable {
             if let liveEnergy { goal.0 = max(goal.0, Float(liveEnergy())) }
             var value = current ?? goal
             let ease = Float(1 - exp(-step * 6))
-            value.0 += (goal.0 - value.0) * ease
+            // A voice rises fast and falls slowly.
+            value.0 += (goal.0 - value.0) * (liveEnergy != nil && goal.0 > value.0 ? Float(1 - exp(-step * 18)) : ease)
             value.1 += (goal.1 - value.1) * ease * 0.4
             value.2 = goal.2
             current = value
+            let speed = function == "andyOrb" ? 0.18 + 0.5 * Double(value.0) : 0.05 + 0.09 * Double(value.0)
+            flow += step * speed
             guard let pipeline = AndyGPU.shared.pipeline(function),
                   let pass = view.currentRenderPassDescriptor,
                   let drawable = view.currentDrawable,
@@ -198,7 +207,8 @@ private struct AndyShaderView: UIViewRepresentable {
                 time: Float((clock + offset).truncatingRemainder(dividingBy: 4000)),
                 energy: value.0,
                 warm: value.1,
-                dark: value.2
+                dark: value.2,
+                flow: Float(flow.truncatingRemainder(dividingBy: 4000))
             )
             encoder.setRenderPipelineState(pipeline)
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout<AndyUniforms>.stride, index: 0)
@@ -245,9 +255,8 @@ struct AndyOrb: View {
 
     private var frames: Int {
         if reduceMotion || AndyMotion.frozen || scenePhase != .active || !alive { return 0 }
-        if liveEnergy != nil { return 60 }
-        if ProcessInfo.processInfo.isLowPowerModeEnabled { return 15 }
-        return size > 100 ? 40 : 24
+        // Anything between 30 and 60 shows as uneven steps on the phone's screen.
+        return ProcessInfo.processInfo.isLowPowerModeEnabled && liveEnergy == nil ? 30 : 60
     }
 }
 
@@ -271,7 +280,7 @@ struct AndyVeil: View {
                     energy: energy,
                     warm: warm,
                     dark: scheme == .dark,
-                    framesPerSecond: moving && !still ? 20 : 0
+                    framesPerSecond: moving && !still ? 30 : 0
                 )
             }
         }

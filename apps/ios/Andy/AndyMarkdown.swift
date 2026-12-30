@@ -6,6 +6,8 @@ import UIKit
 struct AndyMarkdown: View {
     let text: String
     var streaming = false
+    /// The newest words are still fading in.
+    var soft = false
     /// Set only for the latest reply, where a choice can still be answered.
     var onChoose: ((String) -> Void)? = nil
 
@@ -13,7 +15,7 @@ struct AndyMarkdown: View {
         let blocks = AndyBlockParser.parse(text, streaming: streaming)
         VStack(alignment: .leading, spacing: 13) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-                AndyBlockView(block: block, onChoose: index == blocks.count - 1 ? onChoose : nil)
+                AndyBlockView(block: block, soft: soft && index == blocks.count - 1, onChoose: index == blocks.count - 1 ? onChoose : nil)
                     .equatable()
             }
         }
@@ -25,18 +27,19 @@ struct AndyMarkdown: View {
 
 private struct AndyBlockView: View, Equatable {
     let block: AndyBlock
+    let soft: Bool
     let onChoose: ((String) -> Void)?
 
     static func == (left: AndyBlockView, right: AndyBlockView) -> Bool {
-        left.block == right.block && (left.onChoose == nil) == (right.onChoose == nil)
+        left.block == right.block && left.soft == right.soft && (left.onChoose == nil) == (right.onChoose == nil)
     }
 
     var body: some View {
         switch block {
         case .paragraph(let text):
-            Text(inline(text)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            Text(words(text)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         case .heading(let level, let text):
-            Text(inline(text))
+            Text(words(text))
                 .font(level <= 1 ? .title3.weight(.semibold) : .body.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 5)
@@ -47,7 +50,7 @@ private struct AndyBlockView: View, Equatable {
                     .font(marker == "•" ? .body : .callout.monospacedDigit())
                     .foregroundStyle(AndyTheme.muted)
                     .accessibilityHidden(marker == "•")
-                Text(inline(text)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                Text(words(text)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
             .padding(.leading, CGFloat(depth) * 18)
             .padding(.top, -4)
@@ -78,6 +81,18 @@ private struct AndyBlockView: View, Equatable {
             }
             .frame(minHeight: 24)
         }
+    }
+
+    private func words(_ text: String) -> AttributedString {
+        guard soft else { return inline(text) }
+        var out = inline(AndyLoose.closed(text))
+        var end = out.endIndex
+        for step in 0..<14 where end > out.startIndex {
+            let start = out.index(beforeCharacter: end)
+            out[start..<end].foregroundColor = AndyTheme.text.opacity(0.08 + 0.065 * Double(step))
+            end = start
+        }
+        return out
     }
 
     private func pendingLabel(_ kind: String) -> String {

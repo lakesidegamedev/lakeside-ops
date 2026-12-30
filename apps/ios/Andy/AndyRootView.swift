@@ -30,8 +30,10 @@ struct AndyRootView: View {
         .task(id: "\(scenePhase)-\(store.connected)") {
             guard scenePhase == .active, store.connected, !store.fixtureMode else { return }
             while !Task.isCancelled {
-                await store.refreshAlerts()
-                await store.refreshRuns()
+                if !store.loadingOverview {
+                    await store.refreshAlerts()
+                    await store.refreshRuns()
+                }
                 try? await Task.sleep(for: .seconds(20))
             }
         }
@@ -56,11 +58,11 @@ struct AndyRootView: View {
             AndyVeil(
                 energy: energy,
                 warm: store.currentRun?.status == .waiting ? 0.7 : 0,
-                moving: store.panel == nil && !voice.active && (store.selectedThreadID == nil || store.currentRun != nil)
+                moving: false
             )
             Group {
                 if let thread = store.currentThread {
-                    AndyChatView(thread: thread).id(thread.id).transition(.opacity)
+                    AndyChatView(thread: thread).id(store.viewID(thread.id)).transition(.opacity)
                 } else {
                     AndyHomeView().transition(.opacity)
                 }
