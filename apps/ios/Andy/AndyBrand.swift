@@ -176,7 +176,6 @@ struct AndyModelReel: View {
                         .offset(y: away * 19)
                 }
             }
-            .blur(radius: motion.goal == nil ? 0.7 : 0)
         }
         .frame(width: 26, height: 26)
         .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.3), .init(color: .black, location: 0.7), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
