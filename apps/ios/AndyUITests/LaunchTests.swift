@@ -188,6 +188,24 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons["andy-mic"].waitForExistence(timeout: 5))
     }
 
+    func testNamesInAReplyOpenTheirCard() {
+        for light in [false, true] {
+            let app = fixtureApp(light: light)
+            let composer = any("andy-composer", in: app)
+            composer.tap()
+            composer.typeText("Any alt rings right now?")
+            app.buttons["andy-send"].tap()
+            let person = app.buttons["andy-person-p1"]
+            XCTAssertTrue(person.waitForExistence(timeout: 8))
+            XCTAssertTrue(any("andy-next", in: app).exists)
+            attach(light ? "light-people" : "people", app: app)
+            person.tap()
+            XCTAssertTrue(app.buttons["andy-name-open"].waitForExistence(timeout: 5))
+            attach(light ? "light-person" : "person", app: app)
+            app.terminate()
+        }
+    }
+
     func testLightLook() {
         let app = fixtureApp(light: true)
         attach("light-home", app: app)

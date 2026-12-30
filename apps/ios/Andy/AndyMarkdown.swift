@@ -8,6 +8,7 @@ struct AndyMarkdown: View {
     var streaming = false
     /// The newest words are still fading in.
     var soft = false
+    var names: [AndyName] = []
     /// Set only for the latest reply, where a choice can still be answered.
     var onChoose: ((String) -> Void)? = nil
 
@@ -22,6 +23,7 @@ struct AndyMarkdown: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .font(.system(.body))
         .lineSpacing(4)
+        .environment(\.andyNames, names)
     }
 }
 
@@ -37,9 +39,9 @@ private struct AndyBlockView: View, Equatable {
     var body: some View {
         switch block {
         case .paragraph(let text):
-            Text(words(text)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            AndyRichText(words(text)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         case .heading(let level, let text):
-            Text(words(text))
+            AndyRichText(words(text))
                 .font(level <= 1 ? .title3.weight(.semibold) : .body.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 5)
@@ -50,7 +52,7 @@ private struct AndyBlockView: View, Equatable {
                     .font(marker == "•" ? .body : .callout.monospacedDigit())
                     .foregroundStyle(AndyTheme.muted)
                     .accessibilityHidden(marker == "•")
-                Text(words(text)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                AndyRichText(words(text)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
             .padding(.leading, CGFloat(depth) * 18)
             .padding(.top, -4)
@@ -74,6 +76,10 @@ private struct AndyBlockView: View, Equatable {
             AndyStatsCard(stats: stats)
         case .choice(let choice):
             AndyChoiceCard(choice: choice, onChoose: onChoose)
+        case .people(let rows):
+            AndyPeopleCard(rows: rows)
+        case .next(let steps):
+            AndyNextCard(steps: steps, onChoose: onChoose)
         case .widget(let id):
             AndyWidgetInline(id: id)
         case .pending(let kind):
@@ -103,6 +109,8 @@ private struct AndyBlockView: View, Equatable {
         case "stats": return "Adding the figures"
         case "ask": return "One question"
         case "widget": return "Placing the widget"
+        case "people": return "Looking up the names"
+        case "next": return "Lining up what is next"
         case "table": return "Laying out a table"
         default: return "Loading an image"
         }
@@ -158,7 +166,7 @@ private struct AndyTableBlock: View {
                 Rectangle().fill(AndyTheme.hairline).frame(height: 0.7).gridCellColumns(header.count)
                 GridRow {
                     ForEach(Array(row.enumerated()), id: \.offset) { index, cell in
-                        Text(inline(cell))
+                        AndyRichText(inline(cell))
                             .font(.subheadline)
                             .monospacedDigit()
                             .padding(.vertical, 8)
@@ -175,13 +183,13 @@ private struct AndyTableBlock: View {
             ForEach(Array(shown.enumerated()), id: \.offset) { index, row in
                 if index > 0 { Rectangle().fill(AndyTheme.hairline).frame(height: 0.7) }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(inline(row[0])).font(.subheadline.weight(.semibold))
+                    AndyRichText(inline(row[0])).font(.subheadline.weight(.semibold))
                     ForEach(1..<header.count, id: \.self) { column in
                         if !row[column].isEmpty {
                             HStack(alignment: .firstTextBaseline, spacing: 10) {
                                 Text(inline(header[column])).foregroundStyle(AndyTheme.muted)
                                 Spacer(minLength: 8)
-                                Text(inline(row[column])).monospacedDigit().multilineTextAlignment(.trailing)
+                                AndyRichText(inline(row[column])).monospacedDigit().multilineTextAlignment(.trailing)
                             }
                             .font(.footnote)
                         }

@@ -108,12 +108,14 @@ enum AndyBlock: Equatable {
     case chart(AndyChart)
     case stats([AndyStat])
     case choice(AndyChoice)
+    case people([AndyPeopleRow])
+    case next([String])
     /// A dashboard widget, by its id.
     case widget(String)
     /// Something still arriving that would look broken half finished.
     case pending(String)
 
-    static let nativeFences: Set<String> = ["chart", "stats", "ask", "widget"]
+    static let nativeFences: Set<String> = ["chart", "stats", "ask", "widget", "people", "next"]
 }
 
 /// Turns a reply into blocks the phone can draw. Works line by line, so a
@@ -217,6 +219,12 @@ enum AndyBlockParser {
                 return AndyStat(label: item["label"].string, value: item["value"].string, change: item["change"].string, good: good)
             }
             if !stats.isEmpty { return .stats(Array(stats)) }
+        case "people":
+            let rows = AndyPeopleRow.rows(value)
+            if !rows.isEmpty { return .people(rows) }
+        case "next":
+            let steps = value.array.compactMap { nonempty($0) }
+            if !steps.isEmpty { return .next(Array(steps.prefix(3))) }
         case "widget":
             if let id = nonempty(value["id"]) { return .widget(id) }
         default:

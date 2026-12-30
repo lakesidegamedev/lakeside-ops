@@ -37,6 +37,17 @@ struct AndyRootView: View {
                 try? await Task.sleep(for: .seconds(20))
             }
         }
+        .environment(\.openURL, OpenURLAction { url in
+            if url.scheme == "andy-name" {
+                guard let name = store.name(at: url) else { return .discarded }
+                AndyHaptics.light()
+                AndyPresent.card(name) { [store] question in Task { await store.send(question) } }
+                return .handled
+            }
+            guard url.scheme == "https" || url.scheme == "http" else { return .systemAction }
+            AndyPresent.page(url)
+            return .handled
+        })
         .onOpenURL { launch.open($0) }
         .onChange(of: launch.target) { _, _ in follow() }
         .onChange(of: store.connected) { _, on in
@@ -47,7 +58,13 @@ struct AndyRootView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { WidgetCenter.shared.reloadAllTimelines() }
+            if phase == .background {
+                // A spoken conversation carries on with the screen off.
+                if voice.state == .off { store.stepAway() }
+                WidgetCenter.shared.reloadAllTimelines()
+            } else if phase == .active {
+                store.comeBack()
+            }
         }
     }
 

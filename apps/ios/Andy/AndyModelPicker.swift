@@ -76,7 +76,7 @@ struct AndyModelPicker: View {
                     if !favourites.isEmpty {
                         heading("Most used")
                         ForEach(favourites, id: \.self) { value in
-                            row(AndyFormat.model(value), value: value, detail: providerName(value), section: "used")
+                            row(AndyFormat.modelName(value), value: value, detail: providerName(value), section: "used")
                         }
                     }
                 }
@@ -84,7 +84,7 @@ struct AndyModelPicker: View {
                     heading(provider.name)
                     let all = !needle.isEmpty || expanded.contains(provider.id)
                     ForEach(all ? provider.models : Array(provider.models.prefix(Self.shown)), id: \.self) { model in
-                        row(AndyFormat.model(model), value: "\(provider.id)/\(model)")
+                        row(AndyFormat.modelName(model), value: "\(provider.id)/\(model)")
                     }
                     if !all, provider.models.count > Self.shown {
                         Button {
@@ -135,6 +135,7 @@ struct AndyModelPicker: View {
             dismiss()
         } label: {
             HStack(spacing: 10) {
+                if let value { AndyBrandMark(brand: AndyBrand(model: value), size: 18).frame(width: 24) }
                 Text(title).font(.callout).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 8)
                 if let detail { Text(detail).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1) }

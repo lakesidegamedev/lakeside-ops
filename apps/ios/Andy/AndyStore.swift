@@ -45,6 +45,10 @@ final class AndyStore: ObservableObject {
     @Published private(set) var refreshingWidgets: Set<String> = []
 
     private var probe: Task<Void, Never>?
+    /// The last event seen of each answer, so a dropped stream carries on there.
+    private var lastEvents: [String: String] = [:]
+    private var streamRound = 0
+    private var away = false
     private var offlineHidden = false
     /// The shown error is only about the connection, so it leaves with it.
     private var errorIsConnection = false
@@ -155,7 +159,7 @@ final class AndyStore: ObservableObject {
     /// Something in the background did not load. Nothing is shown unless Andy
     /// stays out of reach, and it goes away by itself when he is back.
     private func lostTouch(_ error: Error) {
-        if error is CancellationError { return }
+        if error is CancellationError || away { return }
         if let api = error as? AndyAPIError, api.status == 401 { return failLive(error) }
         guard probe == nil, !fixtureMode else { return }
         probe = Task { [weak self] in
@@ -203,6 +207,40 @@ final class AndyStore: ObservableObject {
             guard let self else { return }
             await self.refreshLiveOverview()
             if let threadID = self.selectedThreadID, self.activeRun(in: threadID) == nil { await self.loadMessages(threadID) }
+        }
+    }
+
+    /// Leaving the app ends its connections. Closing them first means coming
+    /// back is a fresh start instead of a row of errors.
+    func stepAway() {
+        guard connected, !fixtureMode, !away else { return }
+        away = true
+        probe?.cancel()
+        probe = nil
+        stopStreams()
+    }
+
+    func comeBack() {
+        guard away else { return }
+        away = false
+        client?.reconnect()
+        offline = false
+        if errorIsConnection { lastError = nil }
+        for run in runs where run.status.isActive && !run.id.hasPrefix("run_pending_") {
+            followLiveRun(runID: run.id, threadID: run.threadID)
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            await self.refreshLiveOverview()
+            if let threadID = self.selectedThreadID, self.activeRun(in: threadID) == nil { await self.loadMessages(threadID) }
+        }
+    }
+
+    private func stopStreams() {
+        streamRound += 1
+        for run in runs where run.status.isActive && !run.id.hasPrefix("run_pending_") {
+            runTasks[run.id]?.cancel()
+            runTasks[run.id] = nil
         }
     }
 
@@ -1099,6 +1137,18 @@ final class AndyStore: ObservableObject {
     }
 
     /// The server has not yet said how much work this message needs.
+    /// The model with the work: the one the server named, or the one its level stands for.
+    func model(for run: AndyRun) -> String? {
+        if let named = run.route?.model { return named }
+        if let chosen = threads.first(where: { $0.id == run.threadID })?.model { return chosen }
+        return run.route.flatMap { route in effortLevels.first { $0.level == route.level }?.model }
+    }
+
+    /// A tapped name, as it was sent with the reply that holds it.
+    func name(at link: URL) -> AndyName? {
+        messages.values.lazy.flatMap { $0 }.flatMap(\.names).first { $0.link == link }
+    }
+
     func isDeciding(_ run: AndyRun) -> Bool {
         run.route == nil && (run.status == .queued || run.status == .running) && (fixtureMode || run.id.hasPrefix("run_pending_"))
     }
@@ -1659,7 +1709,7 @@ final class AndyStore: ObservableObject {
             return
         }
         let now = Date()
-        runs[runIndex].route = AndyRoute(level: threads.first { $0.id == threadID }?.effort ?? (prompt.count > 30 ? .max : .medium), model: nil)
+        runs[runIndex].route = AndyRoute(level: threads.first { $0.id == threadID }?.effort ?? (prompt.count > 30 ? .max : .medium), model: prompt.count > 30 ? "gemini-4-hydrogen" : nil)
         if let first = runs[runIndex].progress.indices.first {
             runs[runIndex].progress[first].state = .done
             runs[runIndex].progress[first].at = now
@@ -1677,6 +1727,7 @@ final class AndyStore: ObservableObject {
         let reply = fixtureReply(for: prompt)
         if var list = messages[threadID], let index = list.firstIndex(where: { $0.id == messageID }) {
             list[index].text = reply
+            if prompt.lowercased().contains("alt ring") { list[index].names = Self.fixtureNames }
             list[index].status = .final
             list[index].at = finishedAt
             messages[threadID] = list
@@ -1727,10 +1778,32 @@ final class AndyStore: ObservableObject {
         refreshThreadSummary(threadID)
     }
 
+    /// Invented people for tests and previews.
+    private static let fixtureNames: [AndyName] = [
+        AndyName(kind: .player, key: "p1", name: "Morgan Testwell", url: URL(string: "https://example.com/character/p1"), country: "US", countryName: "United States", state: "NY", party: "Independent", discord: .init(id: "1", name: "morgan", image: nil)),
+        AndyName(kind: .player, key: "p2", name: "Riley Sampleton", country: "US", countryName: "United States", state: "OH", party: "Example Party"),
+        AndyName(kind: .player, key: "p3", name: "Jordan Placeholder", country: "JP", countryName: "Japan", banned: true, discord: .init(id: "3", name: "jordan", image: nil)),
+        AndyName(kind: .company, key: "c1", name: "Example Tool Works", country: "US", ticker: "EXT", price: 268.8, head: "Morgan Testwell"),
+        AndyName(kind: .country, key: "US", name: "United States", country: "US")
+    ]
+
     private func fixtureReply(for prompt: String) -> String {
         let lower = prompt.lowercased()
         if lower.contains("attention") || lower.contains("brief") || lower.contains("today") {
             return "**Two things need you today.**\n\n- Review the pending release approval.\n- The overnight backup check passed; no action is needed.\n\nI will follow up when the worker deploy completes."
+        }
+        if lower.contains("alt ring") {
+            return """
+            **One pair needs a look: Morgan Testwell and Riley Sampleton share a device.** They are both in the United States and own shares in Example Tool Works.
+
+            ```people
+            [{"who":["Morgan Testwell","Riley Sampleton"],"detail":"Same device and browser. Six logins within 15 minutes.","value":"99.7%","tone":"bad"},{"who":["Jordan Placeholder"],"detail":"Matched to a banned account.","value":"98%","tone":"warn"}]
+            ```
+
+            ```next
+            ["Pull their login history","Check the banned account"]
+            ```
+            """
         }
         return "I checked the current state. Nothing else needs your approval right now, and I will report the next step here."
     }
@@ -1878,7 +1951,8 @@ final class AndyStore: ObservableObject {
     }
 
     private func followLiveRun(runID: String, threadID: String) {
-        guard runTasks[runID] == nil, let client else { return }
+        guard runTasks[runID] == nil, !away, let client else { return }
+        let round = streamRound
         runTasks[runID] = Task { [weak self] in
             guard let self else { return }
             var attempt = 0
@@ -1888,15 +1962,17 @@ final class AndyStore: ObservableObject {
                     if Task.isCancelled { break }
                     // After a couple of tries, ask whether it is still going.
                     if attempt > 2 {
+                        self.lastEvents[runID] = nil
                         await self.refreshLiveRun(runID: runID, threadID: threadID)
                         if self.isTerminal(runID: runID) || attempt > 40 { break }
                     }
-                    self.clearStreamingMessage(runID: runID, threadID: threadID)
                 }
+                if self.lastEvents[runID] == nil { self.clearStreamingMessage(runID: runID, threadID: threadID) }
                 do {
-                    for try await event in client.runEvents(runID: runID) {
+                    for try await event in client.runEvents(runID: runID, after: self.lastEvents[runID]) {
                         if Task.isCancelled { break }
                         attempt = 0
+                        if !event.id.isEmpty { self.lastEvents[runID] = event.id }
                         self.applyLiveEvent(event, runID: runID, threadID: threadID)
                     }
                     if Task.isCancelled || self.isTerminal(runID: runID) { break }
@@ -1909,7 +1985,9 @@ final class AndyStore: ObservableObject {
                     self.lostTouch(error)
                 }
             }
+            guard self.streamRound == round else { return }
             self.runTasks[runID] = nil
+            self.lastEvents[runID] = nil
         }
     }
 
@@ -1988,13 +2066,14 @@ final class AndyStore: ObservableObject {
             let status = AndyWire.messageStatus(data["status"].string)
             if var list = messages[threadID], let index = list.firstIndex(where: { $0.id == messageID }) {
                 list[index].text = text
+                list[index].names = AndyWire.names(data)
                 list[index].status = status
                 list[index].at = eventAt
                 list[index].runID = runID
                 messages[threadID] = list
             } else {
                 messages[threadID, default: []].append(
-                    AndyMessage(id: messageID, role: .andy, text: text, at: eventAt, status: status, runID: runID)
+                    AndyMessage(id: messageID, role: .andy, text: text, at: eventAt, status: status, runID: runID, names: AndyWire.names(data))
                 )
             }
             streamingMessageIDs[runID] = nil

@@ -360,7 +360,8 @@ struct AndyEffortSheet: View {
                     HStack(spacing: 10) {
                         Text("Model").font(.callout.weight(.medium))
                         Spacer(minLength: 8)
-                        Text(store.chosenModel.map(AndyFormat.model) ?? "Automatic").font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1).truncationMode(.middle)
+                        if let brand = AndyBrand(model: store.chosenModel) { AndyBrandMark(brand: brand, size: 16) }
+                        Text(store.chosenModel.map(AndyFormat.modelName) ?? "Automatic").font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1).truncationMode(.middle)
                         Image(systemName: "chevron.right").font(.caption2).foregroundStyle(AndyTheme.muted)
                     }
                     .padding(.horizontal, 16)
@@ -387,7 +388,7 @@ struct AndyEffortSheet: View {
 
     private func model(_ effort: AndyEffort) -> String? {
         guard store.chosenModel == nil else { return nil }
-        return store.effortLevels.first { $0.level == effort }.map { AndyFormat.model($0.model) }
+        return store.effortLevels.first { $0.level == effort }?.model
     }
 
     private func row(_ effort: AndyEffort?) -> some View {
@@ -408,7 +409,10 @@ struct AndyEffortSheet: View {
                     Text(effort?.fits ?? "Andy sizes up each message").font(.footnote).foregroundStyle(AndyTheme.muted)
                 }
                 Spacer(minLength: 8)
-                if let name = effort.flatMap(model) { Text(name).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1) }
+                if let name = effort.flatMap(model) {
+                    Text(AndyFormat.modelName(name)).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1)
+                    AndyBrandMark(brand: AndyBrand(model: name), size: 16)
+                }
                 if chosen { Image(systemName: "checkmark").font(.footnote.weight(.semibold)) }
             }
             .frame(minHeight: 58)

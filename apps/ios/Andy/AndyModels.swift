@@ -61,6 +61,8 @@ struct AndyMessage: Identifiable, Equatable {
     var at: Date
     var status: AndyMessageStatus
     var runID: String?
+    /// Everyone and everything from the game that the text mentions.
+    var names: [AndyName] = []
 }
 
 struct AndySubgoal: Identifiable, Equatable {

@@ -1,9 +1,11 @@
 import Foundation
 import LakesideCore
+import UIKit
 
 struct AndyServerEvent: Equatable {
     let name: String
     let data: JSONValue
+    var id = ""
 }
 
 struct AndyAPIError: LocalizedError, Equatable {
@@ -31,21 +33,33 @@ final class AndyAPIClient {
     let baseURL: URL
     let token: String?
     private let redirectDelegate: AndyNoRedirects
-    private let transport: URLSession
+    private var transport: URLSession
 
     init(baseURL: URL, token: String?) {
         self.baseURL = baseURL
         self.token = token
+        let delegate = AndyNoRedirects()
+        redirectDelegate = delegate
+        transport = Self.makeTransport(delegate)
+    }
+
+    /// The phone drops connections while the app is away but still offers them
+    /// for the next request, which then waits for an answer that never comes.
+    func reconnect() {
+        let old = transport
+        transport = Self.makeTransport(redirectDelegate)
+        old.finishTasksAndInvalidate()
+    }
+
+    private static func makeTransport(_ delegate: AndyNoRedirects) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 90
-        configuration.timeoutIntervalForResource = 900
-        let delegate = AndyNoRedirects()
-        self.redirectDelegate = delegate
-        self.transport = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        configuration.timeoutIntervalForResource = 6 * 3600
+        return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
 
     deinit {
@@ -66,6 +80,7 @@ final class AndyAPIClient {
         request.httpMethod = method
         request.setValue(accept, forHTTPHeaderField: "Accept")
         request.setValue("Andy (iOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("people,next", forHTTPHeaderField: "X-Andy-Draws")
         if let token, !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -89,9 +104,23 @@ final class AndyAPIClient {
         return AndyAPIError(status: status, code: code, message: message, retryable: error["retryable"].bool)
     }
 
+    /// Finishes what was started when the app is left, and tries once more on
+    /// a fresh connection when the old one turns out to be gone. Only requests
+    /// the server recognises as the same one are repeated.
+    private func load(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        let hold = await UIApplication.shared.beginBackgroundTask()
+        defer { Task { @MainActor in UIApplication.shared.endBackgroundTask(hold) } }
+        do {
+            return try await transport.data(for: request)
+        } catch let error as URLError where error.code == .networkConnectionLost {
+            guard request.httpMethod == "GET" || request.value(forHTTPHeaderField: "Idempotency-Key") != nil else { throw error }
+            return try await transport.data(for: request)
+        }
+    }
+
     private func send(_ request: URLRequest) async throws -> JSONValue {
         do {
-            let (data, response) = try await transport.data(for: request)
+            let (data, response) = try await load(request)
             guard let http = response as? HTTPURLResponse else {
                 throw AndyAPIError(status: 0, code: "network", message: "Andy did not answer.", retryable: true)
             }
@@ -380,14 +409,16 @@ final class AndyAPIClient {
         )
     }
 
-    func runEvents(runID: String) -> AsyncThrowingStream<AndyServerEvent, Error> {
+    func runEvents(runID: String, after: String? = nil) -> AsyncThrowingStream<AndyServerEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
                     guard let path = AndyAPI.runEventsPath(runID) else {
                         throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid run.", retryable: false)
                     }
-                    let request = try makeRequest(path: path, accept: "text/event-stream", timeout: 900)
+                    // The server says something at least every 20 seconds.
+                    var request = try makeRequest(path: path, accept: "text/event-stream", timeout: 60)
+                    if let after { request.setValue(after, forHTTPHeaderField: "Last-Event-ID") }
                     let (bytes, response) = try await transport.bytes(for: request)
                     guard let http = response as? HTTPURLResponse else {
                         throw AndyAPIError(status: 0, code: "network", message: "Andy did not answer.", retryable: true)
@@ -406,7 +437,7 @@ final class AndyAPIClient {
                         try Task.checkCancellation()
                         if let event = try parser.feed(byte) {
                             if let payload = try? JSONValue.parse(event.data), !payload.object.isEmpty {
-                                continuation.yield(AndyServerEvent(name: event.name, data: payload))
+                                continuation.yield(AndyServerEvent(name: event.name, data: payload, id: event.id))
                             }
                             if event.name == "done" {
                                 continuation.finish()
@@ -568,7 +599,8 @@ enum AndyWire {
             text: value["text"].string,
             at: date(value["createdAt"]) ?? Date(),
             status: messageStatus(value["status"].string),
-            runID: nonempty(value["runId"])
+            runID: nonempty(value["runId"]),
+            names: names(value)
         )
     }
 

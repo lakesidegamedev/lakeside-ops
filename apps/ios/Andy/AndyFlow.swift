@@ -62,12 +62,14 @@ final class AndyPacer: ObservableObject {
 struct AndyReplyText: View {
     let text: String
     let streaming: Bool
+    let names: [AndyName]
     let onChoose: ((String) -> Void)?
     @StateObject private var pacer: AndyPacer
 
-    init(text: String, streaming: Bool, onChoose: ((String) -> Void)?) {
+    init(text: String, streaming: Bool, names: [AndyName] = [], onChoose: ((String) -> Void)?) {
         self.text = text
         self.streaming = streaming
+        self.names = names
         self.onChoose = onChoose
         _pacer = StateObject(wrappedValue: AndyPacer(text, streaming: streaming))
     }
@@ -78,6 +80,7 @@ struct AndyReplyText: View {
             text: words,
             streaming: streaming || words != text,
             soft: pacer.flowing,
+            names: words == text ? names : [],
             onChoose: words == text ? onChoose : nil
         )
         .onChange(of: text, initial: true) { _, next in pacer.feed(next) }

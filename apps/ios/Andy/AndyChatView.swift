@@ -38,7 +38,12 @@ struct AndyChatView: View {
                     if store.showsDesktop(in: thread.id) { AndyDesktopInline(threadID: thread.id).padding(.horizontal, -8) }
                     if let run {
                         if run.status != .waiting, !(writing && AndyWorking.idle(run)) {
-                            AndyWorking(run: run).transition(.opacity)
+                            AndyWorking(
+                                run: run,
+                                deciding: store.isDeciding(run),
+                                model: store.model(for: run),
+                                candidates: store.effortLevels.map(\.model)
+                            ).transition(.opacity)
                         }
                         if let approval = run.approval, approval.status == .pending {
                             AndyApprovalCard(approval: approval).padding(.horizontal, -6)
@@ -194,7 +199,7 @@ struct AndyChatView: View {
         .background { AndyHeaderFade() }
     }
 
-    private var modelName: String { (thread.model ?? store.runs.first { $0.threadID == thread.id && $0.route?.model != nil }?.route?.model).map(AndyFormat.model) ?? "Automatic" }
+    private var modelName: String { (thread.model ?? store.runs.first { $0.threadID == thread.id && $0.route?.model != nil }?.route?.model).map(AndyFormat.modelName) ?? "Automatic" }
 
     private var status: String {
         guard let run else {
@@ -298,6 +303,9 @@ struct AndyHeaderFade: View {
 /// What Andy is doing right now, with the finished steps above it.
 struct AndyWorking: View {
     let run: AndyRun
+    var deciding = false
+    var model: String?
+    var candidates: [String] = []
 
     private var current: AndyProgressStep? { run.progress.last { $0.state == .running } }
     private var label: String { current?.label ?? (run.status == .stopping ? "Stopping" : "Thinking") }
@@ -319,6 +327,7 @@ struct AndyWorking: View {
                     .transition(.blurReplace)
                 AndyElapsed(since: run.startedAt).font(.footnote).foregroundStyle(AndyTheme.muted)
             }
+            AndyModelReel(model: model, deciding: deciding, candidates: candidates).padding(.leading, 23)
         }
         .animation(.smooth(duration: 0.35), value: label)
         .accessibilityElement(children: .contain)
@@ -427,6 +436,7 @@ struct AndyMessageRow: View, Equatable {
             AndyReplyText(
                 text: message.text,
                 streaming: message.status == .streaming,
+                names: message.names,
                 onChoose: latest ? { [store] answer in Task { await store.send(answer) } } : nil
             )
             if message.status == .failed || message.status == .cancelled {

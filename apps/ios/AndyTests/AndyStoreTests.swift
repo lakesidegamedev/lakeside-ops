@@ -352,6 +352,36 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertEqual(run.route, AndyRoute(level: .max, model: "gemini-4-hydrogen"))
     }
 
+    func testNamesBecomeLinksOnlyWhereTheyAreMeant() throws {
+        let value = try JSONValue.parse(#"{"id":"m","role":"andy","text":"","names":[{"kind":"player","id":"p1","name":"Ann Test","discord":{"id":"12","name":"ann"}},{"kind":"player","id":"p2","name":"Victor"},{"kind":"company","id":"c1","name":"Test Works","ticker":"TW","price":2.5},{"kind":"company","id":"c2","name":"Big Test Works"},{"kind":"odd","id":"x","name":"No"}]}"#)
+        let names = try XCTUnwrap(AndyWire.message(value)).names
+        XCTAssertEqual(names.map(\.key), ["p1", "p2", "c1", "c2"])
+        XCTAssertEqual(names[0].discord?.url?.absoluteString, "https://discord.com/users/12")
+        func links(_ text: String) -> [String] {
+            AndyNaming.linked(inline(text), names).runs.compactMap { $0.link?.absoluteString }
+        }
+        XCTAssertEqual(links("**Ann Test** met Ann Tester and Victor."), ["andy-name://player/p1"])
+        XCTAssertEqual(links("[Victor](name:player) and [Nobody](name:player)"), ["andy-name://player/p2"])
+        XCTAssertEqual(links("Big Test Works beat Test Works"), ["andy-name://company/c2", "andy-name://company/c1"])
+        XCTAssertEqual(links("[Ann Test](https://example.com)"), ["https://example.com"])
+    }
+
+    func testPeopleAndNextStepsAreDrawnAndNotReadAloud() {
+        let text = "Hi.\n```people\n[{\"who\":[\"Ann Test\"],\"detail\":\"d\",\"value\":\"98%\",\"tone\":\"warn\"}]\n```\n```next\n[\"Do it\"]\n```"
+        XCTAssertEqual(AndyBlockParser.parse(text), [.paragraph("Hi."), .people([AndyPeopleRow(who: ["Ann Test"], detail: "d", value: "98%", tone: .warn)]), .next(["Do it"])])
+        XCTAssertEqual(AndyText.spoken(text, streaming: false), "Hi.")
+    }
+
+    func testModelsShowTheirMakerAndAReadableName() {
+        XCTAssertEqual(AndyFormat.modelName("deepseek-v4.1-flash:1214"), "DeepSeek V4.1 Flash")
+        XCTAssertEqual(AndyFormat.modelName("claude-haiku-5-5"), "Claude Haiku 5.5")
+        XCTAssertEqual(AndyFormat.modelName("antigravity/gemini-4-hydrogen"), "Gemini 4 Hydrogen")
+        XCTAssertEqual(AndyBrand(model: "gemini-4-hydrogen"), .gemini)
+        XCTAssertNil(AndyBrand(model: "something-else"))
+        for brand in AndyBrand.allCases { XCTAssertNotNil(UIImage(named: brand.logo), brand.logo) }
+        XCTAssertNotNil(UIImage(named: "logo-discord-small"))
+    }
+
     func testTheReelLandsExactlyOnItsAnswer() {
         let start = Date(timeIntervalSinceReferenceDate: 1000)
         for index in 0..<5 {
