@@ -48,9 +48,12 @@ if [[ -n "${ANDY_SCREENS:-}" ]]; then export TEST_RUNNER_ANDY_SCREENS=1; fi
 # An app that spins for half a minute is stuck. Say where, once, so a failed run explains itself.
 if [[ "$scheme" == "Andy" ]]; then
   (
-    busy=0
+    busy=0 last=
     while sleep 5; do
       pid=$(pgrep -x Andy | head -1) || { busy=0; continue; }
+      # Every test starts the app anew, and starting is busy too.
+      [[ "$pid" == "$last" ]] || busy=0
+      last=$pid
       cpu=$(ps -o %cpu= -p "$pid" | tr ',' '.' | cut -d. -f1 | tr -d ' ')
       if [[ "${cpu:-0}" -ge 85 ]]; then busy=$((busy + 1)); else busy=0; fi
       if [[ "$busy" -eq 6 ]]; then

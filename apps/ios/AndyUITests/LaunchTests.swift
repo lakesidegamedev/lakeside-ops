@@ -122,6 +122,9 @@ final class LaunchTests: XCTestCase {
         app.buttons["Latest"].tap()
         XCTAssertTrue(app.buttons["Latest"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["andy-tools"].isHittable)
+        let choice = any("andy-choice", in: app).frame
+        XCTAssertGreaterThan(choice.maxY, 0)
+        XCTAssertLessThan(choice.minY, any("andy-composer", in: app).frame.minY)
     }
 
     func testWorkingThreadWithToolsDesktopAndSteering() {

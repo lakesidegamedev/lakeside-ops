@@ -99,9 +99,7 @@ struct AndyChatView: View {
                     ZStack {
                         if !pinned {
                             Button {
-                                pinned = true
-                                store.places.set(thread.id, nil)
-                                withAnimation(AndyMotion.settle) { proxy.scrollTo("end", anchor: .bottom) }
+                                toLatest(proxy)
                             } label: {
                                 Image(systemName: "arrow.down").font(.system(size: 15, weight: .medium)).frame(width: 40, height: 40).andyGlass(radius: 20, interactive: true)
                             }
@@ -197,6 +195,28 @@ struct AndyChatView: View {
         Task { @MainActor in
             scroll.settling = false
             stay(proxy)
+        }
+    }
+
+    /// The owner asked for the end, so nothing left over from an earlier touch or jump may hold the chat back.
+    private func toLatest(_ proxy: ScrollViewProxy) {
+        store.places.set(thread.id, nil)
+        store.places.returning = false
+        scroll.touching = false
+        pinned = true
+        if scroll.gap < 1500 {
+            withAnimation(AndyMotion.settle) { proxy.scrollTo("end", anchor: .bottom) }
+        } else {
+            jump(proxy)
+        }
+        Task { @MainActor in
+            for wait in [400, 200] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                // Already on the way somewhere else, by the owner's own hand.
+                guard !scroll.touching else { return }
+                pinned = true
+                if scroll.gap > 3 { jump(proxy) }
+            }
         }
     }
 
