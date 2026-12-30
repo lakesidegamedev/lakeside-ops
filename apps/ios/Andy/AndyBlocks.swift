@@ -94,6 +94,24 @@ struct AndyChoice: Equatable {
         self.options = options
         self.multi = value["multi"].bool
     }
+
+    /// The options an answer names. Empty when the owner answered in their own words.
+    func picked(in answer: String) -> [String] {
+        var rest = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if options.contains(rest) { return [rest] }
+        guard multi else { return [] }
+        var found: [String] = []
+        for option in options {
+            if rest == option {
+                return found + [option]
+            }
+            if rest.hasPrefix(option + ", ") {
+                found.append(option)
+                rest = String(rest.dropFirst(option.count + 2))
+            }
+        }
+        return []
+    }
 }
 
 enum AndyBlock: Equatable {

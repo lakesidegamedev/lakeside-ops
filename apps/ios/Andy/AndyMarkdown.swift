@@ -217,6 +217,7 @@ private struct AndyChoiceCard: View {
     let choice: AndyChoice
     let onChoose: ((String) -> Void)?
     @State private var picked: Set<String> = []
+    @Environment(\.andyAnswer) private var answer
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -256,7 +257,7 @@ private struct AndyChoiceCard: View {
                         .opacity(picked.isEmpty ? 0.45 : 1)
                 }
             } else {
-                Text(choice.options.joined(separator: "  /  ")).font(.footnote).foregroundStyle(AndyTheme.muted)
+                answered
             }
         }
         .padding(16)
@@ -264,6 +265,35 @@ private struct AndyChoiceCard: View {
         .andyCard(radius: 26)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("andy-choice")
+    }
+
+    /// The choice stays lit and the others step back.
+    private var answered: some View {
+        let chosen = answer.map(choice.picked) ?? []
+        return VStack(alignment: .leading, spacing: 4) {
+            ForEach(choice.options, id: \.self) { option in
+                let mine = chosen.contains(option)
+                HStack(spacing: 10) {
+                    Image(systemName: mine ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(mine ? AndyTheme.accent : AndyTheme.muted.opacity(0.5))
+                    Text(option)
+                        .fontWeight(mine ? .semibold : .regular)
+                        .foregroundStyle(mine ? AndyTheme.text : AndyTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .font(.callout)
+                .padding(.horizontal, 12)
+                .padding(.vertical, mine ? 11 : 6)
+                .background(mine ? AndyTheme.raised : .clear, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(mine ? .isSelected : [])
+            }
+            if answer != nil, chosen.isEmpty {
+                Text("You answered in your own words.").font(.footnote).foregroundStyle(AndyTheme.muted).padding(.horizontal, 12)
+            }
+        }
+        .padding(.horizontal, -4)
     }
 }
 

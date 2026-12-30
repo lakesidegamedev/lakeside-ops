@@ -177,8 +177,15 @@ struct AndyLaunchUp: ViewModifier {
 }
 
 private struct AndyDrawnKey: EnvironmentKey { static let defaultValue = true }
+private struct AndyAnswerKey: EnvironmentKey { static let defaultValue: String? = nil }
 
 extension EnvironmentValues {
+    /// What the owner said back to this reply, so its question can show the choice.
+    var andyAnswer: String? {
+        get { self[AndyAnswerKey.self] }
+        set { self[AndyAnswerKey.self] = newValue }
+    }
+
     /// False until a card has arrived, so what is on it can draw itself then.
     var andyDrawn: Bool {
         get { self[AndyDrawnKey.self] }

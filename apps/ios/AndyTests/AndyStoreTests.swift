@@ -473,4 +473,13 @@ final class AndyStoreTests: XCTestCase {
         scroll.end = 9_000
         XCTAssertFalse(scroll.glides(at: opened.addingTimeInterval(3)))
     }
+
+    func testAnAnsweredQuestionShowsWhatWasChosen() throws {
+        guard case .choice(let one) = AndyBlockParser.parse("```ask\n{\"question\":\"Fix it?\",\"options\":[\"Yes, build it\",\"Leave it\"]}\n```").first else { return XCTFail("no choice") }
+        XCTAssertEqual(one.picked(in: "Yes, build it"), ["Yes, build it"])
+        XCTAssertEqual(one.picked(in: "Only on Tuesday"), [])
+        guard case .choice(let many) = AndyBlockParser.parse("```ask\n{\"question\":\"Which?\",\"options\":[\"Fast, cheap\",\"Safe\",\"Later\"],\"multi\":true}\n```").first else { return XCTFail("no choice") }
+        XCTAssertEqual(many.picked(in: "Fast, cheap, Later"), ["Fast, cheap", "Later"])
+        XCTAssertEqual(many.picked(in: "Safe and sound"), [])
+    }
 }

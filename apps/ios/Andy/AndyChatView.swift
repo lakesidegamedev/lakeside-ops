@@ -113,6 +113,7 @@ struct AndyChatView: View {
                 message: message,
                 run: finishedRun(message),
                 latest: message.id == messages.last?.id && run == nil,
+                answer: message.role == .andy && index + 1 < messages.count && messages[index + 1].role == .owner ? messages[index + 1].text : nil,
                 store: store
             )
             .equatable()
@@ -422,13 +423,15 @@ struct AndyMessageRow: View, Equatable {
     let message: AndyMessage
     let run: AndyRun?
     let latest: Bool
+    /// What the owner said next.
+    let answer: String?
     /// Held for its actions only. Observing it would redraw every message.
     let store: AndyStore
     @State private var showSteps = false
     @State private var copied = false
 
     static func == (left: AndyMessageRow, right: AndyMessageRow) -> Bool {
-        left.message == right.message && left.run == right.run && left.latest == right.latest
+        left.message == right.message && left.run == right.run && left.latest == right.latest && left.answer == right.answer
     }
 
     var body: some View {
@@ -496,6 +499,7 @@ struct AndyMessageRow: View, Equatable {
                 names: message.names,
                 onChoose: latest ? { [store] answer in Task { await store.send(answer) } } : nil
             )
+            .environment(\.andyAnswer, answer)
             if message.status == .failed || message.status == .cancelled {
                 HStack(spacing: 10) {
                     Text(message.status == .failed ? "This did not finish." : "Stopped.").font(.footnote).foregroundStyle(message.status == .failed ? AndyTheme.danger : AndyTheme.muted)

@@ -95,6 +95,8 @@ final class LaunchTests: XCTestCase {
         app.buttons["Review the release"].tap()
         let reply = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "I checked the current state")).firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 6))
+        app.scrollViews.firstMatch.swipeDown()
+        attach("choice-answered", app: app)
     }
 
     func testWorkingThreadWithToolsDesktopAndSteering() {
