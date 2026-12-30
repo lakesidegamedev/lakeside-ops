@@ -5,9 +5,9 @@ final class LaunchTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func fixtureApp(light: Bool = false) -> XCUIApplication {
+    private func fixtureApp(light: Bool = false, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--uitest-fixtures", "-andy-look", light ? "light" : "dark"]
+        app.launchArguments = ["--uitest-fixtures", "-andy-look", light ? "light" : "dark"] + extra
         app.launch()
         XCTAssertTrue(any("andy-home", in: app).waitForExistence(timeout: 10))
         return app
@@ -45,6 +45,19 @@ final class LaunchTests: XCTestCase {
         attach("approval", app: app)
     }
 
+    func testReviewOpensAnApprovalWhoseChatIsNotInTheList() {
+        let app = fixtureApp(extra: ["--studio-approval"])
+        any("andy-home-approval-apr_ext_release", in: app).tap()
+        let approve = app.buttons["andy-approval-approve"]
+        XCTAssertTrue(approve.waitForExistence(timeout: 5))
+        attach("studio-approval", app: app)
+        approve.tap()
+        XCTAssertTrue(app.staticTexts["andy-approval-status"].waitForExistence(timeout: 5))
+        attach("studio-approval-settled", app: app)
+        app.buttons["andy-sheet-done"].tap()
+        XCTAssertTrue(app.buttons["andy-threads"].waitForExistence(timeout: 5))
+    }
+
     func testThreadsActivityAndSettings() {
         let app = fixtureApp()
         app.buttons["andy-threads"].tap()
@@ -70,6 +83,8 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["New Sentry group: Checkout timeout"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["andy-alert-ask"].firstMatch.exists)
         attach("alerts", app: app)
+        app.buttons["andy-alerts-clear"].tap()
+        XCTAssertTrue(app.staticTexts["andy-alerts-empty"].waitForExistence(timeout: 5))
     }
 
     func testChartFiguresAndChoice() {
@@ -118,6 +133,34 @@ final class LaunchTests: XCTestCase {
         attach("models", app: app)
         model.tap()
         XCTAssertTrue(app.buttons["andy-tool-model"].waitForExistence(timeout: 5))
+    }
+
+    func testChangingTheModelInsideAConversation() {
+        let app = fixtureApp()
+        open("thr_brief", in: app)
+        XCTAssertFalse(app.buttons["Latest"].exists)
+        app.buttons["andy-model-pill"].tap()
+        let model = app.buttons["andy-model-opencode-go/grok-4.7"]
+        XCTAssertTrue(model.waitForExistence(timeout: 5))
+        model.tap()
+        XCTAssertTrue(app.staticTexts["grok-4.7"].firstMatch.waitForExistence(timeout: 5))
+        attach("model-in-chat", app: app)
+        app.buttons["andy-thread-menu"].tap()
+        XCTAssertTrue(app.buttons["andy-menu-model"].waitForExistence(timeout: 5))
+        attach("chat-menu", app: app)
+    }
+
+    func testTheNewestWordsStayInViewWhileTyping() {
+        let app = fixtureApp()
+        open("thr_brief", in: app)
+        let last = app.buttons["Go through tickets"]
+        XCTAssertTrue(last.waitForExistence(timeout: 5))
+        let composer = any("andy-composer", in: app)
+        composer.tap()
+        composer.typeText("One line that is long enough to wrap the box, then wrap it once more so it grows")
+        attach("typing", app: app)
+        XCTAssertLessThan(last.frame.maxY, composer.frame.minY)
+        XCTAssertFalse(app.buttons["Latest"].exists)
     }
 
     func testCommandsFilterAsYouType() {

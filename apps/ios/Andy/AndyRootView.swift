@@ -30,8 +30,10 @@ struct AndyRootView: View {
         .task(id: "\(scenePhase)-\(store.connected)") {
             guard scenePhase == .active, store.connected, !store.fixtureMode else { return }
             while !Task.isCancelled {
-                await store.refreshAlerts()
-                await store.refreshRuns()
+                if !store.loadingOverview {
+                    await store.refreshAlerts()
+                    await store.refreshRuns()
+                }
                 try? await Task.sleep(for: .seconds(20))
             }
         }
@@ -56,11 +58,11 @@ struct AndyRootView: View {
             AndyVeil(
                 energy: energy,
                 warm: store.currentRun?.status == .waiting ? 0.7 : 0,
-                moving: store.panel == nil && !voice.active && (store.selectedThreadID == nil || store.currentRun != nil)
+                moving: false
             )
             Group {
                 if let thread = store.currentThread {
-                    AndyChatView(thread: thread).id(thread.id).transition(.opacity)
+                    AndyChatView(thread: thread).id(store.viewID(thread.id)).transition(.opacity)
                 } else {
                     AndyHomeView().transition(.opacity)
                 }
@@ -109,6 +111,7 @@ struct AndyRootView: View {
                 switch panel {
                 case .activity: AndyActivityView()
                 case .settings: AndySettingsView()
+                case .review: AndyReviewSheet()
                 default: AndyAlertsSheet()
                 }
             }
@@ -126,7 +129,7 @@ struct AndyRootView: View {
 
     private var sheet: Binding<AndyPanel?> {
         Binding(
-            get: { store.panel.flatMap { [.activity, .settings, .alerts].contains($0) ? $0 : nil } },
+            get: { store.panel.flatMap { [.activity, .settings, .alerts, .review].contains($0) ? $0 : nil } },
             set: { if $0 == nil, store.panel != .threads, store.panel != .desktop { store.panel = nil } }
         )
     }

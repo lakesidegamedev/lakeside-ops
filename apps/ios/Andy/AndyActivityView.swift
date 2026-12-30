@@ -74,6 +74,8 @@ private struct AndyRunCard: View {
                 HStack(spacing: 8) {
                     if store.threads.contains(where: { $0.id == run.threadID }) {
                         Button("Open thread") { store.openThread(run.threadID) }.buttonStyle(AndyPill())
+                    } else if run.approval != nil {
+                        Button("Review") { store.openRun(run) }.buttonStyle(AndyPill())
                     }
                     if run.status.isActive {
                         Button("Stop") { store.stop(runID: run.id) }

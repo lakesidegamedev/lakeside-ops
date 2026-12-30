@@ -13,6 +13,8 @@ final class AndyStore: ObservableObject {
     /// The open conversation. Nothing open means the home screen.
     @Published var selectedThreadID: String?
     @Published var panel: AndyPanel?
+    /// The run whose approval the review sheet shows.
+    @Published private(set) var reviewRunID: String?
     @Published var connectError: String?
     @Published var pairing = false
     @Published var restoring = false
@@ -36,6 +38,11 @@ final class AndyStore: ObservableObject {
     private var toastTask: Task<Void, Never>?
 
     private(set) var fixtureMode = false
+    /// The first load is running, so the regular refresh can wait its turn.
+    private(set) var loadingOverview = false
+    /// A new conversation is drawn before the server has named it. Its view
+    /// keeps the first name so nothing is rebuilt when the real one arrives.
+    private var viewIDs: [String: String] = [:]
     var simulateLatency = true
     private var runTasks: [String: Task<Void, Never>] = [:]
     private var serial = 0
@@ -86,6 +93,7 @@ final class AndyStore: ObservableObject {
     }
 
     private func clearSessionState() {
+        AndyCache.clear()
         for task in runTasks.values { task.cancel() }
         runTasks = [:]
         streamingMessageIDs = [:]
@@ -154,14 +162,27 @@ final class AndyStore: ObservableObject {
             restoring = false
             return
         }
-        do {
-            let me = try await activeClient.me()
-            applyMe(me, fallbackHost: activeClient.baseURL.host ?? "andy")
+        let host = activeClient.baseURL.host ?? "andy"
+        if let me = AndyCache.load("me"), let known = AndyCache.load("threads") {
+            applyMe(me, fallbackHost: host)
+            threads = known["items"].array.compactMap(AndyWire.thread)
+            loadingOverview = true
             connected = true
+            restoring = false
+        }
+        defer { loadingOverview = false }
+        let started = connected
+        do {
+            async let overview: Void = loadInitial(ready: started)
+            let me = try await activeClient.me()
+            AndyCache.save("me", me)
+            applyMe(me, fallbackHost: host)
+            loadingOverview = true
+            if !started { connected = true }
             fixtureMode = false
             restoring = false
-            lastError = nil
-            await loadInitial()
+            await overview
+            if !started { await loadInitial() }
         } catch {
             restoring = false
             if let api = error as? AndyAPIError, api.status == 401 {
@@ -212,6 +233,9 @@ final class AndyStore: ObservableObject {
             clearLiveData()
             fixtureMode = false
             applyMe(me, fallbackHost: baseURL.host ?? "andy")
+            AndyCache.save("me", me)
+            loadingOverview = true
+            defer { loadingOverview = false }
             connected = true
             await loadInitial()
         } catch {
@@ -343,6 +367,28 @@ final class AndyStore: ObservableObject {
                 self.followLiveRun(runID: run.id, threadID: id)
             }
         }
+    }
+
+    /// Opens a run where the owner can act on it. Studio approvals belong to a
+    /// chat that is not in the list, so those open as a sheet.
+    func openRun(_ run: AndyRun) {
+        if threads.contains(where: { $0.id == run.threadID && !$0.archived }), run.threadID != Self.studioApprovals {
+            openThread(run.threadID)
+        } else {
+            reviewRunID = run.id
+            panel = .review
+        }
+    }
+
+    func review(_ approval: AndyApproval) {
+        guard let run = runs.first(where: { $0.id == approval.runID }) else { return }
+        openRun(run)
+    }
+
+    private static let studioApprovals = "thr_studio_approvals"
+
+    var reviewedRun: AndyRun? {
+        runs.first { $0.id == reviewRunID }
     }
 
     func activeRun(in threadID: String) -> AndyRun? {
@@ -528,6 +574,10 @@ final class AndyStore: ObservableObject {
         guard let threadID = selectedThreadID else {
             options.model = model
             return
+        }
+        if let index = threads.firstIndex(where: { $0.id == threadID }) {
+            threads[index].model = model
+            threads[index].provider = nil
         }
         Task { [weak self] in await self?.applySetting("/model \(model ?? "reset")", threadID: threadID) }
     }
@@ -961,13 +1011,54 @@ final class AndyStore: ObservableObject {
         }
     }
 
+    func viewID(_ threadID: String) -> String { viewIDs[threadID] ?? threadID }
+
+    /// Puts a new conversation on screen the moment it is sent.
+    private func showPlaceholder(title: String, text: String) -> String {
+        serial += 1
+        let id = "thr_pending_\(serial)"
+        let now = Date()
+        var thread = AndyThread(id: id, title: title, preview: String(text.prefix(120)), updatedAt: now)
+        thread.model = options.model
+        thread.reasoningEffort = options.reasoning
+        thread.fullAccess = options.fullAccess
+        threads.insert(thread, at: 0)
+        messages[id] = [AndyMessage(id: "msg_first_\(serial)", role: .owner, text: text.isEmpty ? "Sending a photo" : text, at: now, status: .final)]
+        runs.insert(AndyRun(
+            id: "run_pending_new_\(serial)", threadID: id, threadTitle: title, status: .queued, title: title,
+            startedAt: now, updatedAt: now,
+            progress: [AndyProgressStep(id: "step_opt_new_\(serial)", label: "Thinking", state: .running, at: now)]
+        ), at: 0)
+        selectedThreadID = id
+        panel = nil
+        return id
+    }
+
+    /// Swaps in the real conversation, or takes the placeholder away.
+    private func finishPlaceholder(_ placeholder: String, threadID: String?) {
+        let watching = selectedThreadID == placeholder
+        if let threadID {
+            viewIDs[threadID] = placeholder
+            if !drafts[placeholder].isEmpty { drafts[threadID] = drafts[placeholder] }
+        }
+        if watching { selectedThreadID = threadID }
+        drafts[placeholder] = ""
+        messages[placeholder] = nil
+        runs.removeAll { $0.threadID == placeholder }
+        threads.removeAll { $0.id == placeholder }
+    }
+
     private func sendLive(_ trimmed: String, to target: String? = nil, attachments: [String] = [], voice: Bool = false) async {
         guard let activeClient = client else { return }
         var threadID = target ?? selectedThreadID
         if target == nil, threadID == nil || currentThread == nil {
-            threadID = await createLiveThread(title: "New conversation", select: true)
+            let title = trimmed.isEmpty ? "Photo" : String(trimmed.prefix(60))
+            // Voice follows the conversation by name, so it waits for the real one.
+            let placeholder = voice ? nil : showPlaceholder(title: title, text: trimmed)
+            threadID = await createLiveThread(title: title, select: placeholder == nil)
+            if let placeholder { finishPlaceholder(placeholder, threadID: threadID) }
             if threadID == nil {
-                if draft.isEmpty { draft = trimmed }
+                if drafts[nil].isEmpty { drafts[nil] = trimmed }
                 return
             }
         }
@@ -1271,7 +1362,8 @@ final class AndyStore: ObservableObject {
         guard connected, !fixtureMode, connection?.alertsEnabled != false, let client else { return }
         do {
             let value = try await client.alerts(status: "active", limit: 50)
-            alerts = value["items"].array.compactMap(AndyWire.alert)
+            let next = value["items"].array.compactMap(AndyWire.alert).filter { !clearing.contains($0.id) }
+            if next != alerts { alerts = next }
         } catch let error as AndyAPIError where error.status == 404 {
             return
         } catch let error as AndyAPIError where error.status == 401 {
@@ -1286,6 +1378,7 @@ final class AndyStore: ObservableObject {
         do {
             let runsValue = try await client.runs(status: "recent", limit: 50)
             let fetched = runsValue["items"].array.compactMap(AndyWire.run)
+            var next = runs
             for run in fetched {
                 if let existing = runs.first(where: { $0.id == run.id }),
                    existing.status.isActive,
@@ -1293,10 +1386,13 @@ final class AndyStore: ObservableObject {
                    run.status.isActive {
                     continue
                 }
-                upsertRun(run)
-                if run.status.isActive && runTasks[run.id] == nil {
-                    followLiveRun(runID: run.id, threadID: run.threadID)
-                }
+                if let index = next.firstIndex(where: { $0.id == run.id }) { next[index] = run } else { next.append(run) }
+            }
+            next.sort { $0.updatedAt > $1.updatedAt }
+            // Nothing new means nothing to redraw.
+            if next != runs { runs = next }
+            for run in next where run.status.isActive && runTasks[run.id] == nil && !run.id.hasPrefix("run_pending_") {
+                followLiveRun(runID: run.id, threadID: run.threadID)
             }
             for thread in threads {
                 refreshThreadSummary(thread.id)
@@ -1316,12 +1412,33 @@ final class AndyStore: ObservableObject {
         }
         guard let client else { return }
         do {
-            _ = try await client.dismissAlert(alertID: id)
+            clearing.insert(id)
             alerts.removeAll { $0.id == id }
+            _ = try await client.dismissAlert(alertID: id)
         } catch {
+            clearing.remove(id)
+            await refreshAlerts()
             failLive(error)
         }
     }
+
+    /// Clears what is on screen now. An alert that arrives meanwhile stays.
+    func clearAlerts() async {
+        let ids = activeAlerts.map(\.id)
+        guard !ids.isEmpty else { return }
+        alerts.removeAll { ids.contains($0.id) }
+        guard !fixtureMode, let client else { return }
+        clearing.formUnion(ids)
+        do {
+            _ = try await client.dismissAlerts(ids)
+        } catch {
+            clearing.subtract(ids)
+            await refreshAlerts()
+            failLive(error)
+        }
+    }
+
+    private var clearing: Set<String> = []
 
     func loadDesktopSession(force: Bool = false) async {
         if fixtureMode {
@@ -1454,11 +1571,13 @@ final class AndyStore: ObservableObject {
 
     // MARK: - Live service transport
 
-    private func loadInitial() async {
-        await refreshLiveOverview()
-        await refreshAlerts()
-        await loadCommands()
-        await loadModels()
+    private func loadInitial(ready: Bool = true) async {
+        guard ready else { return }
+        async let overview: Void = refreshLiveOverview()
+        async let waiting: Void = refreshAlerts()
+        async let list: Void = loadCommands()
+        async let models: Void = loadModels()
+        _ = await (overview, waiting, list, models)
         if let selectedThreadID {
             await loadMessages(selectedThreadID)
         }
@@ -1483,10 +1602,14 @@ final class AndyStore: ObservableObject {
     private func refreshLiveOverview() async {
         guard let client else { return }
         do {
-            let threadsValue = try await client.threads(limit: 50)
-            threads = threadsValue["items"].array.compactMap(AndyWire.thread)
-            let runsValue = try await client.runs(status: "recent", limit: 50)
-            runs = runsValue["items"].array.compactMap(AndyWire.run).sorted { $0.updatedAt > $1.updatedAt }
+            async let threadsAnswer = client.threads(limit: 50)
+            async let runsAnswer = client.runs(status: "recent", limit: 50)
+            let (threadsValue, runsValue) = try await (threadsAnswer, runsAnswer)
+            // Something typed while this loaded is not on the server's list yet.
+            threads = threads.filter { $0.id.hasPrefix("thr_pending_") } + threadsValue["items"].array.compactMap(AndyWire.thread)
+            runs = runs.filter { $0.id.hasPrefix("run_pending_") }
+                + runsValue["items"].array.compactMap(AndyWire.run).sorted { $0.updatedAt > $1.updatedAt }
+            AndyCache.save("threads", threadsValue)
             if let current = selectedThreadID, !threads.contains(where: { $0.id == current }) {
                 selectedThreadID = nil
             }
@@ -1501,12 +1624,18 @@ final class AndyStore: ObservableObject {
     private func loadMessages(_ threadID: String) async {
         guard let client, !fixtureMode else { return }
         do {
+            if messages[threadID] == nil, let known = AndyCache.load("m-" + threadID) {
+                messages[threadID] = known["items"].array.compactMap(AndyWire.message).filter { $0.status != .streaming }
+            }
             var collected: [AndyMessage] = []
             var cursor: String? = nil
             while collected.count < 300 {
-                let page = try await client.messages(threadID: threadID, before: cursor, limit: 100)
+                let page = try await client.messages(threadID: threadID, before: cursor, limit: collected.isEmpty ? 40 : 100)
+                if cursor == nil { AndyCache.save("m-" + threadID, page) }
                 let items = page["items"].array.compactMap(AndyWire.message)
                 collected = items + collected
+                // The newest page is enough to start reading.
+                if cursor == nil, messages[threadID]?.isEmpty != false { messages[threadID] = collected }
                 guard let next = nonempty(page["nextCursor"]), !items.isEmpty else { break }
                 cursor = next
             }
@@ -1517,7 +1646,7 @@ final class AndyStore: ObservableObject {
                     }
                 }
             }
-            messages[threadID] = collected
+            if messages[threadID] != collected { messages[threadID] = collected }
         } catch {
             failLive(error)
         }
@@ -1628,7 +1757,7 @@ final class AndyStore: ObservableObject {
         pendingDeltas[messageID] = pending
         guard flushTask == nil else { return }
         flushTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(55))
+            try? await Task.sleep(for: .milliseconds(90))
             guard !Task.isCancelled, let self else { return }
             self.flushTask = nil
             self.flushDeltas()
@@ -1773,13 +1902,15 @@ final class AndyStore: ObservableObject {
 
     private func refreshThreadSummary(_ threadID: String) {
         guard let threadIndex = threads.firstIndex(where: { $0.id == threadID }) else { return }
-        threads[threadIndex].pendingApprovalCount = runs.filter {
+        var thread = threads[threadIndex]
+        thread.pendingApprovalCount = runs.filter {
             $0.threadID == threadID && $0.approval?.status == .pending
         }.count
-        threads[threadIndex].activeRunID = activeRun(in: threadID)?.id
+        thread.activeRunID = activeRun(in: threadID)?.id
         if let latest = messages[threadID]?.last(where: { $0.role == .andy && !$0.text.isEmpty }) {
-            threads[threadIndex].preview = AndyText.plain(latest.text)
+            thread.preview = AndyText.plain(latest.text)
         }
+        if thread != threads[threadIndex] { threads[threadIndex] = thread }
     }
 
     private static let briefFixture = """
@@ -2029,6 +2160,35 @@ final class AndyStore: ObservableObject {
                 approval: nil
             )
         ]
+        // A studio approval, whose chat is never in the list.
+        if ProcessInfo.processInfo.arguments.contains("--studio-approval") {
+            runs.insert(AndyRun(
+                id: "ext_release",
+                threadID: Self.studioApprovals,
+                threadTitle: "Studio approvals",
+                status: .waiting,
+                title: "Approve production release PR #4321",
+                startedAt: ago(minutes: 3),
+                updatedAt: ago(minutes: 3),
+                endedAt: nil,
+                resultMessageID: nil,
+                errorMessage: nil,
+                progress: [AndyProgressStep(id: "step_ext_1", label: "Waiting for your decision", state: .running, at: ago(minutes: 3))],
+                approval: AndyApproval(
+                    id: "apr_ext_release",
+                    runID: "ext_release",
+                    threadID: Self.studioApprovals,
+                    revision: 1,
+                    title: "Approve production release PR #4321",
+                    summary: "Promote development -> main for PR #4321 at revision 7906bd03.",
+                    targetLabel: "lakesidegamedev/example#4321",
+                    choices: approval.choices,
+                    status: .pending,
+                    createdAt: ago(minutes: 3),
+                    expiresAt: nil
+                )
+            ), at: 0)
+        }
 
         alerts = [
             AndyAlert(

@@ -318,6 +318,10 @@ final class AndyAPIClient {
         )
     }
 
+    func dismissAlerts(_ ids: [String]) async throws -> JSONValue {
+        try await send(makeRequest(path: "/app/v1/alerts/dismiss", method: "POST", body: ["ids": .array(ids.map { .string($0) })]))
+    }
+
     func models() async throws -> JSONValue {
         try await send(makeRequest(path: "/app/v1/models"))
     }

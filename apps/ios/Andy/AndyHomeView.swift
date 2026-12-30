@@ -5,6 +5,8 @@ import SwiftUI
 struct AndyHomeView: View {
     @EnvironmentObject private var store: AndyStore
     @Environment(\.verticalSizeClass) private var height
+    /// The room there is without the keyboard.
+    @State private var tallest: CGFloat = 0
 
     private var moving: [AndyRun] {
         store.runs.filter { $0.status == .running || $0.status == .queued || $0.status == .stopping }.sorted { $0.startedAt < $1.startedAt }
@@ -12,12 +14,13 @@ struct AndyHomeView: View {
 
     var body: some View {
         GeometryReader { area in
+            let compact = tallest > 0 && area.size.height < tallest * 0.75
             ScrollView {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    hero(size: min(232, area.size.height * 0.36))
+                    hero(size: min(232, max(tallest, area.size.height) * 0.36), compact: compact)
                     Spacer(minLength: 18)
-                    rows
+                    if !compact { rows.transition(.opacity) }
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 14)
@@ -26,6 +29,10 @@ struct AndyHomeView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
+            .animation(.smooth(duration: 0.3), value: compact)
+            .onChange(of: area.size, initial: true) { old, new in
+                tallest = old.width == new.width ? max(tallest, new.height) : new.height
+            }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             HStack {
@@ -45,11 +52,14 @@ struct AndyHomeView: View {
         .accessibilityIdentifier("andy-home")
     }
 
-    @ViewBuilder private func hero(size: CGFloat) -> some View {
+    @ViewBuilder private func hero(size: CGFloat, compact: Bool) -> some View {
         let lines = AndyHeadline.lines(moving: moving.count, waiting: store.needsYouCount, alerts: store.alertCount)
         VStack(spacing: 6) {
             if height != .compact {
-                AndyOrb(size: size, energy: moving.isEmpty ? 0 : 0.18, warm: store.needsYouCount > 0 ? 0.18 : 0)
+                // Shrinking the picture, not the drawing, keeps the keyboard smooth.
+                AndyOrb(size: size, energy: moving.isEmpty ? 0.05 : 0.4, warm: store.needsYouCount > 0 ? 0.18 : 0)
+                    .scaleEffect(compact ? 0.45 : 1)
+                    .frame(width: size, height: compact ? size * 0.45 : size)
             }
             VStack(spacing: 2) {
                 Text(lines.0)
@@ -69,25 +79,25 @@ struct AndyHomeView: View {
         let running = Array(moving.prefix(max(0, 3 - approvals.count - (store.alertCount > 0 ? 1 : 0))))
         VStack(spacing: 9) {
             ForEach(approvals) { approval in
-                row(ring: .waiting, title: threadTitle(approval.threadID), detail: approval.smart.headline, identifier: "andy-home-approval-\(approval.id)") {
+                row(ring: .waiting, title: threadTitle(approval.threadID, else: approval.smart.kindLabel), detail: approval.smart.headline, identifier: "andy-home-approval-\(approval.id)") {
                     Text("Review")
                         .font(.footnote.weight(.semibold)).foregroundStyle(AndyTheme.onPrimary)
                         .padding(.horizontal, 15).frame(height: 34).background(AndyTheme.primary, in: Capsule())
-                } action: { store.openThread(approval.threadID) }
+                } action: { store.review(approval) }
             }
             ForEach(running) { run in
-                row(ring: run.status, title: threadTitle(run.threadID), detail: run.progress.last { $0.state == .running }?.label ?? "Working", identifier: "andy-home-run-\(run.id)") {
+                row(ring: run.status, title: threadTitle(run.threadID, else: run.title), detail: run.progress.last { $0.state == .running }?.label ?? "Working", identifier: "andy-home-run-\(run.id)") {
                     AndyElapsed(since: run.startedAt).font(.footnote).foregroundStyle(AndyTheme.muted)
-                } action: { store.openThread(run.threadID) }
+                } action: { store.openRun(run) }
             }
             if let alert = store.activeAlerts.first {
                 Button { store.panel = .alerts } label: {
                     HStack(spacing: 13) {
                         Image(systemName: "exclamationmark.triangle").font(.system(size: 15)).frame(width: 18)
                             .foregroundStyle(alert.severity == .critical ? AndyTheme.danger : AndyTheme.warning)
-                        Text(alert.title).font(.subheadline).lineLimit(1)
+                        Text(store.alertCount > 1 ? "\(store.alertCount) alerts" : alert.title).font(.subheadline).lineLimit(1)
                         Spacer(minLength: 6)
-                        if store.alertCount > 1 { Text("+\(store.alertCount - 1)").font(.footnote).foregroundStyle(AndyTheme.muted) }
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(AndyTheme.muted)
                     }
                     .padding(.horizontal, 17)
                     .frame(minHeight: 48)
@@ -105,8 +115,8 @@ struct AndyHomeView: View {
         }
     }
 
-    private func threadTitle(_ id: String) -> String {
-        store.threads.first { $0.id == id }?.title ?? "Andy"
+    private func threadTitle(_ id: String, else fallback: String) -> String {
+        store.threads.first { $0.id == id }?.title ?? (fallback.isEmpty ? "Andy" : fallback)
     }
 
     private func row<Trailing: View>(

@@ -56,6 +56,7 @@ struct AndyComposer: View {
         .onChange(of: typing) { _, now in if now { showBelt = false } }
         .onChange(of: picked) { _, items in take(items) }
         .photosPicker(isPresented: $showLibrary, selection: $picked, maxSelectionCount: 4, matching: .images)
+        .sheet(isPresented: $showModels) { AndyModelPicker().environmentObject(store) }
         .fullScreenCover(isPresented: $showCamera) {
             AndyCamera { image in
                 showCamera = false
@@ -125,12 +126,43 @@ struct AndyComposer: View {
                 round(store.capabilities.steer ? "bolt.fill" : "text.append", store.capabilities.steer ? "Steer now" : "Send when he is done", identifier: "andy-send") { send() }
             }
         } else if empty {
+            modelPill
             mic
         } else {
             round("arrow.up", "Send", identifier: "andy-send") { send() }
                 .disabled(sending || photos.contains { $0.mediaID == nil && !$0.failed })
                 .opacity(photos.contains { $0.mediaID == nil && !$0.failed } ? 0.45 : 1)
         }
+    }
+
+    private var shortModel: String {
+        let name = store.chosenModel.map(AndyFormat.model) ?? "Default"
+        return name.count > 15 ? name.prefix(14) + "…" : name
+    }
+
+    /// The model that answers next, one tap from changing it.
+    private var modelPill: some View {
+        Button {
+            AndyHaptics.light()
+            showModels = true
+        } label: {
+            HStack(spacing: 4) {
+                Text(shortModel).lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .semibold))
+            }
+            .font(.footnote)
+            .foregroundStyle(AndyTheme.muted)
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(AndyTheme.raised, in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityLabel("Model")
+        .accessibilityValue(store.chosenModel.map(AndyFormat.model) ?? "Default")
+        .accessibilityIdentifier("andy-model-pill")
     }
 
     private var mic: some View {
@@ -383,7 +415,6 @@ struct AndyComposer: View {
         .padding(14)
         .andyGlass(radius: 32)
         .task { await store.loadModels() }
-        .sheet(isPresented: $showModels) { AndyModelPicker().environmentObject(store) }
     }
 
     private var line: some View { Rectangle().fill(AndyTheme.hairline).frame(height: 0.7) }

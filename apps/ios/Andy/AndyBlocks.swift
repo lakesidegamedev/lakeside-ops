@@ -366,3 +366,61 @@ enum AndyHeadline {
         return number < words.count ? words[number] : "\(number)"
     }
 }
+
+/// How fast a waiting reply is let out: quicker the further behind it is.
+enum AndyPace {
+    static func step(waiting: Int) -> Int {
+        waiting <= 0 ? 0 : max(1, Int((Double(waiting) * 0.13).rounded(.up)))
+    }
+}
+
+/// Half-written marks closed or hidden, so a reply never flashes its markdown
+/// while it is still arriving.
+enum AndyLoose {
+    static func closed(_ text: String) -> String {
+        if text.components(separatedBy: "`").count.isMultiple(of: 2) { return text + "`" }
+        var body = text
+        if let open = body.lastIndex(of: "[") {
+            let after = body[body.index(after: open)...]
+            if let close = after.firstIndex(of: "]") {
+                let rest = after[after.index(after: close)...]
+                if rest.hasPrefix("("), !rest.contains(")") { body = String(body[..<open]) + String(after[..<close]) }
+            } else {
+                body.remove(at: open)
+            }
+        }
+        if body.components(separatedBy: "**").count.isMultiple(of: 2) {
+            if body.hasSuffix("**") { return String(body.dropLast(2)) }
+            if body.hasSuffix("*") { return body + "*" }
+            let trailing = body.reversed().prefix { $0 == " " }.count
+            return String(body.dropLast(trailing)) + "**" + String(repeating: " ", count: trailing)
+        }
+        if body.hasSuffix("*"), !body.hasSuffix("**") { body.removeLast() }
+        return body
+    }
+}
+
+/// Step names from the server say what is happening. Once done they should say
+/// what happened.
+enum AndyStepWords {
+    private static let past = [
+        "Running": "Ran", "Opening": "Opened", "Reading": "Read", "Checking": "Checked", "Searching": "Searched",
+        "Rendering": "Made", "Drawing": "Drew", "Inspecting": "Inspected", "Closing": "Closed", "Updating": "Updated",
+        "Escalating": "Escalated", "Capturing": "Captured", "Launching": "Launched", "Clicking": "Clicked",
+        "Typing": "Typed", "Sending": "Sent", "Scrolling": "Scrolled", "Controlling": "Used", "Working": "Worked",
+        "Finding": "Found", "Using": "Used", "Waiting": "Waited", "Looking": "Looked"
+    ]
+
+    static func finished(_ label: String, failed: Bool) -> String {
+        let first = String(label.prefix { $0 != " " })
+        if failed {
+            guard past[first] != nil else { return label }
+            return "Tried " + label.prefix(1).lowercased() + label.dropFirst()
+        }
+        guard let done = past[first] else { return label }
+        return done + label.dropFirst(first.count)
+    }
+
+    /// Steps that say nothing once they are over.
+    static func isFiller(_ label: String) -> Bool { label == "Thinking" || label == "Working on it" }
+}

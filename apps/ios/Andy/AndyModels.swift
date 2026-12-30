@@ -5,7 +5,7 @@ import LakesideCore
 
 /// Screens that open over the conversation.
 enum AndyPanel: String, Identifiable, Hashable {
-    case threads, desktop, activity, settings, alerts
+    case threads, desktop, activity, settings, alerts, review
 
     var id: String { rawValue }
 }
@@ -152,7 +152,7 @@ struct AndyThread: Identifiable, Equatable {
     var updatedAt: Date
     var archived = false
     var pendingApprovalCount = 0
-    var activeRunID: String?
+    var activeRunID: String? = nil
     var parentThreadID: String? = nil
     var childThreadCount: Int = 0
     var model: String? = nil
@@ -195,6 +195,27 @@ enum AndyStepState: Equatable {
         case .failed: return AndyTheme.danger
         case .stopped: return AndyTheme.muted
         }
+    }
+}
+
+/// Finished steps as the owner reads them: repeats in a row become one line.
+struct AndyStepRow: Identifiable, Equatable {
+    let id: String
+    let text: String
+    let state: AndyStepState
+    var count = 1
+
+    static func rows(_ steps: [AndyProgressStep]) -> [AndyStepRow] {
+        var rows: [AndyStepRow] = []
+        for step in steps where step.state != .running && step.state != .pending && !AndyStepWords.isFiller(step.label) {
+            let text = AndyStepWords.finished(step.label, failed: step.state == .failed)
+            if let last = rows.last, last.text == text, last.state == step.state {
+                rows[rows.count - 1].count += 1
+            } else {
+                rows.append(AndyStepRow(id: step.id, text: text, state: step.state))
+            }
+        }
+        return rows
     }
 }
 
@@ -437,17 +458,17 @@ struct AndyAlert: Identifiable, Equatable {
 
 struct AndyRun: Identifiable, Equatable {
     let id: String
-    let threadID: String
+    var threadID: String
     var threadTitle: String
     var status: AndyRunStatus
     var title: String
     var startedAt: Date
     var updatedAt: Date
-    var endedAt: Date?
-    var resultMessageID: String?
-    var errorMessage: String?
+    var endedAt: Date? = nil
+    var resultMessageID: String? = nil
+    var errorMessage: String? = nil
     var progress: [AndyProgressStep]
-    var approval: AndyApproval?
+    var approval: AndyApproval? = nil
 }
 
 struct AndyConnection: Equatable {
