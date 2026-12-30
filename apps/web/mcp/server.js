@@ -496,7 +496,7 @@ async function main() {
   // Stateless Streamable HTTP: authenticate, then spin a fresh server+transport
   // per request and dispose on close.
   createServer({
-    name: "ops-knowledge-mcp", version: "1.0.0", port: PORT, bind: process.env.MCP_BIND || "127.0.0.1",
+    name: "ops-knowledge-mcp", version: "1.0.0", port: PORT, bind: process.env.MCP_BIND || "127.0.0.1", jsonLimit: "10mb",
     authorize: req => tokens.validate(db, req.headers.authorization), buildServer, aliases,
   });
 }
