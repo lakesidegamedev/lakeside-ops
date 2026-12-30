@@ -454,6 +454,16 @@ enum AndyPresent {
         top?.present(page, animated: true)
     }
 
+    static func share(_ items: [Any]) {
+        guard let top else { return }
+        let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        // An iPad shows this as a bubble and needs to know where from.
+        sheet.popoverPresentationController?.sourceView = top.view
+        sheet.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)
+        sheet.popoverPresentationController?.permittedArrowDirections = []
+        top.present(sheet, animated: true)
+    }
+
     static func card(_ name: AndyName, ask: @escaping (String) -> Void) {
         guard let top else { return }
         weak var shown: UIViewController?
