@@ -3,7 +3,7 @@ import LakesideCore
 import SwiftUI
 
 /// What could come next after a reply. Shown for a while, then out of the way,
-/// and back again when the owner scrolls.
+/// and back again when the owner scrolls at the end of the chat.
 @MainActor
 final class AndyFollowUpState: ObservableObject {
     static let stay: Duration = .seconds(15)
@@ -50,10 +50,12 @@ struct AndyFollowUps: View {
     @ObservedObject var state: AndyFollowUpState
     @ObservedObject var drafts: AndyDrafts
     let threadID: String
+    /// Only under the reply they belong to. Further up they would sit on top of older words.
+    let atEnd: Bool
     let onChoose: (String) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var shown: Bool { state.visible && drafts[threadID].isEmpty }
+    private var shown: Bool { atEnd && state.visible && drafts[threadID].isEmpty }
 
     var body: some View {
         VStack(spacing: 0) {

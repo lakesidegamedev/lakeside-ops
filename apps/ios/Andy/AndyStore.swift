@@ -2107,6 +2107,15 @@ final class AndyStore: ObservableObject {
 
     // MARK: - Dashboard
 
+    /// Nil when the server is older or did not answer. Settings then leaves the section out.
+    func usage() async -> AndyUsage? {
+        if fixtureMode { return (try? JSONValue.parse(Self.usageFixture)).flatMap { AndyUsage($0) } }
+        guard let client, let value = try? await client.usage() else { return nil }
+        return AndyUsage(value, router: (try? await client.routerStats()) ?? .null)
+    }
+
+    private static let usageFixture = #"{"windows":{"7d":{"turns":214,"inputTokens":18400000,"outputTokens":310000,"cacheHitPct":91}},"models":[{"provider":"ollama-cloud","model":"deepseek-v4.1-flash","turns":182},{"provider":"claude","model":"claude-sonnet-5-6","turns":32}],"quotas":[{"provider":"ollama-cloud","period":"weekly","usedPct":38,"state":"open"},{"provider":"claude","period":"weekly","usedPct":74,"state":"soft"}]}"#
+
     func loadWidgets() async {
         guard connected else { return }
         if fixtureMode {

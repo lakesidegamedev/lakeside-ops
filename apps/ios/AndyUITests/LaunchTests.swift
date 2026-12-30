@@ -73,6 +73,7 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons["andy-open-settings"].waitForExistence(timeout: 5))
         app.buttons["andy-open-settings"].tap()
         XCTAssertTrue(app.staticTexts["andy-settings-connection"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["andy-settings-usage"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Preview data. No server is connected."].exists)
         attach("settings", app: app)
     }
@@ -141,6 +142,7 @@ final class LaunchTests: XCTestCase {
         let app = fixtureApp()
         open("thr_brief", in: app)
         XCTAssertFalse(app.buttons["Latest"].exists)
+        XCTAssertTrue(app.buttons["andy-chat-approval"].exists)
         app.buttons["andy-effort-pill"].tap()
         XCTAssertTrue(app.buttons["andy-effort-high"].waitForExistence(timeout: 5))
         attach("effort", app: app)
@@ -176,6 +178,9 @@ final class LaunchTests: XCTestCase {
         let latest = app.buttons["Latest"]
         for _ in 0..<3 where !latest.exists { app.swipeDown() }
         XCTAssertTrue(latest.waitForExistence(timeout: 5))
+        XCTAssertFalse(any("andy-next", in: app).exists)
+        XCTAssertLessThan(latest.frame.maxY, any("andy-composer", in: app).frame.minY)
+        attach("reading-further-up", app: app)
         for _ in 0..<6 where latest.exists { app.swipeUp(velocity: .fast) }
         XCTAssertTrue(latest.waitForNonExistence(timeout: 5))
         attach("at-the-end", app: app)

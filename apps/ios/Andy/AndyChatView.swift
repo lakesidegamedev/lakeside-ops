@@ -79,6 +79,7 @@ struct AndyChatView: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 10) {
+                    // Either the way back down or what could come next, never both.
                     if !pinned {
                         Button {
                             pinned = true
@@ -91,12 +92,14 @@ struct AndyChatView: View {
                         .accessibilityLabel("Latest")
                         .transition(.andyPop)
                     }
-                    AndyFollowUps(state: followUps, drafts: store.drafts, threadID: thread.id) { [store] step in
+                    AndyFollowUps(state: followUps, drafts: store.drafts, threadID: thread.id, atEnd: pinned) { [store] step in
                         Task { await store.send(step) }
                     }
                     AndyComposer(drafts: store.drafts, threadID: thread.id)
                 }
                 .animation(AndyMotion.quick, value: pinned)
+                .frame(maxWidth: .infinity)
+                .background { AndyFooterFade() }
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY.rounded() } action: {
                     scroll.box = $0
                     settle(proxy: proxy)
@@ -272,6 +275,7 @@ struct AndyChatView: View {
                 AndyRoundButton(symbol: "square.and.pencil", label: "New side chat", identifier: "andy-new-chat") { store.createThread() }
             }
             .padding(.horizontal, 16)
+            waiting
             rail
             if let goal = thread.goal, goal.status == .active || goal.status == .paused { AndyGoalBanner(goal: goal).padding(.horizontal, 14) }
         }
@@ -300,6 +304,31 @@ struct AndyChatView: View {
         default: state = "Working"
         }
         return speaker.map { state + " · " + $0.line } ?? state
+    }
+
+    /// A decision from anywhere else, so it is never missed while reading here.
+    @ViewBuilder private var waiting: some View {
+        let others = store.needs.filter { $0.threadID != thread.id }
+        if let first = others.first {
+            Button {
+                AndyHaptics.light()
+                store.review(first)
+            } label: {
+                HStack(spacing: 11) {
+                    AndyStateRing(status: .waiting)
+                    Text(others.count > 1 ? "\(others.count) approvals waiting" : first.smart.headline).font(.footnote.weight(.medium)).lineLimit(1)
+                    Spacer(minLength: 6)
+                    Text("Review").font(.footnote.weight(.semibold)).foregroundStyle(AndyTheme.accent)
+                }
+                .padding(.horizontal, 15)
+                .frame(minHeight: 42)
+                .contentShape(Rectangle())
+                .andyCard(radius: 21)
+            }
+            .buttonStyle(AndyPress())
+            .padding(.horizontal, 14)
+            .accessibilityIdentifier("andy-chat-approval")
+        }
     }
 
     /// Other threads that are doing something, one tap away.
@@ -387,6 +416,20 @@ struct AndyHeaderFade: View {
         )
         .padding(.bottom, -14)
         .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
+    }
+}
+
+/// The same at the bottom, so nothing is read through the arrow, the follow-ups or the message box.
+struct AndyFooterFade: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            LinearGradient(colors: [AndyTheme.background.opacity(0), AndyTheme.background], startPoint: .top, endPoint: .bottom)
+                .frame(height: 18)
+            AndyTheme.background
+        }
+        .padding(.top, -18)
+        .ignoresSafeArea(edges: .bottom)
         .allowsHitTesting(false)
     }
 }

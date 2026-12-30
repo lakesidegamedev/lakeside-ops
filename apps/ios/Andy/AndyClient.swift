@@ -398,6 +398,14 @@ final class AndyAPIClient {
         try await send(makeRequest(path: "/app/v1/models"))
     }
 
+    func usage() async throws -> JSONValue {
+        try await send(makeRequest(path: "/app/v1/usage", timeout: 20))
+    }
+
+    func routerStats() async throws -> JSONValue {
+        try await send(makeRequest(path: "/app/v1/router/stats", timeout: 20))
+    }
+
     func widgets() async throws -> JSONValue {
         try await send(makeRequest(path: "/app/v1/widgets", timeout: 20))
     }

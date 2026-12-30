@@ -30,6 +30,7 @@ struct AndySettingsView: View {
     @AppStorage("andy-voice") private var voice = "george"
     @AppStorage("andy-voice-speed") private var speed = 1.0
     @State private var confirmSignOut = false
+    @State private var usage: AndyUsage?
 
     var body: some View {
         ScrollView {
@@ -61,6 +62,7 @@ struct AndySettingsView: View {
                     Text("Say \"Talk to Andy\" to Siri, or put that shortcut on the Action button.")
                         .font(.footnote).foregroundStyle(AndyTheme.muted).fixedSize(horizontal: false, vertical: true)
                 }
+                if let usage { section("Usage, last 7 days", id: "usage") { AndyUsageRows(usage: usage) } }
                 section("Connection") {
                     if store.connection?.isPreview == true {
                         Text("Preview data. No server is connected.").font(.callout)
@@ -75,6 +77,7 @@ struct AndySettingsView: View {
             }
             .padding(16)
         }
+        .task { usage = await store.usage() }
         .confirmationDialog("Sign out of this device?", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) { Task { await store.disconnect() } }
         } message: {
@@ -87,11 +90,11 @@ struct AndySettingsView: View {
         return "\(info?["CFBundleShortVersionString"] as? String ?? "") (\(info?["CFBundleVersion"] as? String ?? ""))"
     }
 
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    private func section<Content: View>(_ title: String, id: String? = nil, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             Text(title).font(.subheadline).foregroundStyle(AndyTheme.muted).padding(.leading, 5)
                 .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("andy-settings-\(title.lowercased())")
+                .accessibilityIdentifier("andy-settings-\(id ?? title.lowercased())")
             VStack(alignment: .leading, spacing: 13) { content() }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
