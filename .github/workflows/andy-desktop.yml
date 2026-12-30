@@ -62,19 +62,36 @@ jobs:
           sleep 12
           kill -0 $pid || { cat opened.log; echo "It closed by itself."; exit 1; }
           kill $pid; cat opened.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Andy-${{ matrix.os }}
+          path: |
+            apps/andy-desktop/target/release/bundle/nsis/*.exe
+            apps/andy-desktop/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
       - name: What it looks like filling the screen
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $app = Start-Process target/release/andy-desktop.exe -PassThru
+          Get-Process andy-desktop -ErrorAction SilentlyContinue | ForEach-Object { "Still open from the last step: $($_.Id)"; Stop-Process $_ -Force }
+          Start-Sleep 2
+          $app = Start-Process target/release/andy-desktop.exe -PassThru -RedirectStandardError opened-err.log -RedirectStandardOutput opened-out.log
+          $null = $app.Handle
           function Picture($name) {
+            $app.Refresh()
+            if ($app.HasExited) {
+              "Closed by itself before: $name, code $($app.ExitCode)"; Get-Content opened-err.log, opened-out.log
+              Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 2 } -MaxEvents 3 -ErrorAction SilentlyContinue | Format-List Message
+              exit 1
+            }
             $size = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
             $bitmap = New-Object System.Drawing.Bitmap $size.Width, $size.Height
             [System.Drawing.Graphics]::FromImage($bitmap).CopyFromScreen(0, 0, 0, 0, $bitmap.Size)
             $bitmap.Save("$PWD/$name.png")
+            "$name taken"
           }
-          Start-Sleep 8
+          Start-Sleep 9
           Picture window
           (New-Object -ComObject WScript.Shell).AppActivate($app.Id) | Out-Null
           [System.Windows.Forms.SendKeys]::SendWait('{F11}')
@@ -83,16 +100,9 @@ jobs:
           [System.Windows.Forms.SendKeys]::SendWait('{F11}')
           Start-Sleep 3
           Picture window-again
-          Stop-Process $app.Id
+          Stop-Process $app -Force
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'Windows'
+        if: always() && runner.os == 'Windows'
         with:
           name: Andy-screens
           path: apps/andy-desktop/*.png
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Andy-${{ matrix.os }}
-          path: |
-            apps/andy-desktop/target/release/bundle/nsis/*.exe
-            apps/andy-desktop/target/release/bundle/dmg/*.dmg
-          if-no-files-found: error
