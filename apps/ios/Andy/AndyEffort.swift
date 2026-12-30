@@ -55,6 +55,8 @@ enum AndyEffort: String, CaseIterable, Identifiable {
 struct AndyRoute: Equatable {
     let level: AndyEffort
     var model: String? = nil
+    /// Where it ran, only if the server says.
+    var place: String? = nil
 }
 
 /// The model behind each effort step.

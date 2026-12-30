@@ -606,7 +606,7 @@ enum AndyWire {
 
     static func route(_ value: JSONValue) -> AndyRoute? {
         guard let level = AndyEffort(rawValue: value["level"].string) else { return nil }
-        return AndyRoute(level: level, model: nonempty(value["model"]))
+        return AndyRoute(level: level, model: nonempty(value["model"]), place: nonempty(value["place"]))
     }
 
     static func messageStatus(_ raw: String) -> AndyMessageStatus {

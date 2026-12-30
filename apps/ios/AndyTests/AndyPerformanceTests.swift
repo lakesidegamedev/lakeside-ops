@@ -208,3 +208,20 @@ final class AndySteadyNeedsTests: XCTestCase {
         XCTAssertEqual(needs.items.count, 0)
     }
 }
+
+final class AndyMakerTests: XCTestCase {
+    func testTheModelCarriesItsMakersMark() {
+        XCTAssertEqual(AndyMaker(model: "antigravity/gemini-4-hydrogen", provider: nil, place: nil)?.brand, .gemini)
+        XCTAssertEqual(AndyMaker(model: "antigravity/pro", provider: nil, place: nil)?.brand, .gemini)
+        XCTAssertEqual(AndyMaker(model: "antigravity/claude-opus-5-6", provider: nil, place: nil)?.brand, .claude)
+        XCTAssertEqual(AndyMaker(model: "pro", provider: "antigravity", place: nil)?.brand, .gemini)
+        XCTAssertNil(AndyMaker(model: nil, provider: "antigravity", place: "EU"))
+    }
+
+    func testAPlaceShowsOnlyWhenTheServerSendsOne() {
+        XCTAssertEqual(AndyMaker(model: "claude-opus-5-6", provider: nil, place: nil)?.line, "Claude Opus 5.6")
+        XCTAssertEqual(AndyMaker(model: "claude-opus-5-6", provider: nil, place: "EU")?.line, "Claude Opus 5.6 · EU")
+        XCTAssertNil(AndyWire.route(.object(["level": .string("high"), "model": .string("pro")]))?.place)
+        XCTAssertEqual(AndyWire.route(.object(["level": .string("high"), "place": .string("US")]))?.place, "US")
+    }
+}

@@ -136,13 +136,20 @@ struct AndyChatView: View {
     }
 
     private func row(_ index: Int, _ message: AndyMessage, in messages: [AndyMessage], idle: Bool, watches: [String: AndyWatch.Shelf]) -> some View {
-        VStack(alignment: .leading, spacing: 20) {
+        let finished = finishedRun(message)
+        let latest = idle && message.id == messages.last?.id
+        // An older answer is only named from its own run. The thread's model may have changed since.
+        let maker = message.role == .andy
+            ? AndyMaker(model: finished?.route?.model ?? (latest ? thread.model : nil), provider: thread.provider, place: finished?.route?.place)
+            : nil
+        return VStack(alignment: .leading, spacing: 20) {
             if AndyTimeMark.shows(message, after: index == 0 ? nil : messages[index - 1]) { AndyTimeMark(date: message.at) }
             AndyMessageRow(
                 message: message,
-                run: finishedRun(message),
-                latest: idle && message.id == messages.last?.id,
+                run: finished,
+                latest: latest,
                 answer: message.role == .andy && index + 1 < messages.count && messages[index + 1].role == .owner ? messages[index + 1].text : nil,
+                maker: maker,
                 store: store
             )
             .equatable()
@@ -245,8 +252,11 @@ struct AndyChatView: View {
                         AndyOrb(size: 38, energy: run == nil ? 0 : run?.status == .waiting ? 0.35 : 0.85, warm: run?.status == .waiting ? 1 : 0, alive: run != nil && run?.status != .waiting)
                         VStack(alignment: .leading, spacing: 0) {
                             Text(thread.title.isEmpty ? "New conversation" : thread.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                            AndyShimmerText(text: status, active: run != nil && run?.status != .waiting).font(.caption2).lineLimit(1)
-                                .accessibilityIdentifier("andy-connection-mode")
+                            HStack(spacing: 4) {
+                                if let brand = speaker?.brand { AndyBrandMark(brand: brand, size: 11) }
+                                AndyShimmerText(text: status, active: run != nil && run?.status != .waiting).font(.caption2).lineLimit(1)
+                                    .accessibilityIdentifier("andy-connection-mode")
+                            }
                         }
                         Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(AndyTheme.muted).padding(.leading, 3)
                     }
@@ -270,17 +280,26 @@ struct AndyChatView: View {
         .background { AndyHeaderFade() }
     }
 
-    private var modelName: String { (thread.model ?? store.runs.first { $0.threadID == thread.id && $0.route?.model != nil }?.route?.model).map(AndyFormat.modelName) ?? "Automatic" }
+    /// Who is on this conversation now, or answered it last.
+    private var speaker: AndyMaker? {
+        let latest = run ?? store.runs.first { $0.threadID == thread.id && $0.route?.model != nil }
+        return AndyMaker(model: run?.route?.model ?? thread.model ?? latest?.route?.model, provider: thread.provider, place: latest?.route?.place)
+    }
+
+    private var modelName: String { speaker?.name ?? "Automatic" }
 
     private var status: String {
         guard let run else {
-            return thread.fullAccess ? modelName + ", full access" : modelName
+            let line = speaker?.line ?? "Automatic"
+            return thread.fullAccess ? line + ", full access" : line
         }
+        let state: String
         switch run.status {
-        case .waiting: return "Needs your answer"
-        case .stopping: return "Stopping"
-        default: return "Working"
+        case .waiting: state = "Needs your answer"
+        case .stopping: state = "Stopping"
+        default: state = "Working"
         }
+        return speaker.map { state + " · " + $0.line } ?? state
     }
 
     /// Other threads that are doing something, one tap away.
@@ -452,6 +471,8 @@ struct AndyMessageRow: View, Equatable {
     let latest: Bool
     /// What the owner said next.
     let answer: String?
+    /// Who wrote it, when that is known.
+    var maker: AndyMaker? = nil
     /// Held for its actions only. Observing it would redraw every message.
     let store: AndyStore
     @State private var showSteps = false
@@ -459,6 +480,7 @@ struct AndyMessageRow: View, Equatable {
 
     static func == (left: AndyMessageRow, right: AndyMessageRow) -> Bool {
         left.message == right.message && left.run == right.run && left.latest == right.latest && left.answer == right.answer
+            && left.maker == right.maker
     }
 
     var body: some View {
@@ -570,6 +592,15 @@ struct AndyMessageRow: View, Equatable {
             action(copied ? "checkmark" : "doc.on.doc", "Copy", "andy-copy-msg") { copy() }
             if latest {
                 action("arrow.triangle.branch", "Branch from here", "andy-branch-msg") { branch() }
+            }
+            if let maker {
+                Spacer(minLength: 8)
+                HStack(spacing: 5) {
+                    if let brand = maker.brand { AndyBrandMark(brand: brand, size: 11) }
+                    Text(maker.line).font(.caption2).foregroundStyle(AndyTheme.muted).lineLimit(1)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("andy-answered-by")
             }
         }
         .padding(.leading, -10)

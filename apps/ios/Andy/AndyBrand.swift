@@ -8,7 +8,9 @@ enum AndyBrand: String, CaseIterable {
     private static let signs: [(String, AndyBrand)] = [
         ("deepseek", .deepseek), ("gemini", .gemini), ("gemma", .gemini), ("claude", .claude), ("gpt", .openai), ("codex", .openai),
         ("qwen", .qwen), ("glm", .zhipu), ("kimi", .moonshot), ("minimax", .minimax), ("mistral", .mistral), ("devstral", .mistral),
-        ("grok", .grok), ("muse", .meta), ("llama", .meta), ("nemotron", .nvidia)
+        ("grok", .grok), ("muse", .meta), ("llama", .meta), ("nemotron", .nvidia),
+        // Last, so a Claude or GPT model served through it keeps its own maker.
+        ("antigravity", .gemini)
     ]
 
     init?(model: String?) {
@@ -41,6 +43,23 @@ enum AndyBrand: String, CaseIterable {
 
     var tint: Color { colors.last ?? AndyTheme.text }
     var fill: LinearGradient { LinearGradient(colors: colors.count > 1 ? colors : colors + colors, startPoint: .topLeading, endPoint: .bottomTrailing) }
+}
+
+/// Who is answering: the model, its maker's mark, and where it ran when the
+/// server says so. Nothing is guessed.
+struct AndyMaker: Equatable {
+    let name: String
+    let brand: AndyBrand?
+    let place: String?
+
+    init?(model: String?, provider: String?, place: String?) {
+        guard let model, !AndyFormat.modelName(model).isEmpty else { return nil }
+        name = AndyFormat.modelName(model)
+        brand = AndyBrand(model: model) ?? provider.flatMap { AndyBrand(provider: $0) }
+        self.place = place
+    }
+
+    var line: String { place.map { name + " · " + $0 } ?? name }
 }
 
 struct AndyBrandMark: View {
