@@ -19,8 +19,9 @@ struct AndyCapabilities: Equatable {
     var dashboard = false
     var playerMessages = false
     var mainChat = false
+    var search = false
 
-    static let everything = AndyCapabilities(speech: true, fullAccess: true, attachments: true, steer: true, dashboard: true, playerMessages: true)
+    static let everything = AndyCapabilities(speech: true, fullAccess: true, attachments: true, steer: true, dashboard: true, playerMessages: true, search: true)
 }
 
 /// A photo waiting in the composer. It uploads as soon as it is picked.
@@ -65,6 +66,8 @@ struct AndyMessage: Identifiable, Equatable {
     var runID: String?
     /// Everyone and everything from the game that the text mentions.
     var names: [AndyName] = []
+    /// Written here and not yet with Andy.
+    var waiting = false
 }
 
 struct AndySubgoal: Identifiable, Equatable {

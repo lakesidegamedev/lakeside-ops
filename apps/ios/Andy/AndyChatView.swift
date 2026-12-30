@@ -59,16 +59,21 @@ struct AndyChatView: View {
                 touching: { now in
                     scroll.touching = now
                     if now { followUps.show() } else { settle(proxy: proxy) }
+                    if !now { store.places.note(thread.id, messages: messages.map(\.id), viewBottom: scroll.box, gap: scroll.gap) }
                 }
             ))
+            .modifier(AndyReturnToPlace(threadID: thread.id, messages: messages.map(\.id), proxy: proxy, pinned: $pinned))
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
-            .safeAreaInset(edge: .top, spacing: 0) { header }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                header.onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY.rounded() } action: { store.places.viewTop = $0 }
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 10) {
                     if !pinned {
                         Button {
                             pinned = true
+                            store.places.set(thread.id, nil)
                             withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) }
                         } label: {
                             Image(systemName: "arrow.down").font(.system(size: 15, weight: .medium)).frame(width: 40, height: 40).andyGlass(radius: 20, interactive: true)
@@ -117,6 +122,7 @@ struct AndyChatView: View {
                 store: store
             )
             .equatable()
+            .modifier(AndyPlaceMark(id: message.id, places: store.places, found: store.lit == message.id))
         }
     }
 
@@ -135,7 +141,7 @@ struct AndyChatView: View {
     /// owner is reading further up.
     private func settle(proxy: ScrollViewProxy) {
         // Before iOS 18 a finger on the screen cannot be told apart from new words arriving.
-        guard #available(iOS 18.0, *) else { return }
+        guard #available(iOS 18.0, *), !store.places.returning else { return }
         let gap = scroll.gap
         // At the end counts however he got there: a glide, a shorter reply or the keyboard closing.
         let near = gap < (scroll.touching ? 90 : 40)
@@ -161,7 +167,7 @@ struct AndyChatView: View {
 
     /// A run that ended without a word still has to say why.
     private var failure: String? {
-        guard run == nil, messages.last?.role == .owner,
+        guard run == nil, messages.last?.role == .owner, messages.last?.waiting == false,
               let last = store.runs.first(where: { $0.threadID == thread.id }), last.status == .failed else { return nil }
         return last.errorMessage ?? "Andy could not finish this."
     }
@@ -205,10 +211,7 @@ struct AndyChatView: View {
                     }
                     .accessibilityIdentifier("andy-menu-model")
                     Divider()
-                    Button("Rename", systemImage: "pencil") {
-                        store.drafts[thread.id] = "/title "
-                        store.focusComposerToken += 1
-                    }
+                    AndyThreadChoices(thread: thread, store: store)
                     Button("New linked thread", systemImage: "plus.bubble") { showNewThread = true }
                     Button("Branch with history", systemImage: "arrow.triangle.branch") {
                         Task { await store.createSubThread(from: thread.id, title: "\(thread.title) branch", copyHistory: true) }
@@ -457,10 +460,11 @@ struct AndyMessageRow: View, Equatable {
                         .padding(.vertical, 11)
                         .background(AndyTheme.ownerBubble, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 }
+                if message.waiting { AndyWaitingNote(message: message, store: store) }
             }
         }
         .modifier(AndyLaunchUp(on: message.id.hasPrefix("msg_pending_") || message.id.hasPrefix("msg_first_") || message.id.hasPrefix("msg_local_"), at: message.at))
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: message.waiting ? .contain : .combine)
         .accessibilityLabel("You: \(ownerText)")
     }
 
@@ -518,6 +522,7 @@ struct AndyMessageRow: View, Equatable {
         .accessibilityElement(children: .contain)
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") { copy() }
+            if message.status != .streaming { AndyShareChoices(message: message, title: store.currentThread?.title) }
             Button("Branch from here", systemImage: "arrow.triangle.branch") { branch() }
         }
     }

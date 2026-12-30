@@ -6,6 +6,7 @@ struct AndyThreadsView: View {
     @EnvironmentObject private var store: AndyStore
     @State private var searching = false
     @State private var query = ""
+    @StateObject private var search = AndySearch()
     @State private var page: AndyThreadsTab? = .chats
     /// 0 on Chats, 1 on the dashboard, and everything between while sliding.
     @State private var slide: CGFloat = 0
@@ -24,13 +25,11 @@ struct AndyThreadsView: View {
 
     private var earlier: [AndyThread] {
         let rest = store.threads.filter { !$0.archived && !$0.main && store.activeRun(in: $0.id) == nil }.sorted { $0.updatedAt > $1.updatedAt }
-        return matching(rest)
+        return matching(store.pins.sorted(rest))
     }
 
     private func matching(_ list: [AndyThread]) -> [AndyThread] {
-        let text = query.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !text.isEmpty else { return list }
-        return list.filter { $0.title.lowercased().contains(text) || $0.preview.lowercased().contains(text) }
+        AndySearchMerge.local(list, query: query, hits: search.page.hits)
     }
 
     var body: some View {
@@ -57,6 +56,7 @@ struct AndyThreadsView: View {
         .overlay(alignment: .top) { header.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { top = $0 } }
         .background { AndyVeil(energy: live.isEmpty ? 0 : 0.25) }
         .foregroundStyle(AndyTheme.text)
+        .onChange(of: query) { _, text in search.look(for: text, in: store) }
         .onAppear { page = store.capabilities.dashboard ? store.threadsTab : .chats }
         .onChange(of: page) { _, now in
             guard let now else { return }
@@ -90,6 +90,7 @@ struct AndyThreadsView: View {
                 if query.isEmpty, let main = store.mainThread { mainRow(main) }
                 cards
                 list
+                if !query.isEmpty { AndySearchResults(search: search, known: store.threads.filter { !$0.main }) }
                 HStack(spacing: 9) {
                     Button { store.panel = .activity } label: { Label("All work", systemImage: "clock.arrow.circlepath") }
                         .accessibilityIdentifier("andy-open-activity")
@@ -133,7 +134,7 @@ struct AndyThreadsView: View {
             .animation(.spring(duration: 0.35, bounce: 0.25), value: store.threadsTab)
             if store.capabilities.dashboard { tabs }
             if searching {
-                TextField("Search titles and replies", text: $query)
+                TextField(store.canSearch ? "Search every conversation" : "Search titles and replies", text: $query)
                     .focused($focused)
                     .autocorrectionDisabled()
                     .padding(.horizontal, 17)
@@ -271,7 +272,7 @@ struct AndyThreadsView: View {
     @ViewBuilder private var list: some View {
         let items = earlier
         if items.isEmpty {
-            if !query.isEmpty { Text("Nothing matches \"\(query)\".").font(.footnote).foregroundStyle(AndyTheme.muted).padding(.horizontal, 6) }
+            if !query.isEmpty, search.page.hits.isEmpty, search.state != .looking { Text("Nothing matches \"\(query)\".").font(.footnote).foregroundStyle(AndyTheme.muted).padding(.horizontal, 6) }
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 if !live.isEmpty { Text("Earlier").font(.footnote).foregroundStyle(AndyTheme.muted).padding(.bottom, 6) }
@@ -295,7 +296,10 @@ struct AndyThreadsView: View {
     private func line(_ thread: AndyThread) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(thread.title.isEmpty ? "New conversation" : thread.title).font(.callout.weight(.medium)).lineLimit(1)
+                HStack(spacing: 6) {
+                    if store.pins.contains(thread.id) { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(AndyTheme.muted).accessibilityLabel("Pinned") }
+                    Text(thread.title.isEmpty ? "New conversation" : thread.title).font(.callout.weight(.medium)).lineLimit(1)
+                }
                 Text(thread.preview).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1)
                 if let parent = store.parentThread(of: thread), !parent.main {
                     Label(parent.title, systemImage: "arrow.triangle.branch").font(.caption).foregroundStyle(AndyTheme.muted).lineLimit(1)
@@ -312,6 +316,7 @@ struct AndyThreadsView: View {
 
     @ViewBuilder private func menu(_ thread: AndyThread) -> some View {
         Button("Open", systemImage: "bubble.left") { store.openThread(thread.id) }
+        AndyThreadChoices(thread: thread, store: store)
         Button("Branch with history", systemImage: "arrow.triangle.branch") {
             Task { await store.createSubThread(from: thread.id, title: "\(thread.title) branch", copyHistory: true) }
         }

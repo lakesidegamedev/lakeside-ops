@@ -34,6 +34,10 @@ final class AndyAPIClient {
     let token: String?
     private let redirectDelegate: AndyNoRedirects
     private var transport: URLSession
+    #if DEBUG
+    /// Tests answer requests themselves.
+    static var stand: AnyClass?
+    #endif
 
     init(baseURL: URL, token: String?) {
         self.baseURL = baseURL
@@ -59,6 +63,9 @@ final class AndyAPIClient {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 90
         configuration.timeoutIntervalForResource = 6 * 3600
+        #if DEBUG
+        if let stand { configuration.protocolClasses = [stand] }
+        #endif
         return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
 
@@ -185,7 +192,7 @@ final class AndyAPIClient {
         return try await send(makeRequest(path: "/app/v1/threads", query: query))
     }
 
-    func createThread(title: String, parentThreadID: String? = nil, fullAccess: Bool = false) async throws -> JSONValue {
+    func createThread(title: String, parentThreadID: String? = nil, fullAccess: Bool = false, key: String = UUID().uuidString) async throws -> JSONValue {
         var body: [String: JSONValue] = ["title": .string(title)]
         if fullAccess { body["fullAccess"] = .bool(true) }
         if let parentThreadID, !parentThreadID.isEmpty {
@@ -196,9 +203,23 @@ final class AndyAPIClient {
                 path: "/app/v1/threads",
                 method: "POST",
                 body: body,
-                idempotencyKey: UUID().uuidString
+                idempotencyKey: key,
+                timeout: 45
             )
         )
+    }
+
+    func thread(_ threadID: String) async throws -> JSONValue {
+        guard !threadID.isEmpty, threadID.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) else {
+            throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid conversation.", retryable: false)
+        }
+        return try await send(makeRequest(path: "/app/v1/threads/\(threadID)", timeout: 20))
+    }
+
+    func search(_ text: String, cursor: String? = nil, limit: Int = 20) async throws -> JSONValue {
+        var query = ["q": String(text.prefix(120)), "limit": String(limit)]
+        if let cursor { query["cursor"] = cursor }
+        return try await send(makeRequest(path: "/app/v1/search", query: query, timeout: 15))
     }
 
     func mainThread() async throws -> JSONValue { try await send(makeRequest(path: "/app/v1/threads/main")) }
@@ -267,7 +288,7 @@ final class AndyAPIClient {
         _ = try await send(makeRequest(path: "/app/v1/player-messages", method: "POST", body: body, idempotencyKey: key))
     }
 
-    func steerRun(runID: String, text: String) async throws -> JSONValue {
+    func steerRun(runID: String, text: String, key: String = UUID().uuidString) async throws -> JSONValue {
         guard !runID.isEmpty, runID.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else {
             throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid run.", retryable: false)
         }
@@ -276,7 +297,8 @@ final class AndyAPIClient {
                 path: "/app/v1/runs/\(runID)/steer",
                 method: "POST",
                 body: ["text": .string(text)],
-                idempotencyKey: UUID().uuidString
+                idempotencyKey: key,
+                timeout: 45
             )
         )
     }
@@ -290,7 +312,8 @@ final class AndyAPIClient {
         return try await send(makeRequest(path: path, query: query))
     }
 
-    func sendMessage(threadID: String, text: String, attachments: [String] = [], voice: Bool = false) async throws -> JSONValue {
+    /// The key names this one message. Sending it again with the same key can never make a second one.
+    func sendMessage(threadID: String, text: String, attachments: [String] = [], voice: Bool = false, key: String) async throws -> JSONValue {
         guard let path = AndyAPI.messagesPath(threadID) else {
             throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid conversation.", retryable: false)
         }
@@ -302,7 +325,8 @@ final class AndyAPIClient {
                 path: path,
                 method: "POST",
                 body: body,
-                idempotencyKey: UUID().uuidString
+                idempotencyKey: key,
+                timeout: 45
             )
         )
     }
@@ -488,7 +512,8 @@ enum AndyWire {
             steer: value["steer"].bool,
             dashboard: value["dashboard"].bool,
             playerMessages: value["playerMessages"].bool,
-            mainChat: value["mainChat"].bool
+            mainChat: value["mainChat"].bool,
+            search: value["search"].bool
         )
     }
 

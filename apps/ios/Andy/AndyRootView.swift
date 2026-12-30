@@ -26,7 +26,11 @@ struct AndyRootView: View {
         .tint(AndyTheme.accent)
         .environmentObject(voice)
         .environmentObject(desktop)
-        .task { await store.restore() }
+        .task {
+            // The copy on this phone can already be on screen, with a link waiting.
+            follow()
+            await store.restore()
+        }
         .task(id: "\(scenePhase)-\(store.connected)") {
             guard scenePhase == .active, store.connected, !store.fixtureMode else { return }
             while !Task.isCancelled {
