@@ -91,7 +91,7 @@ function investigationSummary(c, at) {
   const window = Number.isSafeInteger(basis.windowMinutes) && basis.windowMinutes > 0 && basis.windowMinutes <= 60 ? ` (within ${basis.windowMinutes} minutes)` : "";
   // Whitelist facts. Never interpolate detector detail, usernames, financial
   // metadata, note text, emails, addresses, or any raw identity artifact.
-  return ["Opened by Keir. Private investigation for developer/moderator review.",
+  return ["Opened automatically. Private investigation for developer/moderator review.",
     `Audit date: ${date.toISOString().slice(0,10)}.`, "Accounts:",
     ...accounts.map((a,i) => `- [Account ${i + 1}](${profileUrl(a)})`),
     "Facts:", "- The accounts share a browser tracking-cookie identifier. The value is withheld.",
@@ -162,7 +162,7 @@ function registerInvestigations(server, { auth, db, z, jsonResult, errorResult, 
     } catch(e) { return errorResult(e.message); }
   });
   const busy = filing;
-  server.tool("support_create_investigation", "File a Keir-authored investigation from a freshly re-read audit candidate. Only explicit developer/moderator roles and the bot may view the channel. No subject/reporter access, public receipt, public announcement or player intake. Existing open subject cases are deduplicated.",
+  server.tool("support_create_investigation", "File an investigation from a freshly re-read audit candidate. Only explicit developer/moderator roles and the bot may view the channel. No subject/reporter access, public receipt, public announcement or player intake. Existing open subject cases are deduplicated.",
     { key: z.string().regex(/^(?:(character|corporation):[a-f0-9]{24}|pair:[a-f0-9]{24}:[a-f0-9]{24})$/) }, async ({ key }) => {
       if (!auth?.scopes?.write) return errorResult("staff write scope required");
       if (busy.has(key)) return errorResult("investigation filing already in progress");
@@ -191,7 +191,7 @@ function registerInvestigations(server, { auth, db, z, jsonResult, errorResult, 
             const first = start === 0;
             await discord(`/channels/${channelId}/messages`, { method: "POST", body: JSON.stringify({
               content: `${first ? roleIds.map(role => `<@&${role}>`).join(" ") + "\n" : ""}${description.slice(start,start+1900)}`,
-              ...(opening && first ? { embeds: [{ title: `Investigation #${number}`, fields: [{ name: "Category", value: "Investigation" }, { name: "Opened by", value: "Keir" }] }] } : {}),
+              ...(opening && first ? { embeds: [{ title: `Investigation #${number}`, fields: [{ name: "Category", value: "Investigation" }, { name: "Opened by", value: "Automatic account check" }] }] } : {}),
               allowed_mentions: first ? { parse: [], roles: roleIds } : { parse: [] }, nonce: `${prefix}-${start}`, enforce_nonce: true,
             }) });
           }
@@ -212,17 +212,17 @@ function registerInvestigations(server, { auth, db, z, jsonResult, errorResult, 
         if (channels.some(c => c.topic === `keir-investigation:${key}`)) throw new Error("An investigation channel already exists for this subject; inspect its registration before retrying");
         const { ticketNumber } = await game("/api/discord-bot/tickets/reserve", {});
         if (!Number.isSafeInteger(ticketNumber) || ticketNumber < 1) throw new Error("Invalid ticket reservation");
-        const channel = await discord(`/guilds/${guild}/channels`, { method: "POST", body: JSON.stringify({ name: `ticket-investigation-keir-${ticketNumber}`, topic: `keir-investigation:${key}`, type: 0,
+        const channel = await discord(`/guilds/${guild}/channels`, { method: "POST", body: JSON.stringify({ name: `ticket-investigation-${ticketNumber}`, topic: `keir-investigation:${key}`, type: 0,
           parent_id: process.env.AHD_INVESTIGATION_CATEGORY_ID || process.env.AHD_TICKET_CATEGORY_ID || "1483979826967744534", permission_overwrites: overwrites }) });
         // Verify Discord retained the exact ACL before putting evidence there.
         const verified = await discord(`/channels/${channel.id}`);
         if (JSON.stringify((verified.permission_overwrites || []).map(o => [o.id,o.type,String(o.allow),String(o.deny)]).sort()) !== JSON.stringify(overwrites.map(o => [o.id,o.type,o.allow,o.deny]).sort())) throw new Error(`Investigation channel ${channel.id} ACL verification failed; no evidence delivered`);
         const title = "Investigation: possible linked accounts";
         await game("/api/discord-bot/tickets", { category: "investigation", investigationKey: key, title, description, ticketNumber, discordChannelId: channel.id,
-          discordUserId: me.id, discordUsername: me.username || "Keir", discordDisplayName: "Keir", message: { authorId: me.id, authorName: "Keir", content: description } });
+          discordUserId: me.id, discordUsername: me.username || "Account check", discordDisplayName: "Account check", message: { authorId: me.id, authorName: "Account check", content: description } });
         await postSummary(channel.id, ticketNumber, `invest${ticketNumber}`, true);
         await tickets.updateOne({ ticketNumber, category: "investigation" }, { $set: { investigationDigest: summaryDigest } });
-        return jsonResult({ ok: true, ticketNumber, channelId: channel.id, channelUrl: `https://discord.com/channels/${guild}/${channel.id}`, openedBy: "Keir", staffOnly: true });
+        return jsonResult({ ok: true, ticketNumber, channelId: channel.id, channelUrl: `https://discord.com/channels/${guild}/${channel.id}`, openedBy: "Account check", staffOnly: true });
       } catch(e) { return errorResult(e.message); } finally { busy.delete(key); }
     });
 }

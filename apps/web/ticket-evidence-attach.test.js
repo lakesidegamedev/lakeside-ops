@@ -123,7 +123,7 @@ test("retryPendingTicketUpdates resends a pending answer with the chart it was s
   const prev = process.env.EVIDENCE_PAGES_DIR; process.env.EVIDENCE_PAGES_DIR = dir;
   const calls = [];
   const realFetch = global.fetch;
-  process.env.DISCORD_BOT_TOKEN = "test-token";
+  process.env.ANDY_DISCORD_BOT_TOKEN = "test-token";
   global.fetch = async (url, init) => { calls.push({ url, multipart: init.body instanceof FormData }); return { ok: true, json: async () => ({ id: "990000000000000001", attachments: [{ id: "880000000000000002", filename: "ahd-evidence-chart.png" }] }) }; };
   try {
     const out = await retryPendingTicketUpdates(fakeDb(t));
@@ -131,7 +131,7 @@ test("retryPendingTicketUpdates resends a pending answer with the chart it was s
     assert.equal(calls.filter((c) => /\/channels\/\d+\/messages$/.test(c.url)).length, 1);
     assert.equal(calls[0].multipart, true, "posted as one multipart message with the chart");
     assert.equal(t.evidenceDeliveries[0].status, "attached");
-  } finally { global.fetch = realFetch; delete process.env.DISCORD_BOT_TOKEN; if (prev === undefined) delete process.env.EVIDENCE_PAGES_DIR; else process.env.EVIDENCE_PAGES_DIR = prev; }
+  } finally { global.fetch = realFetch; delete process.env.ANDY_DISCORD_BOT_TOKEN; if (prev === undefined) delete process.env.EVIDENCE_PAGES_DIR; else process.env.EVIDENCE_PAGES_DIR = prev; }
 });
 
 test("failover: Discord refuses the upload, the answer goes as text in the same message slot", async () => {
@@ -225,8 +225,8 @@ const linkOnly = (over = {}) => {
 function mockDiscord({ messages = { [Q]: { id: Q, channel_id: CH, author: { id: "1", bot: false } } }, postFails = 0 } = {}) {
   const calls = [];
   let n = 0;
-  const realFetch = global.fetch, prevToken = process.env.DISCORD_BOT_TOKEN;
-  process.env.DISCORD_BOT_TOKEN = "test-token-not-real";
+  const realFetch = global.fetch, prevToken = process.env.ANDY_DISCORD_BOT_TOKEN;
+  process.env.ANDY_DISCORD_BOT_TOKEN = "test-token-not-real";
   global.fetch = async (url, init = {}) => {
     const u = new URL(url);
     assert.equal(u.host, "discord.com", "only the Discord API is addressed (and it is mocked)");
@@ -245,7 +245,7 @@ function mockDiscord({ messages = { [Q]: { id: Q, channel_id: CH, author: { id: 
     }
     return { ok: true, json: async () => ({}) };
   };
-  return { calls, posts: () => calls.filter((c) => c.method === "POST"), restore() { global.fetch = realFetch; if (prevToken === undefined) delete process.env.DISCORD_BOT_TOKEN; else process.env.DISCORD_BOT_TOKEN = prevToken; } };
+  return { calls, posts: () => calls.filter((c) => c.method === "POST"), restore() { global.fetch = realFetch; if (prevToken === undefined) delete process.env.ANDY_DISCORD_BOT_TOKEN; else process.env.ANDY_DISCORD_BOT_TOKEN = prevToken; } };
 }
 const live = (dir, over = {}) => ({ ticketNumber: 9, key: STABLE, kind: "progress", deliveryMode: "reply", message: ANSWER, partGapMs: 0, evidence: ID, replyTo: Q,
   prepareEvidence: (o) => prepareEvidence({ ...o, dir }), stripRows: async () => {}, ...over });

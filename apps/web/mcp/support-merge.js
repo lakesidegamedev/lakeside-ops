@@ -12,12 +12,15 @@
 // target before anything closes, the database link is written before the
 // source channel is touched, and every step is safe to repeat.
 
+const { andyToken, MISSING } = require("../player-voice");
 const API = "https://discord.com/api/v10";
 const VIEW_SEND_HISTORY = String((1n << 10n) | (1n << 11n) | (1n << 16n) | (1n << 15n)); // view, send, read history, attach files
 
+/** The game's bot owns the channels and who can see them. Andy writes the messages in them. */
 async function discord(path, init = {}, fetchImpl = fetch) {
-  const token = process.env.DISCORD_BOT_TOKEN;
-  if (!token) throw new Error("DISCORD_BOT_TOKEN is not configured");
+  const speaking = init.method === "POST" && path.endsWith("/messages");
+  const token = speaking ? andyToken() : process.env.DISCORD_BOT_TOKEN;
+  if (!token) throw new Error(speaking ? MISSING : "DISCORD_BOT_TOKEN is not configured");
   for (let attempt = 0; attempt < 3; attempt++) {
     const res = await fetchImpl(API + path, {
       ...init,
@@ -121,4 +124,4 @@ function registerMerge(server, { auth, Tickets, z, jsonResult, errorResult }) {
   );
 }
 
-module.exports = { registerMerge, mergeTicket };
+module.exports = { registerMerge, mergeTicket, discord };

@@ -13,7 +13,8 @@
  * 4. Registers the ticket with the game through the bot API so triage, the
  *    receipt page and the support MCP see it like any other ticket.
  *
- * Env: DISCORD_BOT_TOKEN (StarmerBot), DISCORD_BOT_API_KEY (game bot API),
+ * The form and its buttons belong to the game bot; Andy writes the announcement.
+ * Env: DISCORD_BOT_TOKEN (game bot), ANDY_DISCORD_BOT_TOKEN, DISCORD_BOT_API_KEY (game bot API),
  * AHD_GUILD_ID / AHD_TICKET_CATEGORY_ID / AHD_TICKET_PING_ROLE_ID optional.
  */
 
@@ -30,6 +31,7 @@ const GAME_TARGETS = {
 function resolveGameTarget(game) {
   return String(game || "").trim().toLowerCase() === "awd" ? GAME_TARGETS.awd : GAME_TARGETS.ahd;
 }
+const { andyToken, MISSING } = require("../player-voice");
 const API = "https://discord.com/api/v10";
 
 const CATEGORY = {
@@ -43,9 +45,9 @@ const CATEGORY = {
   incident: { slug: "incident", label: "Incident", emoji: "🚨", color: 13843259 },
 };
 
-async function discord(path, init = {}) {
-  const token = process.env.DISCORD_BOT_TOKEN;
-  if (!token) throw new Error("DISCORD_BOT_TOKEN is not configured");
+async function discord(path, { andy = false, ...init } = {}) {
+  const token = andy ? andyToken() : process.env.DISCORD_BOT_TOKEN;
+  if (!token) throw new Error(andy ? MISSING : "DISCORD_BOT_TOKEN is not configured");
   for (let attempt = 0; attempt < 3; attempt++) {
     const res = await fetch(API + path, {
       ...init,
@@ -122,7 +124,7 @@ async function sendWithRetry(
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       await send(`/channels/${channelId}/messages`, {
-        method: "POST",
+        andy: true, method: "POST",
         body: JSON.stringify(idempotentMessage),
       });
       return true;
@@ -287,7 +289,7 @@ async function createSupportTicket({
 
   const created = Math.floor(Date.now() / 1000);
   const fields = [
-    { name: "Opened by", value: openedVia || `<@${me.id}> on behalf of <@${discordUserId}>`, inline: false },
+    { name: "Opened by", value: openedVia || `<@${ANDY_BOT_ID}> on behalf of <@${discordUserId}>`, inline: false },
     { name: "Reporter", value: botReporter && openedVia ? "No Discord account linked" : `<@${discordUserId}>`, inline: true },
     { name: "Game", value: target.label, inline: true },
     { name: "Category", value: meta.label, inline: true },
@@ -392,7 +394,7 @@ async function createSupportTicket({
   const receiptDelivered = Boolean(receiptUrl) && intakePersisted && intakeCardDelivered;
   const questionsDelivered = intakeCardDelivered;
   const announcementDelivered = !sourceChannelId || await sendWithRetry(sourceChannelId, {
-    content: `Starmer opened a ticket on behalf of <@${discordUserId}>: https://discord.com/channels/${GUILD_ID}/${channel.id}`,
+    content: `I opened a ticket for <@${discordUserId}>: https://discord.com/channels/${GUILD_ID}/${channel.id}`,
     allowed_mentions: { users: [discordUserId] },
   }, `t${number}-announcement`);
   return {
@@ -413,7 +415,7 @@ function registerCreateTicket(server, { auth, Tickets, z, jsonResult, errorResul
       title: z.string().trim().min(1).max(200).describe("Ticket subject, shown in the embed"),
       description: z.string().trim().min(1).max(5000).describe("What the player reported, in their words where possible, with context"),
       platform: z.string().trim().max(100).optional().describe("Broad platform or device class such as Android, iOS, mobile browser, desktop browser, or desktop client"),
-      source_channel_id: z.string().regex(/^\d{15,22}$/).optional().describe("Originating chat; announce that Starmer opened the ticket with a link"),
+      source_channel_id: z.string().regex(/^\d{15,22}$/).optional().describe("Originating chat; Andy says there that the ticket is open, with a link"),
       image_urls: z.array(z.string().url()).max(10).optional(),
     },
     async ({ discord_user_id, category, game, title, description, platform, image_urls, source_channel_id }) => {

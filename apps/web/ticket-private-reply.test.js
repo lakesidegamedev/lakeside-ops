@@ -92,14 +92,14 @@ test("a failed delivery retries with the exact private text, idempotently, and s
   assert.equal(priv[0].text, FIGURES);
 
   // The stock retry loop reads only publicUpdates, so it passes the generic text.
-  const realFetch = global.fetch, realToken = process.env.DISCORD_BOT_TOKEN;
+  const realFetch = global.fetch, realToken = process.env.ANDY_DISCORD_BOT_TOKEN;
   const bodies = [];
-  process.env.DISCORD_BOT_TOKEN = "test-token";
+  process.env.ANDY_DISCORD_BOT_TOKEN = "test-token";
   global.fetch = async (_url, init) => { bodies.push(init && init.body ? JSON.parse(init.body).content : null); return { ok: true, json: async () => ({ id: "m2" }), text: async () => "" }; };
   try {
     const result = await retryPendingTicketUpdates(db, {});
     assert.equal(result.posted, 1);
-  } finally { global.fetch = realFetch; if (realToken === undefined) delete process.env.DISCORD_BOT_TOKEN; else process.env.DISCORD_BOT_TOKEN = realToken; }
+  } finally { global.fetch = realFetch; if (realToken === undefined) delete process.env.ANDY_DISCORD_BOT_TOKEN; else process.env.ANDY_DISCORD_BOT_TOKEN = realToken; }
   assert.ok(bodies.some((b) => b && b.includes("4,812,345")), "retry sends the exact authorized text");
   assert.ok(!/4,812|sales/.test(JSON.stringify(ticket.publicUpdates)));
   assert.equal(priv.length, 1, "one private record per key");

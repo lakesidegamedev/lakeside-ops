@@ -32,6 +32,7 @@ const SNOWFLAKE = /^\d{16,20}$/;
 const MAX_PNG = 8 * 1024 * 1024;
 const GRACE_MS = 45 * 60000; // delivery retries run 10 minutes apart; a staged chart stays valid this long past its window
 const FILE_NAME = "ahd-evidence-chart.png";
+const { andyToken, MISSING } = require("./player-voice");
 const DISCORD_API = "https://discord.com/api/v10";
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -99,8 +100,8 @@ function prepareEvidence({ ticket, presentation, dir = process.env.EVIDENCE_PAGE
 
 /** Post one message with a PNG attached. Same result shape as postDiscordBot, plus attachments. */
 async function postDiscordWithFile(channelId, content, { nonce, components, reference, file, filename = FILE_NAME, fetchImpl = fetch } = {}) {
-  const token = process.env.DISCORD_BOT_TOKEN || "";
-  if (!token) return { skipped: "no bot token" };
+  const token = andyToken();
+  if (!token) return { skipped: MISSING };
   if (!/^\d{5,}$/.test(String(channelId || ""))) return { error: "invalid channel" };
   try {
     const form = new FormData();
@@ -137,7 +138,7 @@ async function postDiscordWithFile(channelId, content, { nonce, components, refe
  * Never a reference to a message elsewhere, a bot message or an unreadable one.
  */
 async function verifyReplyTarget(channelId, messageId, { fetchImpl = fetch } = {}) {
-  const token = process.env.DISCORD_BOT_TOKEN || "";
+  const token = andyToken();
   if (!token || !SNOWFLAKE.test(String(channelId || "")) || !SNOWFLAKE.test(String(messageId || ""))) return null;
   // A message id is always newer than its channel's id.
   if (BigInt(messageId) <= BigInt(channelId)) return null;
