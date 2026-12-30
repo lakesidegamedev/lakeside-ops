@@ -569,6 +569,47 @@ async function readHistory(db, number, { offset = 0, limit = 200, maxChars = 600
   };
 }
 
+// These are about someone's conduct, not something they reported to get fixed.
+const CONDUCT = ["moderation", "investigation"];
+
+/** Every ticket the reporter of one ticket has opened, newest first, with how each ended. */
+async function playerHistory(db, number, { limit = 60 } = {}) {
+  const tickets = db.collection("tickets");
+  const current = await tickets.findOne({ ticketNumber: Number(number) }, { projection: { ticketNumber: 1, discordUserId: 1, discordUsername: 1, reporter: 1 } });
+  if (!current) return null;
+  const id = String(current.discordUserId || "");
+  if (!id) throw new Error(`ticket #${number} has no Discord account on it, so its reporter cannot be matched to other tickets`);
+  const rows = (await tickets.find(
+    { discordUserId: id },
+    { projection: { ticketNumber: 1, title: 1, description: 1, category: 1, status: 1, game: 1, createdAt: 1, resolvedAt: 1, closedAt: 1, mergedInto: 1, prNumber: 1, "resolution.message": 1 } },
+  ).sort({ createdAt: -1 }).toArray()).filter((t) => !CONDUCT.includes(String(t.category || "").toLowerCase()));
+  const count = (pick) => rows.reduce((all, t) => { const k = pick(t); all[k] = (all[k] || 0) + 1; return all; }, {});
+  return {
+    ticket: Number(number),
+    reporter: current.discordUsername || current.reporter?.username || null,
+    total: rows.length,
+    first: rows.length ? rows[rows.length - 1].createdAt : null,
+    byCategory: count((t) => t.category || "none"),
+    byStatus: count((t) => t.status || "none"),
+    ledToCodeFix: rows.filter((t) => t.prNumber).length,
+    merged: rows.filter((t) => t.mergedInto != null).length,
+    tickets: rows.slice(0, limit).map((t) => ({
+      ticket: t.ticketNumber,
+      ...(t.game ? { game: t.game } : {}),
+      title: t.title || null,
+      category: t.category || null,
+      status: t.status || null,
+      opened: t.createdAt || null,
+      closed: t.resolvedAt || t.closedAt || null,
+      ...(t.mergedInto != null ? { mergedInto: t.mergedInto } : {}),
+      codeFix: Boolean(t.prNumber),
+      report: clip(t.description, 240),
+      outcome: clip(t.resolution?.message, 320) || null,
+    })),
+    note: "Moderation and investigation tickets are left out. ledToCodeFix counts only tickets with a linked pull request, so it can be too low. Read a ticket with support_history_get before saying what its cause was.",
+  };
+}
+
 function registerHistoryTools(server, { db, z, jsonResult, errorResult, cfg = configFromEnv() }) {
   server.tool(
     "support_history_search",
@@ -586,6 +627,20 @@ function registerHistoryTools(server, { db, z, jsonResult, errorResult, cfg = co
     async (args) => {
       try { return jsonResult(await searchHistory(db, { ...args, cfg })); }
       catch (e) { return errorResult(`history search failed: ${e.message}`); }
+    },
+  );
+  server.tool(
+    "support_history_by_player",
+    "Every ticket the reporter of this ticket has ever opened, in one call: totals by kind and status, how many led to a code fix, and for each ticket its title, dates, report and outcome. Use it whenever someone asks about a player's earlier reports, or to see whether a problem has come up for them before. Closed tickets are included.",
+    {
+      ticket: z.number().int().describe("the ticket whose reporter you mean, usually the one you are in"),
+      limit: z.number().int().min(1).max(200).optional().default(60).describe("how many tickets to list; the totals always cover all of them"),
+    },
+    async ({ ticket, limit }) => {
+      try {
+        const r = await playerHistory(db, ticket, { limit });
+        return r ? jsonResult(r) : errorResult(`ticket #${ticket} not found`);
+      } catch (e) { return errorResult(`player history failed: ${e.message}`); }
     },
   );
   server.tool(
@@ -611,5 +666,5 @@ module.exports = {
   HISTORY, DIGESTS, STATE,
   configFromEnv, eventsFromTicket, eventFromPrivateReply, digestFromTicket,
   ensureIndexes, storeEvents, storeDigest, recordTicket, notePost, backfill, embedMissing, startRecorder,
-  cosine, fuse, snippet, queryTerms, eventWords, searchHistory, readHistory, registerHistoryTools,
+  cosine, fuse, snippet, queryTerms, eventWords, searchHistory, readHistory, playerHistory, registerHistoryTools,
 };

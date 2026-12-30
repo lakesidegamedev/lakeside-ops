@@ -146,3 +146,28 @@ test("snippet matches whole words and prefers the passage with the most query wo
   const s = h.snippet(text, "exchange rate turn");
   assert.match(s, /Exchange rate unavailable errors since turn 210/);
 });
+
+test("playerHistory lists every ticket of one reporter and no conduct tickets", async () => {
+  const at = (day) => new Date(`2026-11-${day}T10:00:00Z`);
+  const all = [
+    { ...ticket(), ticketNumber: 42, createdAt: at("24") },
+    { ...ticket(), ticketNumber: 40, createdAt: at("20"), prNumber: undefined, status: "closed", category: "gameplay", mergedInto: 39 },
+    { ...ticket(), ticketNumber: 41, createdAt: at("22"), category: "moderation" },
+    { ...ticket(), ticketNumber: 43, discordUserId: "8" },
+    { ...ticket(), ticketNumber: 44, discordUserId: null },
+  ];
+  const db = { collection: () => ({
+    findOne: async (q) => all.find((t) => t.ticketNumber === q.ticketNumber) || null,
+    find: (q) => ({ sort: () => ({ toArray: async () => all.filter((t) => t.discordUserId === q.discordUserId).sort((a, b) => b.createdAt - a.createdAt) }) }),
+  }) };
+  const r = await h.playerHistory(db, 42, { limit: 1 });
+  assert.equal(r.total, 2);
+  assert.deepEqual(r.byCategory, { bug: 1, gameplay: 1 });
+  assert.deepEqual(r.byStatus, { resolved: 1, closed: 1 });
+  assert.equal(r.ledToCodeFix, 1);
+  assert.equal(r.merged, 1);
+  assert.deepEqual(r.tickets.map((t) => t.ticket), [42]);
+  assert.equal(r.tickets[0].outcome, "Paid you back.");
+  assert.equal(await h.playerHistory(db, 999), null);
+  await assert.rejects(h.playerHistory(db, 44), /no Discord account/);
+});
