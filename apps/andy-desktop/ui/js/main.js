@@ -33,6 +33,8 @@ const mac = boot.platform === "macos";
 const controls = !mac && h("div.window-controls", null, [["minimize", "minus", "Minimize"], ["maximize", "stop", "Maximize"], ["close", "x", "Close"]].map(([what, sign, label]) => h("button", { "data-what": what, "aria-label": label, title: label, onclick: () => call("window_do", { what }) }, icon(sign, what === "maximize" ? 11 : 15, what === "maximize" ? 2 : 1.6))));
 const frame = h("div.frame");
 document.body.append(veil.canvas, frame, ...(controls ? [controls] : []));
+// The light sits behind the conversation, wherever the panes leave it.
+new ResizeObserver(() => { const box = stage.getBoundingClientRect(), whole = innerWidth || 1; veil.aim = [(box.left + box.width / 2) / whole, box.width / 2 / whole]; veil.wake(); }).observe(stage);
 const breathe = () => { const going = store.boot.paired && moving().length > 0; veil.set({ energy: going ? 0.25 : 0, warm: waitingCount() ? 0.12 : 0, alive: true, working: false }); };
 
 // The strip along the top -----------------------------------------------------------------------

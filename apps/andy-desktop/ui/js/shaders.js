@@ -2,7 +2,7 @@
 // numbers in both: the light behind the screen, the orb and the fire.
 const common = `#version 300 es
 precision highp float;
-uniform vec2 R; uniform float T, E, W, D, F, S; uniform vec3 K;
+uniform vec2 R; uniform float T, E, W, D, F, S; uniform vec3 K; uniform vec2 C;
 out vec4 color;
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p) {
@@ -19,18 +19,20 @@ export const veil = common + `vec4 draw(vec2 P) {
     float x = P.x / R.x, y = P.y / R.y, s = F;
     vec2 w = vec2(soft(vec2(x * 1.1 + s, y * 1.3 - s * 0.5)), soft(vec2(x * 1.2 - s * 0.6, y * 1.1 + s) + 5.2));
     float ridge = 0.80 - 0.20 * E - 0.26 * (w.x - 0.5) - 0.10 * sin(x * 3.0 + s * 2.0);
-    float body = smoothstep(ridge - 0.34, 1.12, y);
-    float seam = exp(-sq((y - ridge - 0.10 + 0.18 * (w.y - 0.5)) / 0.085)) * (0.35 + 0.65 * w.y);
+    // One pool of light behind the composer: C is the middle and half width of the conversation.
+    float pool = exp(-sq((x - C.x) / max(C.y * 1.3, 0.05)) - sq((y - 0.95) / 0.40));
+    float body = smoothstep(ridge - 0.34, 1.12, y) * 0.35 * pool + 0.65 * pool * (0.55 + 0.45 * w.y);
+    float seam = exp(-sq((y - ridge - 0.10 + 0.18 * (w.y - 0.5)) / 0.085)) * (0.35 + 0.65 * w.y) * pool;
     float crown = exp(-sq((y + 0.02) / 0.17)) * (0.35 + 0.65 * w.x);
     vec3 blue = K * 0.42, violet = K * 0.40 + vec3(0.06, 0.012, 0.010), ice = mix(K, vec3(0.62, 0.66, 0.64), 0.45);
     vec3 amber = vec3(0.42, 0.29, 0.21), rose = vec3(0.30, 0.20, 0.20);
     vec3 c = mix(blue, violet, smoothstep(0.34, 0.70, w.x));
     c = mix(c, mix(rose, amber, smoothstep(0.3, 0.7, w.x)), W * 0.8);
     vec3 l = mix(ice, vec3(1.0, 0.72, 0.45), W * 0.8);
-    vec3 night = vec3(0.018, 0.019, 0.024) + c * body * (0.60 + 0.30 * E) + l * seam * (0.055 + 0.07 * E) + c * crown * 0.22;
+    vec3 night = vec3(0.018, 0.019, 0.024) + c * body * (0.62 + 0.26 * E) + l * seam * (0.028 + 0.05 * E) + c * crown * 0.05;
     vec3 paper = vec3(0.970, 0.971, 0.975);
     vec3 tint = mix(mix(vec3(0.80) + K * 0.205, vec3(0.835, 0.82, 0.83) + K * 0.165, smoothstep(0.34, 0.70, w.x)), vec3(0.945, 0.905, 0.870), W * 0.8);
-    vec3 day = mix(paper, tint, clamp(body * 0.95 + crown * 0.35, 0.0, 1.0)) + seam * 0.06;
+    vec3 day = mix(paper, tint, clamp(body * 0.75 + crown * 0.08, 0.0, 1.0)) + seam * 0.03;
     vec3 col = mix(day, night, D);
     col += (hash(P.xy + fract(T)) - 0.5) / 110.0;
     return vec4(col, 1.0);

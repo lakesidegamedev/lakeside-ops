@@ -33,6 +33,7 @@ export class Light {
     this.alive = false;
     this.working = false;
     this.clock = 9.4;
+    this.aim = [0.5, 0.5];
     this.flow = 1.7;
     this.waited = 0;
     this.sizer = new ResizeObserver(() => { this.measure(); this.wake(); });
@@ -67,7 +68,7 @@ export class Light {
     const at = gl.getAttribLocation(program, "at");
     gl.enableVertexAttribArray(at);
     gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
-    this.spots = Object.fromEntries(["R", "T", "E", "W", "D", "F", "S", "K"].map((name) => [name, gl.getUniformLocation(program, name)]));
+    this.spots = Object.fromEntries(["R", "T", "E", "W", "D", "F", "S", "K", "C"].map((name) => [name, gl.getUniformLocation(program, name)]));
     return gl;
   }
 
@@ -126,6 +127,7 @@ export class Light {
     gl.uniform1f(this.spots.D, document.documentElement.classList.contains("light") ? 0 : 1);
     gl.uniform1f(this.spots.S, this.now.storm);
     gl.uniform3fv(this.spots.K, tone());
+    gl.uniform2fv(this.spots.C, this.aim);
     gl.uniform1f(this.spots.F, this.flow % 4000);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
