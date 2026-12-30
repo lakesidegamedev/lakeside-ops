@@ -78,6 +78,24 @@ await check("steps stay on screen the whole time he works", {}, async (p) => {
   await p.click(".summary");
   assert.equal(await p.locator(".finished-steps .step").count(), 4);
 });
+await check("work he starts by himself goes below the answer before it", {}, async (p) => {
+  await open(p, "thr_brief");
+  await p.waitForSelector(".message[data-role=andy]");
+  const order = await p.evaluate(async () => {
+    const { store, tell } = window.andy, at = new Date().toISOString();
+    store.runs.unshift({ id: "run_self", threadId: "thr_brief", status: "running", title: "Goal", startedAt: at, updatedAt: at, progress: [{ id: "s1", label: "Checking the review", state: "done" }] });
+    tell("thread:thr_brief");
+    await new Promise((r) => setTimeout(r, 200));
+    const kinds = () => [...document.querySelector(".chat:not(.going) .column").children].map((n) => n.classList.contains("steps") || n.querySelector(":scope > .step-part") ? "steps" : n.dataset.role ?? "other");
+    const before = kinds();
+    store.messages.set("thr_brief", [...store.messages.get("thr_brief"), { id: "msg_self", role: "andy", text: "Next one.", status: "streaming", runId: "run_self", createdAt: at }]);
+    tell("thread:thr_brief");
+    await new Promise((r) => setTimeout(r, 200));
+    return [before, kinds()];
+  });
+  assert.equal(order[0].lastIndexOf("andy") < order[0].indexOf("steps"), true, order[0].join(" "));
+  assert.deepEqual(order[1].slice(order[1].indexOf("steps") - 1, order[1].indexOf("steps") + 2), ["andy", "steps", "andy"], order[1].join(" "));
+});
 await check("a new chat keeps its place when the server names it", {}, async (p) => {
   await ask(p, "How is it going?");
   await p.waitForSelector(".bubble");

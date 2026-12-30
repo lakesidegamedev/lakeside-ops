@@ -150,4 +150,4 @@ else { frame.replaceChildren(stage); connectScreen(open); }
 breathe();
 if (store.error) toast(store.error);
 // The window stays hidden until there is something in it.
-setTimeout(() => { call("ready").catch(() => {}); if (HARNESS) window.andy = { store, pane, goTo, openThread }; }, 0);
+setTimeout(() => { call("ready").catch(() => {}); if (HARNESS) window.andy = { store, pane, goTo, openThread, tell }; }, 0);

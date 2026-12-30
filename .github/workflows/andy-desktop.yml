@@ -75,7 +75,8 @@ jobs:
         run: |
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           Get-Process andy-desktop -ErrorAction SilentlyContinue | ForEach-Object { "Still open from the last step: $($_.Id)"; Stop-Process $_ -Force }
-          Start-Sleep 2
+          Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep 6
           $app = Start-Process target/release/andy-desktop.exe -PassThru -RedirectStandardError opened-err.log -RedirectStandardOutput opened-out.log
           $null = $app.Handle
           function Picture($name) {

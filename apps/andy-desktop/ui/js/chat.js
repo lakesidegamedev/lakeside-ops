@@ -159,10 +159,12 @@ export class Chat {
   }
 
   draw() {
-    const messages = this.messages, run = runOf(this.id), asked = messages.findLastIndex((m) => m.role === "owner"), wanted = [];
+    const messages = this.messages, run = runOf(this.id), begins = messages.findIndex((m) => run && m.role !== "owner" && m.runId === run.id), wanted = [];
     if (this.links) wanted.push(this.links);
     const keys = new Set();
     messages.forEach((message, i) => {
+      // He can start by himself, so his steps go with his own reply and not under the last thing you wrote.
+      if (i === begins) wanted.push(this.stepsFor(run));
       const key = message.row ?? message.id;
       keys.add(key);
       let row = this.rows.get(key);
@@ -172,9 +174,8 @@ export class Chat {
       if (!row.built && (i >= messages.length - 8 || message.status === "streaming")) row.build();
       wanted.push(row.node);
       if (fresh && this.opened && message.pending) { this.pinned = true; launch(row.node.lastChild); } else if (fresh && this.opened && message.role !== "owner") fadeIn(row.node, 0, { duration: 220, easing: "ease-out" });
-      if (i === asked) wanted.push(this.stepsFor(run));
     });
-    if (asked < 0) wanted.push(this.stepsFor(run));
+    if (begins < 0) wanted.push(this.stepsFor(run));
     for (const [key, row] of this.rows) if (!keys.has(key)) { this.watch.unobserve(row.node); row.reply?.end(); this.rows.delete(key); }
     if (run && run.status !== "waiting") {
       if (this.lastRun?.startedAt !== run.startedAt || !this.working) this.working = new Working(run);
@@ -195,7 +196,7 @@ export class Chat {
     if (this.pinned) this.glide();
   }
 
-  /** His steps sit between what was asked and what he writes, and stay until he is done. */
+  /** His steps sit just above what he writes, below everything before it, and stay until he is done. */
   stepsFor(run) {
     if (!run) { this.steps = null; return null; }
     if (this.stepsRun !== run.startedAt || !this.steps) { this.steps = new StepList({ live: true }); this.stepsRun = run.startedAt; }
