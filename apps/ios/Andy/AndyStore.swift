@@ -1115,6 +1115,13 @@ final class AndyStore: ObservableObject {
         do {
             let value = try await client.patchThread(threadID: threadID, extra: settings)
             if let updated = AndyWire.thread(value) { upsertThread(updated) }
+            // An answer is sized when its message is sent, so say which one a change is for.
+            let choice = settings["effort"].map { AndyEffort(rawValue: $0.string)?.name ?? "Auto" } ?? "The new model"
+            switch value["applies"].string {
+            case "now": showToast("Starting again with your change")
+            case "next": showToast("\(choice) starts with your next message")
+            default: break
+            }
         } catch {
             failLive(error)
         }

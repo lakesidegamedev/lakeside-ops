@@ -600,7 +600,14 @@ async function change(values, shown) {
   putThread({ ...item, ...shown.thread });
   tell("choice");
   if (item.local) return;
-  try { putThread(await api("PATCH", "/threads/" + item.id, { body: values })); } catch (error) { putThread(before); fail(error); }
+  try {
+    const saved = await api("PATCH", "/threads/" + item.id, { body: values });
+    putThread(saved);
+    // An answer is sized when its message is sent, so say which one a change is for.
+    const choice = "effort" in values ? level(values.effort)?.name ?? "Auto" : "The new model";
+    if (saved.applies === "now") toast("Starting again with your change");
+    else if (saved.applies === "next") toast(choice + " starts with your next message");
+  } catch (error) { putThread(before); fail(error); }
   tell("choice");
 }
 export const setModel = (model) => change({ model }, { options: { model }, thread: { model, provider: null } });
