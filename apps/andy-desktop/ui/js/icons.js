@@ -5,7 +5,7 @@ import {
   Ellipsis, Eye, FileText, Flag, Flame, Folder, FolderOpen, Gauge, GitBranch, Globe, HardDrive, Hammer, Hand, History, House, Image, Info, Key, LayoutDashboard, List,
   ListChecks, ListPlus, Lock, Map as MapIcon, Maximize2, Menu, MessageCircle, Mic, Minus, Monitor, Moon, OctagonAlert, Package, PanelLeft, PanelRight, Pause, Pencil,
   Play, Plug, Plus, Redo2, RefreshCw, Save, Search, Send, Server, Settings, Shield, ShieldCheck, Sparkle, Sparkles, Square, SquarePen, Sun, Target, Terminal,
-  Ticket, Trash2, TriangleAlert, Undo2, User, Users, Volume2, WandSparkles, Wrench, X, Zap
+  Ticket, Trash2, TriangleAlert, Undo2, User, UserPlus, Users, Volume2, WandSparkles, Wrench, X, Zap
 } from "lucide";
 import { svg } from "./dom.js";
 
@@ -16,7 +16,7 @@ const SET = {
   gauge: Gauge, branch: GitBranch, globe: Globe, home: House, image: Image, key: Key, dashboard: LayoutDashboard, list: List, "list-plus": ListPlus, lock: Lock,
   expand: Maximize2, menu: Menu, chat: MessageCircle, mic: Mic, minus: Minus, monitor: Monitor, moon: Moon, octagon: OctagonAlert, sidebar: PanelLeft,
   pane: PanelRight, pencil: Pencil, play: Play, plug: Plug, plus: Plus, redo: Redo2, refresh: RefreshCw, save: Save, search: Search, send: Send,
-  settings: Settings, sparkle: Sparkle, stop: Square, compose: SquarePen, sun: Sun, target: Target, terminal: Terminal, trash: Trash2, warning: TriangleAlert,
+  board: Users, users: Users, "user-plus": UserPlus, eye: Eye, settings: Settings, sparkle: Sparkle, stop: Square, compose: SquarePen, sun: Sun, target: Target, terminal: Terminal, trash: Trash2, warning: TriangleAlert,
   undo: Undo2, volume: Volume2, wand: WandSparkles, wrench: Wrench, x: X, bolt: Zap, chart: ChartLine, info: Info, history: History, text: AlignLeft
 };
 
@@ -34,7 +34,7 @@ const APPLE = [
 ];
 
 function draw(shape, size, weight) {
-  return svg("svg", { viewBox: "0 0 24 24", width: size, height: size, fill: "none", stroke: "currentColor", "stroke-width": weight, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", class: "icon" }, shape.map(([tag, props]) => svg(tag, props)));
+  return svg("svg", { viewBox: "0 0 24 24", width: size / 16 + "rem", height: size / 16 + "rem", fill: "none", stroke: "currentColor", "stroke-width": weight, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", class: "icon" }, shape.map(([tag, props]) => svg(tag, props)));
 }
 export const icon = (name, size = 18, weight = 1.7) => draw(SET[name] ?? Circle, size, weight);
 export const appleIcon = (name, size = 16, weight = 1.8) => draw(APPLE.find(([sign]) => (name ?? "").includes(sign))?.[1] ?? Sparkles, size, weight);

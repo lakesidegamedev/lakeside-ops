@@ -8,7 +8,7 @@ import { animate, fadeIn, leave, spring } from "./motion.js";
 import { modelName } from "./models.js";
 import { modelMark, pill, plainIcon, spinner, toggle } from "./parts.js";
 import { modelSheet } from "./picker.js";
-import { chosenEffort, chosenModel, clearError, command, deciding, draft, fullAccess, level, on, queue, runOf, send, setDraft, setFullAccess, shout, steer, stop, store, thread, unqueue } from "./store.js";
+import { askedBy, chosenEffort, chosenModel, clearError, command, deciding, draft, fullAccess, guestIn, isOwner, level, on, queue, readOnly, runOf, send, setDraft, setFullAccess, shout, steer, stop, store, thread, unqueue } from "./store.js";
 
 const KINDS = ["image/png", "image/jpeg", "image/webp"];
 let photoSerial = 0;
@@ -34,10 +34,11 @@ export class Composer {
     this.effort = new EffortPill((now) => { style(this.field, { "--spill": now?.heat ?? 0 }); if (now) this.field.dataset.level = now.id; }, effortSheet);
     this.field = h("div.field.glass", null, this.spill, this.strip, h("div.field-row", null, this.plus, this.box, this.trail));
     this.above = h("div.above");
-    this.node = h("div.composer", null, this.above, this.field);
+    this.reading = h("div.reading.foot.muted", { hidden: true }, icon("eye", 15), "You can read this chat. Ask whoever shared it if you want to write.");
+    this.node = h("div.composer", null, this.above, this.reading, this.field);
     this.picker = h("input", { type: "file", accept: KINDS.join(","), multiple: true, hidden: true, onchange: () => { this.take([...this.picker.files]); this.picker.value = ""; } });
     this.node.append(this.picker);
-    this.offs = [on("draft", () => this.read()), on("notice", () => this.notices()), on("queue", () => this.queued()), on("runs", () => this.draw()), on("choice", () => this.draw()), on("compose", () => this.focus()), on("me", () => this.draw())];
+    this.offs = [on("draft", () => this.read()), on("notice", () => this.notices()), on("queue", () => this.queued()), on("runs", () => this.draw()), on("choice", () => this.draw()), on("compose", () => this.focus()), on("me", () => this.draw()), on("threads", () => this.draw())];
     this.field.addEventListener("dragover", (event) => { event.preventDefault(); this.field.classList.add("dropping"); });
     this.field.addEventListener("dragleave", () => this.field.classList.remove("dropping"));
     this.field.addEventListener("drop", (event) => { event.preventDefault(); this.field.classList.remove("dropping"); this.take([...event.dataTransfer.files]); });
@@ -51,6 +52,8 @@ export class Composer {
 
   get run() { return this.id ? runOf(this.id) : null; }
   get local() { return thread(this.id)?.local ?? null; }
+  /** Somebody else's question is being answered: it is not yours to steer or stop. */
+  get theirs() { return guestIn(thread(this.id)) ? askedBy(this.run) : null; }
   get busy() { return Boolean(this.run) && this.run.status !== "waiting"; }
   focus() { requestAnimationFrame(() => { this.box.focus(); this.box.setSelectionRange(this.box.value.length, this.box.value.length); }); }
   rename(id) { this.id = id; this.draw(); }
@@ -81,7 +84,7 @@ export class Composer {
     if (this.photos.some((p) => !p.media && !p.failed)) return;
     this.belt(false);
     setDraft(this.id, "");
-    if (this.run && !words.startsWith("/")) { if (later) queue(this.id, words); else steer(words, this.id); return; }
+    if (this.run && !words.startsWith("/")) { if (later || this.theirs) queue(this.id, words); else steer(words, this.id); return; }
     for (const photo of this.photos) URL.revokeObjectURL(photo.url);
     this.photos.length = 0;
     this.pictures();
@@ -89,11 +92,13 @@ export class Composer {
   }
 
   draw() {
-    const run = this.run, words = this.box.value.trim(), empty = !words && !this.photos.length, busy = this.busy, waiting = run?.status === "waiting", local = this.local;
-    this.box.placeholder = busy ? (store.can.steer && !local ? "Steer Andy" : "What next?") : waiting ? "Reply, or decide above" : local ? `Ask ${modelName(local.model)}` : "Ask Andy";
+    const run = this.run, words = this.box.value.trim(), empty = !words && !this.photos.length, busy = this.busy, waiting = run?.status === "waiting", local = this.local, theirs = this.theirs, look = readOnly(thread(this.id));
+    this.reading.hidden = !look;
+    this.field.hidden = look;
+    this.box.placeholder = theirs ? `Andy is answering ${theirs}` : busy ? (store.can.steer && !local ? "Steer Andy" : "What next?") : waiting ? (isOwner() ? "Reply, or decide above" : "Waiting for approval") : local ? `Ask ${modelName(local.model)}` : "Ask Andy";
     const shape = local ? "local" : "andy";
     if (empty && !waiting && !local) this.effort.update({ fixed: chosenEffort(), chosen: run?.route?.level ?? null, deciding: run ? deciding(run) : false, working: busy });
-    const is = [shape, empty, busy, waiting, run?.status === "stopping", store.can.steer, local?.model, this.photos.some((p) => !p.media && !p.failed)].join();
+    const is = [shape, empty, busy, waiting, run?.status === "stopping", store.can.steer, local?.model, theirs, guestIn(thread(this.id)), this.photos.some((p) => !p.media && !p.failed)].join();
     if (is === this.is) return;
     this.is = is;
     const circle = (name, label, act, quiet) => h(`button.send${quiet ? ".quiet" : ""}`, { onclick: act, "aria-label": label, title: label }, icon(name, quiet ? 16 : 19, 2.2));
@@ -101,12 +106,13 @@ export class Composer {
     if (run) {
       if (empty) {
         if (busy && !local) parts.push(this.effort.node);
+        if (theirs) { this.trail.replaceChildren(...parts); return; }
         const button = circle("stop", "Stop", () => stop(this.run?.id), true);
         button.disabled = run.status === "stopping";
         button.classList.add("filled");
         parts.push(button);
       } else {
-        const canSteer = store.can.steer && !local;
+        const canSteer = store.can.steer && !local && !theirs;
         if (canSteer) parts.push(circle("list-plus", "Send when he is done", () => this.submit(true), true));
         parts.push(circle(canSteer ? "bolt" : "list-plus", canSteer ? "Steer now" : "Send when done", () => this.submit(!canSteer)));
       }
@@ -216,10 +222,10 @@ export class Composer {
     const effort = level(chosenEffort()), model = chosenModel(), busy = this.busy, body = [];
     if (this.local) body.push(h("div.belt-rows", null, jump("cpu", "Model", h("span.foot.muted.clip", null, modelName(this.local.model)), modelSheet), jump("plug", "Studio tools", h("span.foot.muted", null, this.local.servers?.length ? `${this.local.servers.length} on` : "Off"), () => shout("local-tools", this.id))));
     else {
-      body.push(h("div.tiles", null, store.can.attachments && !busy && tile("image", "Picture", () => this.picker.click()), tile("code", "Code", () => shout("open-pane", "code")), tile("globe", "Localhost", () => shout("open-pane", "preview")), tile("monitor", "His screen", () => shout("open-pane", "screen")), tile("target", "Goal", () => { setDraft(this.id, "/goal "); this.focus(); })),
-        h("div.belt-rows", null, jump("cpu", "Model", h("span.foot.muted.clip", null, model ? modelName(model) : "Automatic"), modelSheet), jump("gauge", "Effort", h("span.foot", { "data-level": effort?.id ?? "auto" }, effort?.name ?? "Auto"), effortSheet),
+      body.push(h("div.tiles", null, store.can.attachments && !busy && tile("image", "Picture", () => this.picker.click()), tile("code", "Code", () => shout("open-pane", "code")), tile("globe", "Localhost", () => shout("open-pane", "preview")), store.can.desktop && tile("monitor", "His screen", () => shout("open-pane", "screen")), store.can.goals && tile("target", "Goal", () => { setDraft(this.id, "/goal "); this.focus(); })),
+        h("div.belt-rows", null, store.can.models && jump("cpu", "Model", h("span.foot.muted.clip", null, model ? modelName(model) : "Automatic"), modelSheet), !guestIn(thread(this.id)) && jump("gauge", "Effort", h("span.foot", { "data-level": effort?.id ?? "auto" }, effort?.name ?? "Auto"), effortSheet),
           store.can.fullAccess && h("div.belt-row", null, icon("bolt", 18), h("span.grow", null, h("b", null, "Full access"), h("small.muted", null, "Andy acts without stopping to ask")), toggle(fullAccess(), setFullAccess, "Full access"))),
-        h("div.chips", null, [["ticket", "Tickets", "/tickets"], ["shippingbox", "Deploy", "/deploy"], ["arrow.clockwise", "Retry", "/retry"], ["arrow.triangle.branch", "Fork", "/fork"]].map(([sign, name, words]) => h("button.chip", { disabled: (busy && words !== "/fork") || (!this.id && ["/fork", "/retry"].includes(words)), onclick: () => { this.belt(false); command(words, this.id); } }, appleIcon(sign, 14), name)), h("button.chip", { onclick: () => { this.belt(false); setDraft(this.id, "/"); this.focus(); } }, icon("terminal", 14), "All")));
+        store.can.commands && h("div.chips", null, [["ticket", "Tickets", "/tickets"], ["shippingbox", "Deploy", "/deploy"], ["arrow.clockwise", "Retry", "/retry"], ["arrow.triangle.branch", "Fork", "/fork"]].map(([sign, name, words]) => h("button.chip", { disabled: (busy && words !== "/fork") || (!this.id && ["/fork", "/retry"].includes(words)), onclick: () => { this.belt(false); command(words, this.id); } }, appleIcon(sign, 14), name)), h("button.chip", { onclick: () => { this.belt(false); setDraft(this.id, "/"); this.focus(); } }, icon("terminal", 14), "All")));
     }
     this.tools = h("div.belt.glass", null, body);
     this.above.append(this.tools);

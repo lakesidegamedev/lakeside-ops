@@ -11,7 +11,7 @@ use tauri_plugin_opener::OpenerExt;
 type Handler = dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync;
 
 /// Choices the page may keep between visits. Never keys, never addresses.
-const KEPT: &[&str] = &["look", "voice", "speed", "modelUse", "cache", "sidebar", "pane", "zoom", "previewUrl", "sentNotes"];
+const KEPT: &[&str] = &["look", "tone", "voice", "speed", "modelUse", "cache", "sidebar", "pane", "zoom", "previewUrl", "sentNotes"];
 
 #[tauri::command]
 fn boot(state: State<'_, App>) -> Value {
@@ -27,6 +27,7 @@ fn ready(window: Window, state: State<'_, App>) {
     if std::env::var_os("ANDY_TIMING").is_some() { eprintln!("ready after {} ms", state.started.elapsed().as_millis()); }
     let _ = window.show();
     let _ = window.set_focus();
+    shell::say_window(&window);
 }
 #[tauri::command]
 fn listen(state: State<'_, App>, news: Channel<Value>) { *state.news.lock().unwrap() = Some(news); }
@@ -110,6 +111,12 @@ fn window_do(app: AppHandle, window: Window, what: String) {
     let _ = match what.as_str() {
         "minimize" => window.minimize(),
         "maximize" => if window.is_maximized().unwrap_or(false) { window.unmaximize() } else { window.maximize() },
+        "fullscreen" => {
+            let leaving = window.is_fullscreen().unwrap_or(false);
+            let done = window.set_fullscreen(!leaving);
+            if leaving { shell::wipe_frame(&window); }
+            done
+        }
         "close" => window.close(),
         "quick" => { shell::quick(&app); Ok(()) }
         _ => Ok(()),

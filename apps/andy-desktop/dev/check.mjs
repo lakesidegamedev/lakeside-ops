@@ -10,8 +10,12 @@ const cache = path.join(homedir(), ".cache/ms-playwright");
 const find = async () => path.join(cache, (await readdir(cache)).filter((n) => n.startsWith("chromium-")).sort().at(-1), "chrome-linux64/chrome");
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM ?? (await find()), args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
-let failed = 0;
+// PART=2/3 runs every third check, starting at the second, so the parts can run side by side.
+const [part, parts] = (process.env.PART ?? "1/1").split("/").map(Number);
+let failed = 0, turn = 0;
+const mine = () => turn++ % parts === part - 1;
 async function check(name, options, act) {
+  if (!mine()) return;
   const fake = sample(options), url = await fake.start(), page = await browser.newPage({ viewport: { width: 1280, height: 820 } }), errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
@@ -24,6 +28,38 @@ const ask = async (p, words) => { await p.fill(".composer textarea", words); awa
 const open = (p, id) => p.click(`.side [data-id="${id}"]`);
 const gap = (p) => p.evaluate(() => { const s = [...document.querySelectorAll(".scroller")].at(-1); return s.scrollHeight - s.clientHeight - s.scrollTop; });
 
+await check("a 5K ultrawide window keeps the Workboard and the dashboard beside the chat", {}, async (p) => {
+  await p.setViewportSize({ width: 5120, height: 2160 });
+  await pause(700);
+  const parts = () => p.evaluate(() => [...document.querySelectorAll(".rail-part")].map((n) => n.dataset.part).join());
+  assert.equal(await parts(), "board,dashboard");
+  assert.equal(await p.evaluate(() => getComputedStyle(document.documentElement).fontSize), "24px");
+  await p.waitForSelector(".rail .widget");
+  await open(p, "thr_brief");
+  await pause(700);
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-wide.png") });
+  // Nothing reaches past the window, and the page in the middle is not shown twice.
+  assert.deepEqual(await p.evaluate(() => [document.documentElement.scrollWidth, document.querySelector(".rail").getBoundingClientRect().right]), [5120, 5120]);
+  await p.click('.side [data-go="Dashboard"]');
+  await pause(500);
+  assert.equal(await parts(), "board");
+  await p.keyboard.press("Control+l");
+  await pause(700);
+  assert.equal(await parts(), "");
+  await p.keyboard.press("Control+l");
+  await p.setViewportSize({ width: 1280, height: 820 });
+  await pause(500);
+  assert.equal(await parts(), "");
+  assert.equal(await p.evaluate(() => getComputedStyle(document.documentElement).fontSize), "16px");
+});
+await check("the background is solid while the window fills the screen", {}, async (p) => {
+  await p.evaluate(() => { andy.store.boot.glass = true; hear({ type: "window", full: false, max: false }); });
+  assert.equal(await p.evaluate(() => document.documentElement.classList.contains("on-glass")), true);
+  await p.evaluate(() => hear({ type: "window", full: true, max: false }));
+  assert.equal(await p.evaluate(() => document.documentElement.classList.contains("on-glass")), false);
+  await p.evaluate(() => { window.asked = null; });
+  await p.keyboard.press("F11");
+});
 await check("opening a chat starts at the newest words", { long: 300 }, async (p) => {
   await p.evaluate(() => { window.tops = []; const watch = () => { const s = document.querySelector(".chat:not(.going) .scroller"); if (s?.querySelector(".message")) window.tops.push(s.scrollHeight - s.clientHeight - s.scrollTop); if (window.tops.length < 60) requestAnimationFrame(watch); }; requestAnimationFrame(watch); });
   await open(p, "thr_long");
@@ -45,6 +81,24 @@ await check("steps stay on screen the whole time he works", {}, async (p) => {
   assert.equal(await gap(p) < 4, true);
   await p.click(".summary");
   assert.equal(await p.locator(".finished-steps .step").count(), 4);
+});
+await check("work he starts by himself goes below the answer before it", {}, async (p) => {
+  await open(p, "thr_brief");
+  await p.waitForSelector(".message[data-role=andy]");
+  const order = await p.evaluate(async () => {
+    const { store, tell } = window.andy, at = new Date().toISOString();
+    store.runs.unshift({ id: "run_self", threadId: "thr_brief", status: "running", title: "Goal", startedAt: at, updatedAt: at, progress: [{ id: "s1", label: "Checking the review", state: "done" }] });
+    tell("thread:thr_brief");
+    await new Promise((r) => setTimeout(r, 200));
+    const kinds = () => [...document.querySelector(".chat:not(.going) .column").children].map((n) => n.classList.contains("steps") || n.querySelector(":scope > .step-part") ? "steps" : n.dataset.role ?? "other");
+    const before = kinds();
+    store.messages.set("thr_brief", [...store.messages.get("thr_brief"), { id: "msg_self", role: "andy", text: "Next one.", status: "streaming", runId: "run_self", createdAt: at }]);
+    tell("thread:thr_brief");
+    await new Promise((r) => setTimeout(r, 200));
+    return [before, kinds()];
+  });
+  assert.equal(order[0].lastIndexOf("andy") < order[0].indexOf("steps"), true, order[0].join(" "));
+  assert.deepEqual(order[1].slice(order[1].indexOf("steps") - 1, order[1].indexOf("steps") + 2), ["andy", "steps", "andy"], order[1].join(" "));
 });
 await check("a new chat keeps its place when the server names it", {}, async (p) => {
   await ask(p, "How is it going?");
@@ -72,6 +126,35 @@ await check("approving settles it", {}, async (p) => {
   await open(p, "thr_release");
   await p.click('.approval .pill:has-text("Approve merge")');
   await p.waitForSelector(".settled[data-status=approved]");
+});
+await check("the workboard shows every decision, where it was, and who made it", {}, async (p) => {
+  await p.click('[data-go="Workboard"]');
+  await p.waitForSelector(".board .approval");
+  assert.equal(await p.locator(".board .discord-place").count(), 2);
+  assert.match(await p.textContent(".decided"), /Approved by Morgan Testwell on Discord/);
+  assert.equal(await p.locator(".board .approval .face").count(), 2);
+  await p.click('.board-acts .pill:has-text("Who can see it")');
+  await p.click('.person:has-text("Riley")');
+  await p.click('.sheet .pill:has-text("Save")');
+  await p.waitForFunction(() => document.querySelectorAll(".board .approval .face").length === 3);
+  if (process.env.SHOT) { await pause(900); await p.screenshot({ path: process.env.SHOT }); }
+  await p.click('.board .approval .pill:has-text("Approve")');
+  await p.waitForFunction(() => !document.querySelector(".board .approval"));
+});
+await check("people talk in a shared thread", {}, async (p) => {
+  await p.click('[data-go="Workboard"]');
+  await p.click(".shared-row");
+  await p.waitForSelector(".posts .post >> nth=1");
+  await p.fill(".shared textarea", "Thanks, merging it.");
+  if (process.env.SHOT) { await pause(500); await p.screenshot({ path: process.env.SHOT + ".thread.png" }); }
+  await p.keyboard.press("Enter");
+  await p.waitForSelector('.post[data-mine="true"]:has-text("Thanks, merging it.")');
+  await p.click('.shared .pill:has-text("Close")');
+  await p.click('.board-head .pill:has-text("New")');
+  await p.fill('.sheet input[aria-label="Title"]', "Banner colours");
+  await p.click('.person:has-text("Morgan")');
+  await p.click('.sheet .pill:has-text("Start")');
+  await p.waitForSelector('.shared h3:has-text("Banner colours")');
 });
 await check("dismissed alerts stay gone", {}, async (p) => {
   await p.click(".home-row.thin");
@@ -107,8 +190,48 @@ await check("files open, change and save", { query: "folder=1" }, async (p) => {
   await p.waitForSelector(".unsaved", { state: "detached" });
 });
 
+await check("a chat stays yours until you add someone, and you say what they can do", {}, async (p, fake) => {
+  await open(p, "thr_brief");
+  await p.click(".share");
+  await p.waitForSelector('.member [aria-label="What Riley Sampleton can do"], .member:has-text("Riley Sampleton") .pill');
+  assert.equal(await p.locator(".sheet").innerText().then((t) => t.includes("Only you can see this chat.")), true);
+  await p.click('.member:has-text("Riley Sampleton") .pill');
+  await p.selectOption('[aria-label="What Riley Sampleton can do"]', "creator");
+  await pause(300);
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-people.png") });
+  assert.equal(await p.inputValue('[aria-label="What Riley Sampleton can do"]'), "creator");
+  assert.deepEqual(fake.seen.filter((s) => s.path.includes("/people/")).map((s) => s.method + " " + s.path.split("/").at(-1)), ["PUT usr_2", "PUT usr_2"]);
+  await p.keyboard.press("Escape");
+  assert.equal(await p.locator(".share .face").count(), 1);
+  await p.click(".share");
+  await p.click('[aria-label="Remove Riley Sampleton"]');
+  await p.waitForSelector('.member:has-text("Riley Sampleton") .pill');
+});
+await check("a creator gets chats and nothing that is the owner's", { as: "creator" }, async (p, fake) => {
+  assert.equal(await p.locator('.side [data-go="Dashboard"]').isVisible(), false);
+  await p.click(".plus");
+  await pause(300);
+  const belt = await p.locator(".belt").innerText();
+  for (const word of ["Full access", "Model", "Deploy", "Goal", "His screen"]) assert.equal(belt.includes(word), false, word);
+  await p.click(".plus");
+  await ask(p, "Find me a close race");
+  await p.waitForSelector(".working");
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-creator.png") });
+  await open(p, "thr_brief");
+  await p.waitForSelector(".reading:not([hidden])");
+  assert.equal(await p.locator(".chat:not(.going) .field").isVisible(), false);
+  assert.equal(await p.locator(".chat:not(.going) .author").first().innerText(), "Sam Sample");
+  await open(p, "thr_pages");
+  await pause(500);
+  assert.equal(await p.locator(".chat:not(.going) .field").isVisible(), true);
+  await p.click(".share");
+  await p.waitForSelector('.sheet .pill:has-text("Leave this chat")');
+  assert.deepEqual([...new Set(fake.seen.map((s) => s.path.split("/")[3]))].filter((k) => ["alerts", "commands", "models", "widgets"].includes(k)), []);
+});
+
 // What it costs -----------------------------------------------------------------------------------
 async function cost(name, options, before, during, ms) {
+  if (!mine()) return;
   const fake = sample(options), url = await fake.start(), page = await browser.newPage({ viewport: { width: 1280, height: 820 } }), tools = await page.context().newCDPSession(page);
   await page.goto(url);
   await page.waitForSelector(".composer");

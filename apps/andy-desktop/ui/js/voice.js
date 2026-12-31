@@ -5,7 +5,9 @@ import { plainIcon, spinner } from "./parts.js";
 import { fail, store } from "./store.js";
 import { spoken } from "./text.js";
 
-export const VOICES = [["george", "George"], ["emma", "Emma"], ["michael", "Michael"], ["heart", "Heart"]];
+export const VOICES = [["peter", "Peter"], ["paul", "Paul"], ["michael", "Michael"], ["charles", "Charles"], ["bill", "Bill"], ["eve", "Eve"], ["jane", "Jane"], ["fay", "Fay"], ["emma", "Emma"], ["heart", "Heart"]];
+/** A voice that no longer exists becomes the first one. */
+export const chosenVoice = () => (VOICES.find(([id]) => id === store.kept.voice) ?? VOICES[0])[0];
 let playing = null;
 
 /** Whole sentences, short enough to start speaking at once. */
@@ -40,7 +42,7 @@ export function speak(message) {
     const audio = new Audio(), parts = pieces(spoken(message.text));
     let on = true, url = null;
     const me = (playing = { id: message.id, stop() { on = false; audio.pause(); if (url) URL.revokeObjectURL(url); if (playing === me) playing = null; settle(); audio.onended?.(); } });
-    const fetchPart = (i) => i < parts.length ? call("speech", { text: parts[i], voice: store.kept.voice ?? "george", speed: store.kept.speed ?? 1 }) : null;
+    const fetchPart = (i) => i < parts.length ? call("speech", { text: parts[i], voice: chosenVoice(), speed: store.kept.speed ?? 1 }) : null;
     button.replaceChildren(spinner(14));
     button.title = "Stop";
     try {

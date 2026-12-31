@@ -28,7 +28,7 @@ export function modelSheet() {
       const pickLocal = (provider) => (model) => (here ? setLocal(store.selected, { provider, model }) : newLocal(provider, model));
       if (!here) {
         const chosen = (value) => now != null && (now === value || value.endsWith("/" + now));
-        if (bare) {
+        if (bare && store.can.models) {
           rows.append(row("Automatic", null, "Andy picks", () => setModel(null), !now));
           const top = favourites(store.kept.modelUse, store.providers);
           if (top.length) rows.append(h("h4.group", null, "Most used"));
@@ -38,7 +38,7 @@ export function modelSheet() {
       }
       for (const provider of localFound) group(provider, pickLocal(provider.id), (model) => here?.provider === provider.id && here.model === model, here ? null : "New chat, without Andy");
       if (!local) rows.append(h("div.waiting.foot.muted", null, spinner(13), "Looking for models on this computer"));
-      if (local && !found.length && !localFound.length) rows.append(h("p.sub.muted", null, bare ? "Models did not load. Close this and try again." : "No model matches that."));
+      if (local && !found.length && !localFound.length) rows.append(h("p.sub.muted", null, bare && store.can.models ? "Models did not load. Close this and try again." : bare ? "No models on this computer." : "No model matches that."));
     }
     body.append(h("label.search", null, icon("search", 16), search, plainIcon("x", "Clear", () => { search.value = needle = ""; draw(); search.focus(); }, 13)), rows);
     draw();

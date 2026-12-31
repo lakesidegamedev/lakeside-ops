@@ -67,6 +67,7 @@ pub fn run() {
                 api.prevent_close();
                 let _ = window.hide();
             }
+            WindowEvent::Resized(_) if window.label() == "main" => shell::say_window(window),
             WindowEvent::Focused(false) if window.label() == "quick" => { let _ = window.hide(); }
             _ => {}
         })

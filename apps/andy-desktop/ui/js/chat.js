@@ -8,7 +8,7 @@ import { copy, pill, plainIcon, sheet, toggle } from "./parts.js";
 import { Reply } from "./reply.js";
 import { StepList, Working } from "./steps.js";
 import { speak } from "./voice.js";
-import { children, draft, fork, isActive, messagesOf, on, openThread, runBy, runOf, send, store, thread } from "./store.js";
+import { children, draft, fork, isActive, readOnly, messagesOf, on, openThread, runBy, runOf, send, store, thread } from "./store.js";
 import { minutes, parse, stepRows, webLink } from "./text.js";
 
 const NEAR = 1400;
@@ -24,7 +24,8 @@ const isPhoto = (line) => line.startsWith("![") && line.includes("](https://");
 function ownerRow(message) {
   const lines = message.text.split("\n"), words = lines.filter((l) => !isPhoto(l)).join("\n").trim();
   const photos = lines.filter(isPhoto).flatMap((l) => parse(l)).filter((b) => b.type === "image" && webLink(b.url));
-  return h("div.owner", null, photos.map((p) => h("img.sent-photo", { src: p.url, alt: p.alt, loading: "lazy", referrerpolicy: "no-referrer" })), words && h("div.bubble", null, words));
+  const who = message.author && message.author !== store.me?.owner?.displayName && thread(store.selected)?.shared ? message.author : null;
+  return h("div.owner" + (who ? ".other" : ""), null, who && h("span.tiny.muted.author", null, who), photos.map((p) => h("img.sent-photo", { src: p.url, alt: p.alt, loading: "lazy", referrerpolicy: "no-referrer" })), words && h("div.bubble", null, words));
 }
 
 class Row {
@@ -52,12 +53,12 @@ class Row {
     this.built = true;
     const time = timeMark(message, before);
     if (message.role === "owner") return void this.node.replaceChildren(...[time, ownerRow(message)].filter(Boolean));
-    const options = { names: message.names ?? [], choose: latest ? (words) => send(words) : null, answer };
+    const options = { names: message.names ?? [], choose: latest && !readOnly(thread(store.selected)) ? (words) => send(words) : null, answer };
     if (this.reply) this.reply.update(message, options); else this.reply = new Reply(message, options);
     const parts = [time];
     if (run && stepRows(run.progress ?? []).length) parts.push(this.summary(run));
     parts.push(this.reply.node);
-    if (message.status === "failed" || message.status === "cancelled") parts.push(h("div.row.ended", null, h("span.foot" + (message.status === "failed" ? ".danger" : ".muted"), null, message.status === "failed" ? "This did not finish." : "Stopped."), latest && !thread(store.selected)?.local && pill("Carry on", () => send("/continue"), { quiet: true })));
+    if (message.status === "failed" || message.status === "cancelled") parts.push(h("div.row.ended", null, h("span.foot" + (message.status === "failed" ? ".danger" : ".muted"), null, message.status === "failed" ? "This did not finish." : "Stopped."), latest && !thread(store.selected)?.local && !readOnly(thread(store.selected)) && pill("Carry on", () => send(store.can.commands ? "/continue" : "Carry on."), { quiet: true })));
     if (message.status !== "streaming" && message.text) parts.push(this.actions(message, latest));
     if (run?.approval && run.approval.status !== "pending") parts.push(settledApproval(run.approval));
     arrange(this.node, parts.filter(Boolean));
@@ -78,7 +79,7 @@ class Row {
   actions(message, latest) {
     const button = plainIcon("copy", "Copy", () => copy(message.text, button));
     const local = thread(store.selected)?.local;
-    return h("div.actions", null, button, store.can.speech && !local && speak(message), latest && !local && plainIcon("branch", "Branch from here", () => branch()));
+    return h("div.actions", null, button, store.can.speech && !local && speak(message), latest && !local && store.can.fork && plainIcon("branch", "Branch from here", () => branch()));
   }
   /** Far off screen a row keeps its height and gives back everything inside it. */
   empty() {
@@ -159,10 +160,12 @@ export class Chat {
   }
 
   draw() {
-    const messages = this.messages, run = runOf(this.id), asked = messages.findLastIndex((m) => m.role === "owner"), wanted = [];
+    const messages = this.messages, run = runOf(this.id), begins = messages.findIndex((m) => run && m.role !== "owner" && m.runId === run.id), wanted = [];
     if (this.links) wanted.push(this.links);
     const keys = new Set();
     messages.forEach((message, i) => {
+      // He can start by himself, so his steps go with his own reply and not under the last thing you wrote.
+      if (i === begins) wanted.push(this.stepsFor(run));
       const key = message.row ?? message.id;
       keys.add(key);
       let row = this.rows.get(key);
@@ -172,9 +175,8 @@ export class Chat {
       if (!row.built && (i >= messages.length - 8 || message.status === "streaming")) row.build();
       wanted.push(row.node);
       if (fresh && this.opened && message.pending) { this.pinned = true; launch(row.node.lastChild); } else if (fresh && this.opened && message.role !== "owner") fadeIn(row.node, 0, { duration: 220, easing: "ease-out" });
-      if (i === asked) wanted.push(this.stepsFor(run));
     });
-    if (asked < 0) wanted.push(this.stepsFor(run));
+    if (begins < 0) wanted.push(this.stepsFor(run));
     for (const [key, row] of this.rows) if (!keys.has(key)) { this.watch.unobserve(row.node); row.reply?.end(); this.rows.delete(key); }
     if (run && run.status !== "waiting") {
       if (this.lastRun?.startedAt !== run.startedAt || !this.working) this.working = new Working(run);
@@ -187,15 +189,15 @@ export class Chat {
       wanted.push(this.approval);
     } else this.approval = null;
     const wrong = this.failure(messages, run);
-    if (wrong) wanted.push(h("div.trouble", null, h("p.sub.danger", null, wrong), !thread(this.id)?.local && pill("Try again", () => send("/retry"), { quiet: true })));
+    if (wrong) wanted.push(h("div.trouble", null, h("p.sub.danger", null, wrong), !thread(this.id)?.local && !readOnly(thread(this.id)) && pill("Try again", () => send(store.can.commands ? "/retry" : messages.at(-1).text), { quiet: true })));
     arrange(this.column, wanted.filter(Boolean));
     const last = messages.at(-1);
-    this.next.offer(!run && last && last.role !== "owner" && (last.status ?? "final") === "final" ? last : null);
+    this.next.offer(!run && !readOnly(thread(this.id)) && last && last.role !== "owner" && (last.status ?? "final") === "final" ? last : null);
     this.goal();
     if (this.pinned) this.glide();
   }
 
-  /** His steps sit between what was asked and what he writes, and stay until he is done. */
+  /** His steps sit just above what he writes, below everything before it, and stay until he is done. */
   stepsFor(run) {
     if (!run) { this.steps = null; return null; }
     if (this.stepsRun !== run.startedAt || !this.steps) { this.steps = new StepList({ live: true }); this.stepsRun = run.startedAt; }

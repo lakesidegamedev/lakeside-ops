@@ -1,8 +1,8 @@
-// The phone app's three shaders, moved from Metal to WebGL with their numbers
-// unchanged: the light behind the screen, the orb and the fire.
+// The phone app's three shaders, moved from Metal to WebGL with the same
+// numbers in both: the light behind the screen, the orb and the fire.
 const common = `#version 300 es
 precision highp float;
-uniform vec2 R; uniform float T, E, W, D, F;
+uniform vec2 R; uniform float T, E, W, D, F, S; uniform vec3 K; uniform vec2 C;
 out vec4 color;
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p) {
@@ -19,18 +19,20 @@ export const veil = common + `vec4 draw(vec2 P) {
     float x = P.x / R.x, y = P.y / R.y, s = F;
     vec2 w = vec2(soft(vec2(x * 1.1 + s, y * 1.3 - s * 0.5)), soft(vec2(x * 1.2 - s * 0.6, y * 1.1 + s) + 5.2));
     float ridge = 0.80 - 0.20 * E - 0.26 * (w.x - 0.5) - 0.10 * sin(x * 3.0 + s * 2.0);
-    float body = smoothstep(ridge - 0.34, 1.12, y);
-    float seam = exp(-sq((y - ridge - 0.10 + 0.18 * (w.y - 0.5)) / 0.085)) * (0.35 + 0.65 * w.y);
+    // One pool of light behind the composer: C is the middle and half width of the conversation.
+    float pool = exp(-sq((x - C.x) / max(C.y * 1.3, 0.05)) - sq((y - 0.95) / 0.40));
+    float body = smoothstep(ridge - 0.34, 1.12, y) * 0.35 * pool + 0.65 * pool * (0.55 + 0.45 * w.y);
+    float seam = exp(-sq((y - ridge - 0.10 + 0.18 * (w.y - 0.5)) / 0.085)) * (0.35 + 0.65 * w.y) * pool;
     float crown = exp(-sq((y + 0.02) / 0.17)) * (0.35 + 0.65 * w.x);
-    vec3 blue = vec3(0.125, 0.165, 0.255), violet = vec3(0.185, 0.175, 0.255), ice = vec3(0.44, 0.52, 0.62);
+    vec3 blue = K * 0.42, violet = K * 0.40 + vec3(0.06, 0.012, 0.010), ice = mix(K, vec3(0.62, 0.66, 0.64), 0.45);
     vec3 amber = vec3(0.42, 0.29, 0.21), rose = vec3(0.30, 0.20, 0.20);
     vec3 c = mix(blue, violet, smoothstep(0.34, 0.70, w.x));
     c = mix(c, mix(rose, amber, smoothstep(0.3, 0.7, w.x)), W * 0.8);
     vec3 l = mix(ice, vec3(1.0, 0.72, 0.45), W * 0.8);
-    vec3 night = vec3(0.018, 0.019, 0.024) + c * body * (0.60 + 0.30 * E) + l * seam * (0.055 + 0.07 * E) + c * crown * 0.22;
+    vec3 night = vec3(0.018, 0.019, 0.024) + c * body * (0.62 + 0.26 * E) + l * seam * (0.028 + 0.05 * E) + c * crown * 0.05;
     vec3 paper = vec3(0.970, 0.971, 0.975);
-    vec3 tint = mix(mix(vec3(0.855, 0.885, 0.930), vec3(0.890, 0.880, 0.925), smoothstep(0.34, 0.70, w.x)), vec3(0.945, 0.905, 0.870), W * 0.8);
-    vec3 day = mix(paper, tint, clamp(body * 0.95 + crown * 0.35, 0.0, 1.0)) + seam * 0.06;
+    vec3 tint = mix(mix(vec3(0.80) + K * 0.205, vec3(0.835, 0.82, 0.83) + K * 0.165, smoothstep(0.34, 0.70, w.x)), vec3(0.945, 0.905, 0.870), W * 0.8);
+    vec3 day = mix(paper, tint, clamp(body * 0.75 + crown * 0.08, 0.0, 1.0)) + seam * 0.03;
     vec3 col = mix(day, night, D);
     col += (hash(P.xy + fract(T)) - 0.5) / 110.0;
     return vec4(col, 1.0);
@@ -46,12 +48,14 @@ export const orb = common + `vec4 draw(vec2 P) {
     float r = length(p) / edge, px = 3.0 / side, mask = 1.0 - smoothstep(1.0 - px, 1.0 + px, r);
     float z = sqrt(max(0.0, 1.0 - r * r));
     vec3 n = vec3(p / edge, z);
-    float s = F;
-    vec2 q = n.xy * 0.62;
+    // S is the storm: high while he thinks, low while a tool runs. It turns and folds the same soft ribbons.
+    float s = F, turn = (1.0 - r * r) * (0.10 + 0.85 * S) * sin(s * 0.6) + 0.10 * sin(s * 0.35);
+    vec2 q = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * n.xy * 0.62;
     vec2 w = vec2(soft(q * 1.5 + vec2(s, s * 0.4)), soft(q * 1.5 + vec2(-s * 0.5, s * 0.8) + 4.0));
-    float ribbon = n.y * 0.9 + n.x * 0.35 + (w.x - 0.5) * 2.0;
+    float fold = soft(q * 1.7 + (w - 0.5) * 1.3 + vec2(s * 0.7, -s * 0.9) + 11.0) - 0.5;
+    float ribbon = n.y * mix(0.9, 0.66, S) + n.x * 0.35 + (w.x - 0.5) * (2.0 + 0.5 * S) + fold * (0.35 + 0.65 * S);
     float b1 = exp(-sq((ribbon - 0.10) / 0.20)), b2 = exp(-sq((ribbon + 0.42) / 0.26)), b3 = exp(-sq((ribbon - 0.62) / 0.24));
-    vec3 blue = vec3(0.20, 0.27, 0.40), violet = vec3(0.31, 0.30, 0.42), ice = vec3(0.70, 0.78, 0.86);
+    vec3 blue = K * 0.66, violet = K * 0.62 + vec3(0.124, 0.052, 0.042), ice = mix(K, vec3(1.0, 1.06, 1.01), 0.57);
     vec3 amber = vec3(0.62, 0.42, 0.28), rose = vec3(0.50, 0.33, 0.31);
     vec3 A = mix(ice, vec3(0.93, 0.80, 0.68), W), B = mix(violet, rose, W), C = mix(blue, amber, W);
     vec3 ink = mix(vec3(0.035, 0.042, 0.058), vec3(0.065, 0.048, 0.042), W);
@@ -65,8 +69,10 @@ export const orb = common + `vec4 draw(vec2 P) {
     float under = pow(max(0.0, dot(n, normalize(vec3(0.35, 0.86, 0.30)))), 7.0);
     c += key * 0.34 + bloom * 0.17 + under * A * 0.30;
     c += (A * 0.26 + C * 0.30) * pulse * (0.25 + 0.75 * z);
+    // A whisper of film grain.
+    c += (hash(floor(P / max(1.0, side / 320.0)) + floor(fract(T * 0.02) * 600.0) * 1.37) - 0.5) * (0.018 + 0.055 * sqrt(clamp(c.g, 0.0, 1.0)));
     float ha = exp(-max(0.0, r - 1.0) * (4.2 - 1.7 * E)) * (1.0 - mask) * (1.0 - smoothstep(1.0, 1.42, length(p))) * (0.15 + 0.30 * E + 0.55 * pulse) * mix(0.55, 1.0, D);
-    vec3 hc = mix(mix(vec3(0.42, 0.50, 0.64), vec3(0.60, 0.72, 0.92), E), amber, W);
+    vec3 hc = mix(mix(K * 0.62 + 0.25, K * 0.62 + vec3(0.41, 0.47, 0.54), E), amber, W);
     return vec4(clamp(c, 0.0, 1.0) * mask + hc * ha, clamp(mask + ha, 0.0, 1.0));
 }` + close;
 

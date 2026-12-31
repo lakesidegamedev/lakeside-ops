@@ -34,12 +34,13 @@ class Window {
 
 export function workPane() {
   const kept = store.kept.pane ?? {}, body = h("div.work-body"), handle = h("div.work-handle", { "aria-hidden": "true" });
-  const tabs = segments(TABS, kept.tab ?? "code", (tab) => pane.show(tab));
+  // Andy's own screen is his owner's to watch.
+  const tabs = segments(TABS.filter(([id]) => id !== "screen" || !store.me || store.can.desktop), kept.tab ?? "code", (tab) => pane.show(tab));
   const node = h("section.work", { "aria-label": "Workspace", hidden: true }, handle, h("header.work-head", { "data-tauri-drag-region": true }, tabs, h("span.grow", { "data-tauri-drag-region": true }), plainIcon("x", "Close", () => pane.close(), 16)), body);
   const screens = {};
   const views = { preview: new Window("preview"), screen: new Window("screen") };
   let width = clamp(kept.width ?? Math.round(innerWidth * 0.42), LEAST, 1400);
-  const fit = () => { const side = innerWidth > 980 && !document.documentElement.classList.contains("no-side") ? 286 : 0; node.style.width = Math.max(LEAST, Math.min(width, innerWidth - side - 380)) + "px"; };
+  const fit = () => { const side = document.querySelector(".side")?.offsetWidth ?? 0; node.style.width = Math.max(LEAST, Math.min(width, innerWidth - side - 380)) + "px"; };
   fit();
   addEventListener("resize", fit);
   handle.onpointerdown = (event) => {

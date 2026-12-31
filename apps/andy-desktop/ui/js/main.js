@@ -2,6 +2,7 @@
 import { call } from "#native";
 import { h, say } from "./dom.js";
 import { icon } from "./icons.js";
+import { board } from "./board.js";
 import { Chat, linkedSheet } from "./chat.js";
 import { home } from "./home.js";
 import { Light } from "./light.js";
@@ -10,11 +11,13 @@ import { closeSheets, menu, onSheets, picked, round, shimmer, showToast, topShee
 import { modelName } from "./models.js";
 import { modelSheet } from "./picker.js";
 import { palette } from "./palette.js";
+import { canShare, faces, peopleSheet, roleName } from "./people.js";
 import { renameSheet } from "./rename.js";
 import { applyLook, applyZoom, connectScreen, localToolsSheet, settingsSheet } from "./sheets.js";
+import { rail } from "./rail.js";
 import { sidebar } from "./side.js";
-import { archive, begin, fork, goHome, goTo, load, moving, on, openThread, pendingApprovals, refresh, runOf, setLocal, shout, startChat, stop, store, tell, thread, toast } from "./store.js";
-import { doing } from "./text.js";
+import { archive, begin, fork, goHome, goTo, guestIn, load, moving, on, openThread, refresh, runOf, setLocal, shout, startChat, stop, store, tell, thread, toast, waitingCount, waitingWords, watchShared } from "./store.js";
+import { doing, storm } from "./text.js";
 import { dashboard } from "./widgets.js";
 import { workPane } from "./work.js";
 
@@ -31,7 +34,9 @@ const mac = boot.platform === "macos";
 const controls = !mac && h("div.window-controls", null, [["minimize", "minus", "Minimize"], ["maximize", "stop", "Maximize"], ["close", "x", "Close"]].map(([what, sign, label]) => h("button", { "data-what": what, "aria-label": label, title: label, onclick: () => call("window_do", { what }) }, icon(sign, what === "maximize" ? 11 : 15, what === "maximize" ? 2 : 1.6))));
 const frame = h("div.frame");
 document.body.append(veil.canvas, frame, ...(controls ? [controls] : []));
-const breathe = () => { const going = store.boot.paired && moving().length > 0; veil.set({ energy: going ? 0.25 : 0, warm: pendingApprovals().length ? 0.12 : 0, alive: true, working: false }); };
+// The light sits behind the conversation, wherever the panes leave it.
+new ResizeObserver(() => { const box = stage.getBoundingClientRect(), whole = innerWidth || 1; veil.aim = [(box.left + box.width / 2) / whole, box.width / 2 / whole]; veil.wake(); }).observe(stage);
+const breathe = () => { const going = store.boot.paired && moving().length > 0; veil.set({ energy: going ? 0.25 : 0, warm: waitingCount() ? 0.12 : 0, alive: true, working: false }); };
 
 // The strip along the top -----------------------------------------------------------------------
 
@@ -39,24 +44,31 @@ const orb = new Light("orb", { className: "small-orb" }), title = h("b.clip"), s
 const nameplate = h("button.nameplate.glass", { onclick: threadActions, "aria-label": "Conversation options" }, h("span.plate-orb", null, orb.canvas), h("span.plate-words", null, title, status), icon("chevron-down", 13, 2.2));
 const heading = h("h1.page-title", { "data-tauri-drag-region": true });
 const paneButton = round("pane", "Workspace", () => pane.toggle(), { size: 17 }), sideButton = round("sidebar", "Sidebar", () => flipSide(), { size: 17 });
-const strip = h("header.strip", { "data-tauri-drag-region": true }, sideButton, nameplate, heading, h("span.grow", { "data-tauri-drag-region": true }), paneButton);
+const shareButton = h("button.share.glass", { "aria-label": "People in this chat", title: "People in this chat", hidden: true, onclick: () => peopleSheet(store.selected) });
+const strip = h("header.strip", { "data-tauri-drag-region": true }, sideButton, nameplate, heading, h("span.grow", { "data-tauri-drag-region": true }), shareButton, paneButton);
 
 function threadActions() {
   const item = thread(store.selected);
   if (!item) return;
   const local = item.local;
-  menu([["Model", modelSheet], ["Rename", () => renameSheet(item.id)], null, !local && ["New linked thread", () => linkedSheet(item.id)], !local && ["Branch with history", () => fork(item.id, item.title + " branch")], local && ["Studio tools", () => localToolsSheet(item.id, setLocal)], !local && ["Show his screen", () => pane.show("screen")], null, ["Archive", () => archive(item.id), { off: Boolean(runOf(item.id)) }]]);
+  if (guestIn(item)) return peopleSheet(item.id);
+  menu([(local || store.can.models) && ["Model", modelSheet], ["Rename", () => renameSheet(item.id)], store.can.people && canShare(item) && ["People", () => peopleSheet(item.id)], null,
+    !local && store.can.fork && ["New linked thread", () => linkedSheet(item.id)], !local && store.can.fork && ["Branch with history", () => fork(item.id, item.title + " branch")], local && ["Studio tools", () => localToolsSheet(item.id, setLocal)],
+    !local && store.can.desktop && ["Show his screen", () => pane.show("screen")], (local || store.can.fork || store.can.desktop) && null, ["Archive", () => archive(item.id), { off: Boolean(runOf(item.id)) }]]);
 }
 function plate() {
   const item = thread(store.selected), run = item && runOf(item.id);
   nameplate.hidden = !item;
   heading.hidden = Boolean(item) || store.page === "home";
-  say(heading, store.page === "dashboard" ? "Dashboard" : "");
+  say(heading, store.page === "dashboard" ? "Dashboard" : store.page === "board" ? "Workboard" : "");
+  const share = item && store.can.people && canShare(item), who = share ? (item.people ?? []).map((p) => p.id + p.name).join() : null;
+  shareButton.hidden = !share;
+  if (share && shareButton.dataset.who !== who) { shareButton.dataset.who = who; shareButton.replaceChildren(...[faces(item.id), icon("user-plus", 16), !who && "Share"].filter(Boolean)); }
   if (!item) return;
   say(title, item.title || "New conversation");
-  swap(status, run ? (run.status === "waiting" ? "Needs your answer" : doing(run)) : item.local ? `${modelName(item.local.model)}, on this computer` : item.model ? modelName(item.model) : "Ready");
+  swap(status, run ? (run.status === "waiting" ? waitingWords() : doing(run)) : item.local ? `${modelName(item.local.model)}, on this computer` : guestIn(item) ? `${item.from ? `Shared by ${item.from}, ` : ""}${roleName(item.yourRole).toLowerCase()}` : item.model ? modelName(item.model) : "Ready");
   status.classList.toggle("on", Boolean(run) && run.status !== "waiting");
-  orb.set({ energy: run ? (run.status === "waiting" ? 0.35 : 0.85) : 0.05, warm: run?.status === "waiting" ? 1 : 0, alive: true, working: Boolean(run) && run.status !== "waiting" });
+  orb.set({ storm: storm(run), energy: run ? (run.status === "waiting" ? 0.35 : 0.85) : 0.05, warm: run?.status === "waiting" ? 1 : 0, alive: true, working: Boolean(run) && run.status !== "waiting" });
 }
 function flipSide(open = !root.classList.contains("no-side") ? false : true) { root.classList.toggle("no-side", !open); store.kept.sidebar = open; call("keep", { name: "sidebar", value: open }).catch(() => {}); }
 
@@ -71,6 +83,7 @@ function show() {
   const old = shown;
   if (store.page === "chat" && thread(store.selected)) shown = new Chat(store.selected);
   else if (store.page === "dashboard") { const grid = dashboard(); shown = { node: h("div.dashboard", null, grid.node), end: grid.end }; }
+  else if (store.page === "board") shown = board();
   else shown = home();
   page.append(shown.node);
   if (old) {
@@ -87,10 +100,11 @@ let counted = -1;
 function attention() {
   breathe();
   plate();
-  const count = pendingApprovals().length;
+  const count = waitingCount();
   if (count !== counted) call("attention", { count: (counted = count) }).catch(() => {});
 }
 on("runs", attention);
+on("board", attention);
 on("threads", plate);
 on("page", show);
 on("toast", showToast);
@@ -99,6 +113,8 @@ on("finished", ({ title, body }) => call("notify", { title, body }).catch(() => 
 on("open-pane", (tab) => pane.show(tab));
 on("local-tools", (id) => localToolsSheet(id, setLocal));
 on("signed-out", () => location.reload());
+// Windows takes the glass away from a window that fills the screen, which would leave a hole where the background was.
+on("window", ({ full, max }) => { root.classList.toggle("on-glass", Boolean(store.boot.glass) && !full && !max); root.classList.toggle("full", Boolean(full)); });
 on("quick", ({ text }) => { startChat(""); goHome(); import("./store.js").then(({ send }) => send(text, { to: null })); });
 onSheets(() => requestAnimationFrame(() => pane.place()));
 
@@ -111,6 +127,8 @@ on("menu", ({ id }) => { if (!picked(id) && ACTS[id] && store.boot.paired) { if 
 // The menu bar on a Mac already owns most of these keys.
 const KEYS = mac ? { b: "sidebar", ".": "stop" } : { n: "new", k: "palette", d: "dashboard", e: "code", l: "preview", o: "folder", ",": "settings", b: "sidebar", ".": "stop" };
 addEventListener("keydown", (event) => {
+  // The web view has a fullscreen of its own that leaves the window behind.
+  if (event.key === "F11") { event.preventDefault(); if (!event.repeat) call("window_do", { what: "fullscreen" }).catch(() => {}); return; }
   const held = mac ? event.metaKey : event.ctrlKey;
   if (!held || event.altKey || event.shiftKey || !store.boot.paired || event.defaultPrevented) return;
   const act = KEYS[event.key.toLowerCase()];
@@ -123,12 +141,13 @@ addEventListener("contextmenu", (event) => { if (!event.target.closest("textarea
 addEventListener("dragover", (event) => event.preventDefault());
 addEventListener("drop", (event) => event.preventDefault());
 
+setInterval(() => { if (!document.hidden) watchShared(); }, 4000);
 let looked = Date.now();
 setInterval(() => { if (Date.now() - looked >= (document.hidden ? 60_000 : 20_000)) { looked = Date.now(); refresh(); } }, 5000);
 addEventListener("focus", () => { if (Date.now() - looked > 4000) { looked = Date.now(); refresh(); } });
 
 function open() {
-  frame.replaceChildren(sidebar(palette), stage, pane.node);
+  frame.replaceChildren(sidebar(palette), stage, rail(), pane.node);
   stage.replaceChildren(page, strip);
   if (store.kept.sidebar === false) root.classList.add("no-side");
   show();
@@ -142,4 +161,4 @@ else { frame.replaceChildren(stage); connectScreen(open); }
 breathe();
 if (store.error) toast(store.error);
 // The window stays hidden until there is something in it.
-setTimeout(() => { call("ready").catch(() => {}); if (HARNESS) window.andy = { store, pane, goTo, openThread }; }, 0);
+setTimeout(() => { call("ready").catch(() => {}); if (HARNESS) window.andy = { store, pane, goTo, openThread, tell }; }, 0);

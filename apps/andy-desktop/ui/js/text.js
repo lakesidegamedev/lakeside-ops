@@ -270,6 +270,8 @@ export function finished(label, failed) {
 }
 
 /** Steps that say nothing once they are over. */
+/** How wild his ball is: full while he thinks, mild while a tool runs, calm otherwise. */
+export const storm = (run) => (!run || !["queued", "running"].includes(run.status) ? 0 : (run.progress ?? []).some((s) => s.state === "running" && s.kind !== "update" && !filler(s.label)) ? 0.3 : 1);
 export const filler = (label) => label === "Thinking" || label === "Working on it";
 
 /** Finished steps as they are read: repeats in a row become one line. */

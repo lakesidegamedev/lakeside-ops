@@ -18,7 +18,7 @@ export const level = (id) => LEVELS.find((l) => l.id === id) ?? null;
 
 export const store = {
   boot: null, me: null, can: {}, threads: [], runs: [], messages: new Map(), drafts: new Map(), queued: new Map(),
-  widgets: [], widgetsLoaded: false, refreshing: new Set(), alerts: [], commands: [], providers: [], levels: [],
+  board: null, boardMissing: false, widgets: [], widgetsLoaded: false, refreshing: new Set(), alerts: [], commands: [], providers: [], levels: [],
   local: [], selected: null, page: "home", options: { model: null, effort: null, fullAccess: false },
   offline: false, returned: false, error: null, kept: {}, cache: {}, photos: new Map()
 };
@@ -77,6 +77,17 @@ export const chosenEffort = () => { const t = current(); return t ? level(t.effo
 export const chosenModel = () => { const t = current(); return t ? t.model ?? null : store.options.model; };
 export const fullAccess = () => current()?.fullAccess ?? store.options.fullAccess;
 export const modelOf = (run) => run.route?.model ?? thread(run.threadId)?.model ?? store.levels.find((l) => l.id === run.route?.level)?.model ?? null;
+/** A chat somebody shared with you, and what you may do in it. */
+export const guestIn = (item) => Boolean(item?.yourRole) && item.yourRole !== "owner";
+export const readOnly = (item) => item?.yourRole === "read";
+/** Whose request a run is answering, when it is not yours. Nobody but the owner of a chat can steer or stop it then. */
+export const askedBy = (run) => {
+  const who = run && messagesOf(run.threadId).find((m) => m.role === "owner" && m.runId === run.id)?.author;
+  return who && who !== store.me?.owner?.displayName ? who : null;
+};
+/** Only Andy's owner decides, so for anyone else a waiting run is waiting for them. */
+export const isOwner = () => (store.me?.tier ?? "owner") === "owner";
+export const waitingWords = () => (isOwner() ? "Needs your answer" : "Waiting for approval");
 export const deciding = (run) => !run.route && !run.local && (run.status === "queued" || run.status === "running") && run.id.startsWith("run_pending_");
 
 let serial = 0;
@@ -150,17 +161,21 @@ function remember() {
 }
 
 export async function load() {
-  const [me] = await Promise.allSettled([api("GET", "/me"), overview(), loadAlerts(), loadCommands(), loadModels()]);
+  const known = Boolean(store.me), extras = () => Promise.allSettled([loadAlerts(), loadCommands(), loadModels()]);
+  const [me] = await Promise.allSettled([api("GET", "/me"), overview(), known && extras()]);
   if (me.status === "fulfilled") {
     store.me = me.value;
     store.can = me.value.capabilities ?? {};
     tell("me", "threads");
+    if (!known) extras();
     if (store.can.dashboard) loadWidgets();
+    // Someone else's computer has the Workboard and nothing else.
+    if (guest()) { goTo("board"); store.offline = false; store.error = null; tell("notice"); }
   } else if (me.reason?.status !== 401) fail(me.reason);
   if (store.selected) loadMessages(store.selected);
 }
 
-async function overview() {
+async function overview(quiet = false) {
   try {
     const [threads, runs] = await Promise.all([api("GET", "/threads", { query: { limit: 50 } }), api("GET", "/runs", { query: { status: "recent", limit: 50 } })]);
     const mine = store.threads.filter((t) => t.local || t.id.startsWith("thr_pending_"));
@@ -170,9 +185,53 @@ async function overview() {
     if (open && !open.local && !fresh.some((t) => t.id === open.id) && !mine.includes(open)) fresh.push(open);
     store.threads = [...mine, ...fresh].sort(byNewest);
     takeRuns(runs.items ?? []);
+    joinShared();
     tell("threads", "runs");
     remember();
-  } catch (error) { fail(error); }
+    loadBoard();
+  } catch (error) { if (quiet) throw error; if (error?.status !== 404) fail(error); }
+}
+
+/** Runs in chats others shared are not in the list of your own, so the chat says which one is going. */
+async function joinShared() {
+  for (const item of store.threads) {
+    if (!guestIn(item) || !item.activeRunId || following.has(item.activeRunId)) continue;
+    try {
+      const run = await api("GET", "/runs/" + item.activeRunId);
+      if (item.id === store.selected) await loadMessages(item.id);
+      putRun(run);
+      if (isActive(run)) follow(run);
+    } catch { /* It ended while we looked. */ }
+  }
+}
+
+/** While a shared chat is open, what others write in it shows within seconds. */
+let watching = false;
+export async function watchShared() {
+  const item = current();
+  if (watching || !item?.shared || item.local || !store.boot?.paired || runOf(item.id)) return;
+  watching = true;
+  try {
+    const fresh = await api("GET", "/threads/" + item.id), moved = fresh.updatedAt !== item.updatedAt || fresh.activeRunId;
+    if (!moved) return;
+    putThread(fresh);
+    await loadMessages(item.id);
+    if (fresh.activeRunId && !following.has(fresh.activeRunId)) { const run = await api("GET", "/runs/" + fresh.activeRunId); putRun(run); if (isActive(run)) follow(run); }
+  } catch (error) {
+    // The person who shared it has taken it back.
+    if (error?.status === 404 && guestIn(item)) { drop(item.id); toast("That chat is no longer shared with you"); }
+  } finally { watching = false; }
+}
+function drop(id) { store.threads = store.threads.filter((t) => t.id !== id); if (store.selected === id) goHome(); tell("threads"); }
+
+export async function chatPeople(id, method = "GET", who = null, role = null) {
+  const value = await api(method, `/threads/${id}/people${who ? "/" + who : ""}`, role ? { body: { role } } : {}), item = thread(id);
+  if (item) putThread({ ...item, people: value.items, shared: value.items.length > 0 });
+  return value;
+}
+export async function leaveChat(id, me) {
+  await api("DELETE", `/threads/${id}/people/${me}`);
+  drop(id);
 }
 
 function takeRuns(items) {
@@ -193,14 +252,16 @@ function takeRuns(items) {
 export async function refresh() {
   if (!store.boot?.paired) return;
   try {
-    const runs = await api("GET", "/runs", { query: { status: "recent", limit: 50 } });
-    takeRuns(runs.items ?? []);
-  } catch { return; }
+    // Someone may have shared a chat since the last look.
+    if (store.can.people) await overview(true);
+    else { const runs = await api("GET", "/runs", { query: { status: "recent", limit: 50 } }); takeRuns(runs.items ?? []); loadBoard(); }
+  } catch { if (guest()) loadBoard(); return; }
   loadAlerts();
 }
 
-export async function loadCommands() { try { store.commands = (await api("GET", "/commands")).items ?? []; tell("commands"); } catch { /* The next visit tries again. */ } }
+export async function loadCommands() { if (!store.can.commands) return; try { store.commands = (await api("GET", "/commands")).items ?? []; tell("commands"); } catch { /* The next visit tries again. */ } }
 export async function loadModels() {
+  if (!store.can.models) return;
   try {
     const value = await api("GET", "/models");
     store.levels = (value.levels ?? []).map((l) => ({ id: l.id, model: l.model || value.current?.model }));
@@ -231,7 +292,7 @@ export async function loadMessages(id) {
 // Going places --------------------------------------------------------------------------------
 
 export function goHome(compose = false) { store.selected = null; store.page = "home"; tell("page"); if (compose) shout("compose"); }
-export function goTo(page) { store.selected = null; store.page = page; tell("page"); if (page === "dashboard") loadWidgets(); }
+export function goTo(page) { store.selected = null; store.page = page; tell("page"); if (page === "dashboard") loadWidgets(); if (page === "board") loadBoard(); }
 export function openThread(id) {
   if (!thread(id)) return;
   store.selected = id;
@@ -286,6 +347,7 @@ function hear(news) {
       tell("notice");
       return void load();
     case "signed-out": return shout("signed-out");
+    case "window": return shout("window", news);
     case "local": return onLocal(news);
     default: return shout(news.type, news);
   }
@@ -373,7 +435,7 @@ export async function send(words, { attachments = [], to = store.selected } = {}
   const text = words.trim();
   if (!text && !attachments.length) return;
   if (thread(to)?.local) return sendLocal(thread(to), text);
-  if (text.startsWith("/") && !attachments.length) return command(text, to);
+  if (text.startsWith("/") && !attachments.length && store.can.commands) return command(text, to);
   const model = chosenModel();
   if (model) keep("modelUse", counted(store.kept.modelUse, model));
   let id = to;
@@ -450,7 +512,7 @@ function rename(from, made) {
 export async function steer(words, threadId) {
   const run = runOf(threadId);
   if (!run) return send(words, { to: threadId });
-  if (!store.can.steer || run.local || run.id.startsWith("run_pending_")) return queue(threadId, words);
+  if (!store.can.steer || run.local || (guestIn(thread(threadId)) && askedBy(run)) || run.id.startsWith("run_pending_")) return queue(threadId, words);
   try { await api("POST", `/runs/${run.id}/steer`, { body: { text: words } }); toast("Andy has it"); }
   catch { if (runOf(threadId)) queue(threadId, words); else send(words, { to: threadId }); }
 }
@@ -559,6 +621,7 @@ export async function decide(approval, choice) {
   const run = runBy(approval.runId);
   try {
     const value = await call("decide", { id: approval.id, choice });
+    loadBoard();
     if (run) {
       run.approval = value.approval ?? { ...approval, status: choice === "reject" ? "rejected" : "approved" };
       if (run.status === "waiting") run.status = "running";
@@ -568,9 +631,28 @@ export async function decide(approval, choice) {
   } catch (error) { if (error?.status === 409) check(approval.runId); throw error; }
 }
 
+/** Everyone but the owner sees the Workboard only. */
+export const guest = () => Boolean(store.me) && !store.can.chat && Boolean(store.can.board);
+
+/** What waits for a decision here: the steps in chats, and whatever only the Workboard has. */
+export const waitingCount = () => new Set([...pendingApprovals().map((a) => a.id), ...(store.board?.decisions ?? []).filter((d) => d.canDecide).map((d) => d.id)]).size;
+export function takeBoard(value) {
+  store.board = value;
+  store.boardMissing = false;
+  tell("board");
+}
+export async function loadBoard() {
+  try {
+    const fresh = await api("GET", "/board");
+    if (JSON.stringify(fresh) !== JSON.stringify(store.board)) { store.board = fresh; store.boardMissing = false; tell("board"); }
+  } catch (error) { if (error?.status === 404 && !store.boardMissing) { store.boardMissing = true; tell("board"); } }
+}
+export const boardThread = (id) => api("GET", `/board/threads/${id}`);
+export async function startShared(body) { const made = await api("POST", "/board/threads", { body }); loadBoard(); return made; }
+
 const clearing = new Set();
 export async function loadAlerts() {
-  if (store.me?.alerts?.enabled === false) return;
+  if (store.me?.alerts?.enabled === false || !store.can.alerts) return;
   try {
     const items = ((await api("GET", "/alerts", { query: { status: "active", limit: 50 } })).items ?? []).filter((a) => !clearing.has(a.id));
     if (JSON.stringify(items) !== JSON.stringify(store.alerts)) { store.alerts = items; tell("alerts"); }

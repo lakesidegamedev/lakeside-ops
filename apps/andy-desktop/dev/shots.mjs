@@ -11,9 +11,9 @@ const cache = path.join(homedir(), ".cache/ms-playwright"), build = (await readd
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM ?? path.join(cache, build, "chrome-linux64/chrome"), args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 let bad = 0;
-async function shot(name, query, act = async () => {}, { width = 1280, height = 820, long = 0 } = {}) {
+async function shot(name, query, act = async () => {}, { width = 1280, height = 820, long = 0, as = "owner" } = {}) {
   if (only.length && !only.some((o) => name.startsWith(o))) return;
-  const fake = sample({ long }), url = await fake.start(), page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1.5 });
+  const fake = sample({ long, as }), url = await fake.start(), page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1.5 });
   page.on("console", (m) => { if (m.type() === "error") { bad++; console.log(name, "console:", m.text()); } });
   page.on("pageerror", (e) => { bad++; console.log(name, "error:", e.message); });
   await page.goto(`${url}/?${query}`);
@@ -50,5 +50,10 @@ await shot("person", "", async (p) => { await thread("thr_ring")(p); await p.cli
 await shot("code", "folder=1", async (p) => { await thread("thr_pages")(p); await p.keyboard.press("Control+e"); await pause(700); await p.click(".leaf.dir"); await pause(300); await p.click('[data-file="f1:src/party.js"]'); await pause(1200); }, { width: 1480, height: 900 });
 await shot("localhost", "", async (p) => { await p.keyboard.press("Control+l"); await pause(1000); }, { width: 1480, height: 900 });
 await shot("local-chat", "", async (p) => { await p.click(".effort"); await pause(300); await p.click(".jump"); await pause(700); await p.click('.choice-row:has-text("Llama 5 8B")'); await pause(500); await ask(p, "Where do you run?"); await pause(1300); });
+await shot("creator-home", "", async () => {}, { as: "creator" });
+await shot("creator-read", "", thread("thr_brief"), { as: "creator" });
+await shot("creator-shared", "", thread("thr_pages"), { as: "creator" });
+await shot("creator-settings", "", async (p) => { await p.keyboard.press("Control+,"); await pause(800); }, { as: "creator" });
+await shot("share", "look=light", async (p) => { await thread("thr_brief")(p); await p.click(".share"); await pause(500); await p.click('.member:has-text("Riley") .pill'); await pause(400); });
 await browser.close();
 if (bad) { console.log(bad + " problems"); process.exitCode = 1; }
