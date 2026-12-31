@@ -69,6 +69,8 @@ export const orb = common + `vec4 draw(vec2 P) {
     float under = pow(max(0.0, dot(n, normalize(vec3(0.35, 0.86, 0.30)))), 7.0);
     c += key * 0.34 + bloom * 0.17 + under * A * 0.30;
     c += (A * 0.26 + C * 0.30) * pulse * (0.25 + 0.75 * z);
+    // A whisper of grain, only noticed up close.
+    c += (hash(floor(P / max(1.0, side / 320.0)) + floor(fract(T * 0.02) * 600.0) * 1.37) - 0.5) * (0.011 + 0.033 * sqrt(clamp(c.g, 0.0, 1.0)));
     float ha = exp(-max(0.0, r - 1.0) * (4.2 - 1.7 * E)) * (1.0 - mask) * (1.0 - smoothstep(1.0, 1.42, length(p))) * (0.15 + 0.30 * E + 0.55 * pulse) * mix(0.55, 1.0, D);
     vec3 hc = mix(mix(K * 0.62 + 0.25, K * 0.62 + vec3(0.41, 0.47, 0.54), E), amber, W);
     return vec4(clamp(c, 0.0, 1.0) * mask + hc * ha, clamp(mask + ha, 0.0, 1.0));
