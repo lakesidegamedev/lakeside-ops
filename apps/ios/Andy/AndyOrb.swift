@@ -159,9 +159,10 @@ private struct AndyShaderView: UIViewRepresentable {
         view.enableSetNeedsDisplay = still
         view.isPaused = still
         if still {
-            renderer.settle()
-            view.setNeedsDisplay()
+            // Standing still, it is only drawn again when it would look different.
+            if renderer.settle() { view.setNeedsDisplay() }
         } else {
+            renderer.moves()
             view.preferredFramesPerSecond = framesPerSecond
         }
     }
@@ -183,9 +184,23 @@ private struct AndyShaderView: UIViewRepresentable {
 
         init(function: String) { self.function = function }
 
-        func settle() { current = target; storm = stormGoal; last = 0 }
+        private var drawn: [Double] = []
 
-        nonisolated func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+        func moves() { if !drawn.isEmpty { drawn = [] } }
+
+        /// True when what is on screen is out of date.
+        func settle() -> Bool {
+            current = target
+            storm = stormGoal
+            last = 0
+            let look = [Double(target.0), Double(target.1), Double(target.2), Double(stormGoal), offset, Double(scale), Double(tone.hashValue)]
+            defer { drawn = look }
+            return look != drawn
+        }
+
+        nonisolated func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+            MainActor.assumeIsolated { if view.isPaused { view.setNeedsDisplay() } }
+        }
 
         nonisolated func draw(in view: MTKView) {
             MainActor.assumeIsolated { render(view) }

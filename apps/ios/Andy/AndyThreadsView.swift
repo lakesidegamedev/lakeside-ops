@@ -68,6 +68,8 @@ final class AndyShelfKeeper: ObservableObject {
     private let store: AndyStore
     private let drawer: AndyDrawer
     private var stale = false
+    private var built = Date.distantPast
+    private var waiting: Task<Void, Never>?
     private var watchers: Set<AnyCancellable> = []
 
     init(store: AndyStore, drawer: AndyDrawer) {
@@ -94,6 +96,17 @@ final class AndyShelfKeeper: ObservableObject {
     func refresh() {
         stale = drawer.moving
         guard !stale else { return }
+        // Out of sight, every two seconds is often enough to be up to date the moment it slides in.
+        if !drawer.showing, Date().timeIntervalSince(built) < 2 {
+            guard waiting == nil else { return }
+            waiting = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                self?.waiting = nil
+                self?.refresh()
+            }
+            return
+        }
+        built = Date()
         let next = AndyThreadShelf.build(from: store)
         if next != shelf { shelf = next }
         if store.board != board { board = store.board }

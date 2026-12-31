@@ -169,9 +169,11 @@ struct AndyDrawerBehind: ViewModifier {
 /// Stops whatever moves by itself in a part of the screen that is covered.
 struct AndyDrawerRest: ViewModifier {
     @ObservedObject var drawer: AndyDrawer
+    /// Voice, the desktop or a sheet lies over it.
+    var covered = false
 
     func body(content: Content) -> some View {
-        content.environment(\.andyResting, drawer.open && !drawer.moving)
+        content.environment(\.andyResting, covered || (drawer.open && !drawer.moving))
     }
 }
 

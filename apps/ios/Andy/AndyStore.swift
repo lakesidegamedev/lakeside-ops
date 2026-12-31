@@ -257,6 +257,7 @@ final class AndyStore: ObservableObject {
         boardMissing = false
         threads = []
         messages = [:]
+        readBefore = []
         runs = []
         forgetNeeds()
         allowance = nil
@@ -602,6 +603,7 @@ final class AndyStore: ObservableObject {
         board = nil
         threads = []
         messages = [:]
+        readBefore = []
         runs = []
         forgetNeeds()
         allowance = nil
@@ -869,7 +871,7 @@ final class AndyStore: ObservableObject {
             for wait in [1.5, 5] {
                 try? await Task.sleep(for: .seconds(wait))
                 guard let self, let client = self.client, let value = try? await client.threads(limit: 50) else { return }
-                for thread in self.listed(value) { self.upsertThread(thread) }
+                self.upsertThreads(self.listed(value))
                 await self.refreshWatches()
                 await self.refreshRuns()
                 if let main = self.mainThread, self.selectedThreadID == main.id, threadID != main.id, self.activeRun(in: main.id) == nil {
@@ -907,6 +909,16 @@ final class AndyStore: ObservableObject {
             guard !Task.isCancelled else { return }
             self?.statusToast = nil
         }
+    }
+
+    /// Many at once: one sort and one redraw instead of one for each.
+    private func upsertThreads(_ fresh: [AndyThread]) {
+        var next = threads
+        for thread in fresh {
+            if let index = next.firstIndex(where: { $0.id == thread.id }) { next[index] = thread } else { next.append(thread) }
+        }
+        next.sort { $0.updatedAt > $1.updatedAt }
+        threads = next
     }
 
     private func upsertThread(_ thread: AndyThread) {
@@ -2666,13 +2678,16 @@ final class AndyStore: ObservableObject {
         }
     }
 
+    /// Conversations whose history was read since the app started.
+    private var readBefore: Set<String> = []
+
     private func loadMessages(_ threadID: String, reaching wanted: String? = nil) async {
         guard let client, !fixtureMode, !Self.isLocal(threadID) else { return }
         do {
             showCopy(of: threadID)
             var collected: [AndyMessage] = []
             var cursor: String? = nil
-            var whole = false
+            var whole = false, passing = false
             while collected.count < 300 || (collected.count < 4000 && wanted.map { id in !collected.contains { $0.id == id } } ?? false) {
                 let page = try await client.messages(threadID: threadID, before: cursor, limit: collected.isEmpty ? 40 : 100)
                 if cursor == nil { keep("m-" + threadID, page, from: client) }
@@ -2685,7 +2700,12 @@ final class AndyStore: ObservableObject {
                     break
                 }
                 cursor = next
+                // Read before in this session, the newest page is all that can be new, as long as it reaches what is here.
+                if wanted == nil, readBefore.contains(threadID), let first = collected.first, messages[threadID]?.contains(where: { $0.id == first.id }) == true { break }
+                // Somebody swiping past needs no more of it for now.
+                if wanted == nil, selectedThreadID != threadID { passing = true; break }
             }
+            if !passing { readBefore.insert(threadID) }
             if let existing = messages[threadID] {
                 // Words sent while this page was on its way are newer than anything on it.
                 let newest = collected.last?.at ?? .distantPast

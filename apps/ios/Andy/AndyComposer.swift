@@ -306,14 +306,17 @@ struct AndyComposer: View {
         picked = []
         Task {
             for item in items {
-                if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) { add(image) }
+                guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
+                // A photo from the camera is large enough to stop the whole app while it is made smaller.
+                let image = await Task.detached(priority: .userInitiated) { UIImage(data: data)?.andyScaled(to: 2048) }.value
+                if let image { add(image, ready: true) }
             }
         }
     }
 
-    private func add(_ image: UIImage) {
+    private func add(_ image: UIImage, ready: Bool = false) {
         guard photos.count < 4 else { return }
-        let photo = AndyAttachment(id: UUID(), preview: image.andyScaled(to: 2048))
+        let photo = AndyAttachment(id: UUID(), preview: ready ? image : image.andyScaled(to: 2048))
         photos.append(photo)
         upload(photo)
     }

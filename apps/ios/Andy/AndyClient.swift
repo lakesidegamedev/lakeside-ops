@@ -115,8 +115,14 @@ final class AndyAPIClient {
     /// a fresh connection when the old one turns out to be gone. Only requests
     /// the server recognises as the same one are repeated.
     private func load(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        // Only something being sent is worth finishing after the app is left. Reading happens again anyway.
+        guard request.httpMethod != "GET" else { return try await repeated(request) }
         let hold = await UIApplication.shared.beginBackgroundTask()
         defer { Task { @MainActor in UIApplication.shared.endBackgroundTask(hold) } }
+        return try await repeated(request)
+    }
+
+    private func repeated(_ request: URLRequest) async throws -> (Data, URLResponse) {
         do {
             return try await transport.data(for: request)
         } catch let error as URLError where error.code == .networkConnectionLost {
@@ -537,13 +543,16 @@ enum AndyWire {
     static func date(_ value: JSONValue) -> Date? {
         let text = value.string
         guard !text.isEmpty else { return nil }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: text) { return date }
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        return plain.date(from: text)
+        return fractional.date(from: text) ?? plain.date(from: text)
     }
+
+    // Making one of these is slow, and every streamed event carries a time. Reading with one is safe from any thread.
+    nonisolated(unsafe) private static let fractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    nonisolated(unsafe) private static let plain = ISO8601DateFormatter()
 
     static func desktopSession(_ value: JSONValue) -> AndyDesktopSession? {
         guard let raw = nonempty(value["url"]),

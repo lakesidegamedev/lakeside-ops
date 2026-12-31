@@ -59,7 +59,8 @@ struct AndyChatView: View {
                                 writing: messages.last.map { $0.role == .andy && $0.status == .streaming } ?? false,
                                 deciding: store.isDeciding(run),
                                 model: store.model(for: run),
-                                candidates: store.effortLevels.map(\.model)
+                                candidates: store.effortLevels.map(\.model),
+                                seen: pinned
                             ).transition(.opacity)
                         }
                         if let approval = run.approval, approval.status == .pending {
@@ -76,12 +77,14 @@ struct AndyChatView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
+                .coordinateSpace(.named(AndyPlaces.space))
+                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { store.places.height = $0 }
             }
             .modifier(AndyScrollWatch(
                 touching: { now in
                     scroll.touching = now
                     if now { followUps.show() } else { settle(proxy: proxy) }
-                    if !now { store.places.note(thread.id, messages: drawn, viewBottom: scroll.box, gap: scroll.gap) }
+                    if !now { store.places.note(thread.id, messages: drawn, viewBottom: scroll.box, gap: scroll.gap, top: scroll.end - store.places.height) }
                 }
             ))
             .modifier(AndyReturnToPlace(threadID: thread.id, messages: drawn, proxy: proxy, pinned: $pinned))
@@ -489,6 +492,7 @@ struct AndyWorking: View {
     var deciding = false
     var model: String?
     var candidates: [String] = []
+    var seen = true
 
     private var label: String {
         let busy = run.progress.contains { $0.state == .running && !AndyStepWords.isFiller($0.label) }
@@ -500,7 +504,7 @@ struct AndyWorking: View {
 
     var body: some View {
         HStack(spacing: thinking ? 4 : 2) {
-            AndyThinkingBall(size: thinking ? 96 : 42, storm: thinking ? run.storm : 0.2, energy: run.status == .stopping ? 0.1 : thinking ? 0.9 : 0.4)
+            AndyThinkingBall(size: thinking ? 96 : 42, storm: thinking ? run.storm : 0.2, energy: run.status == .stopping ? 0.1 : thinking ? 0.9 : 0.4, alive: seen)
                 .padding(.leading, thinking ? -14 : -6)
                 .padding(.vertical, thinking ? -10 : -4)
             VStack(alignment: .leading, spacing: 5) {
@@ -528,10 +532,12 @@ struct AndyThinkingBall: View {
     let size: CGFloat
     let storm: Double
     let energy: Double
+    /// Out of sight it stands still.
+    var alive = true
     private static let drawn: CGFloat = 96
 
     var body: some View {
-        AndyOrb(size: Self.drawn, energy: energy, storm: storm)
+        AndyOrb(size: Self.drawn, energy: energy, storm: storm, alive: alive)
             .scaleEffect(size / Self.drawn)
             .frame(width: size, height: size)
     }

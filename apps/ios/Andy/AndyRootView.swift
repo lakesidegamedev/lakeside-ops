@@ -97,7 +97,7 @@ struct AndyRootView: View {
         }
         .animation(AndyMotion.arrive, value: store.selectedThreadID)
         .modifier(AndyDrawerBehind(track: drawer.track))
-        .modifier(AndyDrawerRest(drawer: drawer))
+        .modifier(AndyDrawerRest(drawer: drawer, covered: (voice.active && !voice.docked) || (store.panel != nil && store.panel != .threads)))
         .accessibilityHidden(store.panel == .threads)
         .onChange(of: store.selectedThreadID) { _, now in
             if now != nil { drawer.bloom.open() }
