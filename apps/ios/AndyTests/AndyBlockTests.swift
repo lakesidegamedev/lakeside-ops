@@ -135,4 +135,15 @@ final class AndyBlockTests: XCTestCase {
         while waiting > 0 { waiting -= AndyPace.step(waiting: waiting); frames += 1 }
         XCTAssertLessThan(frames, 45)
     }
+
+    /// Reading a reply part by part gives what reading all of it gives.
+    func testAReplyReadAsItArrivesMatchesOneReadWhole() {
+        let text = "One.\n\n> first\n\n> second\n\n```swift\na\n\nb\n```\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n- x\n\nLast words\n\n"
+        // With the end closed nothing is pending, so both ways must agree.
+        XCTAssertEqual(AndyBlockParser.parse(text, streaming: true), AndyBlockParser.parse(text))
+        XCTAssertEqual(AndyBlockParser.parse(text, streaming: true).count, 6)
+        let cut = "One.\n\n```swift\na\n\nb"
+        XCTAssertEqual(AndyBlockParser.parse(cut, streaming: true), [.paragraph("One."), .code("a\n\nb", language: "swift")])
+        XCTAssertEqual(String(cut[..<AndyBlockParser.settled(cut)]), "One.\n\n")
+    }
 }

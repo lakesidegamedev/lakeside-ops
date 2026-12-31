@@ -166,8 +166,29 @@ enum AndyBlockParser {
 
     /// A finished reply is read once, however often it is redrawn.
     static func parse(_ text: String, streaming: Bool = false) -> [AndyBlock] {
-        if streaming { return read(text, streaming: true) }
-        return finished.value(for: text) { read(text, streaming: false) }
+        guard streaming else { return finished.value(for: text) { AndyThreadOffer.numbered(read(text, streaming: false)) } }
+        let split = settled(text)
+        guard split > text.startIndex else { return AndyThreadOffer.numbered(read(text, streaming: true)) }
+        let head = String(text[..<split])
+        let known = arriving.value(for: head) { read(head, streaming: true) }
+        // Lines of one quote can have an empty line between them, so a quote is never settled.
+        if case .quote? = known.last { return AndyThreadOffer.numbered(read(text, streaming: true)) }
+        return AndyThreadOffer.numbered(known + read(String(text[split...]), streaming: true))
+    }
+
+    /// The part of an unfinished reply that can no longer change, read once.
+    private static let arriving = AndyMemo<[AndyBlock]>(limit: 8)
+
+    /// Where that part ends: just past the last empty line outside a code block.
+    static func settled(_ text: String) -> String.Index {
+        var safe = text.startIndex, start = text.startIndex, fenced = false
+        while let end = text[start...].firstIndex(of: "\n") {
+            let line = text[start..<end].drop { $0 == " " || $0 == "\t" }
+            if line.hasPrefix("```") { fenced.toggle() }
+            start = text.index(after: end)
+            if line.isEmpty, !fenced { safe = start }
+        }
+        return safe
     }
 
     private static func read(_ text: String, streaming: Bool) -> [AndyBlock] {
@@ -249,7 +270,7 @@ enum AndyBlockParser {
                 out.append(fenced(fence, language: language))
             }
         }
-        return AndyThreadOffer.numbered(out)
+        return out
     }
 
     private static func fenced(_ lines: [String], language: String) -> AndyBlock {
