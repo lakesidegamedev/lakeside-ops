@@ -1,0 +1,152 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow"><title>Lakeside Media</title>
+<style>
+:root{color-scheme:dark;--bg:#101215;--card:#191c21;--lift:#22262d;--line:#2c313a;--ink:#f0f2f5;--soft:#a3abb8;--accent:#8fb8ff;--tiktok:#338ced;--instagram:#e76624;--youtube:#00a888;--bad:#eb6263}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}button{cursor:pointer}a{color:var(--accent)}
+header{position:sticky;top:0;z-index:5;background:#101215f2;backdrop-filter:blur(12px);border-bottom:1px solid var(--line);display:flex;gap:18px;align-items:center;padding:10px 22px;padding-top:max(10px,env(safe-area-inset-top))}
+header b{font-size:16px;white-space:nowrap}nav{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none}nav button{background:none;border:0;padding:8px 13px;border-radius:9px;color:var(--soft)}nav button[aria-current]{background:var(--lift);color:var(--ink)}
+#fresh{margin-left:auto;color:var(--soft);font-size:13px;white-space:nowrap}main{max-width:1360px;margin:0 auto;padding:22px 22px 90px}
+h1{font-size:24px;line-height:1.2;margin:0 0 4px;font-weight:650}h2{font-size:17px;margin:0 0 12px;font-weight:620}.sub{color:var(--soft);margin:0 0 18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}.grid{display:grid;gap:14px}.three{grid-template-columns:repeat(3,1fr)}.two{grid-template-columns:repeat(2,1fr)}
+.tile span{color:var(--soft)}.tile strong{display:block;font-size:30px;line-height:1.2;font-weight:640}.tile small{color:var(--soft)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;flex:none}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 16px}.gap{margin-top:14px}
+.pill{border:1px solid var(--line);background:none;border-radius:99px;padding:6px 13px;color:var(--soft);display:inline-flex;align-items:center}.pill[aria-pressed=true]{background:var(--lift);color:var(--ink);border-color:#46505f}
+input[type=search],select{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px;min-width:0}input[type=search]{flex:1;min-width:180px;max-width:360px}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.cal>i{font-style:normal;color:var(--soft);font-size:13px;padding:0 6px}.day{background:var(--card);border:1px solid var(--line);border-radius:11px;min-height:118px;padding:7px}.day.off{opacity:.38}.day.now{border-color:var(--accent)}.day>b{font-size:13px;font-weight:560;color:var(--soft)}.day.now>b{color:var(--accent)}
+.ev{display:flex;align-items:center;width:100%;text-align:left;background:var(--lift);border:0;border-radius:7px;padding:4px 7px;margin-top:4px;font-size:12.5px;line-height:1.3}.ev span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ev.out{background:none;color:var(--soft)}.ev:hover,.item:hover{background:#2c323c}
+.item{display:flex;gap:13px;align-items:center;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);padding:11px 6px;border-radius:8px}.item:first-of-type{border-top:0}.item img,.blank{width:44px;height:78px;object-fit:cover;border-radius:7px;background:var(--lift);flex:none}.item div{min-width:0;flex:1}.item p{margin:0;color:var(--soft);font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.item .n{flex:none;text-align:right;font-variant-numeric:tabular-nums}.item .n small{display:block;color:var(--soft)}
+.reels{display:grid;align-items:start;grid-template-columns:repeat(auto-fill,minmax(178px,1fr));gap:18px 14px}.reel{background:none;border:0;padding:0;text-align:left;position:relative}.reel .pic{position:relative;aspect-ratio:9/16;border-radius:13px;overflow:hidden;background:var(--lift)}.reel img,.reel video{width:100%;height:100%;object-fit:cover;display:block}.reel video{position:absolute;inset:0}.reel:hover .pic{outline:2px solid #56616f}
+.reel b{display:block;margin:9px 0 2px;line-height:1.3;font-weight:600}.reel small{color:var(--soft);display:flex;align-items:center;gap:3px;flex-wrap:wrap}.reel .dot{margin-right:3px}.reel .views{position:absolute;left:9px;bottom:9px;background:#000a;border-radius:7px;padding:2px 8px;font-size:13px}
+svg text{fill:var(--soft);font-size:12px}.chart{position:relative}.bar:hover,.bar:focus{filter:brightness(1.25);outline:none}#tip{position:fixed;z-index:20;pointer-events:none;background:#2b3039;border:1px solid #414957;border-radius:9px;padding:8px 11px;font-size:13px;max-width:260px;display:none;white-space:pre-line}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th{color:var(--soft);font-weight:500;text-align:right;font-size:13px;white-space:nowrap}th button{background:none;border:0;padding:0;color:inherit}td,th{padding:9px 8px;border-top:1px solid var(--line)}tr:first-child th{border-top:0}td{text-align:right}td:first-child,th:first-child{text-align:left;max-width:360px}td:first-child button{background:none;border:0;padding:0;text-align:left;display:flex;align-items:center}.scroll{overflow-x:auto}
+dialog{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:18px;padding:0;width:min(980px,calc(100vw - 24px));max-height:calc(100dvh - 32px)}dialog::backdrop{background:#000b}.sheet{display:grid;grid-template-columns:320px 1fr;gap:24px;padding:22px}.sheet video{width:100%;border-radius:12px;background:#000;aspect-ratio:9/16}.close{position:absolute;right:12px;top:12px;background:var(--lift);border:0;border-radius:99px;width:36px;height:36px;z-index:2}
+.words{white-space:pre-wrap;background:var(--bg);border-radius:11px;padding:12px 14px;margin:6px 0 8px;overflow-wrap:anywhere}.btn{background:var(--lift);border:1px solid #3a414d;border-radius:9px;padding:7px 13px;text-decoration:none;color:var(--ink);display:inline-block}.said{border-top:1px solid var(--line);padding:13px 0 4px}.said>p{margin:0}.soft{color:var(--soft)}.warn{color:#ffb3b3}
+@media(max-width:760px){header{gap:10px;padding-left:14px;padding-right:14px;flex-wrap:wrap}#fresh{order:2}nav{order:3;width:100%}main{padding:16px 14px 90px}.three{grid-template-columns:1fr}.two{grid-template-columns:minmax(0,1fr)}.cal{display:none}.sheet{grid-template-columns:minmax(0,1fr);padding:16px}.sheet video{max-height:58vh}.reels{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style></head><body>
+<header><b>Lakeside Media</b><nav id="nav"></nav><span id="fresh"></span></header><main id="main"><p class="soft">Loading</p></main><dialog id="dlg"></dialog><div id="tip" role="status"></div>
+<script>
+"use strict";
+const PLACES = ["tiktok", "instagram", "youtube"], NAME = { tiktok: "TikTok", instagram: "Instagram", youtube: "YouTube" }, ZONE = "America/New_York", FILES = "/files/";
+const TABS = { home: "Overview", schedule: "Schedule", gallery: "Gallery", analytics: "Analytics" };
+let D, reels, view = { places: new Set(PLACES), month: null, find: "", state: "all", order: "new", days: 30, sort: "at" };
+const $ = (id) => document.getElementById(id);
+// Every word on the page goes in as text, never as markup.
+function el(tag, props = {}, ...kids) {
+  const svg = ["svg", "path", "rect", "line", "text", "g", "circle"].includes(tag), node = svg ? document.createElementNS("http://www.w3.org/2000/svg", tag) : document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) { if (v === undefined || v === false || v === null) continue; if (k.startsWith("on")) node.addEventListener(k.slice(2), v); else if (k === "class") node.setAttribute("class", v); else node.setAttribute(k, v === true ? "" : v); }
+  node.append(...kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false)); return node;
+}
+const fmt = (at, how) => new Intl.DateTimeFormat("en-US", { timeZone: ZONE, ...how }).format(new Date(at));
+const dayOf = (at) => new Intl.DateTimeFormat("en-CA", { timeZone: ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(at));
+const time = (at) => fmt(at, { hour: "numeric", minute: "2-digit" }), when = (at) => fmt(at, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const big = (n) => n >= 1e4 ? new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n) : Number(n || 0).toLocaleString("en-US");
+const dot = (place) => el("span", { class: "dot", style: `background:var(--${place})`, "aria-hidden": "true" });
+const titleOf = (p) => reels[p.reel]?.title || p.text.split("\n")[0].slice(0, 90) || "Post without words";
+const shown = () => D.posts.filter((p) => view.places.has(p.place)), sent = (l) => l.filter((p) => p.state === "sent"), waiting = (l) => l.filter((p) => p.state !== "sent");
+const src = (reel, key) => reel && reel[key] ? FILES + encodeURIComponent(reel[key]) : "";
+const pic = (reel) => src(reel, "cover") ? el("img", { src: src(reel, "cover"), alt: "", loading: "lazy" }) : el("span", { class: "blank" });
+const total = (l, k) => l.reduce((sum, p) => sum + (p.did[k] || 0), 0);
+function tip(event, text) { const t = $("tip"); if (!text) { t.style.display = "none"; return; } t.textContent = text; t.style.display = "block"; const box = event.currentTarget.getBoundingClientRect(), x = event.clientX || box.left + box.width / 2, y = event.clientY || box.top; t.style.left = Math.min(x + 14, innerWidth - t.offsetWidth - 10) + "px"; t.style.top = Math.max(8, y - t.offsetHeight - 12) + "px"; }
+const tips = (text) => ({ tabindex: "0", "aria-label": text, onpointermove: (e) => tip(e, text), onpointerleave: (e) => tip(e), onfocus: (e) => tip(e, text), onblur: (e) => tip(e) });
+function copy(text) { return el("button", { class: "btn", onclick: async (e) => { const b = e.currentTarget; try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; } catch { b.textContent = "Copying is blocked here"; } setTimeout(() => { b.textContent = "Copy"; }, 1500); } }, "Copy"); }
+
+function filters(...more) {
+  return el("div", { class: "row" }, PLACES.map((p) => el("button", { class: "pill", "aria-pressed": String(view.places.has(p)), onclick: () => { view.places.has(p) && view.places.size > 1 ? view.places.delete(p) : view.places.add(p); draw(); } }, dot(p), NAME[p])), more);
+}
+function item(p) {
+  const views = p.did.views;
+  return el("button", { class: "item", onclick: () => open(p.reel, p) }, pic(reels[p.reel]), el("div", {}, el("b", {}, titleOf(p)), el("p", {}, dot(p.place), NAME[p.place] + ", " + when(p.at) + (p.state === "error" ? ", did not go out" : p.state === "draft" ? ", draft" : ""))),
+    p.state === "sent" ? el("div", { class: "n" }, views === undefined ? el("small", {}, "Too new") : big(views), views === undefined ? null : el("small", {}, "views")) : null);
+}
+const list = (title, rows, none) => el("section", { class: "card" }, el("h2", {}, title), rows.length ? rows.map(item) : el("p", { class: "soft" }, none));
+
+function home() {
+  const all = D.posts, next = waiting(all).filter((p) => p.state !== "error" && new Date(p.at) > Date.now() - 6e5), week = sent(all).filter((p) => Date.now() - new Date(p.at) < 7 * 864e5), failed = all.filter((p) => p.state === "error");
+  const talk = sent(all).filter((p) => p.place !== "instagram" && D.comments[p.reel] && Date.now() - new Date(p.at) < 3 * 864e5).slice(-6).reverse();
+  return [el("h1", {}, next.length ? `${next.length} posts are lined up` : "Nothing is lined up"), el("p", { class: "sub" }, next.length ? `The next goes out ${when(next[0].at)}. The last is on ${fmt(next.at(-1).at, { month: "long", day: "numeric" })}. All times are New York.` : "All times are New York."),
+    el("div", { class: "grid three" }, PLACES.map((place) => { const mine = sent(all).filter((p) => p.place === place), best = [...mine].sort((a, b) => (b.did.views || 0) - (a.did.views || 0))[0], channel = D.channels.find((c) => c.place === place);
+      return el("div", { class: "card tile" }, el("span", {}, dot(place), channel?.link ? el("a", { href: channel.link, target: "_blank", rel: "noopener" }, NAME[place]) : NAME[place]), el("strong", {}, big(total(mine, "views"))), el("small", {}, `views on ${mine.length} posts` + (best?.did.views ? `. Best: ${titleOf(best)}, ${big(best.did.views)}` : "")), channel && !channel.connected ? el("p", { class: "warn" }, "Disconnected. Sign in to it again in Buffer.") : null); })),
+    failed.length ? el("div", { class: "gap" }, list("Did not go out", failed, "")) : null,
+    el("div", { class: "grid two gap" }, list("Going out next", next.slice(0, 8), "Nothing is waiting."), list("Best of the last 7 days", week.sort((a, b) => (b.did.views || 0) - (a.did.views || 0)).slice(0, 8), "Nothing went out this week.")),
+    talk.length ? el("section", { class: "card gap" }, el("h2", {}, "Comments to add by hand"), el("p", { class: "soft" }, "Instagram gets its first comment by itself. TikTok and YouTube do not allow that, so open the post and paste this."), talk.map((p) => el("div", { class: "said" }, el("p", {}, dot(p.place), NAME[p.place] + ": ", p.link ? el("a", { href: p.link, target: "_blank", rel: "noopener" }, titleOf(p)) : titleOf(p)), el("div", { class: "words" }, D.comments[p.reel]), copy(D.comments[p.reel])))) : null];
+}
+
+function schedule() {
+  const posts = shown(), today = dayOf(Date.now()); view.month ??= today.slice(0, 7);
+  const [y, m] = view.month.split("-").map(Number), first = new Date(Date.UTC(y, m - 1, 1)), start = new Date(first); start.setUTCDate(1 - first.getUTCDay());
+  const by = {}; for (const p of posts) (by[dayOf(p.at)] ??= []).push(p);
+  const step = (n) => () => { view.month = new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7); draw(); }, cells = [];
+  for (let i = 0; i < 42; i++) { const d = new Date(start); d.setUTCDate(start.getUTCDate() + i); const key = d.toISOString().slice(0, 10); if (i % 7 === 0 && i > 27 && !key.startsWith(view.month)) break;
+    cells.push(el("div", { class: "day" + (key.startsWith(view.month) ? "" : " off") + (key === today ? " now" : "") }, el("b", {}, String(d.getUTCDate())), (by[key] || []).map((p) => el("button", { class: "ev" + (p.state === "sent" ? " out" : ""), title: `${NAME[p.place]}, ${time(p.at)}: ${titleOf(p)}`, onclick: () => open(p.reel, p) }, dot(p.place), el("span", {}, `${time(p.at).replace(":00", "").replace(" AM", "a").replace(" PM", "p")} ${titleOf(p)}`))))); }
+  const inMonth = posts.filter((p) => dayOf(p.at).startsWith(view.month));
+  return [el("h1", {}, fmt(Date.UTC(y, m - 1, 15), { month: "long", year: "numeric" })), el("p", { class: "sub" }, `${sent(inMonth).length} out, ${waiting(inMonth).length} waiting. To move or reword a post, ask Andy.`),
+    filters(el("button", { class: "pill", onclick: step(-1) }, "Earlier"), el("button", { class: "pill", onclick: () => { view.month = null; draw(); } }, "Today"), el("button", { class: "pill", onclick: step(1) }, "Later")),
+    el("div", { class: "cal" }, ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => el("i", {}, d)), cells),
+    el("div", { class: "grid two gap" }, list("Waiting", waiting(inMonth), "Nothing is waiting this month."), list("Already out", sent(inMonth).reverse(), "Nothing went out this month."))];
+}
+
+function stateOf(r) { const mine = postsOf(r); return mine.some((p) => p.state === "sent") ? "posted" : mine.length ? "scheduled" : r.hold ? "hold" : r.full || r.video ? "ready" : "idea"; }
+const STATE = { all: "Everything", posted: "Posted", scheduled: "Scheduled", ready: "Not scheduled", hold: "On hold", idea: "Ideas" };
+function gallery() {
+  const words = view.find.toLowerCase().split(" ").filter(Boolean), views = (r) => total(postsOf(r), "views"), next = (r) => waiting(postsOf(r))[0]?.at || "9";
+  const found = D.reels.filter((r) => (view.state === "all" || stateOf(r) === view.state) && (view.places.size === 3 || postsOf(r).some((p) => view.places.has(p.place))) && words.every((w) => JSON.stringify([r.title, r.about, r.topic, r.tags, r.script]).toLowerCase().includes(w)));
+  if (view.order === "views") found.sort((a, b) => views(b) - views(a)); else if (view.order === "next") found.sort((a, b) => next(a) < next(b) ? -1 : 1); else found.reverse().sort((a, b) => !a.id - !b.id);
+  const pick = (key, all) => el("select", { "aria-label": key === "state" ? "Show" : "Order", onchange: (e) => { view[key] = e.target.value; draw(); } }, Object.entries(all).map(([v, n]) => el("option", { value: v, selected: view[key] === v }, n)));
+  const cards = el("div", { class: "reels" }, found.map((r) => { const state = stateOf(r), box = el("div", { class: "pic" }, src(r, "cover") ? el("img", { src: src(r, "cover"), alt: "", loading: "lazy" }) : null, views(r) ? el("span", { class: "views" }, big(views(r)) + " views") : null); let film;
+    return el("button", { class: "reel", onclick: () => open(r.id || r.title), onpointerenter: (e) => { if (e.pointerType !== "mouse" || !src(r, "video")) return; film = el("video", { src: src(r, "video"), loop: true, playsinline: true }); film.muted = true; box.append(film); film.play().catch(() => {}); }, onpointerleave: () => { film?.remove(); film = null; } },
+      box, el("b", {}, r.title), el("small", {}, [...new Set(postsOf(r).map((p) => p.place))].map(dot), STATE[state] + (state === "scheduled" ? " " + fmt(next(r), { month: "short", day: "numeric" }) : ""))); }));
+  const search = el("input", { type: "search", id: "find", placeholder: "Search titles, stories and scripts", value: view.find, oninput: (e) => { view.find = e.target.value; draw(); const again = $("find"); again.focus(); again.setSelectionRange(99, 99); } });
+  return [el("h1", {}, "Gallery"), el("p", { class: "sub" }, `${found.length} of ${D.reels.length} reels.`), filters(search, pick("state", STATE), pick("order", { new: "Newest first", views: "Most views", next: "Going out next" })), found.length ? cards : el("p", { class: "soft" }, "Nothing matches. Try fewer words.")];
+}
+
+const nice = (max) => { const p = 10 ** Math.floor(Math.log10(max || 1)); return [1, 2, 2.5, 5, 10].map((k) => k * p).find((k) => k >= max) || 10; };
+const near = (days) => Math.max(1, Math.ceil(days.length / (innerWidth < 760 ? 4 : 6)));
+const postsOf = (r) => r.id ? D.posts.filter((p) => p.reel === r.id) : [];
+function frame(days, top) { const W = innerWidth < 760 ? 330 : 620, H = 210, L = 44, B = 24, plot = W - L - 8; const y = (v) => 10 + (H - B - 10) * (1 - v / top);
+  return { W, H, L, B, plot, y, grid: [0, .5, 1].flatMap((k) => [el("line", { x1: L, x2: W - 8, y1: y(top * k), y2: y(top * k), stroke: "var(--line)" }), el("text", { x: L - 7, y: y(top * k) + 4, "text-anchor": "end" }, big(top * k))]), svg: (label, ...kids) => el("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img", "aria-label": label }, ...kids) }; }
+const short = (day) => fmt(day + "T17:00:00Z", { month: "short", day: "numeric" });
+function bars(place, posts, days) {
+  const sums = days.map((d) => posts.filter((p) => dayOf(p.at) === d)), top = nice(Math.max(...sums.map((l) => total(l, "views")))), f = frame(days, top), slot = f.plot / days.length, w = Math.min(24, Math.max(2, slot - 2));
+  return f.svg(`${NAME[place]} views by day posted`, f.grid, days.map((d, i) => { const v = total(sums[i], "views"), x = f.L + slot * i + (slot - w) / 2, h = f.y(0) - f.y(v), r = Math.min(4, h, w / 2); return [i % near(days) === 0 ? el("text", { x: x + w / 2, y: f.H - 6, "text-anchor": "middle" }, short(d)) : null,
+    v ? el("path", { class: "bar", fill: `var(--${place})`, d: `M${x} ${f.y(0)}v${-(h - r)}q0 ${-r} ${r} ${-r}h${w - 2 * r}q${r} 0 ${r} ${r}v${h - r}z`, ...tips(`${v.toLocaleString("en-US")} views\n${short(d)}, ${sums[i].length} ${sums[i].length === 1 ? "post" : "posts"}\n` + sums[i].map(titleOf).join("\n")) }) : null]; }));
+}
+function line(place, days) {
+  const v = days.map((d) => D.history[d].places[place]?.views || 0), low = Math.min(...v), top = nice(Math.max(...v)), f = frame(days, top), x = (i) => f.L + 6 + (f.plot - 60) * i / (days.length - 1);
+  return f.svg(`${NAME[place]} total views over time`, f.grid, el("path", { d: v.map((n, i) => `${i ? "L" : "M"}${x(i)} ${f.y(n)}`).join(""), fill: "none", stroke: `var(--${place})`, "stroke-width": 2, "stroke-linejoin": "round" }), days.map((d, i) => [i % near(days) === 0 ? el("text", { x: x(i), y: f.H - 6, "text-anchor": "middle" }, short(d)) : null, el("circle", { class: "bar", cx: x(i), cy: f.y(v[i]), r: i === days.length - 1 ? 4.5 : 3, fill: `var(--${place})`, stroke: "transparent", "stroke-width": 18, ...tips(`${v[i].toLocaleString("en-US")} views in total\n${short(d)}` + (i ? `\n${(v[i] - v[i - 1]).toLocaleString("en-US")} since the day before` : "")) })]), el("text", { x: x(days.length - 1) + 9, y: f.y(v.at(-1)) + 4, style: "fill:var(--ink)" }, big(v.at(-1))));
+}
+function analytics() {
+  const from = Date.now() - view.days * 864e5, posts = sent(shown()).filter((p) => new Date(p.at) >= from), places = PLACES.filter((p) => view.places.has(p));
+  const first = posts.length ? Math.max(from, new Date(posts[0].at)) : Date.now() - 6 * 864e5, days = []; for (let t = Math.min(first, Date.now() - 6 * 864e5); dayOf(t) <= dayOf(Date.now()); t += 864e5) days.push(dayOf(t));
+  const past = Object.keys(D.history).sort().filter((d) => d >= dayOf(from)), watch = posts.filter((p) => p.did.averageTimeWatched), COLS = { at: "Posted", views: "Views", averageTimeWatched: "Average watch", reactions: "Likes", comments: "Comments", shares: "Shares", saves: "Saves" };
+  const rows = [...posts].sort((a, b) => view.sort === "at" ? (a.at < b.at ? 1 : -1) : (b.did[view.sort] ?? -1) - (a.did[view.sort] ?? -1));
+  return [el("h1", {}, "Analytics"), el("p", { class: "sub" }, "Buffer refreshes the numbers about once a day."),
+    filters(el("select", { "aria-label": "Range", onchange: (e) => { view.days = Number(e.target.value); draw(); } }, [[7, "Last 7 days"], [30, "Last 30 days"], [90, "Last 90 days"], [365, "Last year"]].map(([n, t]) => el("option", { value: n, selected: view.days === n }, t)))),
+    el("div", { class: "grid three" }, [["Views", big(total(posts, "views")), `on ${posts.length} posts`], ["Average watch", watch.length ? (watch.reduce((s, p) => s + p.did.averageTimeWatched, 0) / watch.length).toFixed(1) + "s" : "None yet", "mean across TikTok and Instagram posts"], ["Likes, comments, shares and saves", big(["reactions", "comments", "shares", "saves"].reduce((s, k) => s + total(posts, k), 0)), "all together"]].map(([a, b, c]) => el("div", { class: "card tile" }, el("span", {}, a), el("strong", {}, b), el("small", {}, c)))),
+    el("div", { class: "grid two gap" }, places.map((p) => el("section", { class: "card chart" }, el("h2", {}, dot(p), `${NAME[p]}: views by day posted`), posts.some((o) => o.place === p) ? bars(p, posts.filter((o) => o.place === p), days) : el("p", { class: "soft" }, "Nothing went out in this time."))),
+      places.map((p) => el("section", { class: "card chart" }, el("h2", {}, dot(p), `${NAME[p]}: total views over time`), past.length > 1 ? line(p, past) : el("p", { class: "soft" }, `Daily tracking started ${short(past[0] || dayOf(Date.now()))}. The line appears after the second day.`)))),
+    el("section", { class: "card gap scroll" }, el("h2", {}, "Every post"), el("table", {}, el("tr", {}, el("th", {}, "Post"), Object.entries(COLS).map(([k, n]) => el("th", { "aria-sort": view.sort === k ? "descending" : "none" }, el("button", { onclick: () => { view.sort = k; draw(); } }, n + (view.sort === k ? " ↓" : ""))))),
+      rows.map((p) => el("tr", {}, el("td", {}, el("button", { onclick: () => open(p.reel, p) }, dot(p.place), titleOf(p))), Object.keys(COLS).map((k) => el("td", {}, k === "at" ? fmt(p.at, { month: "short", day: "numeric" }) : p.did[k] === undefined ? el("span", { class: "soft" }, "none") : k === "averageTimeWatched" ? p.did[k].toFixed(1) + "s" : p.did[k].toLocaleString("en-US")))))))];
+}
+
+function open(id, only) {
+  const r = reels[id] || D.reels.find((o) => o.title === id), posts = r && r.id ? D.posts.filter((p) => p.reel === r.id) : only ? [only] : [], box = $("dlg"), note = r && D.comments[r.id];
+  const side = el("div", {}, el("h1", {}, r ? r.title : titleOf(only)), r ? el("p", { class: "sub" }, r.about) : null, r?.hold ? el("p", { class: "warn" }, "On hold: " + r.hold) : null,
+    posts.map((p) => el("div", { class: "said" }, el("p", {}, dot(p.place), el("b", {}, NAME[p.place]), ` ${p.state === "sent" ? "went out" : p.state === "draft" ? "draft for" : p.state === "error" ? "failed" : "goes out"} ${when(p.at)}. `, p.link ? el("a", { href: p.link, target: "_blank", rel: "noopener" }, "Open the post") : null),
+      p.error ? el("p", { class: "warn" }, p.error) : null, Object.keys(p.did).length ? el("p", { class: "soft" }, [["views", "views"], ["reactions", "likes"], ["comments", "comments"], ["shares", "shares"], ["saves", "saves"]].filter(([k]) => p.did[k] !== undefined).map(([k, n]) => `${p.did[k].toLocaleString("en-US")} ${n}`).join(", ") + (p.did.averageTimeWatched ? `, ${p.did.averageTimeWatched.toFixed(1)}s average watch` : "")) : null,
+      el("div", { class: "words" }, p.text || "No words."), p.text ? copy(p.text) : null)),
+    note ? el("div", { class: "said" }, el("p", {}, el("b", {}, "First comment")), el("div", { class: "words" }, note), copy(note)) : null,
+    r?.script?.length ? el("details", { class: "said" }, el("summary", {}, "Script"), el("div", { class: "words" }, r.script.map(spoken).join("\n"))) : null, src(r, "full") ? el("p", {}, el("a", { class: "btn", href: src(r, "full"), download: "" }, "Download the full video")) : null);
+  box.replaceChildren(el("button", { class: "close", "aria-label": "Close", onclick: () => box.close() }, "✕"), el("div", { class: "sheet" }, el("div", {}, src(r, "video") ? el("video", { src: src(r, "video"), poster: src(r, "cover"), controls: true, playsinline: true, preload: "metadata" }) : el("p", { class: "soft" }, "No video in the library.")), side));
+  box.showModal(); box.scrollTop = 0;
+}
+// Scripts hold {shown|spoken}. Show the first.
+function spoken(lineText) { let out = "", at = 0; for (;;) { const a = lineText.indexOf("{", at), b = lineText.indexOf("}", a); if (a < 0 || b < 0) return out + lineText.slice(at); out += lineText.slice(at, a) + lineText.slice(a + 1, b).split("|")[0]; at = b + 1; } }
+$("dlg").addEventListener("click", (e) => { if (e.target === $("dlg")) $("dlg").close(); }); $("dlg").addEventListener("close", () => $("dlg").replaceChildren());
+const PAGES = { home, schedule, gallery, analytics }, tab = () => TABS[location.hash.slice(1)] ? location.hash.slice(1) : "home";
+function draw() { tip({}); $("nav").replaceChildren(...Object.entries(TABS).map(([k, n]) => el("button", { "aria-current": tab() === k ? "page" : undefined, onclick: () => { location.hash = k; } }, n))); $("main").replaceChildren(...PAGES[tab()]().flat().filter(Boolean)); const age = Math.round((Date.now() / 1000 - D.at) / 60); $("fresh").textContent = age > 90 ? `Last updated ${when(D.at * 1000)}` : `Updated ${age < 2 ? "just now" : age + " minutes ago"}`; }
+async function load() { const answer = await fetch("data.json", { cache: "no-store" }); if (answer.status === 401) { location.reload(); return; } if (!answer.ok) throw new Error(); D = await answer.json(); reels = Object.fromEntries(D.reels.filter((r) => r.id).map((r) => [r.id, r])); }
+addEventListener("hashchange", () => { draw(); scrollTo(0, 0); });
+load().then(draw).catch(() => { $("main").textContent = "The numbers did not load. Reload the page in a minute."; });
+setInterval(() => { if (!document.hidden && !$("dlg").open && document.activeElement?.id !== "find") load().then(draw).catch(() => {}); }, 300000);
+</script></body></html>

@@ -1,0 +1,33 @@
+# media.lakesidegames.net: the studio's reels, schedule and numbers. Installed by apps/media/deploy/install.sh.
+# Staff and creators sign in through ops. @REELS@ becomes the folder of finished reels.
+media.lakesidegames.net {
+	encode gzip
+	header {
+		X-Robots-Tag "noindex, nofollow"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		Strict-Transport-Security "max-age=31536000"
+		Content-Security-Policy "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		Cache-Control "private, no-cache"
+	}
+	route {
+		forward_auth 127.0.0.1:9788 {
+			uri /api/auth/media-check
+			@denied status 401
+			handle_response @denied {
+				@page header Accept *text/html*
+				redir @page https://ops.lakesidegames.net/auth/game?next=https://media.lakesidegames.net/ 302
+				respond "Sign in first" 401
+			}
+		}
+		handle_path /files/* {
+			root * /srv/ahd-public/@REELS@
+			file_server
+		}
+		handle {
+			root * /srv/lakeside-media
+			file_server
+		}
+	}
+}
