@@ -4,6 +4,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("GET", "/app/v1/me"),
     ("GET", "/app/v1/threads"),
     ("POST", "/app/v1/threads"),
+    ("PUT", "/app/v1/threads/order"),
     ("GET", "/app/v1/threads/:id"),
     ("PATCH", "/app/v1/threads/:id"),
     ("GET", "/app/v1/threads/:id/people"),

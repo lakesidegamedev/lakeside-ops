@@ -183,6 +183,8 @@ async function overview(quiet = false) {
     const [threads, runs] = await Promise.all([api("GET", "/threads", { query: { limit: 50 } }), api("GET", "/runs", { query: { status: "recent", limit: 50 } })]);
     const mine = store.threads.filter((t) => t.local || t.id.startsWith("thr_pending_"));
     const fresh = (threads.items ?? []).filter((t) => t.id !== STUDIO);
+    // A move still on its way to the server is newer than this list.
+    if (pinning) for (const one of fresh) one.pinned = thread(one.id)?.pinned ?? null;
     // One opened from a link or an older page stays until it is left.
     const open = current();
     if (open && !open.local && !fresh.some((t) => t.id === open.id) && !mine.includes(open)) fresh.push(open);
@@ -589,6 +591,21 @@ export async function fork(parentId, title, { history = true, prompt = null } = 
     openThread(value.thread.id);
     toast(`Opened ${value.thread.title}`);
   } catch (error) { fail(error); }
+}
+
+/** The conversations kept at the top, in order. The server holds the order, so every device shows the same one. */
+export const MAX_PINS = 12;
+export const pins = () => store.threads.filter((t) => !t.archived && !t.local && Number.isInteger(t.pinned)).sort((a, b) => a.pinned - b.pinned);
+let pinning = 0;
+const place = (ids) => { for (const one of store.threads) { const at = ids.indexOf(one.id); one.pinned = at < 0 ? null : at; } tell("threads"); };
+export async function pin(ids) {
+  if (ids.length > MAX_PINS) return toast(`You can pin up to ${MAX_PINS} chats`);
+  const before = pins().map((t) => t.id);
+  place(ids);
+  pinning += 1;
+  try { await api("PUT", "/threads/order", { body: { ids } }); }
+  catch (error) { place(before); fail(error); }
+  finally { pinning -= 1; }
 }
 
 export async function archive(id) {

@@ -91,6 +91,8 @@ final class AndyStore: ObservableObject {
         didSet { if outbox != oldValue, !fixtureMode { outboxFile?.save(outbox) } }
     }
     @AndyChanged private(set) var pins = AndyPins()
+    /// Changes to the pins still on their way to the server.
+    private var pinning = 0
     /// The conversation whose new name is being typed.
     @AndyChanged var renaming: AndyThread? = nil
     /// The message a search asked for, and the one lit up on arrival.
@@ -773,8 +775,37 @@ final class AndyStore: ObservableObject {
 
     func togglePin(_ threadID: String) {
         guard pins.toggle(threadID) else { return showToast("You can pin up to \(AndyPins.limit) chats") }
-        if !fixtureMode { pins.save() }
         AndyHaptics.light()
+        sharePins()
+    }
+
+    func movePin(_ threadID: String, by step: Int) {
+        pins.move(threadID, by: step)
+        AndyHaptics.light()
+        sharePins()
+    }
+
+    /// Saves the pins here and with the server. A list that was asked for before this must not undo it.
+    private func sharePins() {
+        guard !fixtureMode else { return }
+        pins.save()
+        guard capabilities.threadOrder, let client else { return }
+        let ids = pins.ids.filter { !Self.isLocal($0) }
+        pinning += 1
+        Task { [weak self] in
+            do { try await client.orderThreads(ids) } catch { self?.failLive(error) }
+            self?.pinning -= 1
+        }
+    }
+
+    /// Takes the order the server has. Pins from before it kept them go up once.
+    private func takePins(_ fetched: [AndyThread]) {
+        guard capabilities.threadOrder, pinning == 0 else { return }
+        let placed = AndyPins.placed(fetched)
+        if AndyPins.handOver(), placed.ids.isEmpty, !pins.ids.isEmpty { return sharePins() }
+        guard placed != pins else { return }
+        pins = placed
+        pins.save()
     }
 
     func renameThread(_ threadID: String, title: String) async {
@@ -873,8 +904,9 @@ final class AndyStore: ObservableObject {
         Task { [weak self] in
             for wait in [1.5, 5] {
                 try? await Task.sleep(for: .seconds(wait))
-                guard let self, let client = self.client, let value = try? await client.threads(limit: 50) else { return }
-                self.upsertThreads(self.listed(value))
+                guard let self, self.client != nil else { return }
+                // Andy may also have put chats away, so what is gone goes here too.
+                await self.refreshLiveOverview()
                 await self.refreshWatches()
                 await self.refreshRuns()
                 if let main = self.mainThread, self.selectedThreadID == main.id, threadID != main.id, self.activeRun(in: main.id) == nil {
@@ -894,7 +926,7 @@ final class AndyStore: ObservableObject {
     /// Chats worth one tap or one swipe from the header.
     func railThreads(current: String) -> [AndyThread] {
         let active = Set(threads.compactMap { activeRun(in: $0.id) == nil ? nil : $0.id })
-        railOrder = AndyRailOrder.ids(threads, current: current, active: active, held: railOrder)
+        railOrder = AndyRailOrder.ids(threads, current: current, active: active, held: railOrder, pinned: pins.ids)
         return railOrder.compactMap { id in threads.first { $0.id == id } }
     }
 
@@ -912,16 +944,6 @@ final class AndyStore: ObservableObject {
             guard !Task.isCancelled else { return }
             self?.statusToast = nil
         }
-    }
-
-    /// Many at once: one sort and one redraw instead of one for each.
-    private func upsertThreads(_ fresh: [AndyThread]) {
-        var next = threads
-        for thread in fresh {
-            if let index = next.firstIndex(where: { $0.id == thread.id }) { next[index] = thread } else { next.append(thread) }
-        }
-        next.sort { $0.updatedAt > $1.updatedAt }
-        threads = next
     }
 
     private func upsertThread(_ thread: AndyThread) {
@@ -2629,6 +2651,7 @@ final class AndyStore: ObservableObject {
             async let runsAnswer = client.runs(status: "recent", limit: 50)
             let (threadsValue, runsValue) = try await (threadsAnswer, runsAnswer)
             let fetched = listed(threadsValue)
+            takePins(fetched)
             // The list is only the newest ones. Pinned chats and the one on screen can be further back.
             let further = nonempty(threadsValue["nextCursor"]) == nil ? [] : keepers.subtracting(fetched.map(\.id))
             // Something typed while this loaded is not on the server's list yet.

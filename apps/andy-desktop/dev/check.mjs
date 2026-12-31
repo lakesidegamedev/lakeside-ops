@@ -263,6 +263,24 @@ await check("a creator gets chats and nothing that is the owner's", { as: "creat
   assert.deepEqual([...new Set(fake.seen.map((s) => s.path.split("/")[3]))].filter((k) => ["alerts", "commands", "models", "widgets"].includes(k)), []);
 });
 
+await check("pinned chats keep the order they were given, and the server is told", { side: true }, async (p, fake) => {
+  const kept = () => p.evaluate(() => window.andy.store.threads.filter((t) => t.pinned != null).sort((a, b) => a.pinned - b.pinned).map((t) => t.id));
+  const choose = async (id, words) => { await p.click(`.side [data-id="${id}"]`, { button: "right" }); await p.evaluate((title) => { const id = window.lastMenu.find((m) => m.title === title).id; window.hear({ type: "menu", id }); }, words); await pause(350); };
+  await choose("thr_pages", "Pin to top");
+  await choose("thr_ring", "Pin to top");
+  assert.deepEqual(await kept(), ["thr_ring", "thr_pages"]);
+  assert.equal(await p.locator('.side-head:has-text("Pinned")').count(), 1);
+  await choose("thr_ring", "Move down");
+  assert.deepEqual(await kept(), ["thr_pages", "thr_ring"]);
+  await p.dragAndDrop('.side [data-id="thr_ring"]', '.side [data-id="thr_pages"]', { targetPosition: { x: 40, y: 4 } });
+  await pause(350);
+  assert.deepEqual(await kept(), ["thr_ring", "thr_pages"]);
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-pins.png") });
+  await choose("thr_ring", "Unpin");
+  assert.deepEqual(await kept(), ["thr_pages"]);
+  assert.equal(fake.seen.filter((s) => s.path.endsWith("/threads/order")).length, 5);
+});
+
 // What it costs -----------------------------------------------------------------------------------
 async function cost(name, options, before, during, ms) {
   if (!mine()) return;

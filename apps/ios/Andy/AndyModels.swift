@@ -29,6 +29,8 @@ struct AndyCapabilities: Equatable {
     var desktop = false
     var goals = false
     var fork = false
+    /// The server keeps which chats are on top, so every device shows the same ones.
+    var threadOrder = false
 
     static let everything = AndyCapabilities(speech: true, fullAccess: true, attachments: true, steer: true, dashboard: true, playerMessages: true, watches: true, search: true, board: true, commands: true, models: true, desktop: true, goals: true, fork: true)
 }
@@ -184,6 +186,8 @@ struct AndyThread: Identifiable, Equatable {
     var main = false
     /// The offer this side thread was started from.
     var card: String? = nil
+    /// Its place among the pinned chats.
+    var pinned: Int? = nil
 }
 
 enum AndyStepState: Equatable {

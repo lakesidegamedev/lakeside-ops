@@ -4,14 +4,15 @@ import SwiftUI
 enum AndyRailOrder {
     static let recent = 7
 
-    /// The main chat first, then what Andy is working on, then the ones used last. `held` is the order already on
+    /// The main chat first, then the pinned ones in their order, then what Andy is working on, then the ones used last. `held` is the order already on
     /// screen: a chat never changes place under a finger, and a new one joins at the end.
-    static func ids(_ threads: [AndyThread], current: String, active: Set<String>, held: [String]) -> [String] {
+    static func ids(_ threads: [AndyThread], current: String, active: Set<String>, held: [String], pinned: [String] = []) -> [String] {
         let open = threads.filter { !$0.archived || $0.id == current }
         let latest = open.sorted { $0.updatedAt > $1.updatedAt }.prefix(recent).map(\.id)
         let wanted = open.filter { $0.main || $0.id == current || active.contains($0.id) }.map(\.id)
         let member = Set(latest).union(wanted)
-        let mains = open.filter(\.main).map(\.id)
+        let known = Set(open.map(\.id)), main = open.filter(\.main).map(\.id)
+        let mains = main + pinned.filter { known.contains($0) && !main.contains($0) }
         let kept = held.filter { member.contains($0) && !mains.contains($0) }
         let placed = Set(kept).union(mains)
         let joining = open.filter { member.contains($0.id) && !placed.contains($0.id) }

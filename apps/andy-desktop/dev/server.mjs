@@ -177,7 +177,7 @@ export function sample({ long = 0, quick = 1, quiet = false, as = "owner", side 
     const [kind, id, what] = parts, thread = threads.find((t) => t.id === id), run = runs.find((r) => r.id === id), widget = widgets.find((w) => w.id === id);
     const at = `${method} ${kind}${id && !["order", "dismiss", "speech", "link", "revoke"].includes(id) ? "/:id" : id ? "/" + id : ""}${what ? "/" + what : ""}`;
     switch (at) {
-      case "GET me": return { device: { id: "dev_1", name: "Sample computer" }, server: { name: "Andy", apiVersion: 1 }, capabilities: { chat: true, board: true, speech: true, fullAccess: true, attachments: true, steer: true, dashboard: true, names: true, effort: true, playerMessages: true, ...(side ? { mainChat: true, watches: true } : {}), ...(as === "owner" ? { alerts: true, commands: true, models: true, fork: true, goals: true, desktop: true, approvals: true, people: true } : { people: true, fullAccess: false, dashboard: false, speech: false, playerMessages: false }) }, tier: as, owner: { displayName: as === "owner" ? "Sam Sample" : "Riley Sampleton" }, alerts: { enabled: as === "owner" } };
+      case "GET me": return { device: { id: "dev_1", name: "Sample computer" }, server: { name: "Andy", apiVersion: 1 }, capabilities: { chat: true, board: true, speech: true, fullAccess: true, attachments: true, steer: true, dashboard: true, names: true, effort: true, playerMessages: true, ...(side ? { mainChat: true, watches: true, threadOrder: true } : {}), ...(as === "owner" ? { alerts: true, commands: true, models: true, fork: true, goals: true, desktop: true, approvals: true, people: true } : { people: true, fullAccess: false, dashboard: false, speech: false, playerMessages: false }) }, tier: as, owner: { displayName: as === "owner" ? "Sam Sample" : "Riley Sampleton" }, alerts: { enabled: as === "owner" } };
       case "GET threads": return { items: threads.filter((t) => !t.archived), nextCursor: null };
       case "POST threads": { const made = { id: `thr_${++serial}`, title: body.title || "New conversation", yourRole: "owner", preview: "", updatedAt: new Date().toISOString(), effort: { mode: "auto" }, fullAccess: Boolean(body.fullAccess) }; threads.unshift(made); messages[made.id] = []; return made; }
       case "GET threads/:id/people": return roster(id);
@@ -187,6 +187,7 @@ export function sample({ long = 0, quick = 1, quiet = false, as = "owner", side 
         Object.assign(thread, { people: list, shared: list.length > 0 });
         return roster(id);
       }
+      case "PUT threads/order": for (const one of threads) { const at = body.ids.indexOf(one.id); one.pinned = at < 0 ? null : at; } return { items: threads.filter((t) => t.pinned != null) };
       case "GET threads/:id": return thread ?? problem(404, "not_found", "That conversation is gone.");
       case "PATCH threads/:id": { const { effort, ...rest } = body; Object.assign(thread, rest, effort ? { effort: { mode: effort } } : {}); return thread; }
       case "POST threads/:id/fork": { const made = { id: `thr_${++serial}`, title: body.title, preview: "", updatedAt: new Date().toISOString(), parentThreadId: id }; threads.unshift(made); messages[made.id] = body.copyHistory ? [...messages[id]] : []; return { thread: made, ...(body.prompt ? ask(made.id, body.prompt) : {}) }; }

@@ -228,6 +228,10 @@ final class AndyAPIClient {
         return try await send(makeRequest(path: "/app/v1/search", query: query, timeout: 15))
     }
 
+    func orderThreads(_ ids: [String]) async throws {
+        _ = try await send(makeRequest(path: "/app/v1/threads/order", method: "PUT", body: ["ids": .array(ids.map(JSONValue.string))]))
+    }
+
     func mainThread() async throws -> JSONValue { try await send(makeRequest(path: "/app/v1/threads/main")) }
 
     func startSideThread(parentID: String, card: String, title: String, goal: String, effort: String?, named: Bool) async throws -> JSONValue {
@@ -540,7 +544,8 @@ enum AndyWire {
             models: value["models"].bool,
             desktop: value["desktop"].bool,
             goals: value["goals"].bool,
-            fork: value["fork"].bool
+            fork: value["fork"].bool,
+            threadOrder: value["threadOrder"].bool
         )
     }
 
@@ -625,7 +630,8 @@ enum AndyWire {
             fullAccess: value["fullAccess"].bool,
             effort: AndyEffort(rawValue: value["effort"]["mode"].string),
             main: value["main"].bool,
-            card: nonempty(value["card"])
+            card: nonempty(value["card"]),
+            pinned: value["pinned"].number.map { Int($0) }
         )
     }
 
