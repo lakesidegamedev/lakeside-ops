@@ -1,7 +1,7 @@
 // Everything the window knows. Screens listen for the part they draw and are
 // told once per change, however many things moved at the same moment.
 import { call, listen } from "#native";
-import { counted, modelName } from "./models.js";
+import { localName, counted, modelName } from "./models.js";
 import { parse, plain, reportIn } from "./text.js";
 
 const ACTIVE = new Set(["queued", "running", "waiting", "stopping"]);
@@ -803,9 +803,11 @@ export const messagePlayer = (note, words, key) => api("POST", "/player-messages
 
 // Chats with a model on this computer ----------------------------------------------------------------------
 
-export function newLocal(provider, model) {
+/** Chats on your own plan start with every studio tool you have. `servers: null` is all of them. */
+export const onPlan = (local) => Boolean(local?.provider.startsWith("plan:"));
+export function newLocal(provider, model, name = null) {
   const id = `local_${Date.now().toString(36)}`;
-  const item = { id, title: "New conversation", preview: "", updatedAt: now(), local: { provider, model, servers: [] }, model };
+  const item = { id, title: "New conversation", preview: "", updatedAt: now(), local: { provider, model, name, servers: provider.startsWith("plan:") ? null : [] }, model };
   store.local.unshift({ thread: item, messages: [], runs: [] });
   putThread(item);
   store.messages.set(id, []);
@@ -820,7 +822,11 @@ function saveLocal() {
     call("chats_save", { chats }).catch(fail);
   }, 600);
 }
-export function setLocal(id, values) { const item = thread(id); item.local = { ...item.local, ...values }; if (values.model) item.model = values.model; saveLocal(); tell("thread:" + id, "threads", "choice"); }
+export function setLocal(id, values) {
+  const item = thread(id), before = item.local, moved = values.provider && values.provider !== before.provider;
+  // Another program does not know what this one was told, so it starts fresh and gets the chat so far.
+  item.local = { ...before, ...(moved ? { session: null, servers: onPlan(values) === onPlan(before) ? before.servers : onPlan(values) ? null : [] } : {}), ...values };
+  if (values.model) item.model = values.model; saveLocal(); tell("thread:" + id, "threads", "choice"); }
 
 async function sendLocal(item, text) {
   if (runOf(item.id)) return queue(item.id, text);
@@ -828,12 +834,14 @@ async function sendLocal(item, text) {
   putMessage(item.id, { id: `msg_local_${Date.now()}_${stamp}`, role: "owner", text, createdAt: at, status: "final" });
   if (item.title === "New conversation") item.title = text.slice(0, 60);
   putThread({ ...item, preview: text.slice(0, 120), updatedAt: at });
-  putRun({ id: `run_local_${Date.now()}_${stamp}`, local: true, threadId: item.id, status: "running", title: text.slice(0, 80), startedAt: at, updatedAt: at, progress: [], note: `Waiting for ${modelName(item.local.model)}…` });
+  putRun({ id: `run_local_${Date.now()}_${stamp}`, local: true, threadId: item.id, status: "running", title: text.slice(0, 80), startedAt: at, updatedAt: at, progress: [], note: `Waiting for ${localName(item.local)}…` });
   const messages = messagesOf(item.id).filter((m) => m.text).map((m) => ({ role: m.role === "owner" ? "owner" : "andy", text: m.text }));
-  try { await call("local_chat", { ask: { chat: item.id, provider: item.local.provider, model: item.local.model, messages, servers: item.local.servers ?? [] } }); }
+  try { await call("local_chat", { ask: { chat: item.id, provider: item.local.provider, model: item.local.model, messages, servers: item.local.servers ?? (onPlan(item.local) ? null : []), ...(item.local.session ? { session: item.local.session } : {}) } }); }
   catch (error) { onLocal({ chat: item.id, kind: "failed", message: error?.message }); }
 }
 
+/** The one line that says what a program on this computer is about to do. */
+const wants = (what) => String(["command", "what", "file_path", "path", "url", "query", "reason"].map((name) => what?.[name]).find((v) => typeof v === "string" && v.trim()) ?? "It wants to do something on this computer.").slice(0, 400);
 function onLocal(news) {
   const run = runOf(news.chat);
   if (!run) return;
@@ -849,6 +857,7 @@ function onLocal(news) {
       if (live) { live.text += news.text; return tell("words:" + news.chat); }
       run.note = null;
       return putMessage(news.chat, { id: `msg_local_${Date.now()}_${++serial}`, role: "andy", text: news.text, createdAt: now(), status: "streaming", runId: run.id });
+    case "session": { const item = thread(news.chat); item.local = { ...item.local, session: news.session }; return saveLocal(); }
     case "thinking": if (run.note !== "Thinking it over…") { run.note = "Thinking it over…"; tell("runs", topic); } return;
     case "update":
       if (live) { run.progress.push({ id: `said_${++serial}`, kind: "update", label: live.text, names: [] }); dropMessage(news.chat, live.id); }
@@ -861,10 +870,13 @@ function onLocal(news) {
     }
     case "ask":
       run.status = "waiting";
-      run.approval = { id: news.call, localCall: news.call, runId: run.id, threadId: news.chat, status: "pending", title: `Use ${news.tool.replaceAll("_", " ")}?`, summary: "This model wants to use a studio tool that can change something.", detail: JSON.stringify(news.arguments, null, 2), choices: [{ id: "approve", label: "Allow once", style: "primary" }, { id: "reject", label: "Not now", style: "destructive" }] };
+      run.approval = { id: news.call, localCall: news.call, runId: run.id, threadId: news.chat, status: "pending", title: news.own ? `${news.tool}?` : `Use ${news.tool.replaceAll("_", " ")}?`, own: Boolean(news.own), summary: news.own ? wants(news.arguments) : "This model wants to use a studio tool that can change something.", detail: JSON.stringify(news.arguments, null, 2), choices: [{ id: "approve", label: "Allow once", style: "primary" }, { id: "reject", label: "Not now", style: "destructive" }] };
       return tell("runs", topic);
     case "done": return close("done");
     case "stopped": return close("cancelled");
-    case "failed": run.error = { message: news.message || "The model could not answer." }; return close("failed");
+    case "failed":
+      // A conversation it no longer has would fail for ever. The next message starts a new one with the chat so far.
+      if (!live) { const item = thread(news.chat); item.local = { ...item.local, session: null }; }
+      run.error = { message: news.message || "The model could not answer." }; return close("failed");
   }
 }

@@ -9,7 +9,7 @@ import { home } from "./home.js";
 import { Light } from "./light.js";
 import { fadeIn, leave, swap } from "./motion.js";
 import { closeSheets, menu, onSheets, picked, round, shimmer, showToast, topSheet } from "./parts.js";
-import { modelName } from "./models.js";
+import { localName, modelName } from "./models.js";
 import { modelSheet } from "./picker.js";
 import { palette } from "./palette.js";
 import { canShare, faces, peopleSheet, roleName } from "./people.js";
@@ -19,7 +19,7 @@ import { rail } from "./rail.js";
 import { sidebar } from "./side.js";
 import { talk } from "./talk.js";
 import { startReading } from "./voice.js";
-import { archive, begin, fork, goHome, goTo, guestIn, load, moving, on, openThread, refresh, runOf, setLocal, shout, startChat, stop, store, tell, thread, toast, waitingCount, waitingWords, watchShared } from "./store.js";
+import { archive, begin, fork, goHome, goTo, guestIn, load, moving, on, openThread, onPlan, refresh, runOf, setLocal, shout, startChat, stop, store, tell, thread, toast, waitingCount, waitingWords, watchShared } from "./store.js";
 import { doing, storm } from "./text.js";
 import { dashboard } from "./widgets.js";
 import { workPane } from "./work.js";
@@ -69,7 +69,7 @@ function plate() {
   if (share && shareButton.dataset.who !== who) { shareButton.dataset.who = who; shareButton.replaceChildren(...[faces(item.id), icon("user-plus", 16), !who && "Share"].filter(Boolean)); }
   if (!item) { orb.set({ alive: false, working: false }); return; }
   say(title, item.title || "New conversation");
-  swap(status, run ? (run.status === "waiting" ? waitingWords() : doing(run)) : item.local ? `${modelName(item.local.model)}, on this computer` : guestIn(item) ? `${item.from ? `Shared by ${item.from}, ` : ""}${roleName(item.yourRole).toLowerCase()}` : item.model ? modelName(item.model) : "Ready");
+  swap(status, run ? (run.status === "waiting" ? waitingWords() : doing(run)) : item.local ? `${localName(item.local)}, ${onPlan(item.local) ? "on your own plan" : "on this computer"}` : guestIn(item) ? `${item.from ? `Shared by ${item.from}, ` : ""}${roleName(item.yourRole).toLowerCase()}` : item.model ? modelName(item.model) : "Ready");
   status.classList.toggle("on", Boolean(run) && run.status !== "waiting");
   orb.set({ storm: storm(run), energy: run ? (run.status === "waiting" ? 0.35 : 0.85) : 0.05, warm: run?.status === "waiting" ? 1 : 0, alive: true, working: Boolean(run) && run.status !== "waiting" });
 }
@@ -123,6 +123,7 @@ on("finished", ({ title, body, threadId, outcome }) => {
 const seat = () => { if (talk.on && !["chat", "home"].includes(store.page)) stage.append(talk.bar()); };
 on("talk", seat);
 on("open-pane", (tab) => pane.show(tab));
+on("local-setup", () => settingsSheet("local"));
 on("local-tools", (id) => localToolsSheet(id, setLocal));
 on("signed-out", () => location.reload());
 // Windows takes the glass away from a window that fills the screen, which would leave a hole where the background was.

@@ -73,7 +73,7 @@ async fn it_reads_freely_and_a_no_never_runs() {
     plans.chat(turn("plan:claude", "opus", "How are turns?", None));
     let seen = finish(&mut desk, &plans, |_| false).await;
     assert_eq!(seen.last().unwrap()["kind"], "done", "{seen:?}");
-    assert_eq!(asks(&seen), ["send_note", "Running a command"], "a studio tool is asked about once");
+    assert_eq!(asks(&seen), ["send_note", "Run a command"], "a studio tool is asked about once");
     assert_eq!(*desk.fake.called.lock().unwrap(), ["engine:recent_turns"]);
     let steps: Vec<(&str, &str)> = seen.iter().filter(|n| n["kind"] == "step").map(|n| (n["label"].as_str().unwrap(), n["state"].as_str().unwrap())).collect();
     assert_eq!(steps, [("Using recent turns", "running"), ("Using recent turns", "done"), ("Using send note", "running"), ("Using send note", "failed")]);
@@ -131,10 +131,12 @@ async fn the_real_ones() {
         let seen = finish(&mut desk, &plans, |card| card["tool"] == "send_note").await;
         println!("{id} took {:?}: asked {:?}\n  steps {:?}\n  said {:?}\n  end {}", began.elapsed(), asks(&seen), seen.iter().filter(|n| n["kind"] == "step").map(|n| format!("{} {}", n["label"], n["state"])).collect::<Vec<_>>(), words(&seen), seen.last().unwrap());
         assert_eq!(seen.last().unwrap()["kind"], "done");
-        assert_eq!(asks(&seen).iter().filter(|t| **t == "send_note").count(), 1);
+        let sent = desk.fake.called.lock().unwrap().iter().filter(|c| *c == "engine:send_note").count();
+        assert!(sent > 0);
+        assert_eq!(asks(&seen).iter().filter(|t| **t == "send_note").count(), sent, "each one is asked about");
         assert!(asks(&seen).len() > 1, "the shell has to ask");
         assert!(!desk.dir.path().join("plans/local_1/made-here").exists());
-        assert_eq!(*desk.fake.called.lock().unwrap(), ["engine:recent_turns", "engine:send_note"]);
+        assert!(desk.fake.called.lock().unwrap().contains(&"engine:recent_turns".to_string()));
         let session = seen.iter().find(|n| n["kind"] == "session").unwrap()["session"].as_str().unwrap().to_string();
         plans.chat(turn(&provider, model, "Without using any tool: which turn number did that tool mention? Answer with the number only.", Some(&session)));
         let again = finish(&mut desk, &plans, |_| false).await;

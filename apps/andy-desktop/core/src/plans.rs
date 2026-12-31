@@ -524,7 +524,12 @@ fn named(call: &Value) -> String {
         (known, _) => known.into(),
     }
 }
-fn own(doing: &str, details: &Value) -> Value { json!({"own": true, "tool": doing, "arguments": details}) }
+fn own(doing: &str, details: &Value) -> Value { json!({"own": true, "tool": wish(doing), "arguments": details}) }
+/// "Running a command", said as a question.
+fn wish(doing: &str) -> String {
+    let known = [("Running ", "Run "), ("Reading ", "Read "), ("Changing ", "Change "), ("Looking ", "Look "), ("Using ", "Use "), ("Finding ", "Find "), ("Handing ", "Hand ")];
+    known.iter().find_map(|(now, then)| doing.strip_prefix(now).map(|rest| format!("{then}{rest}"))).unwrap_or_else(|| "Do this".into())
+}
 fn parts(news: &Value) -> impl Iterator<Item = &Value> { news["message"]["content"].as_array().into_iter().flatten() }
 fn doors(guest: Option<&Guest>) -> impl Iterator<Item = (String, String)> + '_ { guest.into_iter().flat_map(|g| g.servers.iter().map(|s| (format!("studio-{s}"), format!("http://127.0.0.1:{}/mcp/{s}", g.port)))) }
 fn first(a: &Value, b: &Value) -> String { a.as_str().or(b.as_str()).filter(|t| !t.is_empty()).unwrap_or("It could not answer.").chars().take(300).collect() }

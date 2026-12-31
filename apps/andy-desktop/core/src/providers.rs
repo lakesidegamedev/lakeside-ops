@@ -92,10 +92,14 @@ impl Providers {
             let key = self.tools.client.vault.get(&Self::key_name(&provider.id));
             let mut request = self.http.get(format!("{}/models", provider.base)).timeout(Duration::from_secs(8));
             if let Some(key) = &key { request = request.bearer_auth(key); }
-            let found: Option<Value> = async { request.send().await.ok()?.error_for_status().ok()?.json().await.ok() }.await;
+            // Claude's list of models wants the key its own way.
+            if let Some(key) = key.as_ref().filter(|_| provider.base == "https://api.anthropic.com/v1") { request = request.header("x-api-key", key).header("anthropic-version", "2023-06-01"); }
+            let answer = request.send().await.ok();
+            let refused = answer.as_ref().is_some_and(|a| matches!(a.status().as_u16(), 400 | 401 | 403));
+            let found: Option<Value> = match answer.filter(|a| a.status().is_success()) { Some(answer) => answer.json().await.ok(), None => None };
             let here = Url::parse(&provider.base).is_ok_and(|url| crate::loopback::is_loopback(&url));
             let models: Vec<Value> = found.iter().flat_map(|v| v["data"].as_array().into_iter().flatten()).filter(|m| m["id"].is_string()).take(400).map(|m| json!({"id": m["id"], "away": !here})).collect();
-            json!({"id": provider.id, "name": provider.name, "base": provider.base, "online": found.is_some(), "keyed": key.is_some(), "models": models})
+            json!({"id": provider.id, "name": provider.name, "base": provider.base, "online": found.is_some(), "keyed": key.is_some(), "refused": refused, "models": models})
         }));
         let (ollama, others) = tokio::join!(ollama, others);
         json!(std::iter::once(ollama).chain(others).collect::<Vec<_>>())
