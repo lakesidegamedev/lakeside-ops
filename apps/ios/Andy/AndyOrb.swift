@@ -70,6 +70,8 @@ enum AndyShaders {
         float under = pow(max(0.0, dot(n, normalize(float3(0.35, 0.86, 0.30)))), 7.0);
         c += key * 0.34 + bloom * 0.17 + under * A * 0.30;
         c += (A * 0.26 + C * 0.30) * pulse * (0.25 + 0.75 * z);
+        // A whisper of grain, only noticed up close. It changes a few times a second.
+        c += (hash(floor(pos.xy / max(1.0, side / 320.0)) + floor(fract(u.t * 0.02) * 600.0) * 1.37) - 0.5) * (0.011 + 0.033 * sqrt(clamp(c.g, 0.0, 1.0)));
         float ha = exp(-max(0.0, r - 1.0) * (4.2 - 1.7 * u.energy)) * (1.0 - mask) * (1.0 - smoothstep(1.0, 1.42, length(p))) * (0.15 + 0.30 * u.energy + 0.55 * pulse) * mix(0.55, 1.0, u.dark);
         float3 hc = mix(mix(K * 0.62 + 0.25, K * 0.62 + float3(0.41, 0.47, 0.54), u.energy), amber, u.warm);
         return float4(clamp(c, 0.0, 1.0) * mask + hc * ha, clamp(mask + ha, 0.0, 1.0));
@@ -243,9 +245,10 @@ struct AndyOrb: View {
     var warm: Double = 0
     /// Wild while he thinks, milder while a tool runs.
     var storm: Double = 0
-    /// Smaller orbs sit still unless Andy is working.
+    /// False keeps the orb still whatever Andy does.
     var alive = true
     var liveEnergy: (@MainActor () -> Double)? = nil
+    private static let large: CGFloat = 100
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -276,8 +279,8 @@ struct AndyOrb: View {
 
     private var frames: Int {
         if reduceMotion || resting || AndyMotion.frozen || scenePhase != .active || !alive { return 0 }
-        // With nothing going on, the orb holds still.
-        if liveEnergy == nil, energy < 0.1 { return 0 }
+        // With nothing going on, a small orb holds still and a large one drifts slowly. Low Power Mode stops that too.
+        if liveEnergy == nil, energy < 0.1 { return size < Self.large || AndyMotion.saving ? 0 : 20 }
         return AndyMotion.frameRate
     }
 }
