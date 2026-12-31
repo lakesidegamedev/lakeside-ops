@@ -1,0 +1,15 @@
+[Unit]
+Description=Refresh media.lakesidegames.net from Buffer
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/lakeside-media/refresh.sh
+TimeoutStartSec=240
+UMask=0077
+MemoryMax=512M
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/lakeside-media
+ProtectHome=read-only

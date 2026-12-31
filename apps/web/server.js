@@ -514,7 +514,7 @@ async function getDb() {
   return client.db("a-house-divided");
 }
 
-const { opsStaffRole, guardJuniorDeveloperRequest, canReadDeveloperView, juniorDeveloperHome, juniorEconomyReports, juniorDeveloperRequestAllowed } = require("./ops-staff-role");
+const { opsStaffRole, mediaAllowed, guardJuniorDeveloperRequest, canReadDeveloperView, juniorDeveloperHome, juniorEconomyReports, juniorDeveloperRequestAllowed } = require("./ops-staff-role");
 const { authorizeOpsSession, credentialVersion, sessionToken } = require("./ops-session-policy");
 async function checkSession(req) {
   const token = sessionToken(req);
@@ -8009,6 +8009,17 @@ loadDeadLetters();
       res.writeHead(401, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.end(JSON.stringify({ ok: false }));
     }
+    return;
+  }
+
+  // Gate for media.lakesidegames.net: staff, developers and creators.
+  if (req.method === "GET" && pathname === "/api/auth/media-check") {
+    const session = await resolveSession(req);
+    if (req.opsAuthUnavailable) return json(res, 503, { error: "Sign-in verification is temporarily unavailable" });
+    addSecurityHeaders(res);
+    const allowed = mediaAllowed(session);
+    res.writeHead(allowed ? 200 : 401, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    res.end(JSON.stringify({ ok: allowed }));
     return;
   }
 

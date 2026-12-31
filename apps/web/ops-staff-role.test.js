@@ -115,3 +115,27 @@ test('Junior Developers can open the real economy route and every tab read-only'
   assert.equal(juniorDeveloperRequestAllowed('GET', '/economy.csv'), true);
   assert.equal(juniorDeveloperRequestAllowed('POST', '/economy.csv'), false);
 });
+
+test('a creator reaches the media check and sign-in, and nothing else in ops', async () => {
+  const { mediaAllowed } = require('./ops-staff-role');
+  const creator = { opsRole: 'creator', isAdmin: false, isModerator: false };
+  assert.equal(opsStaffRole(creator), 'creator');
+  assert.equal(opsStaffRole({ ...creator, isBanned: true }), null);
+  assert.equal(opsStaffRole({ ...creator, isModerator: true }), 'moderator');
+  for (const role of ['admin', 'moderator', 'junior_dev', 'creator']) assert.equal(mediaAllowed({ role }), true, role);
+  for (const session of [null, undefined, {}, { role: 'player' }]) assert.equal(mediaAllowed(session), false);
+  const ask = async (method, path) => {
+    let status = 0, headers = {};
+    const handled = await guardJuniorDeveloperRequest({ method }, { writeHead: (code, more) => { status = code; headers = more; }, end() {} }, path, {
+      resolveSession: async () => ({ role: 'creator' }), json: (_, code) => { status = code; } });
+    return { handled, status, headers };
+  };
+  for (const path of ['/api/auth/media-check', '/api/auth/check', '/auth/game', '/auth/callback', '/api/health']) assert.equal((await ask('GET', path)).handled, false, path);
+  assert.equal((await ask('POST', '/api/logout')).handled, false);
+  const home = await ask('GET', '/');
+  assert.deepEqual([home.handled, home.status, home.headers.Location], [true, 302, 'https://media.lakesidegames.net/']);
+  for (const path of ['/api/me', '/kanban', '/ask', '/db', '/api/collections', '/settings/credentials', '/reports', '/anything-new']) {
+    for (const method of ['GET', 'POST', 'DELETE']) assert.equal((await ask(method, path)).status, 403, `${method} ${path}`);
+  }
+  assert.equal((await ask('POST', '/api/auth/media-check')).status, 403);
+});

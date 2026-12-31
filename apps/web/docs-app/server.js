@@ -68,7 +68,7 @@ const STRATEGIES = OPS_AUTH_MODE === "sso" ? [opsSessionStrategy] : [opsSessionS
 async function resolveSession(db, req) {
   for (const s of STRATEGIES) {
     const sess = await s(db, req);
-    if (sess) return sess;
+    if (sess) return sess.role === "creator" ? null : sess; // Creators have the media site, not the internal docs.
   }
   return null;
 }
