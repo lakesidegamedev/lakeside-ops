@@ -8,11 +8,11 @@ const ACTIVE = new Set(["queued", "running", "waiting", "stopping"]);
 export const isActive = (run) => ACTIVE.has(run?.status);
 export const STUDIO = "thr_studio_approvals";
 export const LEVELS = [
-  { id: "low", name: "Low", fits: "Quick answers", heat: 0.12 },
-  { id: "medium", name: "Medium", fits: "Everyday questions", heat: 0.3 },
-  { id: "medium_high", name: "Medium high", fits: "Work with several steps", heat: 0.5 },
-  { id: "high", name: "High", fits: "Hard problems", heat: 0.72, burns: true },
-  { id: "max", name: "Max", fits: "The biggest jobs", heat: 1, burns: true }
+  { id: "low", name: "Low", fits: "Quick answers" },
+  { id: "medium", name: "Medium", fits: "Everyday questions" },
+  { id: "medium_high", name: "Medium high", fits: "Work with several steps" },
+  { id: "high", name: "High", fits: "Hard problems" },
+  { id: "max", name: "Max", fits: "The biggest jobs" }
 ];
 export const level = (id) => LEVELS.find((l) => l.id === id) ?? null;
 

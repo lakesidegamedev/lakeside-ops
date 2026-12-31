@@ -19,7 +19,7 @@ struct AndyComposer: View {
     @State private var showModels = false
     @State private var showLibrary = false
     @State private var showEffort = false
-    @State private var glow: AndyEffort?
+    @State private var allowingAll = false
     @State private var sending = false
     @FocusState private var typing: Bool
 
@@ -113,20 +113,6 @@ struct AndyComposer: View {
             .padding(7)
         }
         .andyGlass(radius: 29)
-        .overlay { spill }
-        .animation(AndyMotion.drift, value: glow)
-    }
-
-    /// Light from the Effort pill falling on the glass around it.
-    private var spill: some View {
-        let shape = RoundedRectangle(cornerRadius: 29, style: .continuous)
-        let tint = glow?.tint ?? .clear
-        let heat = glow?.heat ?? 0
-        return shape
-            .strokeBorder(RadialGradient(colors: [tint.opacity(0.95 * heat), tint.opacity(0.25 * heat), .clear], center: .init(x: 0.7, y: 0.1), startRadius: 0, endRadius: 250), lineWidth: 1.4)
-            .background { shape.fill(RadialGradient(colors: [tint.opacity(0.20 * heat), .clear], center: .init(x: 0.7, y: 0.4), startRadius: 0, endRadius: 190)) }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
     }
 
     private var hint: String {
@@ -170,10 +156,7 @@ struct AndyComposer: View {
             fixed: store.chosenEffort,
             level: run?.route?.level,
             deciding: run.map(store.isDeciding) ?? false,
-            working: busy,
-            answer: run.map(store.answerKey),
-            book: store.spins,
-            light: { glow = $0 }
+            working: busy
         ) { showEffort = true }
     }
 
@@ -426,7 +409,7 @@ struct AndyComposer: View {
                 .accessibilityIdentifier("andy-tool-speak")
                 if store.capabilities.fullAccess {
                     line
-                    Toggle(isOn: Binding(get: { store.fullAccess }, set: { store.setFullAccess($0) })) {
+                    Toggle(isOn: Binding(get: { store.fullAccess }, set: { if $0 { allowingAll = true } else { store.setFullAccess(false) } })) {
                         HStack(spacing: 12) {
                             Image(systemName: "bolt").frame(width: 24)
                             VStack(alignment: .leading, spacing: 1) {
@@ -438,6 +421,11 @@ struct AndyComposer: View {
                     .tint(AndyTheme.toggle)
                     .frame(minHeight: 60)
                     .accessibilityIdentifier("andy-tool-full-access")
+                    .confirmationDialog("Let Andy act without asking?", isPresented: $allowingAll, titleVisibility: .visible) {
+                        Button("Turn on full access") { store.setFullAccess(true) }
+                    } message: {
+                        Text("In this chat he will make changes without stopping for your yes.")
+                    }
                 }
             }
             .padding(.horizontal, 6)

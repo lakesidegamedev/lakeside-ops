@@ -2,7 +2,7 @@
 // Rows are kept and added to, never rebuilt, so nothing blinks while he works.
 import { arrange, h, say } from "./dom.js";
 import { icon } from "./icons.js";
-import { ModelReel } from "./effort.js";
+import { ModelNow } from "./effort.js";
 import { animate, calm, fadeIn, spring, swap } from "./motion.js";
 import { elapsed, shimmer, spinner } from "./parts.js";
 import { Words } from "./reply.js";
@@ -66,11 +66,11 @@ export class StepList {
 export class Working {
   constructor(run) {
     this.text = shimmer("");
-    this.reel = new ModelReel();
-    this.node = h("div.working", { role: "status" }, h("div.working-line", null, spinner(17), this.text, elapsed(run.startedAt)), this.reel.node);
+    this.maker = new ModelNow();
+    this.node = h("div.working", { role: "status" }, h("div.working-line", null, spinner(17), this.text, elapsed(run.startedAt)), this.maker.node);
   }
   update(run, writing) {
     swap(this.text, doing(run, writing));
-    this.reel.update(modelOf(run), deciding(run));
+    this.maker.update(modelOf(run), deciding(run));
   }
 }

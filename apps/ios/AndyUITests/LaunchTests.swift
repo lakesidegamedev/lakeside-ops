@@ -86,6 +86,8 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons["andy-alert-ask"].firstMatch.exists)
         attach("alerts", app: app)
         app.buttons["andy-alerts-clear"].tap()
+        XCTAssertTrue(app.buttons["Clear alerts"].waitForExistence(timeout: 5))
+        app.buttons["Clear alerts"].tap()
         XCTAssertTrue(app.staticTexts["andy-alerts-empty"].waitForExistence(timeout: 5))
     }
 

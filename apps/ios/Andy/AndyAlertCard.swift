@@ -69,6 +69,7 @@ struct AndySheetHeader: View {
 
 struct AndyAlertsSheet: View {
     @EnvironmentObject private var store: AndyStore
+    @State private var clearing = false
 
     var body: some View {
         ScrollView {
@@ -81,12 +82,15 @@ struct AndyAlertsSheet: View {
                     HStack {
                         Text("\(store.alertCount) open").font(.subheadline).foregroundStyle(AndyTheme.muted)
                         Spacer()
-                        Button("Clear all") {
-                            AndyHaptics.medium()
-                            Task { await store.clearAlerts() }
-                        }
-                        .buttonStyle(AndyPill())
-                        .accessibilityIdentifier("andy-alerts-clear")
+                        Button("Clear all") { clearing = true }
+                            .buttonStyle(AndyPill(solid: false))
+                            .accessibilityIdentifier("andy-alerts-clear")
+                            .confirmationDialog("Clear all \(store.alertCount) alerts?", isPresented: $clearing, titleVisibility: .visible) {
+                                Button("Clear alerts", role: .destructive) {
+                                    AndyHaptics.medium()
+                                    Task { await store.clearAlerts() }
+                                }
+                            }
                     }
                 }
                 ForEach(store.activeAlerts) { alert in

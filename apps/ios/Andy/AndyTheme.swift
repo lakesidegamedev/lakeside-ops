@@ -319,6 +319,7 @@ struct AndyRoundButton: View {
 
 /// The app's two button weights: solid for the main action, quiet for the rest.
 struct AndyPill: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
     var solid = true
     var wide = false
     var tint: Color? = nil
@@ -333,7 +334,7 @@ struct AndyPill: ButtonStyle {
             .frame(maxWidth: wide ? .infinity : nil, minHeight: wide ? 46 : 36)
             .background(solid ? AndyTheme.primary : AndyTheme.raised, in: Capsule())
             .contentShape(Capsule())
-            .opacity(configuration.isPressed ? 0.7 : 1)
+            .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.7 : 1)
             .scaleEffect(configuration.isPressed && !AndyMotion.calm ? 0.96 : 1)
             .animation(AndyMotion.press, value: configuration.isPressed)
     }

@@ -118,7 +118,7 @@ export class Light {
     this.now.energy += (this.goal.energy - this.now.energy) * ease;
     this.now.warm += (this.goal.warm - this.now.warm) * ease * 0.4;
     this.now.storm += (this.goal.storm - this.now.storm) * ease * 0.35;
-    this.flow += step * (this.name === "flame" ? 1.05 : this.name === "orb" ? 0.18 + 0.3 * this.now.energy + 0.55 * this.now.storm : 0.05 + 0.09 * this.now.energy);
+    this.flow += step * (this.name === "orb" ? 0.18 + 0.3 * this.now.energy + 0.55 * this.now.storm : 0.05 + 0.09 * this.now.energy);
     gl.viewport(0, 0, width, height);
     gl.uniform2f(this.spots.R, width, height);
     gl.uniform1f(this.spots.T, this.clock % 4000);
