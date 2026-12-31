@@ -14,6 +14,8 @@ struct AndyApp: App {
     var body: some Scene {
         WindowGroup {
             AndyRootView()
+                .modifier(AndyJobWatch())
+                .modifier(AndyRenaming())
                 .environmentObject(store)
                 .preferredColorScheme(colorScheme)
         }

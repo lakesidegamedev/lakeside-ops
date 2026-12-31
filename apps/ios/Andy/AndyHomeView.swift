@@ -29,7 +29,7 @@ struct AndyHomeView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
-            .animation(.smooth(duration: 0.3), value: compact)
+            .animation(AndyMotion.settle, value: compact)
             .onChange(of: area.size, initial: true) { old, new in
                 tallest = old.width == new.width ? max(tallest, new.height) : new.height
             }
@@ -47,7 +47,7 @@ struct AndyHomeView: View {
             .padding(.horizontal, 16)
             .padding(.top, 2)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { AndyComposer(drafts: store.drafts, threadID: nil) }
+        .safeAreaInset(edge: .bottom, spacing: 0) { AndyComposer(drafts: store.drafts, threadID: nil, placeholder: store.fresh && store.capabilities.mainChat ? "Start a side chat" : "Ask Andy") }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("andy-home")
     }
@@ -57,7 +57,7 @@ struct AndyHomeView: View {
         VStack(spacing: 6) {
             if height != .compact {
                 // Shrinking the picture, not the drawing, keeps the keyboard smooth.
-                AndyOrb(size: size, energy: moving.isEmpty ? 0.05 : 0.4, warm: store.needsYouCount > 0 ? 0.18 : 0)
+                AndyOrb(size: size, energy: moving.isEmpty ? 0.05 : 0.4, warm: store.needsYouCount > 0 ? 0.18 : 0, storm: moving.map(\.storm).max() ?? 0)
                     .scaleEffect(compact ? 0.45 : 1)
                     .frame(width: size, height: compact ? size * 0.45 : size)
             }
@@ -75,10 +75,10 @@ struct AndyHomeView: View {
     }
 
     @ViewBuilder private var rows: some View {
-        let approvals = Array(store.pendingApprovals.prefix(2))
+        let approvals = Array(store.needs.prefix(2))
         let running = Array(moving.prefix(max(0, 3 - approvals.count - (store.alertCount > 0 ? 1 : 0))))
         VStack(spacing: 9) {
-            ForEach(approvals) { approval in
+            ForEach(approvals, id: \.thing) { approval in
                 row(ring: .waiting, title: threadTitle(approval.threadID, else: approval.smart.kindLabel), detail: approval.smart.headline, identifier: "andy-home-approval-\(approval.id)") {
                     Text("Review")
                         .font(.footnote.weight(.semibold)).foregroundStyle(AndyTheme.onPrimary)
@@ -86,7 +86,7 @@ struct AndyHomeView: View {
                 } action: { store.review(approval) }
             }
             ForEach(running) { run in
-                row(ring: run.status, title: threadTitle(run.threadID, else: run.title), detail: run.progress.last { $0.state == .running }?.label ?? "Working", identifier: "andy-home-run-\(run.id)") {
+                row(ring: run.status, title: threadTitle(run.threadID, else: run.title), detail: run.doing, identifier: "andy-home-run-\(run.id)") {
                     AndyElapsed(since: run.startedAt).font(.footnote).foregroundStyle(AndyTheme.muted)
                 } action: { store.openRun(run) }
             }
@@ -104,12 +104,14 @@ struct AndyHomeView: View {
                     .contentShape(Rectangle())
                     .andyCard(radius: 24)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AndyPress())
                 .accessibilityIdentifier("andy-alert-chip")
             }
             if approvals.isEmpty, moving.isEmpty, store.activeAlerts.isEmpty, let last = store.rootThreads.first {
                 row(ring: nil, title: last.title, detail: last.preview, identifier: "andy-home-last") {
-                    Text(AndyFormat.relative(last.updatedAt)).font(.footnote).foregroundStyle(AndyTheme.muted)
+                    TimelineView(.everyMinute) { context in
+                        Text(AndyFormat.relative(last.updatedAt, now: context.date)).font(.footnote).foregroundStyle(AndyTheme.muted)
+                    }
                 } action: { store.openThread(last.id) }
             }
         }
@@ -142,7 +144,7 @@ struct AndyHomeView: View {
             .contentShape(Rectangle())
             .andyCard(radius: 24)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress(depth: 0.98, opens: true))
         .accessibilityIdentifier(identifier)
     }
 }

@@ -1,0 +1,241 @@
+import Combine
+import XCTest
+import LakesideCore
+@testable import Andy
+
+/// What a redraw costs is mostly how often the store announces a change.
+@MainActor
+final class AndyPerformanceTests: XCTestCase {
+    private var watchers: Set<AnyCancellable> = []
+
+    private func store() -> AndyStore {
+        let store = AndyStore(fixtures: true)
+        store.simulateLatency = false
+        return store
+    }
+
+    func testWritingBackWhatIsAlreadyThereSaysNothing() {
+        let store = store()
+        var announced = 0
+        store.objectWillChange.sink { announced += 1 }.store(in: &watchers)
+        store.threads = store.threads
+        store.runs = store.runs
+        store.messages = store.messages
+        store.alerts = store.alerts
+        store.connected = store.connected
+        store.selectedThreadID = store.selectedThreadID
+        store.lastError = store.lastError
+        XCTAssertEqual(announced, 0)
+        store.lastError = "Something"
+        XCTAssertEqual(announced, 1)
+    }
+
+    func testAStreamingWordReachesOnlyItsOwnRow() throws {
+        let store = store()
+        func send(_ name: String, _ data: [String: JSONValue]) {
+            store.receive(name, data.merging(["messageId": .string("msg_live")]) { first, _ in first }, runID: "run_running", threadID: "thr_turn")
+            store.deliverWords()
+        }
+        func written() -> AndyMessage? { store.messages["thr_turn"]?.first { $0.id == "msg_live" } }
+
+        send("message.started", [:])
+        send("message.delta", ["delta": .string("Turns ")])
+        let box = store.liveText(for: try XCTUnwrap(written()))
+        XCTAssertEqual(box.text, "Turns ")
+
+        var everything = 0, words = 0
+        store.objectWillChange.sink { everything += 1 }.store(in: &watchers)
+        store.streamed.sink { words += 1 }.store(in: &watchers)
+        send("message.delta", ["delta": .string("are quicker")])
+        XCTAssertEqual(everything, 0)
+        XCTAssertEqual(words, 1)
+        XCTAssertEqual(box.text, "Turns are quicker")
+        XCTAssertEqual(written()?.text, "Turns are quicker")
+
+        send("message.completed", ["text": .string("Turns are quicker."), "status": .string("final")])
+        XCTAssertGreaterThan(everything, 0)
+        XCTAssertEqual(written()?.text, "Turns are quicker.")
+    }
+
+    func testQuietLooksGetRarerAndNewsBringsThemBack() {
+        var pace = AndyPollPace()
+        XCTAssertEqual(pace.wait, AndyPollPace.quick)
+        pace.heard(news: false)
+        XCTAssertEqual(pace.wait, AndyPollPace.quick * 2)
+        for _ in 0..<10 { pace.heard(news: false) }
+        XCTAssertEqual(pace.wait, AndyPollPace.slowest)
+        pace.heard(news: true)
+        XCTAssertEqual(pace.wait, AndyPollPace.quick)
+    }
+
+    func testAJobThatKeepsEndingIsNotFollowedInALoop() {
+        var pace = AndyFollowPace()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        XCTAssertTrue(pace.allows("card", now: start))
+        pace.ended("card", now: start)
+        XCTAssertFalse(pace.allows("card", now: start.addingTimeInterval(1.5)))
+        XCTAssertTrue(pace.allows("card", now: start.addingTimeInterval(20)))
+        XCTAssertTrue(pace.allows("another", now: start))
+        pace.ended("card", now: start)
+        XCTAssertFalse(pace.allows("card", now: start.addingTimeInterval(30)))
+        for _ in 0..<20 { pace.ended("card", now: start) }
+        XCTAssertTrue(pace.allows("card", now: start.addingTimeInterval(AndyFollowPace.longest)))
+    }
+
+    func testAFinishedPieceOfTextIsWorkedOnOnce() {
+        let memo = AndyMemo<Int>(limit: 4)
+        var made = 0
+        for _ in 0..<3 { XCTAssertEqual(memo.value(for: "same") { made += 1; return 7 }, 7) }
+        XCTAssertEqual(made, 1)
+        XCTAssertEqual(AndyBlockParser.parse("**Done.**"), AndyBlockParser.parse("**Done.**"))
+    }
+
+    func testARunningWatchCountsInMinutes() {
+        XCTAssertEqual(AndyWatch.soFar(30), "under a minute")
+        XCTAssertEqual(AndyWatch.soFar(95), "1 min")
+        XCTAssertEqual(AndyWatch.soFar(7500), "2 h 5 min")
+    }
+}
+
+@MainActor
+final class AndySpinTests: XCTestCase {
+    private let start = Date(timeIntervalSinceReferenceDate: 1000)
+
+    func testAnAnswerStartsOnceAndSettlesOnce() throws {
+        let book = AndySpinBook()
+        let first = try XCTUnwrap(book.start("a", count: 4, at: start))
+        // Asked again after a cancelled task or a thread switch: the same spin, not a new one.
+        XCTAssertEqual(book.start("a", count: 4, at: start.addingTimeInterval(5)), first)
+        let landing = try XCTUnwrap(book.land("a", on: 2, at: start.addingTimeInterval(1)))
+        XCTAssertEqual(book.land("a", on: 3, at: start.addingTimeInterval(1.2)), landing)
+        XCTAssertNotNil(landing.rests)
+        XCTAssertTrue(book.settle("a"))
+        XCTAssertFalse(book.settle("a"))
+        XCTAssertTrue(book.settled("a"))
+        XCTAssertNil(book.start("a", count: 4, at: start.addingTimeInterval(60)))
+        XCTAssertNotNil(book.start("b", count: 4, at: start))
+    }
+}
+
+@MainActor
+final class AndyCardTests: XCTestCase {
+    private func watch(_ id: String, _ state: AndyWatch.State, at seconds: Double = 0) -> AndyWatch {
+        AndyWatch(id: id, threadID: "thr", title: id, state: state, startedAt: Date(timeIntervalSinceReferenceDate: seconds))
+    }
+
+    func testAHiddenCardStaysAwayUntilItHasSomethingNewToSay() {
+        var cards = AndyHiddenCards()
+        cards.hide("a", .calm)
+        XCTAssertTrue(cards.hides("a", .calm))
+        XCTAssertFalse(cards.hides("a", .failed))
+        XCTAssertFalse(cards.hides("a", .decision))
+        cards.saw("a", .failed)
+        // Back for good, not only while it is failing.
+        XCTAssertFalse(cards.hides("a", .calm))
+
+        cards.hide("b", .failed)
+        XCTAssertTrue(cards.hides("b", .failed))
+        cards.saw("b", .calm)
+        XCTAssertFalse(cards.hides("b", .failed))
+
+        cards.hide("c", .decision)
+        XCTAssertFalse(cards.hides("c", .decision))
+    }
+
+    func testHiddenCardsAreRememberedAcrossLaunches() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "andy-hidden-test"))
+        defaults.removePersistentDomain(forName: "andy-hidden-test")
+        var cards = AndyHiddenCards()
+        cards.hide("a", .calm)
+        cards.save(defaults)
+        XCTAssertTrue(AndyHiddenCards.load(defaults).hides("a", .calm))
+    }
+
+    func testSeveralRunningJobsFoldTogetherAndDecisionsStandAlone() {
+        let placed = ["m1": [watch("a", .checking), watch("done", .done)], "m2": [watch("b", .watching, at: 1), watch("ask", .ready, at: 2)]]
+        let shelves = AndyWatch.shelves(placed, deciding: ["ask"]) { _ in false }
+        XCTAssertEqual(shelves[""]?.rest.map(\.id), ["a", "b"])
+        XCTAssertEqual(shelves["m1"]?.rest.map(\.id), ["done"])
+        XCTAssertEqual(shelves["m2"]?.deciding.map(\.id), ["ask"])
+        XCTAssertEqual(shelves["m2"]?.rest ?? [], [])
+    }
+
+    func testOneRunningJobStaysUnderItsReplyAndHiddenOnesAreGone() {
+        let placed = ["m1": [watch("a", .checking)], "m2": [watch("b", .watching), watch("ask", .ready)]]
+        let shelves = AndyWatch.shelves(placed, deciding: ["ask"]) { $0.id != "a" }
+        XCTAssertEqual(shelves["m1"]?.rest.map(\.id), ["a"])
+        XCTAssertEqual(shelves["m2"]?.rest ?? [], [])
+        // A decision cannot be hidden.
+        XCTAssertEqual(shelves["m2"]?.deciding.map(\.id), ["ask"])
+    }
+
+    func testAHiddenWatchComesBackWhenItFails() throws {
+        let store = AndyStore(fixtures: true)
+        store.watches = [watch("a", .checking)]
+        store.hide(store.watches[0])
+        XCTAssertTrue(store.hides(store.watches[0]))
+        store.watches = [watch("a", .trouble)]
+        XCTAssertFalse(store.hides(store.watches[0]))
+        XCTAssertTrue(store.hidden.isEmpty)
+    }
+}
+
+final class AndySteadyNeedsTests: XCTestCase {
+    private let start = Date(timeIntervalSinceReferenceDate: 1000)
+
+    private func approval(_ id: String, target: String? = nil) -> AndyApproval {
+        AndyApproval(
+            id: id, runID: "run_" + id, threadID: "thr", revision: 1, title: "Merge", summary: "Merge it",
+            targetLabel: target, choices: [], status: .pending, createdAt: Date(timeIntervalSinceReferenceDate: 0)
+        )
+    }
+
+    func testAMissingItemStaysForTwentySecondsAndANewOneShowsAtOnce() {
+        var needs = AndySteadyNeeds()
+        needs.look(pending: [approval("a"), approval("b")], answered: [], now: start)
+        XCTAssertEqual(needs.items.map(\.id), ["a", "b"])
+        needs.look(pending: [approval("a")], answered: [], now: start.addingTimeInterval(1))
+        XCTAssertEqual(needs.items.map(\.id), ["a", "b"])
+        XCTAssertEqual(needs.nextDrop, start.addingTimeInterval(21))
+        needs.look(pending: [approval("a"), approval("c")], answered: [], now: start.addingTimeInterval(5))
+        XCTAssertEqual(needs.items.map(\.id), ["c", "a", "b"])
+        needs.look(pending: [approval("a"), approval("c")], answered: [], now: start.addingTimeInterval(22))
+        XCTAssertEqual(needs.items.map(\.id), ["c", "a"])
+        XCTAssertNil(needs.nextDrop)
+    }
+
+    func testAnItemThatComesBackKeepsItsPlaceAndTheWaitStartsOver() {
+        var needs = AndySteadyNeeds()
+        needs.look(pending: [approval("a"), approval("b")], answered: [], now: start)
+        needs.look(pending: [approval("a")], answered: [], now: start.addingTimeInterval(1))
+        needs.look(pending: [approval("a"), approval("b")], answered: [], now: start.addingTimeInterval(10))
+        XCTAssertEqual(needs.items.map(\.id), ["a", "b"])
+        needs.look(pending: [approval("a")], answered: [], now: start.addingTimeInterval(25))
+        XCTAssertEqual(needs.items.count, 2)
+    }
+
+    func testAnAnswerCountsAtOnceAndTheSameThingCountsOnce() {
+        var needs = AndySteadyNeeds()
+        needs.look(pending: [approval("a", target: "owner/repo#7"), approval("b", target: "owner/repo#7")], answered: [], now: start)
+        XCTAssertEqual(needs.items.count, 1)
+        needs.look(pending: [], answered: ["a"], now: start.addingTimeInterval(1))
+        XCTAssertEqual(needs.items.count, 0)
+    }
+}
+
+final class AndyMakerTests: XCTestCase {
+    func testTheModelCarriesItsMakersMark() {
+        XCTAssertEqual(AndyMaker(model: "antigravity/gemini-4-hydrogen", provider: nil, place: nil)?.brand, .gemini)
+        XCTAssertEqual(AndyMaker(model: "antigravity/pro", provider: nil, place: nil)?.brand, .gemini)
+        XCTAssertEqual(AndyMaker(model: "antigravity/claude-opus-5-6", provider: nil, place: nil)?.brand, .claude)
+        XCTAssertEqual(AndyMaker(model: "pro", provider: "antigravity", place: nil)?.brand, .gemini)
+        XCTAssertNil(AndyMaker(model: nil, provider: "antigravity", place: "EU"))
+    }
+
+    func testAPlaceShowsOnlyWhenTheServerSendsOne() {
+        XCTAssertEqual(AndyMaker(model: "claude-opus-5-6", provider: nil, place: nil)?.line, "Claude Opus 5.6")
+        XCTAssertEqual(AndyMaker(model: "claude-opus-5-6", provider: nil, place: "EU")?.line, "Claude Opus 5.6 · EU")
+        XCTAssertNil(AndyWire.route(.object(["level": .string("high"), "model": .string("pro")]))?.place)
+        XCTAssertEqual(AndyWire.route(.object(["level": .string("high"), "place": .string("US")]))?.place, "US")
+    }
+}

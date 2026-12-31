@@ -27,7 +27,11 @@ enum AndyTheme {
     static let hairline = adaptive(0xFFFFFF, 0x181E2E, darkAlpha: 0.10, lightAlpha: 0.09)
     static let text = adaptive(0xF3F5FB, 0x12172A)
     static let muted = adaptive(0xE2E6F0, 0x18203E, darkAlpha: 0.62, lightAlpha: 0.64)
-    static let accent = adaptive(0xC3D0E0, 0x3D4E6C)
+    static let accent = Color(uiColor: UIColor { traits in
+        let pair = AndyHue.current.accent
+        let hex = traits.userInterfaceStyle == .dark ? pair.dark : pair.light
+        return UIColor(red: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
+    })
     static let primary = adaptive(0xE9ECF1, 0x12172A)
     static let onPrimary = adaptive(0x0A0E1C, 0xFFFFFF)
     static let toggle = adaptive(0x8FA3BD, 0x5B7192)
@@ -46,10 +50,50 @@ enum AndyTheme {
     ]
 }
 
+/// The colour of Andy: his orb, the light behind the screen and the highlights.
+enum AndyHue: String, CaseIterable, Identifiable {
+    case ice, violet, teal, rose, moss, graphite
+
+    static let key = "andy-tone"
+    static var current: AndyHue { AndyHue(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .ice }
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+
+    var ball: SIMD3<Float> {
+        switch self {
+        case .ice: return SIMD3(0.30, 0.40, 0.61)
+        case .violet: return SIMD3(0.44, 0.32, 0.68)
+        case .teal: return SIMD3(0.16, 0.46, 0.50)
+        case .rose: return SIMD3(0.62, 0.30, 0.44)
+        case .moss: return SIMD3(0.25, 0.47, 0.32)
+        case .graphite: return SIMD3(0.42, 0.44, 0.49)
+        }
+    }
+
+    var accent: (dark: UInt32, light: UInt32) {
+        switch self {
+        case .ice: return (0xC3D0E0, 0x3D4E6C)
+        case .violet: return (0xD3C8EE, 0x57437F)
+        case .teal: return (0xB5DCDC, 0x1F5C61)
+        case .rose: return (0xECC6D3, 0x85405A)
+        case .moss: return (0xC3DDC8, 0x35603F)
+        case .graphite: return (0xD2D5DA, 0x4A4E57)
+        }
+    }
+
+    var swatch: Color { Color(red: min(1, Double(ball.x) * 1.35), green: min(1, Double(ball.y) * 1.35), blue: min(1, Double(ball.z) * 1.35)) }
+}
+
 enum AndyHaptics {
     static func light() {
         guard !AndyMotion.frozen else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    /// The faintest tap, for a reel or a card passing a slot.
+    static func tick() {
+        guard !AndyMotion.frozen else { return }
+        UISelectionFeedbackGenerator().selectionChanged()
     }
 
     static func medium() {
@@ -64,8 +108,9 @@ enum AndyHaptics {
 }
 
 enum AndyMotion {
-    static let frozen = ProcessInfo.processInfo.arguments.contains("--uitest-fixtures")
-        || ProcessInfo.processInfo.arguments.contains("--fixtures")
+    static let frozen = (ProcessInfo.processInfo.arguments.contains("--uitest-fixtures")
+        || ProcessInfo.processInfo.arguments.contains("--fixtures"))
+        && !ProcessInfo.processInfo.arguments.contains("--moving")
     static let frozenPhase: Double = 0.6
 
     static func phase(_ date: Date, period: Double) -> Double {
@@ -81,8 +126,13 @@ struct AndySpinner: View {
     var size: CGFloat = 16
     @State private var turning = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.andyResting) private var resting
 
     var body: some View {
+        ring.id(resting)
+    }
+
+    private var ring: some View {
         Circle()
             .strokeBorder(
                 AngularGradient(colors: [tint.opacity(0.04), tint], center: .center),
@@ -91,7 +141,8 @@ struct AndySpinner: View {
             .frame(width: size, height: size)
             .rotationEffect(.degrees(turning ? 360 : 0))
             .onAppear {
-                guard !reduceMotion, !AndyMotion.frozen else { return }
+                turning = false
+                guard !resting, !reduceMotion, !AndyMotion.frozen else { return }
                 withAnimation(.linear(duration: 1.3).repeatForever(autoreverses: false)) { turning = true }
             }
             .accessibilityHidden(true)
@@ -127,12 +178,13 @@ struct AndyShimmerText: View {
     var dim: Color = AndyTheme.muted
     var active = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.andyResting) private var resting
 
     var body: some View {
         Text(text)
             .foregroundStyle(dim)
             .overlay {
-                if active, !reduceMotion, !AndyMotion.frozen { AndySweep(text: text, color: full).id(text) }
+                if active, !resting, !reduceMotion, !AndyMotion.saving, !AndyMotion.frozen { AndySweep(text: text, color: full).id(text) }
             }
     }
 }
@@ -205,8 +257,21 @@ private struct AndyCardModifier: ViewModifier {
 }
 
 extension View {
-    func andyGlass(radius: CGFloat = 26, interactive: Bool = false) -> some View {
-        modifier(AndyGlassModifier(radius: radius, interactive: interactive))
+    @ViewBuilder func andyGlass(radius: CGFloat = 26, interactive: Bool = false) -> some View {
+        let glass = modifier(AndyGlassModifier(radius: radius, interactive: interactive))
+        if interactive {
+            // Glass lights up under a finger, but a button does not count it as itself. Without this only the symbol answers.
+            glass.contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        } else {
+            glass
+        }
+    }
+
+    /// For small controls in a row that scrolls: a flat tint, with nothing to blur.
+    func andyFlat(radius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return background(AndyTheme.solid.opacity(0.94), in: shape)
+            .overlay(shape.strokeBorder(AndyEdge.light, lineWidth: 0.7).allowsHitTesting(false))
     }
 
     func andyCard(radius: CGFloat = 24) -> some View {
@@ -246,7 +311,7 @@ struct AndyRoundButton: View {
                 icon.andyGlass(radius: 23, interactive: true)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress(depth: 0.93, glass: !bright))
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
     }
@@ -269,20 +334,26 @@ struct AndyPill: ButtonStyle {
             .background(solid ? AndyTheme.primary : AndyTheme.raised, in: Capsule())
             .contentShape(Capsule())
             .opacity(configuration.isPressed ? 0.7 : 1)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !AndyMotion.calm ? 0.96 : 1)
+            .animation(AndyMotion.press, value: configuration.isPressed)
     }
 }
 
 /// Minutes and seconds since a moment, ticking once a second.
 struct AndyElapsed: View {
     let since: Date
+    @Environment(\.andyResting) private var resting
 
     var body: some View {
-        TimelineView(.periodic(from: since, by: 1)) { context in
-            Text(AndyFormat.minutes(context.date.timeIntervalSince(since)))
-                .monospacedDigit()
+        Group {
+            if resting { time(Date()) } else {
+                TimelineView(.periodic(from: since, by: 1)) { time($0.date) }
+            }
         }
         .accessibilityHidden(true)
+    }
+
+    private func time(_ now: Date) -> some View {
+        Text(AndyFormat.minutes(now.timeIntervalSince(since))).monospacedDigit()
     }
 }

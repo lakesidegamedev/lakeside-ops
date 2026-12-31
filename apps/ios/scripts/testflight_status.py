@@ -18,6 +18,34 @@ TARGETS = {
 }
 
 
+def report_uploads(app_id, label):
+    try:
+        uploads = apple.api(f"apps/{app_id}/buildUploads?" + urllib.parse.urlencode({"limit": 10}))
+    except Exception as exc:
+        print(f"{label} uploads: unavailable ({type(exc).__name__}: {exc})")
+        try:
+            uploads = apple.api("buildUploads?" + urllib.parse.urlencode({"filter[app]": app_id, "limit": 10}))
+        except Exception as exc2:
+            print(f"{label} uploads fallback: unavailable ({type(exc2).__name__}: {exc2})")
+            return
+    items = sorted(uploads.get("data", []), key=lambda i: (i.get("attributes") or {}).get("createdDate") or "", reverse=True)
+    for item in items[:6]:
+        attrs = item.get("attributes") or {}
+        state = attrs.get("state") or {}
+        ver = attrs.get("cfBundleShortVersionString") or "?"
+        num = attrs.get("cfBundleVersion") or "?"
+        st = state.get("state") or "?"
+        created = attrs.get("createdDate") or ""
+        errs = [f"{e.get('code')}: {e.get('description')}" for e in (state.get("errors") or [])]
+        warns = [f"{w.get('code')}: {w.get('description')}" for w in (state.get("warnings") or [])]
+        line = f"{label} upload {ver} build {num}: {st}, created {created}"
+        if errs:
+            line += " | errors: " + "; ".join(errs)
+        if warns:
+            line += " | warnings: " + "; ".join(warns)
+        print(line)
+
+
 def main():
     wait = int(float(os.environ.get("WAIT_MINUTES", "0")) * 60)
     scheme = os.environ.get("SCHEME", "andy").strip().lower()
@@ -57,6 +85,7 @@ def main():
                             print(f"{label} {marketing} build {number}: VALID, IN_BETA_TESTING, assigned to an internal group with testers.")
                             return
             if time.time() >= deadline:
+                report_uploads(app_id, label)
                 sys.exit(f"Apple has not confirmed internal availability of {marketing_version} build {expected} yet.")
             time.sleep(30)
             continue
@@ -66,6 +95,7 @@ def main():
         time.sleep(30)
     for marketing, build, state, internal, uploaded in rows:
         print(f"{label} {marketing} build {build}: {state}, internal testing {internal}, uploaded {uploaded}")
+    report_uploads(app_id, label)
 
 
 if __name__ == "__main__":

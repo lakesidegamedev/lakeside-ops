@@ -11,6 +11,30 @@ final class AndyStoreTests: XCTestCase {
         return store
     }
 
+    func testTheWorkboardFollowsADecisionAndSaysWhoMadeIt() async throws {
+        let store = fixtures()
+        await store.loadBoard()
+        var board = try XCTUnwrap(store.board)
+        XCTAssertEqual(board.decisions.filter(\.open).map(\.id), ["apr_release"])
+        XCTAssertEqual(board.outcome(board.decisions[1]), "Approved by Sam on Discord")
+        XCTAssertEqual(board.decisions[0].places.compactMap(\.person), ["owner", "usr_sam"])
+        XCTAssertEqual(board.name("owner"), "You")
+        let saved = await store.respond(approvalID: "apr_release", choiceID: "reject")
+        XCTAssertTrue(saved)
+        await store.loadBoard()
+        board = try XCTUnwrap(store.board)
+        XCTAssertFalse(board.decisions.contains(where: \.open))
+        let shared = await store.sharedThread("bth_plan")
+        XCTAssertEqual(shared?.posts.count, 3)
+    }
+
+    func testOnlyAnAccountWithoutConversationsIsBoardOnly() throws {
+        let other = AndyWire.capabilities(try JSONValue.parse(#"{"tools":true,"board":true}"#))
+        XCTAssertTrue(other.board && !other.chat)
+        let old = AndyWire.capabilities(try JSONValue.parse(#"{"dashboard":true}"#))
+        XCTAssertTrue(old.chat && !old.board)
+    }
+
     func testFixturesOpenTheReleaseDecision() {
         let store = fixtures()
         XCTAssertTrue(store.connected)
@@ -25,6 +49,35 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertEqual(approval?.smart.kindLabel, "Release")
         XCTAssertEqual(approval?.smart.primaryActionLabel, "Approve merge")
         XCTAssertEqual(approval?.targetURL?.absoluteString, "https://github.com/lakesidegamedev/example/pull/1234")
+    }
+
+    func testOffersAreNumberedAndABrokenOneIsNotCounted() {
+        let text = "```thread\n{\"title\":\"One\",\"goal\":\"First\",\"effort\":\"high\"}\n```\n```thread\nbroken\n```\n```thread\n{\"title\":\"Two\",\"goal\":\"Second\"}\n```"
+        let offers = AndyBlockParser.parse(text).compactMap { block -> AndyThreadOffer? in if case .thread(let offer) = block { return offer } else { return nil } }
+        XCTAssertEqual(offers.map(\.title), ["One", "Two"])
+        XCTAssertEqual(offers.map(\.index), [0, 1])
+        XCTAssertEqual(offers.map(\.effort), [.high, nil])
+        XCTAssertEqual(AndyText.plain("```report\n{\"thread\":\"thr_a\",\"title\":\"Bank lending\",\"state\":\"done\",\"line\":\"Banks lend again.\"}\n```"), "Bank lending: Banks lend again.")
+    }
+
+    func testWordsStoppedAndSentAgainShowOnce() {
+        func message(_ id: String, _ role: AndyMessageRole, _ text: String, _ status: AndyMessageStatus = .final) -> AndyMessage {
+            AndyMessage(id: id, role: role, text: text, at: Date(), status: status)
+        }
+        let stopped = [message("1", .owner, "Go"), message("2", .andy, "Stopped before Andy answered.", .cancelled), message("3", .owner, "Go"), message("4", .andy, "Done.")]
+        XCTAssertEqual(AndyTranscript.shown(stopped).map(\.id), ["3", "4"])
+        let answered = [message("1", .owner, "Go"), message("2", .andy, "Done."), message("3", .owner, "Go")]
+        XCTAssertEqual(AndyTranscript.shown(answered).map(\.id), ["1", "2", "3"])
+    }
+
+    func testReadMarksForgetNothingAndStartQuiet() {
+        let defaults = UserDefaults(suiteName: "andy-marks-test")!
+        defaults.removePersistentDomain(forName: "andy-marks-test")
+        var marks = AndyReadMarks(defaults: defaults)
+        XCTAssertFalse(marks.isNew("a", Date().addingTimeInterval(-600)))
+        XCTAssertTrue(marks.isNew("a", Date().addingTimeInterval(60)))
+        marks.read("a", at: Date().addingTimeInterval(120), defaults: defaults)
+        XCTAssertFalse(AndyReadMarks(defaults: defaults).isNew("a", Date().addingTimeInterval(60)))
     }
 
     func testDismissingAnAlertRemovesItFromTheActiveList() async {
@@ -52,6 +105,52 @@ final class AndyStoreTests: XCTestCase {
         ])
         XCTAssertEqual(rows.map(\.text), ["Tried running a host command", "Ran a host command"])
         XCTAssertEqual(rows.map(\.count), [1, 2])
+    }
+
+    func testWhatHeSaysSitsBetweenTheStepsAroundIt() {
+        let at = Date()
+        let parts = AndyStepPart.parts(AndyStepRow.rows([
+            AndyProgressStep(id: "a", label: "Checking error reports", state: .done, at: at),
+            AndyProgressStep(id: "b", label: "Found it. I'm fixing it now.", state: .done, at: at, said: []),
+            AndyProgressStep(id: "c", label: "Restarting the game", state: .done, at: at),
+            AndyProgressStep(id: "d", label: "Testing the fix", state: .done, at: at)
+        ]))
+        XCTAssertEqual(parts.map(\.words?.text), [nil, "Found it. I'm fixing it now."])
+        XCTAssertEqual(parts.map { $0.steps.map(\.text) }, [["Checked error reports"], ["Restarted the game", "Tested the fix"]])
+    }
+
+    func testAMessageForAPlayerKeepsOneKeyAndFollowUpsAreFound() throws {
+        let text = """
+        Fixed.
+
+        ```message
+        {"to":"Riley Sampleton","text":"Hi Riley."}
+        ```
+
+        ```next
+        ["Check others","Watch it"]
+        ```
+        """
+        XCTAssertEqual(AndyFollowUpState.steps(in: text), ["Check others", "Watch it"])
+        guard case .message(let note) = AndyBlockParser.parse(text)[1] else { return XCTFail("No message") }
+        XCTAssertEqual(note.to, "Riley Sampleton")
+        XCTAssertEqual(note.key, try XCTUnwrap(AndyPlayerNote(.object(["to": .string("Riley Sampleton"), "text": .string("Hi Riley.")]))).key)
+        XCTAssertEqual(note.key.count, 37)
+        XCTAssertNil(AndyPlayerNote(.object(["to": .string("Riley Sampleton")])))
+    }
+
+    func testTheWorkingLineSaysWhatHeIsDoing() {
+        let at = Date()
+        var run = AndyRun(id: "r", threadID: "t", threadTitle: "", status: .running, title: "", startedAt: at, updatedAt: at, progress: [
+            AndyProgressStep(id: "a", label: "Thinking", state: .running, at: at)
+        ])
+        XCTAssertEqual(run.doing, "Reading your message…")
+        run.progress.append(AndyProgressStep(id: "b", label: "Checking error reports", state: .running, at: at))
+        XCTAssertEqual(run.doing, "Checking error reports…")
+        run.note = "Checking which problems are still happening…"
+        XCTAssertEqual(run.doing, "Checking which problems are still happening…")
+        run.status = .stopping
+        XCTAssertEqual(run.doing, "Stopping…")
     }
 
     func testAReplyThatWasNotWatchedShowsAtOnce() {
@@ -197,10 +296,10 @@ final class AndyStoreTests: XCTestCase {
         let store = fixtures()
         store.openThread("thr_brief")
         let count = store.currentMessages.count
-        store.setReasoning("high")
+        store.setEffort(.high)
         store.setModel("openai-codex/gpt-6-luna")
         try await Task.sleep(for: .milliseconds(200))
-        XCTAssertEqual(store.currentThread?.reasoningEffort, "high")
+        XCTAssertEqual(store.currentThread?.effort, .high)
         XCTAssertEqual(store.currentThread?.model, "openai-codex/gpt-6-luna")
         XCTAssertEqual(store.currentMessages.count, count)
     }
@@ -336,5 +435,165 @@ final class AndyStoreTests: XCTestCase {
         let parsedGoal = try XCTUnwrap(AndyWire.goal(goalJSON))
         XCTAssertEqual(parsedGoal.turnsUsed, 2)
         XCTAssertEqual(parsedGoal.subgoals.first?.done, true)
+    }
+
+    func testShortDropsStayQuietAndTheOwnersOwnFailuresDoNot() {
+        XCTAssertTrue(AndyStore.isConnection(URLError(.networkConnectionLost)))
+        XCTAssertTrue(AndyStore.isConnection(AndyAPIError(status: 0, code: "network", message: "", retryable: true)))
+        XCTAssertFalse(AndyStore.isConnection(AndyAPIError(status: 409, code: "conflict", message: "", retryable: false)))
+    }
+
+    func testRouteAndEffortArriveFromTheServer() throws {
+        let thread = try XCTUnwrap(AndyWire.thread(JSONValue.parse(#"{"id":"thr_1","title":"a","effort":{"mode":"medium_high","level":"high"}}"#)))
+        XCTAssertEqual(thread.effort, .mediumHigh)
+        XCTAssertNil(try XCTUnwrap(AndyWire.thread(JSONValue.parse(#"{"id":"thr_1","effort":{"mode":"auto","level":null}}"#))).effort)
+        let run = try XCTUnwrap(AndyWire.run(JSONValue.parse(#"{"id":"run_1","threadId":"thr_1","status":"running","route":{"level":"max","mode":"auto","provider":"antigravity","model":"gemini-4-hydrogen","reasoning":"high"}}"#)))
+        XCTAssertEqual(run.route, AndyRoute(level: .max, model: "gemini-4-hydrogen"))
+    }
+
+    func testNamesBecomeLinksOnlyWhereTheyAreMeant() throws {
+        let value = try JSONValue.parse(#"{"id":"m","role":"andy","text":"","names":[{"kind":"player","id":"p1","name":"Ann Test","discord":{"id":"12","name":"ann"}},{"kind":"player","id":"p2","name":"Victor"},{"kind":"company","id":"c1","name":"Test Works","ticker":"TW","price":2.5},{"kind":"company","id":"c2","name":"Big Test Works"},{"kind":"odd","id":"x","name":"No"}]}"#)
+        let names = try XCTUnwrap(AndyWire.message(value)).names
+        XCTAssertEqual(names.map(\.key), ["p1", "p2", "c1", "c2"])
+        XCTAssertEqual(names[0].discord?.url?.absoluteString, "https://discord.com/users/12")
+        func links(_ text: String) -> [String] {
+            AndyNaming.linked(inline(text), names).runs.compactMap { $0.link?.absoluteString }
+        }
+        XCTAssertEqual(links("**Ann Test** met Ann Tester and Victor."), ["andy-name://player/p1"])
+        XCTAssertEqual(links("[Victor](name:player) and [Nobody](name:player)"), ["andy-name://player/p2"])
+        XCTAssertEqual(links("Big Test Works beat Test Works"), ["andy-name://company/c2", "andy-name://company/c1"])
+        XCTAssertEqual(links("[Ann Test](https://example.com)"), ["https://example.com"])
+    }
+
+    func testPeopleAndNextStepsAreDrawnAndNotReadAloud() {
+        let text = "Hi.\n```people\n[{\"who\":[\"Ann Test\"],\"detail\":\"d\",\"value\":\"98%\",\"tone\":\"warn\"}]\n```\n```next\n[\"Do it\"]\n```"
+        XCTAssertEqual(AndyBlockParser.parse(text), [.paragraph("Hi."), .people([AndyPeopleRow(who: ["Ann Test"], detail: "d", value: "98%", tone: .warn)]), .next(["Do it"])])
+        XCTAssertEqual(AndyText.spoken(text, streaming: false), "Hi.")
+    }
+
+    func testModelsShowTheirMakerAndAReadableName() {
+        XCTAssertEqual(AndyFormat.modelName("deepseek-v4.1-flash:1214"), "DeepSeek V4.1 Flash")
+        XCTAssertEqual(AndyFormat.modelName("claude-haiku-5-5"), "Claude Haiku 5.5")
+        XCTAssertEqual(AndyFormat.modelName("antigravity/gemini-4-hydrogen"), "Gemini 4 Hydrogen")
+        XCTAssertEqual(AndyBrand(model: "gemini-4-hydrogen"), .gemini)
+        XCTAssertNil(AndyBrand(model: "something-else"))
+        for brand in AndyBrand.allCases { XCTAssertNotNil(UIImage(named: brand.logo), brand.logo) }
+        XCTAssertNotNil(UIImage(named: "logo-discord-small"))
+    }
+
+    func testTheReelLandsExactlyOnItsAnswer() {
+        let start = Date(timeIntervalSinceReferenceDate: 1000)
+        for index in 0..<5 {
+            for wait in [0.85, 1.13, 2.4] {
+                var motion = AndyReelMotion(count: 5, at: start)
+                let now = start.addingTimeInterval(wait)
+                let before = motion.position(now)
+                motion.land(on: index, at: now)
+                XCTAssertEqual(motion.position(now), before, accuracy: 0.001)
+                let end = motion.position(now.addingTimeInterval(motion.landing))
+                XCTAssertGreaterThan(end, before)
+                XCTAssertEqual(end, end.rounded(), accuracy: 0.0001)
+                XCTAssertEqual(motion.index(Int(end.rounded())), index)
+            }
+        }
+    }
+
+    func testWidgetsParseMoveAndPairUp() async throws {
+        let store = fixtures()
+        await store.loadWidgets()
+        XCTAssertEqual(store.widgets.map(\.id), ["wid_players", "wid_disk", "wid_turns", "wid_tickets", "wid_health"])
+        XCTAssertEqual(store.widgets.map(\.blocks.count), [1, 1, 2, 1, 2])
+        store.moveWidget("wid_turns", onto: "wid_players")
+        XCTAssertEqual(store.widgets.first?.id, "wid_turns")
+        store.moveWidget("wid_turns", onto: "wid_health")
+        XCTAssertEqual(store.widgets.last?.id, "wid_turns")
+        store.resizeWidget("wid_disk", .large)
+        XCTAssertEqual(store.widgets.first { $0.id == "wid_disk" }?.size, .large)
+        store.removeWidget("wid_disk")
+        XCTAssertEqual(store.widgets.count, 4)
+        XCTAssertEqual(AndyWidgetGrid.rows([.small, .small, .medium, .small, .large, .small, .small, .small]), [[0, 1], [2], [3], [4], [5, 6], [7]])
+        XCTAssertEqual(AndyBlockParser.parse("```widget\n{\"id\":\"wid_players\"}\n```"), [.widget("wid_players")])
+    }
+
+    func testOpeningAChatGoesStraightToTheEnd() {
+        let scroll = AndyScrollMemory()
+        let opened = Date(timeIntervalSince1970: 1_000)
+        scroll.opened = opened
+        scroll.box = 700
+        scroll.end = 760
+        XCTAssertFalse(scroll.glides(at: opened.addingTimeInterval(0.4)))
+        XCTAssertTrue(scroll.glides(at: opened.addingTimeInterval(3)))
+        scroll.end = 9_000
+        XCTAssertFalse(scroll.glides(at: opened.addingTimeInterval(3)))
+    }
+
+    func testAnAnsweredQuestionShowsWhatWasChosen() throws {
+        guard case .choice(let one) = AndyBlockParser.parse("```ask\n{\"question\":\"Fix it?\",\"options\":[\"Yes, build it\",\"Leave it\"]}\n```").first else { return XCTFail("no choice") }
+        XCTAssertEqual(one.picked(in: "Yes, build it"), ["Yes, build it"])
+        XCTAssertEqual(one.picked(in: "Only on Tuesday"), [])
+        guard case .choice(let many) = AndyBlockParser.parse("```ask\n{\"question\":\"Which?\",\"options\":[\"Fast, cheap\",\"Safe\",\"Later\"],\"multi\":true}\n```").first else { return XCTFail("no choice") }
+        XCTAssertEqual(many.picked(in: "Fast, cheap, Later"), ["Fast, cheap", "Later"])
+        XCTAssertEqual(many.picked(in: "Safe and sound"), [])
+    }
+
+    func testAWatchReadsWhatItKnowsAndSurvivesWhatItDoesNot() throws {
+        let value = try JSONValue.parse("""
+        {"id":"wch_1","threadId":"thr_side","threadTitle":"Bond prices","parentThreadId":"thr_main","messageId":"msg_1","goal":"merge",
+         "pull":{"number":42,"url":"https://github.com/lakesidegamedev/example/pull/42"},"state":"watching","title":"Watching PR #42",
+         "line":"I'll check it.","steps":[{"key":"checks","label":"Checks running","state":"done"},{"key":"merge","label":"Merging","state":"now"},
+         {"key":"later","label":"Something new","state":"unheard"},{"key":"broken"}],
+         "startedAt":"2026-12-30T15:00:00Z","endedAt":null,"runId":null,"approvalRunId":null}
+        """)
+        let watch = try XCTUnwrap(AndyWatch(value))
+        XCTAssertEqual(watch.steps.map(\.state), [.done, .now, .next])
+        XCTAssertEqual(watch.parentThreadID, "thr_main")
+        XCTAssertEqual(watch.pull?.lastPathComponent, "42")
+        XCTAssertTrue(watch.active)
+        XCTAssertNil(watch.runID)
+        XCTAssertNil(watch.endedAt)
+        var newer = value.object
+        newer["state"] = .string("unheard")
+        newer["pull"] = .null
+        XCTAssertEqual(AndyWatch(.object(newer))?.active, false)
+        XCTAssertNil(AndyWatch(.object(newer))?.pull)
+        newer["startedAt"] = .null
+        XCTAssertNil(AndyWatch(.object(newer)))
+        XCTAssertEqual(AndyWatch.lasted(95), "1:35")
+        XCTAssertEqual(AndyWatch.lasted(7500), "2 h 5 min")
+    }
+
+    func testAWatchSitsUnderItsReplyAndInTheMainChat() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        func said(_ id: String, _ after: TimeInterval) -> AndyMessage {
+            AndyMessage(id: id, role: .andy, text: "Done.", at: start.addingTimeInterval(after), status: .final)
+        }
+        let messages = [said("one", 0), said("two", 100), said("three", 200)]
+        func place(_ watch: AndyWatch, thread: String = "thr_side", main: Bool = false) -> String? {
+            AndyWatch.placed([watch], thread: thread, main: main, messages: messages).first?.key
+        }
+        var watch = AndyWatch(id: "wch_1", threadID: "thr_side", parentThreadID: "thr_main", messageID: "two", title: "Watching PR #42",
+                              state: .watching, startedAt: start.addingTimeInterval(90))
+        XCTAssertEqual(place(watch), "two")
+        XCTAssertEqual(place(watch, thread: "thr_main", main: true), "")
+        XCTAssertNil(place(watch, thread: "thr_other", main: true))
+        watch.messageID = "unwritten"
+        XCTAssertEqual(place(watch), "")
+        watch.state = .done
+        watch.endedAt = start.addingTimeInterval(150)
+        XCTAssertEqual(place(watch), "one")
+        XCTAssertEqual(place(watch, thread: "thr_main", main: true), "two")
+        watch.approvalRunID = "ext_1"
+        XCTAssertEqual(place(watch, thread: "thr_main", main: true), "")
+        watch.state = .replaced
+        XCTAssertNil(place(watch, thread: "thr_main", main: true))
+    }
+
+    func testAnOlderServerOffersNoWatches() async {
+        XCTAssertFalse(AndyWire.capabilities(.object(["chat": .bool(true)])).watches)
+        XCTAssertTrue(AndyWire.capabilities(.object(["watches": .bool(true)])).watches)
+        let store = fixtures()
+        XCTAssertTrue(store.watches.isEmpty)
+        await store.refreshWatches()
+        XCTAssertTrue(store.watches.isEmpty)
     }
 }

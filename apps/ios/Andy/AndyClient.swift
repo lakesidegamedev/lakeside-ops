@@ -1,9 +1,11 @@
 import Foundation
 import LakesideCore
+import UIKit
 
 struct AndyServerEvent: Equatable {
     let name: String
     let data: JSONValue
+    var id = ""
 }
 
 struct AndyAPIError: LocalizedError, Equatable {
@@ -31,21 +33,40 @@ final class AndyAPIClient {
     let baseURL: URL
     let token: String?
     private let redirectDelegate: AndyNoRedirects
-    private let transport: URLSession
+    private var transport: URLSession
+    #if DEBUG
+    /// Tests answer requests themselves.
+    static var stand: AnyClass?
+    #endif
 
     init(baseURL: URL, token: String?) {
         self.baseURL = baseURL
         self.token = token
+        let delegate = AndyNoRedirects()
+        redirectDelegate = delegate
+        transport = Self.makeTransport(delegate)
+    }
+
+    /// The phone drops connections while the app is away but still offers them
+    /// for the next request, which then waits for an answer that never comes.
+    func reconnect() {
+        let old = transport
+        transport = Self.makeTransport(redirectDelegate)
+        old.finishTasksAndInvalidate()
+    }
+
+    private static func makeTransport(_ delegate: AndyNoRedirects) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 90
-        configuration.timeoutIntervalForResource = 900
-        let delegate = AndyNoRedirects()
-        self.redirectDelegate = delegate
-        self.transport = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        configuration.timeoutIntervalForResource = 6 * 3600
+        #if DEBUG
+        if let stand { configuration.protocolClasses = [stand] }
+        #endif
+        return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
 
     deinit {
@@ -66,6 +87,7 @@ final class AndyAPIClient {
         request.httpMethod = method
         request.setValue(accept, forHTTPHeaderField: "Accept")
         request.setValue("Andy (iOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("people,next,updates,message,thread,watch", forHTTPHeaderField: "X-Andy-Draws")
         if let token, !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -89,9 +111,23 @@ final class AndyAPIClient {
         return AndyAPIError(status: status, code: code, message: message, retryable: error["retryable"].bool)
     }
 
+    /// Finishes what was started when the app is left, and tries once more on
+    /// a fresh connection when the old one turns out to be gone. Only requests
+    /// the server recognises as the same one are repeated.
+    private func load(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        let hold = await UIApplication.shared.beginBackgroundTask()
+        defer { Task { @MainActor in UIApplication.shared.endBackgroundTask(hold) } }
+        do {
+            return try await transport.data(for: request)
+        } catch let error as URLError where error.code == .networkConnectionLost {
+            guard request.httpMethod == "GET" || request.value(forHTTPHeaderField: "Idempotency-Key") != nil else { throw error }
+            return try await transport.data(for: request)
+        }
+    }
+
     private func send(_ request: URLRequest) async throws -> JSONValue {
         do {
-            let (data, response) = try await transport.data(for: request)
+            let (data, response) = try await load(request)
             guard let http = response as? HTTPURLResponse else {
                 throw AndyAPIError(status: 0, code: "network", message: "Andy did not answer.", retryable: true)
             }
@@ -138,8 +174,8 @@ final class AndyAPIClient {
         return try await client.send(request)
     }
 
-    func me() async throws -> JSONValue {
-        try await send(makeRequest(path: "/app/v1/me"))
+    func me(timeout: TimeInterval? = nil) async throws -> JSONValue {
+        try await send(makeRequest(path: "/app/v1/me", timeout: timeout))
     }
 
     func rotateToken() async throws -> JSONValue {
@@ -156,7 +192,7 @@ final class AndyAPIClient {
         return try await send(makeRequest(path: "/app/v1/threads", query: query))
     }
 
-    func createThread(title: String, parentThreadID: String? = nil, fullAccess: Bool = false) async throws -> JSONValue {
+    func createThread(title: String, parentThreadID: String? = nil, fullAccess: Bool = false, key: String = UUID().uuidString) async throws -> JSONValue {
         var body: [String: JSONValue] = ["title": .string(title)]
         if fullAccess { body["fullAccess"] = .bool(true) }
         if let parentThreadID, !parentThreadID.isEmpty {
@@ -167,16 +203,38 @@ final class AndyAPIClient {
                 path: "/app/v1/threads",
                 method: "POST",
                 body: body,
-                idempotencyKey: UUID().uuidString
+                idempotencyKey: key,
+                timeout: 45
             )
         )
     }
 
-    func patchThread(threadID: String, title: String? = nil, archived: Bool? = nil, fullAccess: Bool? = nil) async throws -> JSONValue {
+    func thread(_ threadID: String) async throws -> JSONValue {
+        guard !threadID.isEmpty, threadID.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) else {
+            throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid conversation.", retryable: false)
+        }
+        return try await send(makeRequest(path: "/app/v1/threads/\(threadID)", timeout: 20))
+    }
+
+    func search(_ text: String, cursor: String? = nil, limit: Int = 20) async throws -> JSONValue {
+        var query = ["q": String(text.prefix(120)), "limit": String(limit)]
+        if let cursor { query["cursor"] = cursor }
+        return try await send(makeRequest(path: "/app/v1/search", query: query, timeout: 15))
+    }
+
+    func mainThread() async throws -> JSONValue { try await send(makeRequest(path: "/app/v1/threads/main")) }
+
+    func startSideThread(parentID: String, card: String, title: String, goal: String, effort: String?, named: Bool) async throws -> JSONValue {
+        var body: [String: JSONValue] = ["card": .string(card), "title": .string(title), "goal": .string(goal), "named": .bool(named)]
+        if let effort { body["effort"] = .string(effort) }
+        return try await send(makeRequest(path: "/app/v1/threads/\(parentID)/cards", method: "POST", body: body, idempotencyKey: UUID().uuidString))
+    }
+
+    func patchThread(threadID: String, title: String? = nil, archived: Bool? = nil, fullAccess: Bool? = nil, extra: [String: JSONValue] = [:]) async throws -> JSONValue {
         guard !threadID.isEmpty, threadID.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else {
             throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid conversation.", retryable: false)
         }
-        var body: [String: JSONValue] = [:]
+        var body = extra
         if let title { body["title"] = .string(title) }
         if let archived { body["archived"] = .bool(archived) }
         if let fullAccess { body["fullAccess"] = .bool(fullAccess) }
@@ -223,7 +281,14 @@ final class AndyAPIClient {
         )
     }
 
-    func steerRun(runID: String, text: String) async throws -> JSONValue {
+    /// The key stays the same for one message, so a second tap can never send it twice.
+    func messagePlayer(_ name: String, text: String, threadID: String?, key: String) async throws {
+        var body: [String: JSONValue] = ["to": .string(name), "text": .string(text)]
+        if let threadID { body["threadId"] = .string(threadID) }
+        _ = try await send(makeRequest(path: "/app/v1/player-messages", method: "POST", body: body, idempotencyKey: key))
+    }
+
+    func steerRun(runID: String, text: String, key: String = UUID().uuidString) async throws -> JSONValue {
         guard !runID.isEmpty, runID.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else {
             throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid run.", retryable: false)
         }
@@ -232,7 +297,8 @@ final class AndyAPIClient {
                 path: "/app/v1/runs/\(runID)/steer",
                 method: "POST",
                 body: ["text": .string(text)],
-                idempotencyKey: UUID().uuidString
+                idempotencyKey: key,
+                timeout: 45
             )
         )
     }
@@ -246,7 +312,8 @@ final class AndyAPIClient {
         return try await send(makeRequest(path: path, query: query))
     }
 
-    func sendMessage(threadID: String, text: String, attachments: [String] = [], voice: Bool = false) async throws -> JSONValue {
+    /// The key names this one message. Sending it again with the same key can never make a second one.
+    func sendMessage(threadID: String, text: String, attachments: [String] = [], voice: Bool = false, key: String) async throws -> JSONValue {
         guard let path = AndyAPI.messagesPath(threadID) else {
             throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid conversation.", retryable: false)
         }
@@ -258,7 +325,8 @@ final class AndyAPIClient {
                 path: path,
                 method: "POST",
                 body: body,
-                idempotencyKey: UUID().uuidString
+                idempotencyKey: key,
+                timeout: 45
             )
         )
     }
@@ -267,6 +335,10 @@ final class AndyAPIClient {
         try await send(
             makeRequest(path: "/app/v1/runs", query: ["status": status, "limit": String(limit)])
         )
+    }
+
+    func watches() async throws -> JSONValue {
+        try await send(makeRequest(path: "/app/v1/watches"))
     }
 
     func getRun(runID: String) async throws -> JSONValue {
@@ -326,6 +398,26 @@ final class AndyAPIClient {
         try await send(makeRequest(path: "/app/v1/models"))
     }
 
+    func board(_ path: String = "", method: String = "GET", body: [String: JSONValue]? = nil) async throws -> JSONValue {
+        try await send(makeRequest(path: "/app/v1/board" + (path.isEmpty ? "" : "/" + path), method: method, body: body, timeout: 20))
+    }
+
+    func widgets() async throws -> JSONValue {
+        try await send(makeRequest(path: "/app/v1/widgets", timeout: 20))
+    }
+
+    func orderWidgets(_ ids: [String]) async throws {
+        _ = try await send(makeRequest(path: "/app/v1/widgets/order", method: "PUT", body: ["ids": .array(ids.map { .string($0) })]))
+    }
+
+    /// One change to one widget: its size, an update now, or its removal.
+    func changeWidget(_ id: String, method: String, action: String = "", body: [String: JSONValue]? = nil) async throws {
+        guard !id.isEmpty, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) else {
+            throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid widget.", retryable: false)
+        }
+        _ = try await send(makeRequest(path: "/app/v1/widgets/\(id)\(action)", method: method, body: body))
+    }
+
     /// Uploads one JPEG and returns its media ID.
     func uploadPhoto(_ data: Data) async throws -> String {
         var request = try makeRequest(path: "/app/v1/media", method: "POST", timeout: 120)
@@ -364,14 +456,16 @@ final class AndyAPIClient {
         )
     }
 
-    func runEvents(runID: String) -> AsyncThrowingStream<AndyServerEvent, Error> {
+    func runEvents(runID: String, after: String? = nil) -> AsyncThrowingStream<AndyServerEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
                     guard let path = AndyAPI.runEventsPath(runID) else {
                         throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid run.", retryable: false)
                     }
-                    let request = try makeRequest(path: path, accept: "text/event-stream", timeout: 900)
+                    // The server says something at least every 20 seconds.
+                    var request = try makeRequest(path: path, accept: "text/event-stream", timeout: 60)
+                    if let after { request.setValue(after, forHTTPHeaderField: "Last-Event-ID") }
                     let (bytes, response) = try await transport.bytes(for: request)
                     guard let http = response as? HTTPURLResponse else {
                         throw AndyAPIError(status: 0, code: "network", message: "Andy did not answer.", retryable: true)
@@ -390,7 +484,7 @@ final class AndyAPIClient {
                         try Task.checkCancellation()
                         if let event = try parser.feed(byte) {
                             if let payload = try? JSONValue.parse(event.data), !payload.object.isEmpty {
-                                continuation.yield(AndyServerEvent(name: event.name, data: payload))
+                                continuation.yield(AndyServerEvent(name: event.name, data: payload, id: event.id))
                             }
                             if event.name == "done" {
                                 continuation.finish()
@@ -423,7 +517,15 @@ enum AndyWire {
             speech: value["speech"].bool,
             fullAccess: value["fullAccess"].bool,
             attachments: value["attachments"].bool,
-            steer: value["steer"].bool
+            steer: value["steer"].bool,
+            dashboard: value["dashboard"].bool,
+            playerMessages: value["playerMessages"].bool,
+            mainChat: value["mainChat"].bool,
+            watches: value["watches"].bool,
+            search: value["search"].bool,
+            board: value["board"].bool,
+            // Other people's apps have the Workboard and no conversations.
+            chat: value["chat"].bool || !value["board"].bool
         )
     }
 
@@ -502,8 +604,16 @@ enum AndyWire {
             provider: nonempty(value["provider"]),
             reasoningEffort: nonempty(value["reasoningEffort"]),
             goal: value["goal"].object.isEmpty ? nil : Self.goal(value["goal"]),
-            fullAccess: value["fullAccess"].bool
+            fullAccess: value["fullAccess"].bool,
+            effort: AndyEffort(rawValue: value["effort"]["mode"].string),
+            main: value["main"].bool,
+            card: nonempty(value["card"])
         )
+    }
+
+    static func route(_ value: JSONValue) -> AndyRoute? {
+        guard let level = AndyEffort(rawValue: value["level"].string) else { return nil }
+        return AndyRoute(level: level, model: nonempty(value["model"]), place: nonempty(value["place"]))
     }
 
     static func messageStatus(_ raw: String) -> AndyMessageStatus {
@@ -532,7 +642,8 @@ enum AndyWire {
             id: id,
             label: value["label"].string,
             state: stepState(value["state"].string),
-            at: date(value["updatedAt"]) ?? Date()
+            at: date(value["updatedAt"]) ?? Date(),
+            said: value["kind"].string == "update" ? names(value) : nil
         )
     }
 
@@ -545,7 +656,8 @@ enum AndyWire {
             text: value["text"].string,
             at: date(value["createdAt"]) ?? Date(),
             status: messageStatus(value["status"].string),
-            runID: nonempty(value["runId"])
+            runID: nonempty(value["runId"]),
+            names: names(value)
         )
     }
 
@@ -601,7 +713,9 @@ enum AndyWire {
             resultMessageID: nonempty(value["resultMessageId"]),
             errorMessage: nonempty(value["error"]["message"]),
             progress: value["progress"].array.compactMap { Self.step($0) },
-            approval: value["approval"].object.isEmpty ? nil : Self.approval(value["approval"])
+            approval: value["approval"].object.isEmpty ? nil : Self.approval(value["approval"]),
+            route: Self.route(value["route"]),
+            note: nonempty(value["note"])
         )
     }
 

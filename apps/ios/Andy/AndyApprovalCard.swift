@@ -56,15 +56,16 @@ struct AndyApprovalCard: View {
                 .font(.footnote)
             }
             HStack(spacing: 20) {
-                Button(details ? "Hide details" : "Details") { withAnimation(.snappy(duration: 0.2)) { details.toggle() } }
+                Button(details ? "Hide details" : "Details") { withAnimation(AndyMotion.quick) { details.toggle() } }
                     .accessibilityIdentifier("andy-approval-details")
                 Button("Ask about it") { store.askAndy(prompt: "About the approval \"\(smart.headline)\": ") }
                     .accessibilityIdentifier("andy-approval-ask")
             }
             .font(.footnote.weight(.medium))
             .foregroundStyle(AndyTheme.muted)
-            .buttonStyle(.plain)
+            .buttonStyle(AndyPress())
             .frame(minHeight: 28)
+            if let board = store.board, let item = board.decisions.first(where: { $0.id == approval.id }) { AndyShownIn(board: board, item: item) }
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -39,6 +39,9 @@ struct AndyModelPicker: View {
     @EnvironmentObject private var store: AndyStore
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
+    @State private var expanded: Set<String> = []
+    /// Enough to pick from at a glance. Search and "more" reach the rest.
+    static let shown = 5
 
     private var needle: String { search.trimmingCharacters(in: .whitespaces) }
 
@@ -69,18 +72,30 @@ struct AndyModelPicker: View {
                 .background(AndyTheme.surface, in: Capsule())
                 .padding(.vertical, 14)
                 if needle.isEmpty {
-                    row("Andy's default", value: nil)
+                    row("Automatic", value: nil, detail: "Andy picks")
                     if !favourites.isEmpty {
                         heading("Most used")
                         ForEach(favourites, id: \.self) { value in
-                            row(AndyFormat.model(value), value: value, detail: providerName(value), section: "used")
+                            row(AndyFormat.modelName(value), value: value, detail: providerName(value), section: "used")
                         }
                     }
                 }
                 ForEach(providers) { provider in
                     heading(provider.name)
-                    ForEach(provider.models, id: \.self) { model in
-                        row(model, value: "\(provider.id)/\(model)")
+                    let all = !needle.isEmpty || expanded.contains(provider.id)
+                    ForEach(all ? provider.models : Array(provider.models.prefix(Self.shown)), id: \.self) { model in
+                        row(AndyFormat.modelName(model), value: "\(provider.id)/\(model)")
+                    }
+                    if !all, provider.models.count > Self.shown {
+                        Button {
+                            AndyHaptics.light()
+                            withAnimation(AndyMotion.quick) { _ = expanded.insert(provider.id) }
+                        } label: {
+                            Text("\(provider.models.count - Self.shown) more").font(.footnote.weight(.medium)).foregroundStyle(AndyTheme.muted)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                        }
+                        .buttonStyle(AndyPress())
+                        .accessibilityIdentifier("andy-more-\(provider.id)")
                     }
                 }
                 if providers.isEmpty {
@@ -92,7 +107,7 @@ struct AndyModelPicker: View {
             }
             .padding(16)
         }
-        .animation(.snappy(duration: 0.25), value: needle)
+        .animation(AndyMotion.quick, value: needle)
         .scrollDismissesKeyboard(.immediately)
         .background(AndyTheme.background.ignoresSafeArea())
         .foregroundStyle(AndyTheme.text)
@@ -120,6 +135,7 @@ struct AndyModelPicker: View {
             dismiss()
         } label: {
             HStack(spacing: 10) {
+                if let value { AndyBrandMark(brand: AndyBrand(model: value), size: 18).frame(width: 24) }
                 Text(title).font(.callout).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 8)
                 if let detail { Text(detail).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1) }
@@ -128,7 +144,7 @@ struct AndyModelPicker: View {
             .frame(minHeight: 46)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress())
         .overlay(alignment: .bottom) { Rectangle().fill(AndyTheme.hairline).frame(height: 0.7) }
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .accessibilityIdentifier(value.map { "andy-\(section)-\($0)" } ?? "andy-model-default")

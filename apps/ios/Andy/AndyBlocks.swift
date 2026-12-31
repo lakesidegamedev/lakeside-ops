@@ -94,6 +94,24 @@ struct AndyChoice: Equatable {
         self.options = options
         self.multi = value["multi"].bool
     }
+
+    /// The options an answer names. Empty when the owner answered in their own words.
+    func picked(in answer: String) -> [String] {
+        var rest = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if options.contains(rest) { return [rest] }
+        guard multi else { return [] }
+        var found: [String] = []
+        for option in options {
+            if rest == option {
+                return found + [option]
+            }
+            if rest.hasPrefix(option + ", ") {
+                found.append(option)
+                rest = String(rest.dropFirst(option.count + 2))
+            }
+        }
+        return []
+    }
 }
 
 enum AndyBlock: Equatable {
@@ -108,16 +126,51 @@ enum AndyBlock: Equatable {
     case chart(AndyChart)
     case stats([AndyStat])
     case choice(AndyChoice)
+    case people([AndyPeopleRow])
+    case next([String])
+    /// Words for a player, sent only when the owner taps.
+    case message(AndyPlayerNote)
+    case thread(AndyThreadOffer)
+    case report(AndyThreadReport)
+    /// A dashboard widget, by its id.
+    case widget(String)
     /// Something still arriving that would look broken half finished.
     case pending(String)
 
-    static let nativeFences: Set<String> = ["chart", "stats", "ask"]
+    static let nativeFences: Set<String> = ["chart", "stats", "ask", "widget", "people", "next", "message", "thread", "report"]
+}
+
+/// Work done once for each piece of text that will not change.
+final class AndyMemo<Value>: @unchecked Sendable {
+    private final class Box {
+        let value: Value
+        init(_ value: Value) { self.value = value }
+    }
+
+    private let cache = NSCache<NSString, Box>()
+
+    init(limit: Int) { cache.countLimit = limit }
+
+    func value(for key: String, make: () -> Value) -> Value {
+        if let box = cache.object(forKey: key as NSString) { return box.value }
+        let made = make()
+        cache.setObject(Box(made), forKey: key as NSString)
+        return made
+    }
 }
 
 /// Turns a reply into blocks the phone can draw. Works line by line, so a
 /// reply that is still streaming never flickers between shapes.
 enum AndyBlockParser {
+    private static let finished = AndyMemo<[AndyBlock]>(limit: 400)
+
+    /// A finished reply is read once, however often it is redrawn.
     static func parse(_ text: String, streaming: Bool = false) -> [AndyBlock] {
+        if streaming { return read(text, streaming: true) }
+        return finished.value(for: text) { read(text, streaming: false) }
+    }
+
+    private static func read(_ text: String, streaming: Bool) -> [AndyBlock] {
         var out: [AndyBlock] = []
         var paragraph: [String] = []
         var table: [String] = []
@@ -196,7 +249,7 @@ enum AndyBlockParser {
                 out.append(fenced(fence, language: language))
             }
         }
-        return out
+        return AndyThreadOffer.numbered(out)
     }
 
     private static func fenced(_ lines: [String], language: String) -> AndyBlock {
@@ -215,6 +268,20 @@ enum AndyBlockParser {
                 return AndyStat(label: item["label"].string, value: item["value"].string, change: item["change"].string, good: good)
             }
             if !stats.isEmpty { return .stats(Array(stats)) }
+        case "people":
+            let rows = AndyPeopleRow.rows(value)
+            if !rows.isEmpty { return .people(rows) }
+        case "next":
+            let steps = value.array.compactMap { nonempty($0) }
+            if !steps.isEmpty { return .next(Array(steps.prefix(3))) }
+        case "message":
+            if let note = AndyPlayerNote(value) { return .message(note) }
+        case "thread":
+            if let offer = AndyThreadOffer(value) { return .thread(offer) }
+        case "report":
+            if let report = AndyThreadReport(value) { return .report(report) }
+        case "widget":
+            if let id = nonempty(value["id"]) { return .widget(id) }
         default:
             if let choice = AndyChoice(value) { return .choice(choice) }
         }
@@ -291,6 +358,8 @@ enum AndyText {
             switch block {
             case .paragraph(let text), .heading(_, let text), .item(_, let text, _), .quote(let text): return bare(text)
             case .choice(let choice): return choice.question
+            case .thread(let offer): return offer.title
+            case .report(let report): return report.title + ": " + report.line
             default: return nil
             }
         }
@@ -408,7 +477,11 @@ enum AndyStepWords {
         "Rendering": "Made", "Drawing": "Drew", "Inspecting": "Inspected", "Closing": "Closed", "Updating": "Updated",
         "Escalating": "Escalated", "Capturing": "Captured", "Launching": "Launched", "Clicking": "Clicked",
         "Typing": "Typed", "Sending": "Sent", "Scrolling": "Scrolled", "Controlling": "Used", "Working": "Worked",
-        "Finding": "Found", "Using": "Used", "Waiting": "Waited", "Looking": "Looked"
+        "Finding": "Found", "Using": "Used", "Waiting": "Waited", "Looking": "Looked", "Asking": "Asked",
+        "Building": "Built", "Cleaning": "Cleaned", "Collecting": "Collected", "Comparing": "Compared",
+        "Confirming": "Confirmed", "Counting": "Counted", "Fixing": "Fixed", "Marking": "Marked",
+        "Restarting": "Restarted", "Reviewing": "Reviewed", "Saving": "Saved", "Setting": "Set",
+        "Testing": "Tested", "Writing": "Wrote"
     ]
 
     static func finished(_ label: String, failed: Bool) -> String {

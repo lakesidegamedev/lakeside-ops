@@ -8,11 +8,12 @@ struct AndyMarkdown: View {
     var streaming = false
     /// The newest words are still fading in.
     var soft = false
+    var names: [AndyName] = []
     /// Set only for the latest reply, where a choice can still be answered.
     var onChoose: ((String) -> Void)? = nil
 
     var body: some View {
-        let blocks = AndyBlockParser.parse(text, streaming: streaming)
+        let blocks = AndyBlockParser.parse(text, streaming: streaming).filter { if case .next = $0 { return false } else { return true } }
         VStack(alignment: .leading, spacing: 13) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 AndyBlockView(block: block, soft: soft && index == blocks.count - 1, onChoose: index == blocks.count - 1 ? onChoose : nil)
@@ -22,6 +23,7 @@ struct AndyMarkdown: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .font(.system(.body))
         .lineSpacing(4)
+        .environment(\.andyNames, names)
     }
 }
 
@@ -37,9 +39,9 @@ private struct AndyBlockView: View, Equatable {
     var body: some View {
         switch block {
         case .paragraph(let text):
-            Text(words(text)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            AndyRichText(words(text)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         case .heading(let level, let text):
-            Text(words(text))
+            AndyRichText(words(text))
                 .font(level <= 1 ? .title3.weight(.semibold) : .body.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 5)
@@ -50,7 +52,7 @@ private struct AndyBlockView: View, Equatable {
                     .font(marker == "•" ? .body : .callout.monospacedDigit())
                     .foregroundStyle(AndyTheme.muted)
                     .accessibilityHidden(marker == "•")
-                Text(words(text)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                AndyRichText(words(text)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
             .padding(.leading, CGFloat(depth) * 18)
             .padding(.top, -4)
@@ -74,6 +76,19 @@ private struct AndyBlockView: View, Equatable {
             AndyStatsCard(stats: stats)
         case .choice(let choice):
             AndyChoiceCard(choice: choice, onChoose: onChoose)
+        case .people(let rows):
+            AndyPeopleCard(rows: rows)
+        case .next:
+            // Shown above the message box instead, by AndyFollowUps.
+            EmptyView()
+        case .message(let note):
+            AndyPlayerNoteCard(note: note)
+        case .thread(let offer):
+            AndyThreadCard(offer: offer)
+        case .report(let report):
+            AndyThreadReportCard(report: report)
+        case .widget(let id):
+            AndyWidgetInline(id: id)
         case .pending(let kind):
             HStack(spacing: 9) {
                 AndySpinner(size: 13)
@@ -85,7 +100,7 @@ private struct AndyBlockView: View, Equatable {
 
     private func words(_ text: String) -> AttributedString {
         guard soft else { return inline(text) }
-        var out = inline(AndyLoose.closed(text))
+        var out = inline(AndyLoose.closed(text), keep: false)
         var end = out.endIndex
         for step in 0..<14 where end > out.startIndex {
             let start = out.index(beforeCharacter: end)
@@ -100,17 +115,27 @@ private struct AndyBlockView: View, Equatable {
         case "chart": return "Drawing a chart"
         case "stats": return "Adding the figures"
         case "ask": return "One question"
+        case "widget": return "Placing the widget"
+        case "people": return "Looking up the names"
+        case "next": return "Lining up what is next"
+        case "thread": return "Setting up a thread"
         case "table": return "Laying out a table"
         default: return "Loading an image"
         }
     }
 }
 
-func inline(_ value: String) -> AttributedString {
-    (try? AttributedString(
-        markdown: value,
-        options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-    )) ?? AttributedString(value)
+private let inlineMemo = AndyMemo<AttributedString>(limit: 1500)
+
+/// Pass `keep: false` for words that are still changing.
+func inline(_ value: String, keep: Bool = true) -> AttributedString {
+    func read() -> AttributedString {
+        (try? AttributedString(
+            markdown: value,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )) ?? AttributedString(value)
+    }
+    return keep ? inlineMemo.value(for: value, make: read) : read()
 }
 
 /// Up to three columns as a grid. Wider tables become one short group per row,
@@ -129,7 +154,7 @@ private struct AndyTableBlock: View {
                 Button(expanded ? "Show fewer" : "Show all \(rows.count)") { expanded.toggle() }
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(AndyTheme.accent)
-                    .buttonStyle(.plain)
+                    .buttonStyle(AndyPress())
                     .frame(minHeight: 40)
             }
         }
@@ -155,7 +180,7 @@ private struct AndyTableBlock: View {
                 Rectangle().fill(AndyTheme.hairline).frame(height: 0.7).gridCellColumns(header.count)
                 GridRow {
                     ForEach(Array(row.enumerated()), id: \.offset) { index, cell in
-                        Text(inline(cell))
+                        AndyRichText(inline(cell))
                             .font(.subheadline)
                             .monospacedDigit()
                             .padding(.vertical, 8)
@@ -172,13 +197,13 @@ private struct AndyTableBlock: View {
             ForEach(Array(shown.enumerated()), id: \.offset) { index, row in
                 if index > 0 { Rectangle().fill(AndyTheme.hairline).frame(height: 0.7) }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(inline(row[0])).font(.subheadline.weight(.semibold))
+                    AndyRichText(inline(row[0])).font(.subheadline.weight(.semibold))
                     ForEach(1..<header.count, id: \.self) { column in
                         if !row[column].isEmpty {
                             HStack(alignment: .firstTextBaseline, spacing: 10) {
                                 Text(inline(header[column])).foregroundStyle(AndyTheme.muted)
                                 Spacer(minLength: 8)
-                                Text(inline(row[column])).monospacedDigit().multilineTextAlignment(.trailing)
+                                AndyRichText(inline(row[column])).monospacedDigit().multilineTextAlignment(.trailing)
                             }
                             .font(.footnote)
                         }
@@ -203,6 +228,7 @@ private struct AndyChoiceCard: View {
     let choice: AndyChoice
     let onChoose: ((String) -> Void)?
     @State private var picked: Set<String> = []
+    @Environment(\.andyAnswer) private var answer
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -231,7 +257,7 @@ private struct AndyChoiceCard: View {
                             .background(AndyTheme.raised, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(AndyPress())
                         .accessibilityAddTraits(picked.contains(option) ? .isSelected : [])
                     }
                 }
@@ -242,7 +268,7 @@ private struct AndyChoiceCard: View {
                         .opacity(picked.isEmpty ? 0.45 : 1)
                 }
             } else {
-                Text(choice.options.joined(separator: "  /  ")).font(.footnote).foregroundStyle(AndyTheme.muted)
+                answered
             }
         }
         .padding(16)
@@ -250,6 +276,35 @@ private struct AndyChoiceCard: View {
         .andyCard(radius: 26)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("andy-choice")
+    }
+
+    /// The choice stays lit and the others step back.
+    private var answered: some View {
+        let chosen = answer.map(choice.picked) ?? []
+        return VStack(alignment: .leading, spacing: 4) {
+            ForEach(choice.options, id: \.self) { option in
+                let mine = chosen.contains(option)
+                HStack(spacing: 10) {
+                    Image(systemName: mine ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(mine ? AndyTheme.accent : AndyTheme.muted.opacity(0.5))
+                    Text(option)
+                        .fontWeight(mine ? .semibold : .regular)
+                        .foregroundStyle(mine ? AndyTheme.text : AndyTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .font(.callout)
+                .padding(.horizontal, 12)
+                .padding(.vertical, mine ? 11 : 6)
+                .background(mine ? AndyTheme.raised : .clear, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(mine ? .isSelected : [])
+            }
+            if answer != nil, chosen.isEmpty {
+                Text("You answered in your own words.").font(.footnote).foregroundStyle(AndyTheme.muted).padding(.horizontal, 12)
+            }
+        }
+        .padding(.horizontal, -4)
     }
 }
 
@@ -278,7 +333,7 @@ private struct AndyCodeBlock: View {
                         .frame(minHeight: 32)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AndyPress())
             }
             .padding(.horizontal, 14)
             .padding(.top, 4)
@@ -323,7 +378,7 @@ private struct AndyImageBlock: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress())
         .accessibilityLabel(title.isEmpty ? "Image" : title)
         .fullScreenCover(isPresented: $viewing) { AndyImageLightbox(url: url, title: title) }
     }
@@ -351,7 +406,7 @@ private struct AndyImageLightbox: View {
                                 .onChanged { zoom = min(6, max(1, settled * $0.magnification)) }
                                 .onEnded { _ in
                                     settled = zoom
-                                    if zoom == 1 { withAnimation(.snappy) { pan = .zero }; settledPan = .zero }
+                                    if zoom == 1 { withAnimation(AndyMotion.settle) { pan = .zero }; settledPan = .zero }
                                 }
                                 .simultaneously(with: DragGesture()
                                     .onChanged { value in
@@ -364,7 +419,7 @@ private struct AndyImageLightbox: View {
                                     })
                         )
                         .onTapGesture(count: 2) {
-                            withAnimation(.snappy) {
+                            withAnimation(AndyMotion.settle) {
                                 zoom = zoom > 1 ? 1 : 2.5
                                 settled = zoom
                                 pan = .zero

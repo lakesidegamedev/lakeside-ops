@@ -5,11 +5,11 @@ final class LaunchTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func fixtureApp(light: Bool = false, extra: [String] = []) -> XCUIApplication {
+    private func fixtureApp(light: Bool = false, extra: [String] = [], opens: String = "andy-home") -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--uitest-fixtures", "-andy-look", light ? "light" : "dark"] + extra
+        app.launchArguments = ["--uitest-fixtures", "-andy-look", light ? "light" : "dark", "-andy-speak-replies", "NO"] + extra
         app.launch()
-        XCTAssertTrue(any("andy-home", in: app).waitForExistence(timeout: 10))
+        XCTAssertTrue(any(opens, in: app).waitForExistence(timeout: 10))
         return app
     }
 
@@ -73,6 +73,8 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons["andy-open-settings"].waitForExistence(timeout: 5))
         app.buttons["andy-open-settings"].tap()
         XCTAssertTrue(app.staticTexts["andy-settings-connection"].waitForExistence(timeout: 5))
+        // Plans, requests and people are looked after on the server.
+        for section in ["usage", "plans", "requests", "people"] { XCTAssertFalse(app.staticTexts["andy-settings-\(section)"].exists, section) }
         XCTAssertTrue(app.staticTexts["Preview data. No server is connected."].exists)
         attach("settings", app: app)
     }
@@ -95,6 +97,61 @@ final class LaunchTests: XCTestCase {
         app.buttons["Review the release"].tap()
         let reply = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "I checked the current state")).firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 6))
+        app.scrollViews.firstMatch.swipeDown()
+        // The chat once stopped answering after a scroll. Screenshots or not, it has to answer here.
+        XCTAssertTrue(app.buttons["andy-tools"].waitForExistence(timeout: 5))
+        attach("choice-answered", app: app)
+    }
+
+    func testRepliesAreReadAloudUntilStopped() {
+        let app = fixtureApp()
+        open("thr_brief", in: app)
+        XCTAssertTrue(any("andy-choice", in: app).waitForExistence(timeout: 5))
+        let stop = app.buttons["andy-read-stop"]
+        // What was already there is not read, only what comes next.
+        app.buttons["andy-tools"].tap()
+        let speak = app.switches["andy-tool-speak"].firstMatch
+        XCTAssertTrue(speak.waitForExistence(timeout: 5))
+        speak.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        expectation(for: NSPredicate(format: "value == %@", "1"), evaluatedWith: speak)
+        waitForExpectations(timeout: 5)
+        attach("speak-replies", app: app)
+        app.buttons["andy-tools"].tap()
+        // The chat moves back down as the panel closes, and a tap on the way there lands beside the button.
+        XCTAssertTrue(speak.waitForNonExistence(timeout: 5))
+        sleep(1)
+        XCTAssertFalse(stop.exists)
+        app.buttons["Review the release"].tap()
+        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        attach("reading-aloud", app: app)
+        stop.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+    }
+
+    func testALongChatScrollsBackAndStillAnswers() {
+        let app = fixtureApp(extra: ["--long-chat"])
+        open("thr_brief", in: app)
+        XCTAssertTrue(any("andy-choice", in: app).waitForExistence(timeout: 5))
+        let chat = app.scrollViews.firstMatch
+        for _ in 0..<3 { chat.swipeDown(velocity: .fast) }
+        XCTAssertTrue(app.buttons["Latest"].waitForExistence(timeout: 5))
+        let earlier = app.buttons["andy-earlier"]
+        for _ in 0..<25 where !earlier.isHittable { chat.swipeDown(velocity: .fast) }
+        XCTAssertTrue(earlier.isHittable)
+        earlier.tap()
+        // More of the past is above, and what was on top is still in view.
+        func asked(_ number: Int) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "You: Question \(number)")).firstMatch
+        }
+        XCTAssertTrue(asked(42).waitForExistence(timeout: 5))
+        XCTAssertTrue(asked(82).isHittable)
+        // Near the edge of the circle, where a thumb lands as often as on the arrow.
+        app.buttons["Latest"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 13, dy: 0)).tap()
+        XCTAssertTrue(app.buttons["Latest"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["andy-tools"].isHittable)
+        let choice = any("andy-choice", in: app).frame
+        XCTAssertGreaterThan(choice.maxY, 0)
+        XCTAssertLessThan(choice.minY, any("andy-composer", in: app).frame.minY)
     }
 
     func testWorkingThreadWithToolsDesktopAndSteering() {
@@ -139,11 +196,16 @@ final class LaunchTests: XCTestCase {
         let app = fixtureApp()
         open("thr_brief", in: app)
         XCTAssertFalse(app.buttons["Latest"].exists)
-        app.buttons["andy-model-pill"].tap()
+        XCTAssertTrue(app.buttons["andy-chat-approval"].exists)
+        app.buttons["andy-effort-pill"].tap()
+        XCTAssertTrue(app.buttons["andy-effort-high"].waitForExistence(timeout: 5))
+        attach("effort", app: app)
+        app.buttons["andy-effort-model"].tap()
         let model = app.buttons["andy-model-opencode-go/grok-4.7"]
         XCTAssertTrue(model.waitForExistence(timeout: 5))
         model.tap()
-        XCTAssertTrue(app.staticTexts["grok-4.7"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["andy-sheet-done"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Grok 4.7"].firstMatch.waitForExistence(timeout: 5))
         attach("model-in-chat", app: app)
         app.buttons["andy-thread-menu"].tap()
         XCTAssertTrue(app.buttons["andy-menu-model"].waitForExistence(timeout: 5))
@@ -161,6 +223,21 @@ final class LaunchTests: XCTestCase {
         attach("typing", app: app)
         XCTAssertLessThan(last.frame.maxY, composer.frame.minY)
         XCTAssertFalse(app.buttons["Latest"].exists)
+    }
+
+    func testTheDownArrowLeavesOnceYouAreAtTheEnd() {
+        let app = fixtureApp()
+        open("thr_brief", in: app)
+        XCTAssertTrue(app.buttons["Go through tickets"].waitForExistence(timeout: 5))
+        let latest = app.buttons["Latest"]
+        for _ in 0..<3 where !latest.exists { app.swipeDown() }
+        XCTAssertTrue(latest.waitForExistence(timeout: 5))
+        XCTAssertFalse(any("andy-next", in: app).exists)
+        XCTAssertLessThan(latest.frame.maxY, any("andy-composer", in: app).frame.minY)
+        attach("reading-further-up", app: app)
+        for _ in 0..<6 where latest.exists { app.swipeUp(velocity: .fast) }
+        XCTAssertTrue(latest.waitForNonExistence(timeout: 5))
+        attach("at-the-end", app: app)
     }
 
     func testCommandsFilterAsYouType() {
@@ -184,7 +261,41 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons["andy-mic"].waitForExistence(timeout: 5))
     }
 
-    func testLightLook() {
+    func testAMessageForAPlayerIsSentByATap() {
+        let app = fixtureApp()
+        let composer = any("andy-composer", in: app)
+        composer.tap()
+        composer.typeText("Can they delete the account now?")
+        app.buttons["andy-send"].tap()
+        let send = app.buttons["andy-note-send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Check nobody else is stuck"].waitForExistence(timeout: 5))
+        attach("player-note", app: app)
+        send.tap()
+        XCTAssertTrue(any("andy-note", in: app).staticTexts["Sent"].waitForExistence(timeout: 5))
+        attach("player-note-sent", app: app)
+    }
+
+    func testNamesInAReplyOpenTheirCard() {
+        for light in [false, true] {
+            let app = fixtureApp(light: light)
+            let composer = any("andy-composer", in: app)
+            composer.tap()
+            composer.typeText("Any alt rings right now?")
+            app.buttons["andy-send"].tap()
+            let person = app.buttons["andy-person-p1"]
+            XCTAssertTrue(person.waitForExistence(timeout: 8))
+            XCTAssertTrue(any("andy-next", in: app).exists)
+            attach(light ? "light-people" : "people", app: app)
+            person.tap()
+            XCTAssertTrue(app.buttons["andy-name-open"].waitForExistence(timeout: 5))
+            attach(light ? "light-person" : "person", app: app)
+            app.terminate()
+        }
+    }
+
+    func testLightLook() throws {
+        try XCTSkipUnless(screens, "Only takes screenshots")
         let app = fixtureApp(light: true)
         attach("light-home", app: app)
         open("thr_brief", in: app)
@@ -215,7 +326,116 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons["andy-new-chat"].exists)
     }
 
+    func testAnOfferInTheMainChatBecomesItsOwnThread() {
+        let app = fixtureApp(extra: ["--main-chat"])
+        app.buttons["andy-threads"].tap()
+        XCTAssertTrue(app.buttons["andy-main-chat"].waitForExistence(timeout: 5))
+        app.buttons["andy-main-chat"].tap()
+        XCTAssertTrue(app.buttons["andy-offer-start"].waitForExistence(timeout: 5))
+        attach("offer", app: app)
+        app.buttons["andy-offer-start"].tap()
+        let live = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "andy-side-")).firstMatch
+        XCTAssertTrue(live.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["andy-offer-start"].exists)
+        live.tap()
+        XCTAssertTrue(app.buttons["andy-thread-menu"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["andy-rail-thr_main"].waitForExistence(timeout: 5))
+    }
+
+    func testAWatchedFixShowsWhatHappensNext() {
+        let app = fixtureApp(extra: ["--watching"])
+        open("thr_brief", in: app)
+        XCTAssertTrue(app.buttons["andy-watch-wch_checks"].waitForExistence(timeout: 5))
+        // One line until it is opened.
+        app.buttons["andy-watch-wch_checks"].tap()
+        XCTAssertEqual(any("andy-watch-step-checks", in: app).value as? String, "Now")
+        XCTAssertEqual(any("andy-watch-step-ready", in: app).value as? String, "Not yet")
+        XCTAssertTrue(any("andy-watch-line-wch_checks", in: app).label.contains("ask you to promote"))
+        XCTAssertFalse(app.buttons["andy-watch-review-wch_checks"].exists)
+        attach("watching", app: app)
+    }
+
+    func testAWatchInASideThreadShowsInTheMainChatAndOpensTheApproval() {
+        let app = fixtureApp(extra: ["--main-chat", "--watching", "--studio-approval"])
+        app.buttons["andy-threads"].tap()
+        XCTAssertTrue(app.buttons["andy-main-chat"].waitForExistence(timeout: 5))
+        app.buttons["andy-main-chat"].tap()
+        let review = app.buttons["andy-watch-review-wch_ready"]
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["andy-watch-wch_checks"].exists)
+        attach("watch-ready", app: app)
+        review.tap()
+        XCTAssertTrue(app.buttons["andy-approval-approve"].waitForExistence(timeout: 5))
+    }
+
+    func testWorkboardShowsWhereDecisionsAreAndSharesThreads() {
+        let app = fixtureApp()
+        app.buttons["andy-threads"].tap()
+        XCTAssertTrue(app.buttons["andy-tab-board"].waitForExistence(timeout: 5))
+        app.buttons["andy-tab-board"].tap()
+        XCTAssertTrue(app.buttons["andy-board-share"].waitForExistence(timeout: 5))
+        XCTAssertTrue(any("andy-places", in: app).exists)
+        attach("workboard", app: app)
+        app.buttons["andy-board-share"].tap()
+        XCTAssertTrue(app.buttons["andy-pick-usr_sam"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["andy-pick-usr_sam"].isSelected)
+        attach("workboard-people", app: app)
+        app.buttons["andy-people-done"].tap()
+        let shared = app.buttons["andy-shared-bth_plan"]
+        XCTAssertTrue(shared.waitForExistence(timeout: 5))
+        for _ in 0..<4 where !shared.isHittable { app.swipeUp() }
+        shared.tap()
+        XCTAssertTrue(any("andy-post-p3", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(any("andy-shared-words", in: app).exists)
+        attach("workboard-thread", app: app)
+    }
+
+    func testOtherPeopleGetOnlyTheWorkboard() {
+        let app = fixtureApp(extra: ["--board-only"], opens: "andy-board")
+        XCTAssertTrue(any("andy-board", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["andy-threads"].exists)
+        XCTAssertFalse(app.buttons["andy-send"].exists)
+        attach("workboard-only", app: app)
+    }
+
+    func testDashboardHoldsWidgetsAndChoosingEffortSticks() {
+        let app = fixtureApp()
+        app.buttons["andy-threads"].tap()
+        XCTAssertTrue(app.buttons["andy-tab-dashboard"].waitForExistence(timeout: 5))
+        app.buttons["andy-tab-dashboard"].tap()
+        let marked = NSPredicate(format: "value == %@", "Marked")
+        expectation(for: marked, evaluatedWith: app.buttons["andy-tab-dashboard"])
+        waitForExpectations(timeout: 5)
+        XCTAssertNotEqual(app.buttons["andy-tab-chats"].value as? String, "Marked")
+        XCTAssertTrue(any("andy-widget-wid_turns", in: app).waitForExistence(timeout: 5))
+        attach("dashboard", app: app)
+        any("andy-widget-wid_players", in: app).tap()
+        XCTAssertTrue(app.buttons["andy-send"].waitForExistence(timeout: 5))
+        open("thr_turn", in: app)
+        attach("effort-high", app: app)
+        XCTAssertEqual(app.buttons["andy-effort-pill"].value as? String, "High")
+        open("thr_brief", in: app)
+        app.buttons["andy-effort-pill"].tap()
+        XCTAssertTrue(app.buttons["andy-effort-max"].waitForExistence(timeout: 5))
+        app.buttons["andy-effort-max"].tap()
+        XCTAssertTrue(app.buttons["andy-tools"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["andy-effort-pill"].value as? String, "Max")
+    }
+
+    func testTheReconnectingNoteCanBeDismissed() {
+        let app = fixtureApp(extra: ["--offline"])
+        let close = app.buttons["andy-offline-dismiss"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        attach("offline", app: app)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+    }
+
+    /// Screenshots are for looking at by eye, so a normal run skips them.
+    private var screens: Bool { ProcessInfo.processInfo.environment["ANDY_SCREENS"] == "1" }
+
     private func attach(_ name: String, app: XCUIApplication) {
+        guard screens else { return }
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways

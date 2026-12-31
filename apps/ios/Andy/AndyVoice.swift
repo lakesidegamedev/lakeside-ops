@@ -62,6 +62,9 @@ final class AndyVoice: NSObject, ObservableObject {
     private var spokenCount: [String: Int] = [:]
     private var announcedApproval: String?
     private var announcedFailure: String?
+    /// When Andy last made a sound, and which steps he has already said.
+    private var quietSince = Date()
+    private var narrated: [String] = []
     private var began = Date()
 
     // MARK: Start and end
@@ -341,10 +344,24 @@ final class AndyVoice: NSObject, ObservableObject {
                 } else {
                     self.level *= 0.9
                 }
+                self.narrate()
                 guard !self.heard.isEmpty, self.state == .listening || self.state == .thinking else { continue }
                 if Date().timeIntervalSince(self.lastChange) > AndyVoiceRules.pause(after: self.heard) { self.submit() }
             }
         }
+    }
+
+    /// Says what he is doing when he has worked in silence for a while. His own words always come first.
+    private func narrate() {
+        guard state == .thinking, heard.isEmpty, waiting.isEmpty, playing.isEmpty, let threadID, let run = store?.activeRun(in: threadID) else {
+            quietSince = Date()
+            return
+        }
+        guard run.status == .running,
+              let words = AndyVoiceRules.narration(steps: run.progress.map(\.label), said: narrated, silence: Date().timeIntervalSince(quietSince)) else { return }
+        narrated.append(words)
+        quietSince = Date()
+        say([words])
     }
 
     private func submit() {
@@ -385,6 +402,8 @@ final class AndyVoice: NSObject, ObservableObject {
         self.threadID = threadID
         spokenCount = [:]
         announcedApproval = nil
+        narrated = []
+        quietSince = Date()
         began = Date()
         known = Set((threadID.flatMap { store?.messages[$0] } ?? []).map(\.id))
     }
@@ -393,6 +412,10 @@ final class AndyVoice: NSObject, ObservableObject {
         begin(threadID: store.selectedThreadID)
         watchers = []
         store.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.advance() }
+            .store(in: &watchers)
+        store.streamed
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.advance() }
             .store(in: &watchers)
@@ -532,12 +555,16 @@ final class AndyVoice: NSObject, ObservableObject {
     // MARK: Making the sound
 
     static let voices: [(id: String, name: String)] = [
-        ("george", "George"), ("emma", "Emma"), ("michael", "Michael"), ("heart", "Heart"), ("phone", "This iPhone")
+        ("peter", "Peter"), ("paul", "Paul"), ("michael", "Michael"), ("charles", "Charles"), ("bill", "Bill"), ("eve", "Eve"), ("jane", "Jane"), ("fay", "Fay"),
+        ("emma", "Emma"), ("heart", "Heart"), ("phone", "This iPhone")
     ]
+
+    /// A voice that no longer exists becomes the first one.
+    static func chosen(_ id: String?) -> String { voices.first { $0.id == id }?.id ?? voices[0].id }
 
     private func audio(for text: String) async -> [AVAudioPCMBuffer] {
         let defaults = UserDefaults.standard
-        let voice = defaults.string(forKey: "andy-voice") ?? "george"
+        let voice = Self.chosen(defaults.string(forKey: "andy-voice"))
         let speed = defaults.object(forKey: "andy-voice-speed") as? Double ?? 1.0
         if voice != "phone", let store, store.capabilities.speech,
            let data = try? await store.speech(text, voice: voice, speed: speed),
@@ -624,6 +651,18 @@ private final class AndySpeechBox: @unchecked Sendable {
 
 /// The judgement calls, kept apart from the audio so they can be tested.
 enum AndyVoiceRules {
+    /// The newest step nobody has heard yet, or a sign of life after a longer silence. Nil while there is no need to speak.
+    static func narration(steps: [String], said: [String], silence: TimeInterval) -> String? {
+        guard silence > 6 else { return nil }
+        if let step = steps.last(where: { !AndyStepWords.isFiller($0) }) {
+            let words = step.trimmingCharacters(in: CharacterSet(charactersIn: ".… ")) + "."
+            if !said.contains(words) { return words }
+        }
+        guard silence > 20 else { return nil }
+        let signs = ["Still on it.", "This one takes a moment. I am still working.", "Still going. I will tell you as soon as I have it."]
+        return signs[said.count % signs.count]
+    }
+
     static func words(_ text: String) -> [String] {
         text.lowercased()
             .components(separatedBy: CharacterSet.alphanumerics.inverted.subtracting(CharacterSet(charactersIn: "'’")))

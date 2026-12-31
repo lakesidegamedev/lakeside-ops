@@ -71,6 +71,15 @@ final class AndyBlockTests: XCTestCase {
         XCTAssertEqual(AndyHeadline.lines(moving: 1, waiting: 0, alerts: 2).1, "Two alerts to look at.")
     }
 
+    func testHeSaysWhatHeIsDoingInsteadOfGoingQuiet() {
+        let steps = ["Thinking", "Checking the worker log", "Thinking"]
+        XCTAssertNil(AndyVoiceRules.narration(steps: steps, said: [], silence: 3))
+        XCTAssertEqual(AndyVoiceRules.narration(steps: steps, said: [], silence: 7), "Checking the worker log.")
+        XCTAssertNil(AndyVoiceRules.narration(steps: steps, said: ["Checking the worker log."], silence: 7))
+        XCTAssertNotNil(AndyVoiceRules.narration(steps: steps, said: ["Checking the worker log."], silence: 21))
+        XCTAssertNil(AndyVoiceRules.narration(steps: ["Thinking"], said: [], silence: 7))
+    }
+
     func testTalkingOverAndyInterruptsButHisOwnEchoDoesNot() {
         let saying = "The worker restarted during phase nine and picked the turn back up."
         XCTAssertFalse(AndyVoiceRules.interrupts("the worker restarted during", saying: saying))

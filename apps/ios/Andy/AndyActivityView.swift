@@ -53,19 +53,21 @@ private struct AndyRunCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
-            Button { withAnimation(.snappy(duration: 0.22)) { open.toggle() } } label: {
+            Button { withAnimation(AndyMotion.quick) { open.toggle() } } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 11) {
                     AndyStateRing(status: run.status, size: 16)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(run.title).font(.callout.weight(.medium)).lineLimit(open ? 6 : 2).multilineTextAlignment(.leading)
                             .accessibilityIdentifier("andy-run-title-\(run.id)")
-                        Text("\(run.status.title), \(AndyFormat.relative(run.updatedAt))").font(.footnote).foregroundStyle(AndyTheme.muted)
+                        TimelineView(.everyMinute) { context in
+                            Text("\(run.status.title), \(AndyFormat.relative(run.updatedAt, now: context.date))").font(.footnote).foregroundStyle(AndyTheme.muted)
+                        }
                     }
                     Spacer(minLength: 0)
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AndyPress())
             if let error = run.errorMessage, !error.isEmpty {
                 Text(error).font(.footnote).foregroundStyle(AndyTheme.danger).fixedSize(horizontal: false, vertical: true)
             }

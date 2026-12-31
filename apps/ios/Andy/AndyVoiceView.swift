@@ -23,9 +23,9 @@ struct AndyVoiceView: View {
                     .padding(.horizontal, 60)
                 Spacer(minLength: 12)
                 Button { voice.tap() } label: {
-                    AndyOrb(size: 290, energy: energy, warm: approval == nil ? 0 : 0.8, liveEnergy: { [weak voice] in voice?.level ?? 0 })
+                    AndyOrb(size: 290, energy: energy, warm: approval == nil ? 0 : 0.8, storm: storm, liveEnergy: { [weak voice] in voice?.level ?? 0 })
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AndyPress())
                 .accessibilityLabel(voice.state == .speaking ? "Interrupt Andy" : "Send")
                 .accessibilityIdentifier("andy-voice-orb")
                 VStack(spacing: 10) {
@@ -39,7 +39,7 @@ struct AndyVoiceView: View {
                         .lineLimit(5)
                         .truncationMode(.head)
                         .contentTransition(.opacity)
-                        .animation(.easeOut(duration: 0.2), value: words)
+                        .animation(AndyMotion.fade, value: words)
                         .frame(maxWidth: .infinity, minHeight: 116, alignment: .top)
                 }
                 .padding(.horizontal, 30)
@@ -56,7 +56,7 @@ struct AndyVoiceView: View {
                         .padding(16)
                         .andyGlass(radius: 24, interactive: true)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(AndyPress(glass: true))
                     .padding(.horizontal, 20)
                     .padding(.bottom, 18)
                 }
@@ -81,12 +81,20 @@ struct AndyVoiceView: View {
         }
     }
 
+    private var storm: Double {
+        switch voice.state {
+        case .thinking: return store.currentRun?.storm ?? 1
+        case .speaking: return 0.15
+        default: return 0
+        }
+    }
+
     private var status: String {
         if voice.muted { return "Muted" }
         switch voice.state {
         case .off, .starting: return "Starting"
         case .listening: return "Listening"
-        case .thinking: return store.currentRun?.progress.last { $0.state == .running }?.label ?? "Thinking"
+        case .thinking: return store.currentRun?.doing ?? "Reading your message…"
         case .speaking: return "Talk any time"
         }
     }
@@ -107,7 +115,7 @@ struct AndyVoiceView: View {
                 .andyGlass(radius: 31, interactive: true)
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress(depth: 0.93, glass: true))
         .accessibilityLabel(label)
         .accessibilityIdentifier("andy-voice-\(label == "End" ? "end" : label == "Show the conversation" ? "dock" : "mute")")
     }
@@ -121,13 +129,13 @@ struct AndyVoiceBar: View {
         HStack(spacing: 10) {
             Button { voice.docked = false } label: {
                 HStack(spacing: 8) {
-                    AndyOrb(size: 46, energy: voice.state == .thinking ? 0.75 : 0.15, liveEnergy: { [weak voice] in voice?.level ?? 0 })
+                    AndyOrb(size: 46, energy: voice.state == .thinking ? 0.75 : 0.15, storm: voice.state == .thinking ? 1 : 0, liveEnergy: { [weak voice] in voice?.level ?? 0 })
                     Text(line).font(.subheadline).foregroundStyle(voice.heard.isEmpty ? AndyTheme.muted : AndyTheme.text).lineLimit(1).truncationMode(.head)
                     Spacer(minLength: 0)
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AndyPress())
             .accessibilityLabel("Voice full screen")
             icon(voice.muted ? "mic.slash.fill" : "mic", voice.muted ? "Unmute" : "Mute") { voice.toggleMute() }
             icon("xmark", "End voice") { voice.end() }
@@ -152,7 +160,7 @@ struct AndyVoiceBar: View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 17, weight: .medium)).frame(width: 42, height: 44).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AndyPress())
         .accessibilityLabel(label)
     }
 }

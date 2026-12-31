@@ -16,8 +16,15 @@ struct AndyCapabilities: Equatable {
     var fullAccess = false
     var attachments = false
     var steer = false
+    var dashboard = false
+    var playerMessages = false
+    var mainChat = false
+    var watches = false
+    var search = false
+    var board = false
+    var chat = true
 
-    static let everything = AndyCapabilities(speech: true, fullAccess: true, attachments: true, steer: true)
+    static let everything = AndyCapabilities(speech: true, fullAccess: true, attachments: true, steer: true, dashboard: true, playerMessages: true, watches: true, search: true, board: true)
 }
 
 /// A photo waiting in the composer. It uploads as soon as it is picked.
@@ -35,7 +42,8 @@ struct AndyAttachment: Identifiable, Equatable {
 /// Choices made before a conversation exists, applied when it is created.
 struct AndyThreadOptions: Equatable {
     var model: String?
-    var reasoning: String?
+    /// Nil lets Andy decide.
+    var effort: AndyEffort?
     var fullAccess = false
 }
 
@@ -59,6 +67,10 @@ struct AndyMessage: Identifiable, Equatable {
     var at: Date
     var status: AndyMessageStatus
     var runID: String?
+    /// Everyone and everything from the game that the text mentions.
+    var names: [AndyName] = []
+    /// Written here and not yet with Andy.
+    var waiting = false
 }
 
 struct AndySubgoal: Identifiable, Equatable {
@@ -160,18 +172,12 @@ struct AndyThread: Identifiable, Equatable {
     var reasoningEffort: String? = nil
     var goal: AndyGoal? = nil
     var fullAccess = false
-
-    var shortModelBadge: String? {
-        var parts: [String] = []
-        if let model, !model.isEmpty {
-            let short = model.split(separator: "/").last.map(String.init) ?? model
-            parts.append(short)
-        }
-        if let reasoningEffort, !reasoningEffort.isEmpty {
-            parts.append(reasoningEffort)
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
+    /// Nil lets Andy decide for each message.
+    var effort: AndyEffort? = nil
+    /// The one chat that always stays.
+    var main = false
+    /// The offer this side thread was started from.
+    var card: String? = nil
 }
 
 enum AndyStepState: Equatable {
@@ -204,12 +210,19 @@ struct AndyStepRow: Identifiable, Equatable {
     let text: String
     let state: AndyStepState
     var count = 1
+    /// Set when this is something he said along the way, not a step.
+    var said: [AndyName]?
 
     static func rows(_ steps: [AndyProgressStep]) -> [AndyStepRow] {
         var rows: [AndyStepRow] = []
-        for step in steps where step.state != .running && step.state != .pending && !AndyStepWords.isFiller(step.label) {
+        for step in steps {
+            if let said = step.said {
+                rows.append(AndyStepRow(id: step.id, text: step.label, state: .done, said: said))
+                continue
+            }
+            guard step.state != .running && step.state != .pending && !AndyStepWords.isFiller(step.label) else { continue }
             let text = AndyStepWords.finished(step.label, failed: step.state == .failed)
-            if let last = rows.last, last.text == text, last.state == step.state {
+            if let last = rows.last, last.said == nil, last.text == text, last.state == step.state {
                 rows[rows.count - 1].count += 1
             } else {
                 rows.append(AndyStepRow(id: step.id, text: text, state: step.state))
@@ -219,11 +232,34 @@ struct AndyStepRow: Identifiable, Equatable {
     }
 }
 
+/// The work as the owner reads it: something he said, then the steps he took after it.
+struct AndyStepPart: Identifiable, Equatable {
+    let id: String
+    var words: AndyStepRow?
+    var steps: [AndyStepRow]
+
+    static func parts(_ rows: [AndyStepRow]) -> [AndyStepPart] {
+        var parts: [AndyStepPart] = []
+        for row in rows {
+            if row.said != nil {
+                parts.append(AndyStepPart(id: row.id, words: row, steps: []))
+            } else if parts.isEmpty {
+                parts.append(AndyStepPart(id: "start", words: nil, steps: [row]))
+            } else {
+                parts[parts.count - 1].steps.append(row)
+            }
+        }
+        return parts
+    }
+}
+
 struct AndyProgressStep: Identifiable, Equatable {
     let id: String
     var label: String
     var state: AndyStepState
     var at: Date
+    /// The names in it, when this is something he said along the way.
+    var said: [AndyName]?
 }
 
 enum AndyRunStatus: String, Equatable {
@@ -469,6 +505,21 @@ struct AndyRun: Identifiable, Equatable {
     var errorMessage: String? = nil
     var progress: [AndyProgressStep]
     var approval: AndyApproval? = nil
+    var route: AndyRoute? = nil
+    /// One plain sentence on what Andy is doing right now, renewed as he works.
+    var note: String? = nil
+
+    /// What to show while he works.
+    /// How wild his orb is: full while he thinks, mild while a tool runs, calm otherwise.
+    var storm: Double {
+        guard status == .queued || status == .running else { return 0 }
+        return progress.contains { $0.state == .running && !AndyStepWords.isFiller($0.label) } ? 0.3 : 1
+    }
+
+    var doing: String {
+        if status == .stopping { return "Stopping…" }
+        return note ?? progress.last { $0.state == .running && !AndyStepWords.isFiller($0.label) }.map { $0.label + "…" } ?? "Reading your message…"
+    }
 }
 
 struct AndyConnection: Equatable {

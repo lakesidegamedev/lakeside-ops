@@ -26,8 +26,10 @@ enum AndyAppearance: String, CaseIterable, Identifiable {
 
 struct AndySettingsView: View {
     @EnvironmentObject private var store: AndyStore
+    @EnvironmentObject private var reader: AndyReader
     @AppStorage("andy-look") private var appearance = AndyAppearance.defaultValue
-    @AppStorage("andy-voice") private var voice = "george"
+    @AppStorage(AndyHue.key) private var tone = AndyHue.ice.rawValue
+    @AppStorage("andy-voice") private var voice = "peter"
     @AppStorage("andy-voice-speed") private var speed = 1.0
     @State private var confirmSignOut = false
 
@@ -41,12 +43,32 @@ struct AndySettingsView: View {
                     }
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("andy-appearance")
+                    HStack {
+                        Text("Colour").font(.callout)
+                        Spacer()
+                        HStack(spacing: 4) {
+                            ForEach(AndyHue.allCases) { item in
+                                Button { tone = item.rawValue; AndyHaptics.tick() } label: {
+                                    Circle().fill(item.swatch).frame(width: 24, height: 24)
+                                        .overlay(Circle().strokeBorder(AndyTheme.text, lineWidth: tone == item.rawValue ? 2 : 0).padding(-4))
+                                        .frame(width: 38, height: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(item.title)
+                                .accessibilityAddTraits(tone == item.rawValue ? .isSelected : [])
+                                .accessibilityIdentifier("andy-tone-\(item.rawValue)")
+                            }
+                        }
+                    }
                 }
                 section("Voice") {
+                    Toggle("Speak replies in chat", isOn: $reader.on).tint(AndyTheme.toggle).font(.callout).accessibilityIdentifier("andy-speak-replies")
+                    Rectangle().fill(AndyTheme.hairline).frame(height: 0.7)
                     HStack {
                         Text("Andy's voice").font(.callout)
                         Spacer()
-                        Picker("Andy's voice", selection: $voice) {
+                        Picker("Andy's voice", selection: Binding(get: { AndyVoice.chosen(voice) }, set: { voice = $0 })) {
                             ForEach(AndyVoice.voices, id: \.id) { Text($0.name).tag($0.id) }
                         }
                         .labelsHidden()
@@ -87,11 +109,11 @@ struct AndySettingsView: View {
         return "\(info?["CFBundleShortVersionString"] as? String ?? "") (\(info?["CFBundleVersion"] as? String ?? ""))"
     }
 
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    private func section<Content: View>(_ title: String, id: String? = nil, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             Text(title).font(.subheadline).foregroundStyle(AndyTheme.muted).padding(.leading, 5)
                 .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("andy-settings-\(title.lowercased())")
+                .accessibilityIdentifier("andy-settings-\(id ?? title.lowercased())")
             VStack(alignment: .leading, spacing: 13) { content() }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
