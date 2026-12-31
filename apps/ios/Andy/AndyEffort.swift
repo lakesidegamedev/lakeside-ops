@@ -433,22 +433,24 @@ struct AndyEffortSheet: View {
                 AndySheetHeader(title: "Effort").padding(.bottom, 12)
                 row(nil)
                 ForEach(AndyEffort.allCases) { row($0) }
-                Button { showModels = true } label: {
-                    HStack(spacing: 10) {
-                        Text("Model").font(.callout.weight(.medium))
-                        Spacer(minLength: 8)
-                        if let brand = AndyBrand(model: store.chosenModel) { AndyBrandMark(brand: brand, size: 16) }
-                        Text(store.chosenModel.map(AndyFormat.modelName) ?? "Automatic").font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1).truncationMode(.middle)
-                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(AndyTheme.muted)
+                if store.capabilities.models {
+                    Button { showModels = true } label: {
+                        HStack(spacing: 10) {
+                            Text("Model").font(.callout.weight(.medium))
+                            Spacer(minLength: 8)
+                            if let brand = AndyBrand(model: store.chosenModel) { AndyBrandMark(brand: brand, size: 16) }
+                            Text(store.chosenModel.map(AndyFormat.modelName) ?? "Automatic").font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1).truncationMode(.middle)
+                            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(AndyTheme.muted)
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 54)
+                        .contentShape(Rectangle())
+                        .andyCard(radius: 22)
                     }
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 54)
-                    .contentShape(Rectangle())
-                    .andyCard(radius: 22)
+                    .buttonStyle(AndyPress())
+                    .padding(.top, 20)
+                    .accessibilityIdentifier("andy-effort-model")
                 }
-                .buttonStyle(AndyPress())
-                .padding(.top, 20)
-                .accessibilityIdentifier("andy-effort-model")
                 if store.chosenModel != nil {
                     Text("This conversation always uses the model you picked. Effort changes how long it thinks.")
                         .font(.footnote).foregroundStyle(AndyTheme.muted).padding(.horizontal, 6).padding(.top, 10)

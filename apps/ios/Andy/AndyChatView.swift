@@ -308,18 +308,24 @@ struct AndyChatView: View {
                 AndyRoundButton(symbol: "line.3.horizontal", label: "Threads", identifier: "andy-threads") { store.panel = .threads }
                 Spacer(minLength: 0)
                 Menu {
-                    Button { showModels = true } label: {
-                        Label("Model", systemImage: "cpu")
-                        Text(modelName)
+                    if store.capabilities.models {
+                        Button { showModels = true } label: {
+                            Label("Model", systemImage: "cpu")
+                            Text(modelName)
+                        }
+                        .accessibilityIdentifier("andy-menu-model")
+                        Divider()
                     }
-                    .accessibilityIdentifier("andy-menu-model")
-                    Divider()
                     AndyThreadChoices(thread: thread, store: store)
-                    Button("New linked thread", systemImage: "plus.bubble") { showNewThread = true }
-                    Button("Branch with history", systemImage: "arrow.triangle.branch") {
-                        Task { await store.createSubThread(from: thread.id, title: "\(thread.title) branch", copyHistory: true) }
+                    if store.capabilities.fork {
+                        Button("New linked thread", systemImage: "plus.bubble") { showNewThread = true }
+                        Button("Branch with history", systemImage: "arrow.triangle.branch") {
+                            Task { await store.createSubThread(from: thread.id, title: "\(thread.title) branch", copyHistory: true) }
+                        }
                     }
-                    Button("Show desktop", systemImage: "display") { store.desktopThreads.insert(thread.id) }
+                    if store.capabilities.desktop {
+                        Button("Show desktop", systemImage: "display") { store.desktopThreads.insert(thread.id) }
+                    }
                     Divider()
                     Button("Archive", systemImage: "archivebox", role: .destructive) { Task { await store.archiveThread(thread.id) } }
                 } label: {

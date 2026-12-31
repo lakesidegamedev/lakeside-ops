@@ -40,7 +40,7 @@ struct AndyComposer: View {
                     .transition(.andyRise)
             }
             if let threadID, let next = store.queued[threadID] { queuedRow(next, threadID: threadID) }
-            if drafts[threadID].hasPrefix("/") {
+            if store.capabilities.commands, drafts[threadID].hasPrefix("/") {
                 AndySlashPalette(query: drafts[threadID], commands: store.commands) { completed, submit in
                     drafts[threadID] = completed
                     if submit { self.send() } else { typing = true }
@@ -212,7 +212,7 @@ struct AndyComposer: View {
         AndyHaptics.light()
         drafts[threadID] = ""
         showBelt = false
-        if let threadID, busy || waiting, !message.hasPrefix("/") {
+        if let threadID, busy || waiting, !store.capabilities.commands || !message.hasPrefix("/") {
             Task { await store.steer(message, threadID: threadID) }
             return
         }
@@ -355,35 +355,41 @@ struct AndyComposer: View {
                     }
                     tile("photo", "Photos", "andy-tool-photos") { showLibrary = true }
                 }
-                tile("display", "Desktop", "andy-tool-desktop") {
-                    showBelt = false
-                    store.openDesktop()
+                if store.capabilities.desktop {
+                    tile("display", "Desktop", "andy-tool-desktop") {
+                        showBelt = false
+                        store.openDesktop()
+                    }
                 }
-                tile("target", "Goal", "andy-tool-goal") {
-                    drafts[threadID] = "/goal "
-                    typing = true
+                if store.capabilities.goals {
+                    tile("target", "Goal", "andy-tool-goal") {
+                        drafts[threadID] = "/goal "
+                        typing = true
+                    }
                 }
             }
             VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    Image(systemName: "cpu").frame(width: 24)
-                    Text("Model").font(.callout.weight(.medium))
-                    Spacer(minLength: 8)
-                    Button { showModels = true } label: {
-                        HStack(spacing: 6) {
-                            Text(store.chosenModel.map(AndyFormat.model) ?? "Automatic").lineLimit(1).truncationMode(.middle)
-                            Image(systemName: "chevron.right").font(.caption2)
+                if store.capabilities.models {
+                    HStack(spacing: 12) {
+                        Image(systemName: "cpu").frame(width: 24)
+                        Text("Model").font(.callout.weight(.medium))
+                        Spacer(minLength: 8)
+                        Button { showModels = true } label: {
+                            HStack(spacing: 6) {
+                                Text(store.chosenModel.map(AndyFormat.model) ?? "Automatic").lineLimit(1).truncationMode(.middle)
+                                Image(systemName: "chevron.right").font(.caption2)
+                            }
+                            .font(.footnote)
+                            .foregroundStyle(AndyTheme.muted)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
-                        .font(.footnote)
-                        .foregroundStyle(AndyTheme.muted)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                        .buttonStyle(AndyPress())
+                        .accessibilityIdentifier("andy-tool-model")
                     }
-                    .buttonStyle(AndyPress())
-                    .accessibilityIdentifier("andy-tool-model")
+                    .frame(minHeight: 52)
+                    line
                 }
-                .frame(minHeight: 52)
-                line
                 HStack(spacing: 12) {
                     Image(systemName: "gauge.with.dots.needle.67percent").frame(width: 24)
                     Text("Effort").font(.callout.weight(.medium))
@@ -432,17 +438,19 @@ struct AndyComposer: View {
                 }
             }
             .padding(.horizontal, 6)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 7) {
-                    command("ticket", "Tickets", "/tickets")
-                    command("shippingbox", "Deploy", "/deploy")
-                    command("arrow.clockwise", "Retry", "/retry")
-                    command("arrow.triangle.branch", "Fork", "/fork")
-                    chip("chevron.left.forwardslash.chevron.right", "All") {
-                        drafts[threadID] = "/"
-                        typing = true
+            if store.capabilities.commands {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        command("ticket", "Tickets", "/tickets")
+                        command("shippingbox", "Deploy", "/deploy")
+                        command("arrow.clockwise", "Retry", "/retry")
+                        command("arrow.triangle.branch", "Fork", "/fork")
+                        chip("chevron.left.forwardslash.chevron.right", "All") {
+                            drafts[threadID] = "/"
+                            typing = true
+                        }
+                        .accessibilityIdentifier("andy-slash-button")
                     }
-                    .accessibilityIdentifier("andy-slash-button")
                 }
             }
         }

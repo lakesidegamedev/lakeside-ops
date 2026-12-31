@@ -398,6 +398,27 @@ final class LaunchTests: XCTestCase {
         attach("workboard-only", app: app)
     }
 
+    func testACreatorSeesNoneOfTheStudiosControls() {
+        let app = fixtureApp(extra: ["--creator"])
+        XCTAssertTrue(app.buttons["andy-send"].exists || app.buttons["andy-tools"].exists)
+        app.buttons["andy-threads"].tap()
+        XCTAssertTrue(app.buttons["andy-tab-chats"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["andy-tab-dashboard"].exists)
+        attach("creator-chats", app: app)
+        open("thr_brief", in: app)
+        app.buttons["andy-tools"].tap()
+        XCTAssertTrue(app.buttons["andy-tool-effort"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["andy-tool-photos"].exists)
+        for name in ["andy-tool-desktop", "andy-tool-goal", "andy-tool-model", "andy-tool-full-access", "andy-slash-button"] {
+            XCTAssertFalse(any(name, in: app).exists, name)
+        }
+        attach("creator-tools", app: app)
+        app.buttons["andy-tool-effort"].tap()
+        XCTAssertTrue(app.buttons["andy-effort-high"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["andy-effort-model"].exists)
+        attach("creator-effort", app: app)
+    }
+
     func testDashboardHoldsWidgetsAndChoosingEffortSticks() {
         let app = fixtureApp()
         app.buttons["andy-threads"].tap()

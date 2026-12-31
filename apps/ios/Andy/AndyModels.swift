@@ -23,8 +23,14 @@ struct AndyCapabilities: Equatable {
     var search = false
     var board = false
     var chat = true
+    /// The studio's own controls. Other people's apps have none of them.
+    var commands = false
+    var models = false
+    var desktop = false
+    var goals = false
+    var fork = false
 
-    static let everything = AndyCapabilities(speech: true, fullAccess: true, attachments: true, steer: true, dashboard: true, playerMessages: true, watches: true, search: true, board: true)
+    static let everything = AndyCapabilities(speech: true, fullAccess: true, attachments: true, steer: true, dashboard: true, playerMessages: true, watches: true, search: true, board: true, commands: true, models: true, desktop: true, goals: true, fork: true)
 }
 
 /// A photo waiting in the composer. It uploads as soon as it is picked.
