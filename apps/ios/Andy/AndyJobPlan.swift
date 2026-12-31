@@ -29,13 +29,31 @@ enum AndyJobPlan {
             .filter { now.timeIntervalSince($0.startedAt) >= (leavingApp ? leaving : real) }
             .sorted { ($0.status == .waiting ? 1 : 0, $0.startedAt) > ($1.status == .waiting ? 1 : 0, $1.startedAt) }
         let room = max(0, limit - kept.filter { $0.status.isActive }.count)
+        let activeTotal = ours.filter { $0.status.isActive && $0.status != .stopping }.count
         return (kept + fresh.prefix(room)).map { run in
-            AndyJobCard(runID: run.id, threadID: run.threadID, startedAt: min(run.startedAt, now), state: state(run, now: now, title: title(run), reply: reply(run)))
+            let otherActive = run.status.isActive ? max(0, activeTotal - 1) : 0
+            return AndyJobCard(
+                runID: run.id,
+                threadID: run.threadID,
+                startedAt: min(run.startedAt, now),
+                state: state(run, now: now, title: title(run), reply: reply(run), otherActive: otherActive)
+            )
         }
     }
 
-    static func state(_ run: AndyRun, now: Date, title: String, reply: String?) -> AndyJobState {
-        var state = AndyJobState(phase: .working, title: short(title, 60), line: "", heardAt: now.timeIntervalSince1970)
+    static func state(_ run: AndyRun, now: Date, title: String, reply: String?, otherActive: Int = 0) -> AndyJobState {
+        let cleanedTitle = short(title, 60)
+        let (doneSteps, totalSteps) = progress(for: run)
+        var state = AndyJobState(
+            phase: .working,
+            title: cleanedTitle,
+            line: "",
+            heardAt: now.timeIntervalSince1970,
+            kind: kind(title: cleanedTitle, doing: run.doing),
+            step: doneSteps,
+            totalSteps: totalSteps,
+            otherActive: otherActive > 0 ? otherActive : nil
+        )
         switch run.status {
         case .queued, .running, .stopping:
             state.line = short(run.doing, 140)
@@ -44,6 +62,7 @@ enum AndyJobPlan {
             state.line = short(run.approval?.smart.headline ?? "", 140)
         case .done, .failed, .cancelled:
             state.endedAt = (run.endedAt ?? run.updatedAt).timeIntervalSince1970
+            state.otherActive = nil
             if run.status == .cancelled {
                 state.phase = .stopped
             } else if run.status == .failed {
@@ -60,10 +79,36 @@ enum AndyJobPlan {
         return state
     }
 
+    /// Detects the broad job type so the Lock Screen and Island can show a clear icon.
+    static func kind(title: String, doing: String) -> AndyJobKind {
+        let text = (title + " " + doing).lowercased()
+        if ["release", "deploy", "promote", "testflight", "live"].contains(where: { text.contains($0) }) {
+            return .release
+        }
+        if ["ticket", "support", "player", "report"].contains(where: { text.contains($0) }) {
+            return .ticket
+        }
+        if ["turn", "worker", "stuck", "heartbeat"].contains(where: { text.contains($0) }) {
+            return .turn
+        }
+        if ["build", "pull request", "pr ", "ci", "check", "test", "merge", "fix"].contains(where: { text.contains($0) }) {
+            return .build
+        }
+        return .work
+    }
+
+    /// Meaningful completed vs total progress steps.
+    static func progress(for run: AndyRun) -> (Int?, Int?) {
+        let steps = run.progress.filter { $0.said == nil && !AndyStepWords.isFiller($0.label) }
+        guard steps.count >= 2 else { return (nil, nil) }
+        let completed = steps.filter { $0.state == .done || $0.state == .failed || $0.state == .stopped }.count
+        return (min(completed, steps.count), steps.count)
+    }
+
     /// A reply that ends with choices is waiting for one of them.
     static func question(in reply: String?) -> String? {
         guard let reply else { return nil }
-        for case .choice(let choice) in AndyBlockParser.parse(reply).reversed() { return choice.question }
+        for case .choice(let choice) in AndyBlockParser.parse(reply).reversed() { return choice.headline }
         return nil
     }
 

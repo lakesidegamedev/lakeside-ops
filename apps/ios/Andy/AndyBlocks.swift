@@ -82,26 +82,56 @@ struct AndyStat: Equatable {
     let good: Bool?
 }
 
-struct AndyChoice: Equatable {
-    let question: String
-    let options: [String]
-    let multi: Bool
+struct AndyChoiceOption: Equatable, Hashable {
+    let label: String
+    let detail: String
 
     init?(_ value: JSONValue) {
-        let options = value["options"].array.map(\.string).filter { !$0.isEmpty }
-        guard !value["question"].string.isEmpty, options.count >= 2, options.count <= 6, Set(options).count == options.count else { return nil }
-        self.question = value["question"].string
-        self.options = options
+        switch value {
+        case .string(let text):
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            self.label = trimmed
+            self.detail = ""
+        case .object:
+            let label = value["label"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !label.isEmpty else { return nil }
+            self.label = label
+            self.detail = value["detail"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+        default:
+            return nil
+        }
+    }
+}
+
+struct AndyChoiceItem: Equatable, Identifiable {
+    let id: String
+    let question: String
+    let detail: String
+    let options: [AndyChoiceOption]
+    let multi: Bool
+
+    var optionLabels: [String] { options.map(\.label) }
+
+    init?(_ value: JSONValue, fallbackID: String = "q1") {
+        let question = value["question"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsed = value["options"].array.compactMap(AndyChoiceOption.init)
+        let labels = parsed.map(\.label)
+        guard !question.isEmpty, parsed.count >= 2, parsed.count <= 6, Set(labels).count == labels.count else { return nil }
+        let rawID = value["id"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.id = rawID.isEmpty ? fallbackID : rawID
+        self.question = question
+        self.detail = value["detail"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.options = parsed
         self.multi = value["multi"].bool
     }
 
-    /// The options an answer names. Empty when the owner answered in their own words.
     func picked(in answer: String) -> [String] {
         var rest = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        if options.contains(rest) { return [rest] }
+        if optionLabels.contains(rest) { return [rest] }
         guard multi else { return [] }
         var found: [String] = []
-        for option in options {
+        for option in optionLabels {
             if rest == option {
                 return found + [option]
             }
@@ -111,6 +141,76 @@ struct AndyChoice: Equatable {
             }
         }
         return []
+    }
+}
+
+struct AndyChoice: Equatable {
+    let title: String
+    let items: [AndyChoiceItem]
+
+    var isMultiPart: Bool { items.count > 1 }
+    var headline: String { title.isEmpty ? (items.first?.question ?? "") : title }
+    /// Legacy single-question accessors kept for existing callers.
+    var question: String { items.first?.question ?? "" }
+    var options: [String] { items.first?.optionLabels ?? [] }
+    var multi: Bool { items.first?.multi ?? false }
+
+    init?(_ value: JSONValue) {
+        let rawItems = value["questions"].array
+        if !rawItems.isEmpty {
+            guard rawItems.count >= 2, rawItems.count <= 6 else { return nil }
+            var built: [AndyChoiceItem] = []
+            var seen = Set<String>()
+            for (index, raw) in rawItems.enumerated() {
+                guard let item = AndyChoiceItem(raw, fallbackID: "q\(index + 1)"), !seen.contains(item.id) else { return nil }
+                seen.insert(item.id)
+                built.append(item)
+            }
+            self.title = value["title"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.items = built
+            return
+        }
+        guard let single = AndyChoiceItem(value, fallbackID: "q1") else { return nil }
+        self.title = value["title"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.items = [single]
+    }
+
+    /// Formats selected answers for sending back as one clear owner reply.
+    func formattedAnswer(_ selections: [String: Set<String>]) -> String {
+        guard isMultiPart else {
+            guard let item = items.first, let chosen = selections[item.id] else { return "" }
+            return item.optionLabels.filter(chosen.contains).joined(separator: ", ")
+        }
+        return items.enumerated().compactMap { index, item in
+            guard let chosen = selections[item.id] else { return nil }
+            let picked = item.optionLabels.filter(chosen.contains)
+            guard !picked.isEmpty else { return nil }
+            return "\(index + 1). \(item.question): \(picked.joined(separator: ", "))"
+        }
+        .joined(separator: "\n")
+    }
+
+    /// The options an answer names for a single-question card.
+    func picked(in answer: String) -> [String] {
+        items.first?.picked(in: answer) ?? []
+    }
+
+    /// The options an answer names for each question in a multi-part card.
+    func pickedByItem(in answer: String) -> [String: [String]] {
+        if !isMultiPart, let first = items.first {
+            return [first.id: first.picked(in: answer)]
+        }
+        var result: [String: [String]] = [:]
+        let lines = answer.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        for (index, item) in items.enumerated() {
+            let prefix = "\(index + 1). \(item.question): "
+            if let line = lines.first(where: { $0.hasPrefix(prefix) }) {
+                result[item.id] = item.picked(in: String(line.dropFirst(prefix.count)))
+            } else if let line = lines.first(where: { $0.hasPrefix(item.question + ": ") }) {
+                result[item.id] = item.picked(in: String(line.dropFirst(item.question.count + 2)))
+            }
+        }
+        return result
     }
 }
 
@@ -357,7 +457,7 @@ enum AndyText {
         AndyBlockParser.parse(text).compactMap { block -> String? in
             switch block {
             case .paragraph(let text), .heading(_, let text), .item(_, let text, _), .quote(let text): return bare(text)
-            case .choice(let choice): return choice.question
+            case .choice(let choice): return choice.isMultiPart ? ([choice.headline] + choice.items.map(\.question)).filter { !$0.isEmpty }.joined(separator: " ") : choice.question
             case .thread(let offer): return offer.title
             case .report(let report): return report.title + ": " + report.line
             default: return nil
@@ -374,6 +474,11 @@ enum AndyText {
             switch block {
             case .paragraph(let text), .heading(_, let text), .item(_, let text, _), .quote(let text): return bare(text)
             case .choice(let choice):
+                if choice.isMultiPart {
+                    return choice.items.map { item in
+                        item.question + " " + item.optionLabels.dropLast().joined(separator: ", ") + " or " + (item.optionLabels.last ?? "") + "?"
+                    }.joined(separator: " ")
+                }
                 return choice.question + " " + choice.options.dropLast().joined(separator: ", ") + " or " + (choice.options.last ?? "") + "?"
             default: return nil
             }

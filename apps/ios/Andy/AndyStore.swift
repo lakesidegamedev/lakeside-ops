@@ -2246,6 +2246,20 @@ final class AndyStore: ObservableObject {
     private static let boardFixture = #"{"me":"owner","people":[{"id":"owner","name":"Morgan","tier":"owner"},{"id":"usr_sam","name":"Sam","tier":"developer"},{"id":"usr_kit","name":"Kit","tier":"moderator"}],"decisions":[{"id":"apr_release","runId":"run_waiting","threadId":"thr_release","revision":1,"title":"Merge PR #1234 into development?","summary":"Merges the exact tested revision after required checks pass. This does not deploy to production.","status":"pending","createdAt":"2026-12-30T17:00:00Z","targetLabel":"lakesidegamedev/example#1234","choices":[{"id":"approve","label":"Approve","style":"primary","requiresUnlock":true},{"id":"reject","label":"Reject","style":"destructive"}],"places":[{"kind":"app","person":"owner","seen":true},{"kind":"app","person":"usr_sam","seen":false},{"kind":"discord","label":"Studio","url":"https://discord.com/channels/1/2/3"}],"canDecide":true,"sharedWith":["usr_sam"]},{"id":"apr_done","runId":"run_done","threadId":"thr_done","revision":2,"title":"Close the old pull request?","summary":"A newer one replaced it.","status":"approved","createdAt":"2026-12-29T17:00:00Z","choices":[],"places":[{"kind":"app","person":"owner","seen":true},{"kind":"discord","label":"Studio","url":"https://discord.com/channels/1/2/4"}],"decidedBy":{"person":"usr_sam","name":"Sam","where":"discord"},"decidedAt":"2026-12-29T17:05:00Z","canDecide":false,"sharedWith":[]}],"threads":[{"id":"bth_plan","title":"Plan the weekend release","createdBy":"owner","members":["owner","usr_sam","andy"],"updatedAt":"2026-12-30T17:10:00Z","working":false,"unread":true,"last":{"author":"usr_sam","text":"I can test it on Saturday."}}]}"#
     private static let sharedFixture = #"{"thread":{"id":"bth_plan","title":"Plan the weekend release","createdBy":"owner","members":["owner","usr_sam","andy"],"updatedAt":"2026-12-30T17:10:00Z","working":false,"unread":true,"last":{"author":"usr_sam","text":"I can test it on Saturday."}},"posts":[{"id":"p1","author":"owner","text":"Can we ship this weekend?","at":"2026-12-30T17:00:00Z"},{"id":"p2","author":"andy","text":"Two checks are left. Both should finish tonight.","at":"2026-12-30T17:02:00Z"},{"id":"p3","author":"usr_sam","text":"I can test it on Saturday.","at":"2026-12-30T17:10:00Z"}]}"#
 
+    // MARK: - Usage
+
+    func loadUsage() async throws -> AndyUsageSummary {
+        if fixtureMode {
+            let sample = try JSONValue.parse(#"{"windows":{"24h":{"turns":28,"inputTokens":412000,"outputTokens":46000,"cachedTokens":295000,"cacheHitPct":71.6,"listPriceUsd":1.42,"failedTurns":0},"7d":{"turns":164,"inputTokens":2480000,"outputTokens":310000,"cachedTokens":1820000,"cacheHitPct":73.4,"listPriceUsd":8.91,"failedTurns":1}},"models":[{"provider":"google-ai-ultra","model":"gemini-helium","turns":84,"listPriceUsd":3.2,"cacheHitPct":76},{"provider":"claude","model":"claude-sonnet-5-6","turns":52,"listPriceUsd":4.1,"cacheHitPct":71},{"provider":"ollama-cloud","model":"deepseek-v4.1-flash","turns":28,"listPriceUsd":0.16,"cacheHitPct":64}],"quotas":[{"provider":"claude","period":"weekly","usedPct":42,"remainingPct":58,"state":"open"},{"provider":"google-ai-ultra","period":"daily","usedPct":68,"remainingPct":32,"state":"open"}],"note":"Preview data. Prices are public list prices, used to compare models."}"#)
+            return AndyUsageSummary(sample)
+        }
+        guard let client else {
+            throw AndyAPIError(status: 0, code: "offline", message: "Connect to Andy to view usage.", retryable: true)
+        }
+        let value = try await client.usage()
+        return AndyUsageSummary(value)
+    }
+
     // MARK: - Dashboard
 
     func loadWidgets() async {

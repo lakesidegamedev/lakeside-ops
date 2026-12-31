@@ -135,4 +135,32 @@ final class AndyBlockTests: XCTestCase {
         while waiting > 0 { waiting -= AndyPace.step(waiting: waiting); frames += 1 }
         XCTAssertLessThan(frames, 45)
     }
+
+    func testMultiPartAskParsesOptionsWithDetailsAndFormatsOneReply() throws {
+        let markdown = """
+        ```ask
+        {"title":"Two quick choices","questions":[{"id":"q1","question":"How should rates show?","detail":"Pick what appears on every button.","options":[{"label":"Full alignment","detail":"Real per-100 rates."},{"label":"Trim old rates"}],"multi":false},{"id":"q2","question":"Where should it appear?","options":["Both screens","Sector detail only"],"multi":true}]}
+        ```
+        """
+        guard case .choice(let choice)? = AndyBlockParser.parse(markdown).first else {
+            return XCTFail("Expected multi-part choice block")
+        }
+        XCTAssertTrue(choice.isMultiPart)
+        XCTAssertEqual(choice.headline, "Two quick choices")
+        XCTAssertEqual(choice.items.count, 2)
+        XCTAssertEqual(choice.items[0].options[0].detail, "Real per-100 rates.")
+        let reply = choice.formattedAnswer(["q1": ["Full alignment"], "q2": ["Both screens", "Sector detail only"]])
+        XCTAssertEqual(reply, "1. How should rates show?: Full alignment\n2. Where should it appear?: Both screens, Sector detail only")
+        let picked = choice.pickedByItem(in: reply)
+        XCTAssertEqual(picked["q1"], ["Full alignment"])
+        XCTAssertEqual(picked["q2"], ["Both screens", "Sector detail only"])
+        XCTAssertEqual(AndyText.plain(markdown), "Two quick choices How should rates show? Where should it appear?")
+    }
+
+    func testInvalidMultiPartAskFallsBackToCode() {
+        let bad = "```ask\n{\"questions\":[{\"question\":\"Only one?\",\"options\":[\"A\",\"B\"]}]}\n```"
+        guard case .code = AndyBlockParser.parse(bad).first else {
+            return XCTFail("Single-item questions array must be rejected")
+        }
+    }
 }

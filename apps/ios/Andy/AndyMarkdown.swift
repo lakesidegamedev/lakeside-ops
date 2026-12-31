@@ -223,52 +223,64 @@ private struct AndyTableBlock: View {
     }
 }
 
-/// A choice Andy needs. Tapping answers it; typing something else always works.
+/// One or more choices Andy needs in a single calm card. Option details live
+/// right inside each row so you never have to scroll up.
 private struct AndyChoiceCard: View {
     let choice: AndyChoice
     let onChoose: ((String) -> Void)?
-    @State private var picked: Set<String> = []
+    @State private var selections: [String: Set<String>] = [:]
     @Environment(\.andyAnswer) private var answer
 
+    private var answeredCount: Int {
+        choice.items.filter { !(selections[$0.id]?.isEmpty ?? true) }.count
+    }
+
+    private var allAnswered: Bool {
+        answeredCount == choice.items.count
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(inline(choice.question)).font(.body.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-            if let onChoose {
-                VStack(spacing: 8) {
-                    ForEach(choice.options, id: \.self) { option in
-                        Button {
-                            AndyHaptics.light()
-                            if choice.multi {
-                                if picked.contains(option) { picked.remove(option) } else { picked.insert(option) }
-                            } else {
-                                onChoose(option)
-                            }
-                        } label: {
-                            HStack(spacing: 10) {
-                                Text(option).frame(maxWidth: .infinity, alignment: .leading).lineLimit(3)
-                                if choice.multi {
-                                    Image(systemName: picked.contains(option) ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(picked.contains(option) ? AndyTheme.text : AndyTheme.muted)
-                                }
-                            }
-                            .font(.callout.weight(.medium))
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
-                            .background(AndyTheme.raised, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(AndyPress())
-                        .accessibilityAddTraits(picked.contains(option) ? .isSelected : [])
+        VStack(alignment: .leading, spacing: 14) {
+            if choice.isMultiPart {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(inline(choice.title.isEmpty ? "Quick choices" : choice.title))
+                        .font(.body.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 6)
+                    if onChoose != nil {
+                        Text("\(answeredCount) of \(choice.items.count)")
+                            .font(.caption.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(allAnswered ? AndyTheme.healthy : AndyTheme.muted)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(AndyTheme.raised, in: Capsule())
                     }
                 }
-                if choice.multi {
-                    Button("Send") { onChoose(choice.options.filter(picked.contains).joined(separator: ", ")) }
-                        .buttonStyle(AndyPill(wide: true))
-                        .disabled(picked.isEmpty)
-                        .opacity(picked.isEmpty ? 0.45 : 1)
+            }
+
+            if let onChoose {
+                ForEach(Array(choice.items.enumerated()), id: \.element.id) { index, item in
+                    if index > 0 {
+                        Rectangle().fill(AndyTheme.hairline).frame(height: 0.7)
+                    }
+                    itemPicker(item, index: index, onChoose: onChoose)
+                }
+
+                if choice.isMultiPart || choice.multi {
+                    let missing = max(0, choice.items.count - answeredCount)
+                    Button(choice.isMultiPart ? (missing > 0 ? "Pick \(missing) more" : "Send answers") : "Send") {
+                        let text = choice.formattedAnswer(selections)
+                        guard !text.isEmpty else { return }
+                        AndyHaptics.medium()
+                        onChoose(text)
+                    }
+                    .buttonStyle(AndyPill(wide: true))
+                    .disabled(!allAnswered)
+                    .animation(AndyMotion.quick, value: answeredCount)
                 }
             } else {
-                answered
+                answeredRecap
             }
         }
         .padding(16)
@@ -278,30 +290,138 @@ private struct AndyChoiceCard: View {
         .accessibilityIdentifier("andy-choice")
     }
 
-    /// The choice stays lit and the others step back.
-    private var answered: some View {
-        let chosen = answer.map(choice.picked) ?? []
-        return VStack(alignment: .leading, spacing: 4) {
-            ForEach(choice.options, id: \.self) { option in
-                let mine = chosen.contains(option)
-                HStack(spacing: 10) {
-                    Image(systemName: mine ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(mine ? AndyTheme.accent : AndyTheme.muted.opacity(0.5))
-                    Text(option)
-                        .fontWeight(mine ? .semibold : .regular)
-                        .foregroundStyle(mine ? AndyTheme.text : AndyTheme.muted)
+    private func itemPicker(_ item: AndyChoiceItem, index: Int, onChoose: @escaping (String) -> Void) -> some View {
+        let picked = selections[item.id] ?? []
+        return VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    if choice.isMultiPart {
+                        Text("\(index + 1)")
+                            .font(.caption2.weight(.bold))
+                            .monospacedDigit()
+                            .foregroundStyle(picked.isEmpty ? AndyTheme.muted : AndyTheme.onPrimary)
+                            .frame(width: 19, height: 19)
+                            .background(picked.isEmpty ? AndyTheme.raised : AndyTheme.primary, in: Circle())
+                    }
+                    Text(inline(item.question))
+                        .font(.body.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
                 }
-                .font(.callout)
-                .padding(.horizontal, 12)
-                .padding(.vertical, mine ? 11 : 6)
-                .background(mine ? AndyTheme.raised : .clear, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(mine ? .isSelected : [])
+                if !item.detail.isEmpty {
+                    Text(inline(item.detail))
+                        .font(.footnote)
+                        .foregroundStyle(AndyTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            if answer != nil, chosen.isEmpty {
-                Text("You answered in your own words.").font(.footnote).foregroundStyle(AndyTheme.muted).padding(.horizontal, 12)
+
+            VStack(spacing: 7) {
+                ForEach(item.options, id: \.self) { option in
+                    let isSelected = picked.contains(option.label)
+                    Button {
+                        AndyHaptics.light()
+                        if choice.isMultiPart || item.multi {
+                            var next = selections[item.id] ?? []
+                            if item.multi {
+                                if next.contains(option.label) { next.remove(option.label) } else { next.insert(option.label) }
+                            } else {
+                                next = [option.label]
+                            }
+                            withAnimation(AndyMotion.quick) {
+                                selections[item.id] = next
+                            }
+                        } else {
+                            onChoose(option.label)
+                        }
+                    } label: {
+                        HStack(alignment: .top, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(option.label)
+                                    .font(.callout.weight(.semibold))
+                                    .foregroundStyle(AndyTheme.text)
+                                    .multilineTextAlignment(.leading)
+                                if !option.detail.isEmpty {
+                                    Text(option.detail)
+                                        .font(.caption)
+                                        .foregroundStyle(AndyTheme.muted)
+                                        .multilineTextAlignment(.leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            if choice.isMultiPart || item.multi {
+                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                    .font(.body)
+                                    .foregroundStyle(isSelected ? AndyTheme.accent : AndyTheme.muted.opacity(0.65))
+                                    .padding(.top, 1)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .background(
+                            isSelected ? AndyTheme.accent.opacity(0.16) : AndyTheme.raised,
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(isSelected ? AndyTheme.accent.opacity(0.55) : Color.clear, lineWidth: 1)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(AndyPress())
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    /// Chosen answers stay lit and the others step back.
+    private var answeredRecap: some View {
+        let byItem = answer.map(choice.pickedByItem) ?? [:]
+        let anyPicked = byItem.values.contains { !$0.isEmpty }
+        return VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(choice.items.enumerated()), id: \.element.id) { index, item in
+                let chosen = byItem[item.id] ?? []
+                if index > 0 {
+                    Rectangle().fill(AndyTheme.hairline).frame(height: 0.7)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(inline((choice.isMultiPart ? "\(index + 1). " : "") + item.question))
+                        .font(.callout.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    ForEach(item.options, id: \.self) { option in
+                        let mine = chosen.contains(option.label)
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Image(systemName: mine ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(mine ? AndyTheme.accent : AndyTheme.muted.opacity(0.45))
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(option.label)
+                                    .fontWeight(mine ? .semibold : .regular)
+                                    .foregroundStyle(mine ? AndyTheme.text : AndyTheme.muted)
+                                if mine && !option.detail.isEmpty {
+                                    Text(option.detail)
+                                        .font(.caption)
+                                        .foregroundStyle(AndyTheme.muted)
+                                }
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .font(.callout)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, mine ? 9 : 4)
+                        .background(mine ? AndyTheme.raised : .clear, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(mine ? .isSelected : [])
+                    }
+                }
+            }
+            if answer != nil, !anyPicked {
+                Text("You answered in your own words.")
+                    .font(.footnote)
+                    .foregroundStyle(AndyTheme.muted)
+                    .padding(.horizontal, 12)
             }
         }
         .padding(.horizontal, -4)

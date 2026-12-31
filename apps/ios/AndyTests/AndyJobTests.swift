@@ -78,4 +78,42 @@ final class AndyJobTests: XCTestCase {
         XCTAssertEqual(kept.count, 1)
         XCTAssertTrue(cut)
     }
+
+    func testLiveActivityTracksKindProgressAndOtherActiveJobs() {
+        let first = AndyRun(
+            id: "a", threadID: "thr_a", threadTitle: "Release 3.4", status: .running, title: "Release 3.4",
+            startedAt: now.addingTimeInterval(-30), updatedAt: now,
+            progress: [
+                AndyProgressStep(id: "s1", label: "Checking builds", state: .done, at: now),
+                AndyProgressStep(id: "s2", label: "Running smoke test", state: .running, at: now),
+            ]
+        )
+        let second = AndyRun(
+            id: "b", threadID: "thr_b", threadTitle: "Ticket 1990", status: .running, title: "Ticket 1990",
+            startedAt: now.addingTimeInterval(-25), updatedAt: now,
+            progress: [AndyProgressStep(id: "s1", label: "Reading ticket", state: .running, at: now)]
+        )
+        let third = AndyRun(
+            id: "c", threadID: "thr_c", threadTitle: "Worker turn stuck", status: .waiting, title: "Worker turn stuck",
+            startedAt: now.addingTimeInterval(-20), updatedAt: now,
+            progress: [AndyProgressStep(id: "s1", label: "Checking lock", state: .running, at: now)]
+        )
+        let shown = cards([first, second, third])
+        XCTAssertEqual(shown.count, 2)
+        let releaseCard = shown.first { $0.runID == "a" }
+        XCTAssertEqual(releaseCard?.state.kind, .release)
+        XCTAssertEqual(releaseCard?.state.step, 1)
+        XCTAssertEqual(releaseCard?.state.totalSteps, 2)
+        XCTAssertEqual(releaseCard?.state.otherActive, 2)
+        let turnCard = shown.first { $0.runID == "c" }
+        XCTAssertEqual(turnCard?.state.kind, .turn)
+        XCTAssertEqual(turnCard?.state.otherActive, 2)
+    }
+
+    func testMultiPartAskTurnsLiveActivityIntoWaitingWithTitle() {
+        let reply = "```ask\n{\"title\":\"Two choices\",\"questions\":[{\"id\":\"q1\",\"question\":\"One?\",\"options\":[\"A\",\"B\"]},{\"id\":\"q2\",\"question\":\"Two?\",\"options\":[\"C\",\"D\"]}]}\n```"
+        let card = cards([run("a", .done, for: 60)], showing: ["a"], reply: reply).first
+        XCTAssertEqual(card?.state.phase, .waiting)
+        XCTAssertEqual(card?.state.line, "Two choices")
+    }
 }

@@ -32,6 +32,7 @@ struct AndySettingsView: View {
     @AppStorage("andy-voice") private var voice = "peter"
     @AppStorage("andy-voice-speed") private var speed = 1.0
     @State private var confirmSignOut = false
+    @State private var showUsage = false
 
     var body: some View {
         ScrollView {
@@ -83,6 +84,30 @@ struct AndySettingsView: View {
                     Text("Say \"Talk to Andy\" to Siri, or put that shortcut on the Action button.")
                         .font(.footnote).foregroundStyle(AndyTheme.muted).fixedSize(horizontal: false, vertical: true)
                 }
+                section("Usage") {
+                    Button {
+                        AndyHaptics.light()
+                        showUsage = true
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Usage and headroom")
+                                    .font(.callout.weight(.medium))
+                                    .foregroundStyle(AndyTheme.text)
+                                Text("Turns, tokens, and plan limits across models.")
+                                    .font(.caption)
+                                    .foregroundStyle(AndyTheme.muted)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(AndyTheme.muted)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("andy-open-usage")
+                }
                 section("Connection") {
                     if store.connection?.isPreview == true {
                         Text("Preview data. No server is connected.").font(.callout)
@@ -97,6 +122,7 @@ struct AndySettingsView: View {
             }
             .padding(16)
         }
+        .sheet(isPresented: $showUsage) { AndyUsageView().environmentObject(store) }
         .confirmationDialog("Sign out of this device?", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) { Task { await store.disconnect() } }
         } message: {
