@@ -589,7 +589,7 @@ struct AndyStepList: View {
             ForEach(parts) { part in
                 VStack(alignment: .leading, spacing: 8) {
                     if let words = part.words {
-                        AndyMarkdown(text: words.text, names: words.said ?? []).transition(.identity)
+                        AndyMarkdown(text: words.text, names: words.said ?? []).transition(.identity).environment(\.andyAsk, { prompt in store.askAndy(prompt: prompt) })
                     }
                     stepRows(part, shown: collapsed)
                 }

@@ -9,6 +9,7 @@ struct AndyActivityView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 11) {
                 AndySheetHeader(title: "All work")
+                AndySmokeCard()
                 filters
                 let runs = store.filteredRuns(filter)
                 if runs.isEmpty {
@@ -91,5 +92,61 @@ private struct AndyRunCard: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .andyCard(radius: 24)
+    }
+}
+
+/// Compact live health check card inside All work with one-tap smoke check.
+private struct AndySmokeCard: View {
+    @EnvironmentObject private var store: AndyStore
+
+    var body: some View {
+        let running = store.runs.filter { $0.status.isActive }.count
+        let waiting = store.runs.filter { $0.status == .waiting }.count
+        let activeAlerts = store.alerts.filter { $0.dismissedAt == nil }.count
+        let activeWatches = store.watches.count
+
+        VStack(alignment: .leading, spacing: 11) {
+            HStack {
+                Text("Release and studio health")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Button {
+                    AndyHaptics.light()
+                    store.panel = nil
+                    store.askAndy(prompt: "Run a quick post-release smoke check: confirm web, worker, turn health, open alerts, and whether anything needs me.")
+                } label: {
+                    Label("Smoke check", systemImage: "checkmark.shield")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(AndyPill(solid: false))
+                .accessibilityIdentifier("andy-smoke-check")
+            }
+            HStack(spacing: 8) {
+                tile("Running", running, tint: running > 0 ? AndyTheme.accent : AndyTheme.muted)
+                tile("Needs you", waiting, tint: waiting > 0 ? AndyTheme.warning : AndyTheme.muted)
+                tile("Alerts", activeAlerts, tint: activeAlerts > 0 ? AndyTheme.danger : AndyTheme.healthy)
+                tile("Watches", activeWatches, tint: AndyTheme.muted)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .andyCard(radius: 22)
+    }
+
+    private func tile(_ label: String, _ value: Int, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(value)")
+                .font(.headline.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(tint)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(AndyTheme.muted)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .background(AndyTheme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }

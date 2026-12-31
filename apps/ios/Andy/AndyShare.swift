@@ -10,7 +10,7 @@ enum AndyShareText {
     static func blocks(_ text: String) -> [AndyBlock] {
         AndyBlockParser.parse(text).filter { block in
             switch block {
-            case .image, .divider, .next, .widget, .pending, .thread, .message: return false
+            case .image, .divider, .next, .widget, .pending, .thread, .message, .gadget: return false
             default: return true
             }
         }
@@ -70,7 +70,7 @@ enum AndyShareText {
                 [row.who.joined(separator: " and ") + (row.value.isEmpty ? "" : " (" + row.value + ")"), row.detail].filter { !$0.isEmpty }.joined(separator: ": ")
             }
         case .report(let report): return [report.line.isEmpty ? report.title : report.title + ": " + report.line]
-        case .image, .divider, .next, .widget, .pending, .thread, .message: return []
+        case .image, .divider, .next, .widget, .pending, .thread, .message, .gadget: return []
         }
     }
 

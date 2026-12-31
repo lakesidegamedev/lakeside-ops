@@ -44,6 +44,7 @@ final class AndyStore: ObservableObject {
     /// The open conversation. Nothing open means the home screen.
     @AndyChanged var selectedThreadID: String? = nil
     @AndyChanged var panel: AndyPanel? = nil
+    @AndyChanged var openUsageOnSettings = false
     /// The run whose approval the review sheet shows.
     @AndyChanged private(set) var reviewRunID: String? = nil
     @AndyChanged var connectError: String? = nil

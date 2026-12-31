@@ -87,7 +87,7 @@ final class AndyAPIClient {
         request.httpMethod = method
         request.setValue(accept, forHTTPHeaderField: "Accept")
         request.setValue("Andy (iOS)", forHTTPHeaderField: "User-Agent")
-        request.setValue("people,next,updates,message,thread,watch,ask_multi", forHTTPHeaderField: "X-Andy-Draws")
+        request.setValue("people,next,updates,message,thread,watch,ask_multi,gadget", forHTTPHeaderField: "X-Andy-Draws")
         if let token, !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }

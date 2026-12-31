@@ -32,7 +32,13 @@ struct AndySettingsView: View {
     @AppStorage("andy-voice") private var voice = "peter"
     @AppStorage("andy-voice-speed") private var speed = 1.0
     @State private var confirmSignOut = false
-    @State private var showUsage = false
+    let startWithUsage: Bool
+    @State private var showUsage: Bool
+
+    init(startWithUsage: Bool = false) {
+        self.startWithUsage = startWithUsage
+        _showUsage = State(initialValue: startWithUsage)
+    }
 
     var body: some View {
         ScrollView {
