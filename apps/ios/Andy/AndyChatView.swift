@@ -59,9 +59,7 @@ struct AndyChatView: View {
                                 writing: messages.last.map { $0.role == .andy && $0.status == .streaming } ?? false,
                                 deciding: store.isDeciding(run),
                                 model: store.model(for: run),
-                                candidates: store.effortLevels.map(\.model),
-                                answer: store.answerKey(run),
-                                spins: store.spins
+                                candidates: store.effortLevels.map(\.model)
                             ).transition(.opacity)
                         }
                         if let approval = run.approval, approval.status == .pending {
@@ -531,8 +529,6 @@ struct AndyWorking: View {
     var deciding = false
     var model: String?
     var candidates: [String] = []
-    let answer: String
-    let spins: AndySpinBook
 
     private var label: String {
         let busy = run.progress.contains { $0.state == .running && !AndyStepWords.isFiller($0.label) }
@@ -557,7 +553,7 @@ struct AndyWorking: View {
                         .transition(.blurReplace)
                     AndyElapsed(since: run.startedAt).font(.footnote).foregroundStyle(AndyTheme.muted)
                 }
-                if thinking { AndyModelReel(model: model, deciding: deciding, candidates: candidates, answer: answer, book: spins).transition(.opacity) }
+                if thinking { AndyModelNow(model: model, deciding: deciding, candidates: candidates).transition(.opacity) }
             }
         }
         .animation(AndyMotion.settle, value: label)

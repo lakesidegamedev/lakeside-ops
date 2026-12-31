@@ -202,7 +202,6 @@ final class AndyOfflineTests: XCTestCase {
         await eventually("accepted") { store.runs.contains { $0.id == "run_1" } }
         let run = try XCTUnwrap(store.runs.first { $0.id == "run_1" })
         XCTAssertTrue(store.isDeciding(run))
-        XCTAssertTrue(store.answerKey(run).hasPrefix("run_pending_"))
 
         store.receive("run.started", [:], runID: "run_1", threadID: "thr_1")
         XCTAssertFalse(store.isDeciding(try XCTUnwrap(store.runs.first { $0.id == "run_1" })))

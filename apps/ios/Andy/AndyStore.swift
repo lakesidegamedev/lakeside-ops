@@ -98,9 +98,6 @@ final class AndyStore: ObservableObject {
     /// The server has said what is running, so what this phone knows is not from an earlier day.
     @AndyChanged private(set) var heardRuns = false
     let places = AndyPlaces()
-    let spins = AndySpinBook()
-    /// What a run was called before the server named it.
-    private var answerKeys: [String: String] = [:]
     /// Sent from here and accepted, but no model has been chosen for it yet.
     private var choosing: Set<String> = []
 
@@ -1565,9 +1562,6 @@ final class AndyStore: ObservableObject {
             && (fixtureMode || run.id.hasPrefix("run_pending_") || choosing.contains(run.id))
     }
 
-    /// One name for an answer from the moment it is sent, whatever the run is called.
-    func answerKey(_ run: AndyRun) -> String { answerKeys[run.id] ?? run.id }
-
     func viewID(_ threadID: String) -> String { viewIDs[threadID] ?? threadID }
 
     /// Puts a new conversation on screen the moment it is sent. It has only this
@@ -1772,7 +1766,6 @@ final class AndyStore: ObservableObject {
         if run.progress.isEmpty && run.status.isActive {
             run.progress = [AndyProgressStep(id: "step_opt_" + item.id, label: "Thinking", state: .running, at: item.at)]
         }
-        answerKeys[run.id] = item.runID
         // The choice is still being made until the stream says what it was.
         if run.route == nil, run.status.isActive { choosing.insert(run.id) }
         upsertRun(run)

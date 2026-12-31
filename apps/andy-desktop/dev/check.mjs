@@ -177,7 +177,7 @@ await check("less motion means none", { }, async (p) => {
   await p.emulateMedia({ reducedMotion: "reduce" });
   await ask(p, "How is it going?");
   await pause(500);
-  assert.equal(await p.locator(".fire, .reel").count(), 0);
+  assert.equal(await p.evaluate(() => document.getAnimations().filter((a) => a.effect?.target?.closest?.(".model-now, .effort") && a.playState === "running").length), 0);
 });
 await check("files open, change and save", { query: "folder=1" }, async (p) => {
   await p.keyboard.press("Control+e");

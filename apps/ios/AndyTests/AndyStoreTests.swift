@@ -481,23 +481,6 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertNotNil(UIImage(named: "logo-discord-small"))
     }
 
-    func testTheReelLandsExactlyOnItsAnswer() {
-        let start = Date(timeIntervalSinceReferenceDate: 1000)
-        for index in 0..<5 {
-            for wait in [0.85, 1.13, 2.4] {
-                var motion = AndyReelMotion(count: 5, at: start)
-                let now = start.addingTimeInterval(wait)
-                let before = motion.position(now)
-                motion.land(on: index, at: now)
-                XCTAssertEqual(motion.position(now), before, accuracy: 0.001)
-                let end = motion.position(now.addingTimeInterval(motion.landing))
-                XCTAssertGreaterThan(end, before)
-                XCTAssertEqual(end, end.rounded(), accuracy: 0.0001)
-                XCTAssertEqual(motion.index(Int(end.rounded())), index)
-            }
-        }
-    }
-
     func testWidgetsParseMoveAndPairUp() async throws {
         let store = fixtures()
         await store.loadWidgets()

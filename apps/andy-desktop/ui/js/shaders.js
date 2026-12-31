@@ -1,5 +1,5 @@
-// The phone app's three shaders, moved from Metal to WebGL with the same
-// numbers in both: the light behind the screen, the orb and the fire.
+// The phone app's two shaders, moved from Metal to WebGL with the same
+// numbers in both: the light behind the screen and the orb.
 const common = `#version 300 es
 precision highp float;
 uniform vec2 R; uniform float T, E, W, D, F, S; uniform vec3 K; uniform vec2 C;
@@ -69,38 +69,8 @@ export const orb = common + `vec4 draw(vec2 P) {
     float under = pow(max(0.0, dot(n, normalize(vec3(0.35, 0.86, 0.30)))), 7.0);
     c += key * 0.34 + bloom * 0.17 + under * A * 0.30;
     c += (A * 0.26 + C * 0.30) * pulse * (0.25 + 0.75 * z);
-    // A whisper of film grain.
-    c += (hash(floor(P / max(1.0, side / 320.0)) + floor(fract(T * 0.02) * 600.0) * 1.37) - 0.5) * (0.018 + 0.055 * sqrt(clamp(c.g, 0.0, 1.0)));
     float ha = exp(-max(0.0, r - 1.0) * (4.2 - 1.7 * E)) * (1.0 - mask) * (1.0 - smoothstep(1.0, 1.42, length(p))) * (0.15 + 0.30 * E + 0.55 * pulse) * mix(0.55, 1.0, D);
     vec3 hc = mix(mix(K * 0.62 + 0.25, K * 0.62 + vec3(0.41, 0.47, 0.54), E), amber, W);
     return vec4(clamp(c, 0.0, 1.0) * mask + hc * ha, clamp(mask + ha, 0.0, 1.0));
 }` + close;
 
-/** Fire hugging a pill 30 points tall, in a box 100 points tall. */
-export const flame = common + `vec4 draw(vec2 P) {
-    float k = 100.0 / R.y, t = F, heat = clamp(E, 0.0, 1.0);
-    vec2 p = vec2((P.x - R.x * 0.5) * k, (R.y - P.y) * k - 20.0);
-    float wide = R.x * k * 0.5 - 28.0;
-    float d = max(0.0, length(vec2(max(abs(p.x) - wide, 0.0), p.y)) - 14.0);
-    float a = soft(vec2(p.x * 0.050, p.y * 0.030 - t * 1.25) + 40.0);
-    float b = soft(vec2(p.x * 0.115 + a * 1.6, p.y * 0.050 - t * 2.2) + 9.0);
-    float up = smoothstep(-6.0, 14.0, p.y);
-    float f = a * 0.55 + b * 0.80 - 0.10 - d / mix(4.5, mix(9.0, 30.0, heat), up) * 0.86;
-    float body = smoothstep(0.0, 0.26, f), core = smoothstep(0.20, 0.62, f);
-    vec3 c = mix(vec3(0.84, 0.20, 0.06), vec3(1.0, 0.47, 0.11), body);
-    c = mix(c, vec3(1.0, 0.82, 0.48), core * mix(0.4, 1.0, heat));
-    float edge = smoothstep(-20.0, -16.0, p.y) * smoothstep(wide + 28.0, wide + 23.0, abs(p.x)) * smoothstep(52.0, 38.0, p.y);
-    float lit = smoothstep(0.0, 0.35, heat);
-    float alpha = body * mix(0.70, 0.95, heat) * edge * lit;
-    vec3 sum = c * alpha;
-    for (int i = 0; i < 10; i++) {
-        float s = hash(vec2(float(i), 3.7)), q = hash(vec2(float(i), 11.3));
-        float life = fract(t * (0.24 + 0.26 * s) + q * 5.0);
-        vec2 at = vec2((q * 2.0 - 1.0) * (wide + 8.0) + sin(life * 6.0 + s * 9.0) * 5.0, 12.0 + life * (44.0 + 20.0 * heat));
-        float size = mix(1.25, 0.35, life);
-        float spark = exp(-dot(p - at, p - at) / (size * size)) * smoothstep(0.0, 0.12, life) * (1.0 - life) * smoothstep(0.45, 0.95, heat);
-        sum += mix(vec3(1.0, 0.84, 0.52), vec3(1.0, 0.40, 0.12), life) * spark;
-        alpha = clamp(alpha + spark, 0.0, 1.0);
-    }
-    return vec4(sum, alpha);
-}` + close;

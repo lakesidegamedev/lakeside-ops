@@ -40,7 +40,7 @@ dependencies = [
 
 [[package]]
 name = "andy-core"
-version = "3.4.1"
+version = "3.4.2"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -61,7 +61,7 @@ dependencies = [
 
 [[package]]
 name = "andy-desktop"
-version = "3.4.1"
+version = "3.4.2"
 dependencies = [
  "andy-core",
  "serde",
@@ -1101,7 +1101,7 @@ dependencies = [
 
 [[package]]
 name = "error-code"
-version = "3.4.1"
+version = "3.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "95ed5e28ad74ffc073f621053b6e5e3e71a105add6990d4a060a455a52a53057"
 

@@ -20,7 +20,6 @@ struct AndyComposer: View {
     @State private var showLibrary = false
     @State private var showEffort = false
     @State private var allowingAll = false
-    @State private var glow: AndyEffort?
     @State private var sending = false
     @FocusState private var typing: Bool
 
@@ -114,20 +113,6 @@ struct AndyComposer: View {
             .padding(7)
         }
         .andyGlass(radius: 29)
-        .overlay { spill }
-        .animation(AndyMotion.drift, value: glow)
-    }
-
-    /// Light from the Effort pill falling on the glass around it.
-    private var spill: some View {
-        let shape = RoundedRectangle(cornerRadius: 29, style: .continuous)
-        let tint = glow?.tint ?? .clear
-        let heat = glow?.heat ?? 0
-        return shape
-            .strokeBorder(RadialGradient(colors: [tint.opacity(0.95 * heat), tint.opacity(0.25 * heat), .clear], center: .init(x: 0.7, y: 0.1), startRadius: 0, endRadius: 250), lineWidth: 1.4)
-            .background { shape.fill(RadialGradient(colors: [tint.opacity(0.20 * heat), .clear], center: .init(x: 0.7, y: 0.4), startRadius: 0, endRadius: 190)) }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
     }
 
     private var hint: String {
@@ -171,10 +156,7 @@ struct AndyComposer: View {
             fixed: store.chosenEffort,
             level: run?.route?.level,
             deciding: run.map(store.isDeciding) ?? false,
-            working: busy,
-            answer: run.map(store.answerKey),
-            book: store.spins,
-            light: { glow = $0 }
+            working: busy
         ) { showEffort = true }
     }
 

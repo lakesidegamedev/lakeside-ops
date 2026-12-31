@@ -30,9 +30,8 @@ export class Composer {
     this.plus = h("button.bare.plus", { "aria-label": "Tools", title: "Tools", onclick: () => this.belt() }, icon("plus", 21, 1.6));
     this.trail = h("div.trail");
     this.strip = h("div.photos");
-    this.spill = h("i.spill", { "aria-hidden": "true" });
-    this.effort = new EffortPill((now) => { style(this.field, { "--spill": now?.heat ?? 0 }); if (now) this.field.dataset.level = now.id; }, effortSheet);
-    this.field = h("div.field.glass", null, this.spill, this.strip, h("div.field-row", null, this.plus, this.box, this.trail));
+    this.effort = new EffortPill(effortSheet);
+    this.field = h("div.field.glass", null, this.strip, h("div.field-row", null, this.plus, this.box, this.trail));
     this.above = h("div.above");
     this.reading = h("div.reading.foot.muted", { hidden: true }, icon("eye", 15), "You can read this chat. Ask whoever shared it if you want to write.");
     this.node = h("div.composer", null, this.above, this.reading, this.field);
@@ -234,5 +233,5 @@ export class Composer {
     addEventListener("pointerdown", this.outside, true);
   }
 
-  end() { this.offs.forEach((off) => off()); this.effort.end(); removeEventListener("pointerdown", this.outside, true); }
+  end() { this.offs.forEach((off) => off()); removeEventListener("pointerdown", this.outside, true); }
 }
