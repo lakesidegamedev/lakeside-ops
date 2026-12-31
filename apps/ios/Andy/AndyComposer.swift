@@ -19,6 +19,7 @@ struct AndyComposer: View {
     @State private var showModels = false
     @State private var showLibrary = false
     @State private var showEffort = false
+    @State private var allowingAll = false
     @State private var glow: AndyEffort?
     @State private var sending = false
     @FocusState private var typing: Bool
@@ -426,7 +427,7 @@ struct AndyComposer: View {
                 .accessibilityIdentifier("andy-tool-speak")
                 if store.capabilities.fullAccess {
                     line
-                    Toggle(isOn: Binding(get: { store.fullAccess }, set: { store.setFullAccess($0) })) {
+                    Toggle(isOn: Binding(get: { store.fullAccess }, set: { if $0 { allowingAll = true } else { store.setFullAccess(false) } })) {
                         HStack(spacing: 12) {
                             Image(systemName: "bolt").frame(width: 24)
                             VStack(alignment: .leading, spacing: 1) {
@@ -438,6 +439,11 @@ struct AndyComposer: View {
                     .tint(AndyTheme.toggle)
                     .frame(minHeight: 60)
                     .accessibilityIdentifier("andy-tool-full-access")
+                    .confirmationDialog("Let Andy act without asking?", isPresented: $allowingAll, titleVisibility: .visible) {
+                        Button("Turn on full access") { store.setFullAccess(true) }
+                    } message: {
+                        Text("In this chat he will make changes without stopping for your yes.")
+                    }
                 }
             }
             .padding(.horizontal, 6)
