@@ -34,11 +34,13 @@ pub struct Tools {
     offered: Mutex<Option<Vec<Server>>>,
     sessions: Mutex<HashMap<String, Option<String>>>,
     serial: AtomicU64,
+    /// Tools that say they only read, by server.
+    readers: Mutex<HashMap<String, Vec<String>>>,
 }
 
 impl Tools {
     pub fn new(client: Arc<Client>) -> Arc<Self> {
-        Arc::new(Self { client, http: client::http(), offered: Mutex::default(), sessions: Mutex::default(), serial: AtomicU64::new(1) })
+        Arc::new(Self { client, http: client::http(), offered: Mutex::default(), sessions: Mutex::default(), serial: AtomicU64::new(1), readers: Mutex::default() })
     }
     fn key(&self) -> Option<String> { self.client.vault.get(KEY) }
     fn gateway(&self) -> String { self.client.settings.text("gateway").unwrap_or_else(|| GATEWAY.into()) }
@@ -152,7 +154,14 @@ impl Tools {
             cursor = page["nextCursor"].clone();
             if cursor.is_null() { break; }
         }
+        let readers = out.iter().filter(|t| t["annotations"]["readOnlyHint"] == true).filter_map(|t| t["name"].as_str().map(String::from)).collect();
+        self.readers.lock().unwrap().insert(server.into(), readers);
         Ok(out)
+    }
+    /// False whenever that is not certain, so a doubt becomes a question.
+    pub async fn only_reads(&self, server: &str, tool: &str) -> bool {
+        if !self.readers.lock().unwrap().contains_key(server) && self.list(server).await.is_err() { return false; }
+        self.readers.lock().unwrap().get(server).is_some_and(|names| names.iter().any(|n| n == tool))
     }
     /// The text a tool answered with, and whether it says it failed.
     pub async fn call(&self, server: &str, tool: &str, arguments: Value) -> Result<(String, bool)> {

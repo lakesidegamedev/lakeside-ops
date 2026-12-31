@@ -5,6 +5,7 @@ pub mod client;
 pub mod error;
 pub mod files;
 pub mod loopback;
+pub mod plans;
 pub mod providers;
 pub mod relay;
 pub mod routes;

@@ -43,6 +43,8 @@
     "allow-local-chat",
     "allow-local-stop",
     "allow-local-answer",
+    "allow-plans-state",
+    "allow-plan-set-up",
     "allow-chats-load",
     "allow-chats-save",
     "allow-tools-state",

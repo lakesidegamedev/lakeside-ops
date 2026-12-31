@@ -1,6 +1,6 @@
 //! What the page may ask for. Each command is one small, checked step.
 use crate::{shell, views, App};
-use andy_core::{error::{Error, Result}, files::{Folder, Item, Text}, loopback, providers::Ask, settings::write_private};
+use andy_core::{error::{Error, Result}, files::{Folder, Item, Text}, loopback, plans::{Turn, MARK}, providers::Ask, settings::write_private};
 use serde_json::{json, Value};
 use tauri::{ipc::{Channel, InvokeBody, Request, Response}, AppHandle, Manager, State, Window};
 use tauri_plugin_clipboard_manager::ClipboardExt;
@@ -173,11 +173,20 @@ fn provider_remove(state: State<'_, App>, id: String) { state.providers.remove(&
 #[tauri::command]
 fn ollama_set(state: State<'_, App>, base: String) -> Result<()> { state.providers.set_ollama(&base) }
 #[tauri::command]
-async fn local_chat(state: State<'_, App>, ask: Ask) -> Result<()> { state.providers.chat(ask); Ok(()) }
+async fn local_chat(state: State<'_, App>, ask: Value) -> Result<()> {
+    let wrong = |_| Error::refused("That could not be sent.");
+    if ask["provider"].as_str().is_some_and(|p| p.starts_with(MARK)) { state.plans.chat(serde_json::from_value::<Turn>(ask).map_err(wrong)?) } else { state.providers.chat(serde_json::from_value::<Ask>(ask).map_err(wrong)?) }
+    Ok(())
+}
 #[tauri::command]
-fn local_stop(state: State<'_, App>, chat: String) { state.providers.stop(&chat) }
+fn local_stop(state: State<'_, App>, chat: String) { state.providers.stop(&chat); state.plans.stop(&chat) }
 #[tauri::command]
-fn local_answer(state: State<'_, App>, call: String, yes: bool) { state.providers.answer(&call, yes) }
+fn local_answer(state: State<'_, App>, call: String, yes: bool) { state.providers.answer(&call, yes); state.plans.answer(&call, yes) }
+/// The owner's own Claude, ChatGPT, Gemini and OpenCode on this computer.
+#[tauri::command]
+async fn plans_state(state: State<'_, App>) -> Result<Value> { Ok(state.plans.state().await) }
+#[tauri::command(async)]
+fn plan_set_up(state: State<'_, App>, id: String, what: String) -> Result<()> { state.plans.set_up(&id, &what) }
 
 fn chats_file(app: &AppHandle) -> Option<std::path::PathBuf> {
     if app.state::<App>().sample.is_some() { return None; }
@@ -248,7 +257,7 @@ pub fn all() -> Box<Handler> {
     Box::new(tauri::generate_handler![
         boot, ready, listen, pair, sign_out, api, upload, speech, transcribe, follow, unfollow, decide, keep, set_look, open_link, context_menu, notify,
         attention, window_do, folders, folder_open, folder_close, entries, read_file, write_file, find_files, ports, view_open, view_place,
-        view_do, local_models, provider_save, provider_remove, ollama_set, local_chat, local_stop, local_answer, chats_load, chats_save,
+        view_do, local_models, provider_save, provider_remove, ollama_set, local_chat, local_stop, local_answer, plans_state, plan_set_up, chats_load, chats_save,
         tools_state, tools_connect, tools_disconnect, tools_list, relay_do, work_state, work_set, quick_send, quick_hide,
     ])
 }
