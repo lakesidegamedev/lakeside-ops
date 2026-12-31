@@ -264,7 +264,7 @@ export async function loadModels() {
   if (!store.can.models) return;
   try {
     const value = await api("GET", "/models");
-    store.levels = (value.levels ?? []).map((l) => ({ id: l.id, model: l.model || value.current?.model }));
+    store.levels = (value.levels ?? []).map((l) => ({ id: l.id, model: l.model || value.current?.model, models: l.models ?? [] }));
     store.providers = (value.providers ?? []).map((p) => ({ id: p.slug, name: p.name || p.slug, models: (p.models ?? []).filter((m) => typeof m === "string" && m) })).filter((p) => p.models.length);
     tell("models");
   } catch { /* The picker says so. */ }

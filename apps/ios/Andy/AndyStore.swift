@@ -1136,12 +1136,13 @@ final class AndyStore: ObservableObject {
                 AndyModelProvider(id: "openai-codex", name: "ChatGPT", models: ["gpt-6-luna"]),
                 AndyModelProvider(id: "antigravity", name: "Antigravity", models: ["gemini-4-hydrogen", "gemini-helium", "gemini-neon", "gemini-carbon", "gemini-4-hydrogen-lite", "gemini-argon"])
             ]
-            effortLevels = AndyEffort.allCases.map { AndyEffortLevel(level: $0, model: $0.burns ? "gemini-4-hydrogen" : "deepseek-v4.1-flash:1214") }
+            let helium = ["gemini-helium", "claude-sonnet-5-6"], opus = ["claude-opus-5-6", "gemini-4-neon"], normal = ["deepseek-v4.1-flash:1214"]
+            effortLevels = [(AndyEffort.low, normal), (.medium, normal), (.mediumHigh, helium), (.high, helium), (.max, opus)].map { AndyEffortLevel(level: $0.0, model: $0.1[0], models: $0.1) }
             return
         }
         guard let client, let value = try? await client.models() else { return }
         effortLevels = value["levels"].array.compactMap { row in
-            AndyEffort(rawValue: row["id"].string).map { AndyEffortLevel(level: $0, model: nonempty(row["model"]) ?? value["current"]["model"].string) }
+            AndyEffort(rawValue: row["id"].string).map { AndyEffortLevel(level: $0, model: nonempty(row["model"]) ?? value["current"]["model"].string, models: row["models"].array.compactMap { nonempty($0) }) }
         }
         modelProviders = value["providers"].array.compactMap { row in
             guard let id = nonempty(row["slug"]) else { return nil }
@@ -3305,14 +3306,6 @@ final class AndyStore: ObservableObject {
                 approval: nil
             )
         ]
-        if ProcessInfo.processInfo.arguments.contains("--low-plan") {
-            planSeen = ""
-            alerts += [
-                AndyAlert(id: "al_plan_a", kind: "quota", severity: .info, title: "ollama-cloud is almost used up", summary: "", createdAt: now, updatedAt: now),
-                AndyAlert(id: "al_plan_b", kind: "quota", severity: .warning, title: "Ollama Cloud quota warning",
-                          summary: "Weekly reset: <t:\(Int(now.timeIntervalSince1970) + 200_000):R>", createdAt: now, updatedAt: now)
-            ]
-        }
         if ProcessInfo.processInfo.arguments.contains("--watching") {
             watches = AndyWatch.samples(now: now)
             if withMain { threads.append(AndyWatch.sampleThread(now: now)) }
@@ -3391,6 +3384,14 @@ final class AndyStore: ObservableObject {
                 dismissedAt: nil
             )
         ]
+        if ProcessInfo.processInfo.arguments.contains("--low-plan") {
+            planSeen = ""
+            alerts += [
+                AndyAlert(id: "al_plan_a", kind: "quota", severity: .info, title: "ollama-cloud is almost used up", summary: "", createdAt: now, updatedAt: now),
+                AndyAlert(id: "al_plan_b", kind: "quota", severity: .warning, title: "Ollama Cloud quota warning",
+                          summary: "Weekly reset: <t:\(Int(now.timeIntervalSince1970) + 200_000):R>", createdAt: now, updatedAt: now)
+            ]
+        }
 
     }
 }

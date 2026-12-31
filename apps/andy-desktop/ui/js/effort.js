@@ -220,6 +220,19 @@ export class ModelReel {
   }
 }
 
+/** The models that share a level, fading from one to the next. Which one it is depends on what is left of each plan. */
+function modelTurns(models) {
+  const faces = models.map((m) => h("small.muted.turn", null, modelName(m), modelMark(m, 16)));
+  const node = h("span.turns", { "aria-label": models.map(modelName).join(" or ") }, faces);
+  let at = 0;
+  const show = () => faces.forEach((face, i) => face.classList.toggle("on", i === at));
+  show();
+  if (models.length > 1 && !calm()) {
+    const timer = setInterval(() => { if (!node.isConnected) return clearInterval(timer); at = (at + 1) % faces.length; show(); }, 2400);
+  }
+  return node;
+}
+
 /** Effort first, then the model for anyone who wants a particular one. */
 export function effortSheet() {
   // How hard he works in a shared chat is up to whoever shared it.
@@ -227,11 +240,12 @@ export function effortSheet() {
   sheet("Effort", (body, close) => {
     const now = chosenEffort(), model = chosenModel();
     const row = (item) => {
-      const used = item && !model && store.levels.find((l) => l.id === item.id)?.model;
+      const level = item && !model && store.levels.find((l) => l.id === item.id);
+      const used = level && (level.models?.length > 1 ? level.models : level.model ? [level.model] : null);
       return h("button.choice-row", { "data-level": item?.id ?? "auto", "aria-pressed": String((item?.id ?? null) === now), onclick: () => { setEffort(item?.id ?? null); close(); } },
         h("span.lead", null, item ? (item.burns ? icon("flame", 17, 2) : h("i.dot", { style: { "--heat": item.heat } })) : icon("wand", 17)),
         h("span.grow", null, h("b", null, item?.name ?? "Auto"), h("small.muted", null, item?.fits ?? "Andy sizes up each message")),
-        used && h("small.muted", null, modelName(used)), used && modelMark(used, 16), (item?.id ?? null) === now && icon("check", 15, 2.4));
+        used && modelTurns(used), (item?.id ?? null) === now && icon("check", 15, 2.4));
     };
     body.append(h("div.choice-rows", null, row(null), LEVELS.map(row)),
       store.can.models && h("button.card.jump", { onclick: () => { close(); modelSheet(); } }, h("b.grow", null, "Model"), model && modelMark(model, 16), h("span.foot.muted", null, model ? modelName(model) : "Automatic"), icon("chevron-right", 14)),

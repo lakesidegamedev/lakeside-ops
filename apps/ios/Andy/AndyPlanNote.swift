@@ -15,19 +15,19 @@ struct AndyPlanNote: Equatable {
 
     /// Several alerts about the same plan become one line, and the line says when the plan starts over if any of them knows.
     static func from(_ alerts: [AndyAlert], now: Date = Date()) -> AndyPlanNote? {
-        var plans: [String: Date?] = [:]
+        var plans = Set<String>(), over: [String: Date] = [:]
         for alert in alerts where isQuota(alert) {
             let name = plan(alert.title)
-            let reset = resets(alert.summary).flatMap { $0 > now ? $0 : nil }
-            plans[name] = reset ?? plans[name] ?? nil
+            plans.insert(name)
+            if let reset = resets(alert.summary), reset > now { over[name] = reset }
         }
         guard !plans.isEmpty else { return nil }
-        let names = plans.keys.sorted()
+        let names = plans.sorted()
         var text = ListFormatter.localizedString(byJoining: names) + (names.count == 1 ? " is" : " are") + " nearly used up"
-        if names.count == 1, let reset = plans[names[0]] ?? nil {
+        if names.count == 1, let reset = over[names[0]] {
             text += " until " + reset.formatted(.dateTime.weekday(.abbreviated).hour())
         }
-        let id = names.map { name in name + "@" + ((plans[name] ?? nil).map { String(Int($0.timeIntervalSince1970) / 86_400) } ?? "") }
+        let id = names.map { name in name + "@" + (over[name].map { String(Int($0.timeIntervalSince1970) / 86_400) } ?? "") }
         return AndyPlanNote(id: id.joined(separator: ","), text: text + ". Andy is using other models.")
     }
 
