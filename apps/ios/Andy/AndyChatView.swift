@@ -577,11 +577,15 @@ struct AndyThinkingBall: View {
     }
 }
 
-struct AndyStepList: View {
+struct AndyStepList: View, Equatable {
     let steps: [AndyProgressStep]
     var collapsed = 3
     var live = false
     @State private var open: Set<String> = []
+
+    static func == (left: AndyStepList, right: AndyStepList) -> Bool {
+        left.steps == right.steps && left.collapsed == right.collapsed && left.live == right.live
+    }
 
     var body: some View {
         let parts = AndyStepPart.parts(AndyStepRow.rows(steps))
@@ -589,7 +593,7 @@ struct AndyStepList: View {
             ForEach(parts) { part in
                 VStack(alignment: .leading, spacing: 8) {
                     if let words = part.words {
-                        AndyMarkdown(text: words.text, names: words.said ?? []).transition(.identity).environment(\.andyAsk, { prompt in store.askAndy(prompt: prompt) })
+                        AndyMarkdown(text: words.text, names: words.said ?? []).transition(.identity)
                     }
                     stepRows(part, shown: collapsed)
                 }
@@ -679,11 +683,12 @@ struct AndyMessageRow: View, Equatable {
     }
 
     private var andy: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            if let run, !AndyStepRow.rows(run.progress).isEmpty {
+        let stepRows = run.map { AndyStepRow.rows($0.progress) } ?? []
+        return VStack(alignment: .leading, spacing: 11) {
+            if let run, !stepRows.isEmpty {
                 Button { withAnimation(AndyMotion.quick) { showSteps.toggle() } } label: {
                     HStack(spacing: 6) {
-                        Text(summary(run))
+                        Text(summary(run, rows: stepRows))
                         Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).rotationEffect(.degrees(showSteps ? 90 : 0))
                     }
                     .font(.footnote)
@@ -693,7 +698,7 @@ struct AndyMessageRow: View, Equatable {
                 }
                 .buttonStyle(AndyPress())
                 .accessibilityIdentifier("andy-steps")
-                if showSteps { AndyStepList(steps: run.progress, collapsed: 40) }
+                if showSteps { AndyStepList(steps: run.progress, collapsed: 40).equatable() }
             }
             Group {
                 if message.status == .streaming {
@@ -704,6 +709,7 @@ struct AndyMessageRow: View, Equatable {
             }
             .environment(\.andyAnswer, answer)
             .environment(\.andyMessage, message.id)
+            .environment(\.andyAsk, { [store] prompt in store.askAndy(prompt: prompt) })
             if message.status == .failed || message.status == .cancelled {
                 HStack(spacing: 10) {
                     Text(message.status == .failed ? "This did not finish." : "Stopped.").font(.footnote).foregroundStyle(message.status == .failed ? AndyTheme.danger : AndyTheme.muted)
@@ -732,8 +738,8 @@ struct AndyMessageRow: View, Equatable {
         return { [store] answer in Task { await store.send(answer) } }
     }
 
-    private func summary(_ run: AndyRun) -> String {
-        let count = AndyStepRow.rows(run.progress).reduce(0) { $0 + ($1.said == nil ? $1.count : 0) }
+    private func summary(_ run: AndyRun, rows: [AndyStepRow]) -> String {
+        let count = rows.reduce(0) { $0 + ($1.said == nil ? $1.count : 0) }
         let steps = "\(count) \(count == 1 ? "step" : "steps")"
         guard let end = run.endedAt else { return steps }
         let seconds = Int(end.timeIntervalSince(run.startedAt))

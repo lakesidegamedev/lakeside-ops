@@ -290,7 +290,7 @@ enum AndyImageCache {
     }
 }
 
-private struct AndyCachedImageView<Content: View>: View {
+struct AndyCachedImageView<Content: View>: View {
     let url: URL
     @ViewBuilder let content: (UIImage?, Bool) -> Content
     @State private var image: UIImage?

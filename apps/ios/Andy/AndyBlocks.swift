@@ -414,12 +414,50 @@ final class AndyMemo<Value>: @unchecked Sendable {
 /// Turns a reply into blocks the phone can draw. Works line by line, so a
 /// reply that is still streaming never flickers between shapes.
 enum AndyBlockParser {
-    private static let finished = AndyMemo<[AndyBlock]>(limit: 400)
+    private static let finished = AndyMemo<[AndyBlock]>(limit: 800)
+    private static let streamingPrefix = AndyMemo<[AndyBlock]>(limit: 64)
 
     /// A finished reply is read once, however often it is redrawn.
+    /// Streaming replies reuse parsed blocks before the last paragraph break
+    /// when it sits outside any code fence, turning long streams from O(N^2) to O(N).
     static func parse(_ text: String, streaming: Bool = false) -> [AndyBlock] {
-        if streaming { return read(text, streaming: true) }
-        return finished.value(for: text) { read(text, streaming: false) }
+        if !streaming {
+            return finished.value(for: text) { read(text, streaming: false) }
+        }
+        guard text.count >= 256, let cut = safeStreamingSplit(in: text) else {
+            return read(text, streaming: true)
+        }
+        let head = String(text[..<cut])
+        let tail = String(text[cut...])
+        let headBlocks = streamingPrefix.value(for: head) { read(head, streaming: false) }
+        let tailBlocks = read(tail, streaming: true)
+        return AndyThreadOffer.numbered(headBlocks + tailBlocks)
+    }
+
+    /// Finds the last blank-line boundary outside fenced code blocks so tables,
+    /// JSON cards, and code blocks are never split while streaming.
+    private static func safeStreamingSplit(in text: String) -> String.Index? {
+        var inFence = false
+        var lastSafe: String.Index?
+        var index = text.startIndex
+        while index < text.endIndex {
+            let lineEnd = text[index...].firstIndex(of: "\n") ?? text.endIndex
+            let line = text[index..<lineEnd].trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("```") {
+                inFence.toggle()
+            } else if !inFence, line.isEmpty, index > text.startIndex, lineEnd < text.endIndex {
+                let nextStart = text.index(after: lineEnd)
+                let nextEnd = text[nextStart...].firstIndex(of: "\n") ?? text.endIndex
+                let nextLine = text[nextStart..<nextEnd].trimmingCharacters(in: .whitespaces)
+                // Keep consecutive table/list rows together if the split lands mid-section.
+                if !nextLine.hasPrefix("|") {
+                    lastSafe = nextStart
+                }
+            }
+            if lineEnd == text.endIndex { break }
+            index = text.index(after: lineEnd)
+        }
+        return lastSafe
     }
 
     private static func read(_ text: String, streaming: Bool) -> [AndyBlock] {
