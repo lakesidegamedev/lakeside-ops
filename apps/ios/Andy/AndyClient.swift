@@ -525,7 +525,12 @@ enum AndyWire {
             search: value["search"].bool,
             board: value["board"].bool,
             // Other people's apps have the Workboard and no conversations.
-            chat: value["chat"].bool || !value["board"].bool
+            chat: value["chat"].bool || !value["board"].bool,
+            commands: value["commands"].bool,
+            models: value["models"].bool,
+            desktop: value["desktop"].bool,
+            goals: value["goals"].bool,
+            fork: value["fork"].bool
         )
     }
 

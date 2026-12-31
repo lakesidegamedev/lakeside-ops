@@ -922,7 +922,11 @@ final class AndyStore: ObservableObject {
     func send(_ text: String, attachments: [String] = [], voice: Bool = false) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard connected, !trimmed.isEmpty || !attachments.isEmpty else { return }
-        if trimmed.hasPrefix("/") && attachments.isEmpty && !voice {
+        if !capabilities.commands, let words = plainWords(trimmed) {
+            await send(words)
+            return
+        }
+        if capabilities.commands, trimmed.hasPrefix("/") && attachments.isEmpty && !voice {
             await runCommand(trimmed)
             return
         }
@@ -947,6 +951,14 @@ final class AndyStore: ObservableObject {
         } else {
             await sendLive(trimmed, attachments: attachments, voice: voice)
         }
+    }
+
+    /// What the Try again and Carry on buttons say where there are no commands.
+    private func plainWords(_ command: String) -> String? {
+        if command == "/continue" { return "Carry on where you stopped." }
+        guard command == "/retry", let id = selectedThreadID else { return nil }
+        let last = messages[id]?.last { $0.role == .owner }?.text ?? ""
+        return last.isEmpty || last == "/retry" ? "Please try that again." : last
     }
 
     /// Passes guidance to the run in progress. Falls back to queueing it as the
@@ -3028,6 +3040,9 @@ final class AndyStore: ObservableObject {
         )
         let withMain = ProcessInfo.processInfo.arguments.contains("--main-chat")
         connection?.capabilities.mainChat = withMain
+        if ProcessInfo.processInfo.arguments.contains("--creator") {
+            connection?.capabilities = AndyCapabilities(speech: true, attachments: true, steer: true, search: true, board: true)
+        }
         if ProcessInfo.processInfo.arguments.contains("--board-only") { connection?.capabilities = AndyCapabilities(board: true, chat: false) }
 
         let releaseThread = AndyThread(
