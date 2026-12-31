@@ -20,6 +20,11 @@ final class AndyRailTests: XCTestCase {
         XCTAssertEqual(AndyRailOrder.ids(threads, current: "a", active: ["c"], held: held), ["main", "a", "b", "c"])
     }
 
+    func testPinnedChatsFollowTheMainChatInTheirOwnOrder() {
+        let threads = [thread("main", 5, main: true), thread("a", 90), thread("b", 1), thread("c", 0), thread("gone", 0, archived: true)]
+        XCTAssertEqual(AndyRailOrder.ids(threads, current: "b", active: [], held: ["main", "b", "a"], pinned: ["c", "gone", "a"]), ["main", "c", "a", "b"])
+    }
+
     func testOldAndArchivedChatsLeaveUnlessOpenOrWorking() {
         var threads = (0..<20).map { thread("t\($0)", Double($0)) }
         threads.append(thread("gone", 0, archived: true))

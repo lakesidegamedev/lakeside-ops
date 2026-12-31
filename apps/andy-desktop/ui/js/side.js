@@ -8,15 +8,23 @@ import { activitySheet, settingsSheet } from "./sheets.js";
 import { renameSheet } from "./rename.js";
 import { linkedSheet } from "./chat.js";
 import { canShare, peopleSheet } from "./people.js";
-import { archive, fork, goHome, goTo, guest, guestIn, isActive, on, openThread, runOf, store, thread, waitingCount, waitingWords } from "./store.js";
+import { archive, fork, goHome, goTo, guest, guestIn, isActive, on, openThread, pin, pins, runOf, store, thread, waitingCount, waitingWords } from "./store.js";
 import { ago, doing } from "./text.js";
 import { modelMark } from "./parts.js";
+
+function pinChoices(item) {
+  if (!store.can.threadOrder || item.main || item.local || guestIn(item)) return [];
+  const ids = pins().map((t) => t.id), at = ids.indexOf(item.id);
+  if (at < 0) return [["Pin to top", () => pin([item.id, ...ids])]];
+  const move = (by) => () => { const next = ids.filter((id) => id !== item.id); next.splice(at + by, 0, item.id); pin(next); };
+  return [at > 0 && ["Move up", move(-1)], at < ids.length - 1 && ["Move down", move(1)], ["Unpin", () => pin(ids.filter((id) => id !== item.id))]];
+}
 
 export function threadMenu(id) {
   const item = thread(id);
   if (!item) return;
   menu([
-    ["Open", () => openThread(id)], !guestIn(item) && ["Rename", () => renameSheet(id)], store.can.people && canShare(item) && ["People", () => peopleSheet(id)],
+    ["Open", () => openThread(id)], !guestIn(item) && ["Rename", () => renameSheet(id)], ...pinChoices(item), store.can.people && canShare(item) && ["People", () => peopleSheet(id)],
     ...(!item.local && store.can.fork && !guestIn(item) ? [null, ["New linked thread", () => linkedSheet(id)], ["Branch with history", () => fork(id, item.title + " branch")]] : []),
     ...(guestIn(item) ? [] : [null, ["Archive", () => archive(id), { off: Boolean(runOf(id)) }]])
   ]);
@@ -42,6 +50,7 @@ export function sidebar(openPalette) {
       const button = h("button.thread", { "data-id": item.id, onclick: () => openThread(known.id), oncontextmenu: (event) => { event.preventDefault(); threadMenu(known.id); } }, sign, h("span.grow", null, title, under), when);
       known = { id: item.id, node: button, title, under, sign, when };
       rows.set(item.id, known);
+      draggable(button, known);
       if (drawn) fadeIn(button, -8);
     }
     known.at = item.updatedAt;
@@ -61,13 +70,35 @@ export function sidebar(openPalette) {
     known.node.setAttribute("aria-current", String(store.selected === item.id));
     return known.node;
   }
-  let drawn = false;
+  let drawn = false, held = null;
+  // A pinned row can be dragged to another place among the pinned ones.
+  function draggable(button, known) {
+    const clear = () => { for (const one of list.querySelectorAll(".drop-over, .drop-under")) one.classList.remove("drop-over", "drop-under"); };
+    const under = (event) => { const box = button.getBoundingClientRect(); return event.clientY > box.top + box.height / 2; };
+    button.addEventListener("dragstart", (event) => { held = known.id; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", known.title.textContent); });
+    button.addEventListener("dragend", () => { held = null; clear(); });
+    button.addEventListener("dragover", (event) => {
+      if (!held || held === known.id || !button.draggable) return;
+      event.preventDefault();
+      clear();
+      button.classList.add(under(event) ? "drop-under" : "drop-over");
+    });
+    button.addEventListener("drop", (event) => {
+      if (!held || held === known.id || !button.draggable) return;
+      event.preventDefault();
+      const ids = pins().map((t) => t.id).filter((id) => id !== held);
+      ids.splice(ids.indexOf(known.id) + (under(event) ? 1 : 0), 0, held);
+      clear();
+      pin(ids);
+    });
+  }
   function draw() {
-    const all = store.threads.filter((t) => !t.archived), live = all.filter((t) => runOf(t.id)), rest = all.filter((t) => !runOf(t.id));
+    const all = store.threads.filter((t) => !t.archived), live = all.filter((t) => runOf(t.id)), kept = store.can.threadOrder ? pins().filter((t) => !runOf(t.id)) : [], rest = all.filter((t) => !runOf(t.id) && !kept.includes(t));
     const day = new Date().setHours(0, 0, 0, 0), today = rest.filter((t) => new Date(t.updatedAt) >= day), older = rest.filter((t) => new Date(t.updatedAt) < day);
     const wanted = [];
-    for (const [title, items] of [["Now", live], ["Today", today], ["Earlier", older]]) if (items.length) wanted.push(head(title), ...items.map(row));
+    for (const [title, items] of [["Now", live], ["Pinned", kept], ["Today", today], ["Earlier", older]]) if (items.length) wanted.push(head(title), ...items.map(row));
     arrange(list, wanted);
+    for (const [id, known] of rows) known.node.draggable = kept.some((t) => t.id === id);
     for (const id of rows.keys()) if (!all.some((t) => t.id === id)) rows.delete(id);
     const busy = store.runs.filter(isActive).length, needs = waitingCount() || (store.board?.threads ?? []).filter((t) => t.unread).length;
     say(count, busy ? String(busy) : "");

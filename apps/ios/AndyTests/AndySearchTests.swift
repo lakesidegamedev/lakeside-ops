@@ -73,6 +73,16 @@ final class AndySearchTests: XCTestCase {
         for number in 0..<20 { pins.toggle("x\(number)") }
         XCTAssertEqual(pins.ids.count, AndyPins.limit)
         XCTAssertFalse(pins.toggle("one more"))
+
+        var order = AndyPins(ids: ["a", "b", "c"])
+        order.move("c", by: -1)
+        order.move("a", by: -1)
+        XCTAssertEqual(order.ids, ["a", "c", "b"])
+        var first = threads[0], second = threads[1], gone = threads[2]
+        (first.pinned, second.pinned, gone.pinned, gone.archived) = (4, 1, 0, true)
+        XCTAssertEqual(AndyPins.placed([first, second, gone, threads[3]]).ids, [second.id, first.id])
+        XCTAssertTrue(AndyPins.handOver(defaults))
+        XCTAssertFalse(AndyPins.handOver(defaults))
     }
 
     @MainActor
