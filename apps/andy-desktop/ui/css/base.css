@@ -117,3 +117,4 @@ kbd { font-size: .68rem; color: var(--muted); }
 @media (prefers-reduced-transparency: reduce) { .glass { background: var(--glass-solid); } .glass, .side, .rail-part, .work { -webkit-backdrop-filter: none; backdrop-filter: none; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 .still *, .still *::before, .still *::after { animation: none !important; transition: none !important; }
+.share { display: flex; align-items: center; gap: 8px; height: 2.5rem; padding: 0 13px; border-radius: 1.25rem; font-size: .84rem; font-weight: 600; flex: none; } .share[hidden] { display: none; } .share .icon { color: var(--muted); } .share .face { box-shadow: 0 0 0 2px var(--solid); } .share .face + .face { margin-left: -6px; }

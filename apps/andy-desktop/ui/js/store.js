@@ -77,6 +77,17 @@ export const chosenEffort = () => { const t = current(); return t ? level(t.effo
 export const chosenModel = () => { const t = current(); return t ? t.model ?? null : store.options.model; };
 export const fullAccess = () => current()?.fullAccess ?? store.options.fullAccess;
 export const modelOf = (run) => run.route?.model ?? thread(run.threadId)?.model ?? store.levels.find((l) => l.id === run.route?.level)?.model ?? null;
+/** A chat somebody shared with you, and what you may do in it. */
+export const guestIn = (item) => Boolean(item?.yourRole) && item.yourRole !== "owner";
+export const readOnly = (item) => item?.yourRole === "read";
+/** Whose request a run is answering, when it is not yours. Nobody but the owner of a chat can steer or stop it then. */
+export const askedBy = (run) => {
+  const who = run && messagesOf(run.threadId).find((m) => m.role === "owner" && m.runId === run.id)?.author;
+  return who && who !== store.me?.owner?.displayName ? who : null;
+};
+/** Only Andy's owner decides, so for anyone else a waiting run is waiting for them. */
+export const isOwner = () => (store.me?.tier ?? "owner") === "owner";
+export const waitingWords = () => (isOwner() ? "Needs your answer" : "Waiting for approval");
 export const deciding = (run) => !run.route && !run.local && (run.status === "queued" || run.status === "running") && run.id.startsWith("run_pending_");
 
 let serial = 0;
@@ -150,11 +161,13 @@ function remember() {
 }
 
 export async function load() {
-  const [me] = await Promise.allSettled([api("GET", "/me"), overview(), loadAlerts(), loadCommands(), loadModels()]);
+  const known = Boolean(store.me), extras = () => Promise.allSettled([loadAlerts(), loadCommands(), loadModels()]);
+  const [me] = await Promise.allSettled([api("GET", "/me"), overview(), known && extras()]);
   if (me.status === "fulfilled") {
     store.me = me.value;
     store.can = me.value.capabilities ?? {};
     tell("me", "threads");
+    if (!known) extras();
     if (store.can.dashboard) loadWidgets();
     // Someone else's computer has the Workboard and nothing else.
     if (guest()) { goTo("board"); store.offline = false; store.error = null; tell("notice"); }
@@ -162,7 +175,7 @@ export async function load() {
   if (store.selected) loadMessages(store.selected);
 }
 
-async function overview() {
+async function overview(quiet = false) {
   try {
     const [threads, runs] = await Promise.all([api("GET", "/threads", { query: { limit: 50 } }), api("GET", "/runs", { query: { status: "recent", limit: 50 } })]);
     const mine = store.threads.filter((t) => t.local || t.id.startsWith("thr_pending_"));
@@ -172,10 +185,53 @@ async function overview() {
     if (open && !open.local && !fresh.some((t) => t.id === open.id) && !mine.includes(open)) fresh.push(open);
     store.threads = [...mine, ...fresh].sort(byNewest);
     takeRuns(runs.items ?? []);
+    joinShared();
     tell("threads", "runs");
     remember();
     loadBoard();
-  } catch (error) { if (error?.status !== 404) fail(error); }
+  } catch (error) { if (quiet) throw error; if (error?.status !== 404) fail(error); }
+}
+
+/** Runs in chats others shared are not in the list of your own, so the chat says which one is going. */
+async function joinShared() {
+  for (const item of store.threads) {
+    if (!guestIn(item) || !item.activeRunId || following.has(item.activeRunId)) continue;
+    try {
+      const run = await api("GET", "/runs/" + item.activeRunId);
+      if (item.id === store.selected) await loadMessages(item.id);
+      putRun(run);
+      if (isActive(run)) follow(run);
+    } catch { /* It ended while we looked. */ }
+  }
+}
+
+/** While a shared chat is open, what others write in it shows within seconds. */
+let watching = false;
+export async function watchShared() {
+  const item = current();
+  if (watching || !item?.shared || item.local || !store.boot?.paired || runOf(item.id)) return;
+  watching = true;
+  try {
+    const fresh = await api("GET", "/threads/" + item.id), moved = fresh.updatedAt !== item.updatedAt || fresh.activeRunId;
+    if (!moved) return;
+    putThread(fresh);
+    await loadMessages(item.id);
+    if (fresh.activeRunId && !following.has(fresh.activeRunId)) { const run = await api("GET", "/runs/" + fresh.activeRunId); putRun(run); if (isActive(run)) follow(run); }
+  } catch (error) {
+    // The person who shared it has taken it back.
+    if (error?.status === 404 && guestIn(item)) { drop(item.id); toast("That chat is no longer shared with you"); }
+  } finally { watching = false; }
+}
+function drop(id) { store.threads = store.threads.filter((t) => t.id !== id); if (store.selected === id) goHome(); tell("threads"); }
+
+export async function chatPeople(id, method = "GET", who = null, role = null) {
+  const value = await api(method, `/threads/${id}/people${who ? "/" + who : ""}`, role ? { body: { role } } : {}), item = thread(id);
+  if (item) putThread({ ...item, people: value.items, shared: value.items.length > 0 });
+  return value;
+}
+export async function leaveChat(id, me) {
+  await api("DELETE", `/threads/${id}/people/${me}`);
+  drop(id);
 }
 
 function takeRuns(items) {
@@ -196,15 +252,16 @@ function takeRuns(items) {
 export async function refresh() {
   if (!store.boot?.paired) return;
   try {
-    const runs = await api("GET", "/runs", { query: { status: "recent", limit: 50 } });
-    takeRuns(runs.items ?? []);
+    // Someone may have shared a chat since the last look.
+    if (store.can.people) await overview(true);
+    else { const runs = await api("GET", "/runs", { query: { status: "recent", limit: 50 } }); takeRuns(runs.items ?? []); loadBoard(); }
   } catch { if (guest()) loadBoard(); return; }
   loadAlerts();
-  loadBoard();
 }
 
-export async function loadCommands() { try { store.commands = (await api("GET", "/commands")).items ?? []; tell("commands"); } catch { /* The next visit tries again. */ } }
+export async function loadCommands() { if (!store.can.commands) return; try { store.commands = (await api("GET", "/commands")).items ?? []; tell("commands"); } catch { /* The next visit tries again. */ } }
 export async function loadModels() {
+  if (!store.can.models) return;
   try {
     const value = await api("GET", "/models");
     store.levels = (value.levels ?? []).map((l) => ({ id: l.id, model: l.model || value.current?.model }));
@@ -378,7 +435,7 @@ export async function send(words, { attachments = [], to = store.selected } = {}
   const text = words.trim();
   if (!text && !attachments.length) return;
   if (thread(to)?.local) return sendLocal(thread(to), text);
-  if (text.startsWith("/") && !attachments.length) return command(text, to);
+  if (text.startsWith("/") && !attachments.length && store.can.commands) return command(text, to);
   const model = chosenModel();
   if (model) keep("modelUse", counted(store.kept.modelUse, model));
   let id = to;
@@ -455,7 +512,7 @@ function rename(from, made) {
 export async function steer(words, threadId) {
   const run = runOf(threadId);
   if (!run) return send(words, { to: threadId });
-  if (!store.can.steer || run.local || run.id.startsWith("run_pending_")) return queue(threadId, words);
+  if (!store.can.steer || run.local || (guestIn(thread(threadId)) && askedBy(run)) || run.id.startsWith("run_pending_")) return queue(threadId, words);
   try { await api("POST", `/runs/${run.id}/steer`, { body: { text: words } }); toast("Andy has it"); }
   catch { if (runOf(threadId)) queue(threadId, words); else send(words, { to: threadId }); }
 }
@@ -595,7 +652,7 @@ export async function startShared(body) { const made = await api("POST", "/board
 
 const clearing = new Set();
 export async function loadAlerts() {
-  if (store.me?.alerts?.enabled === false) return;
+  if (store.me?.alerts?.enabled === false || !store.can.alerts) return;
   try {
     const items = ((await api("GET", "/alerts", { query: { status: "active", limit: 50 } })).items ?? []).filter((a) => !clearing.has(a.id));
     if (JSON.stringify(items) !== JSON.stringify(store.alerts)) { store.alerts = items; tell("alerts"); }

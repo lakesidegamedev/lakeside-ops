@@ -2,9 +2,14 @@
 // the window without a real server. Listens on this computer only.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
+// The real app only sends what is on this list, so a request it would refuse is refused here too.
+const ROUTES = readFileSync(new URL("../core/src/routes.rs", import.meta.url), "utf8").split("\n").filter((l) => l.startsWith('    ("')).map((l) => l.split('"')).map((p) => [p[1], p[3].split("/").slice(3)]);
+const OWN_PATH = new Set(["pair", "media", "auth", "desktop", "approvals", "voice", "tools"]);
+const listed = (method, parts) => OWN_PATH.has(parts[0]) || ROUTES.some(([verb, shape]) => verb === method && shape.length === parts.length && shape.every((want, i) => want === ":id" || want === parts[i]));
 const OUT = path.join(path.dirname(fileURLToPath(import.meta.url)), "out");
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -40,7 +45,7 @@ const MODELS = { current: { provider: "gemini", model: "gemini-4-hydrogen" }, le
   { slug: "ollama-cloud", name: "Ollama Cloud", models: ["deepseek-v4-pro", "deepseek-v4-flash", "qwen3.5-coder", "kimi-k3", "glm-5", "minimax-m3", "mistral-large-3", "llama-5-70b"] }] };
 const COMMANDS = [["goal", "target", "Set a goal and keep working until it is met", "goal"], ["tickets", "ticket", "Go through open support tickets", ""], ["deploy", "shippingbox", "Check what is live", ""], ["branch", "arrow.triangle.branch", "Continue in a copy of this conversation", "optional name"], ["retry", "arrow.clockwise", "Try the last message again", ""], ["compress", "archivebox", "Shorten what Andy remembers of this conversation", ""], ["reasoning", "brain", "How long Andy thinks", "level", ["low", "medium", "high"]], ["stop", "stop", "Stop what Andy is doing", ""]].map(([name, icon, description, argHint, choices = []]) => ({ name, icon, description, argHint, choices }));
 
-export function sample({ long = 0, quick = 1, quiet = false } = {}) {
+export function sample({ long = 0, quick = 1, quiet = false, as = "owner" } = {}) {
   const token = "sample-token-for-tests-only", seen = [];
   const threads = [
     { id: "thr_turn", title: "Turn health check", preview: "Check why the last turn paused.", updatedAt: ago(1), effort: { mode: "auto" }, goal: { threadId: "thr_turn", objective: "Find why the last turn paused and verify worker health", status: "active", turnsUsed: 1, maxTurns: 10, subgoals: [{ id: "g1", text: "Inspect last turn record", done: true }, { id: "g2", text: "Confirm worker log and retry state", done: false }] } },
@@ -149,29 +154,47 @@ export function sample({ long = 0, quick = 1, quiet = false } = {}) {
     { ...approval, ...(runs.find((r) => r.id === "run_waiting")?.approval ?? {}), studio: true, places: [app("owner", true), ...shares.map((who) => app(who, false)), post], decidedBy: null, decidedAt: null, sharedWith: shares, canDecide: runs.find((r) => r.id === "run_waiting")?.approval?.status === "pending" },
     { ...approval, id: "apr_old", runId: "ext_old", title: "Release the latest game update", status: "approved", studio: true, places: [app("owner", true), app("usr_1", true), post], decidedBy: { person: "usr_1", name: "Morgan Testwell", avatarUrl: null, where: "discord" }, decidedAt: ago(95), sharedWith: [], canDecide: false }] });
 
+  const guests = {}, roster = (id) => ({ items: guests[id] ?? threads.find((t) => t.id === id).people ?? [], yours: threads.find((t) => t.id === id).yourRole === "owner", you: as === "owner" ? "owner" : "usr_2", roles: ["read", "creator", "editor"], available: crew.filter((c) => c.id !== "owner" && !(guests[id] ?? []).some((g) => g.id === c.id)).map(({ id: who, name }) => ({ id: who, name })) });
+  for (const one of threads) one.yourRole = "owner";
+  if (as !== "owner") {
+    // Someone else's window: a chat of their own, one they may write in and one they may only read.
+    const mine = [{ id: "usr_2", name: "Riley Sampleton", role: "creator" }], from = "Sam Sample";
+    threads.splice(0, threads.length, { id: "thr_ring", title: "Story ideas", preview: "Three close races.", updatedAt: ago(5), yourRole: "owner", people: [], shared: false },
+      { id: "thr_pages", title: "Slow pages", preview: "The party page is slowest.", updatedAt: ago(9), yourRole: "creator", people: mine, shared: true, from },
+      { id: "thr_brief", title: "Morning brief", preview: "Turns are quicker.", updatedAt: ago(24), yourRole: "read", people: [{ ...mine[0], role: "read" }], shared: true, from });
+    for (const id of ["thr_pages", "thr_brief"]) for (const m of messages[id]) if (m.role === "owner") m.author = from;
+    runs.length = 0;
+  }
   const problem = (status, code, message) => ({ status, value: { error: { code, message } } });
   function route(method, parts, query, body, key) {
     const [kind, id, what] = parts, thread = threads.find((t) => t.id === id), run = runs.find((r) => r.id === id), widget = widgets.find((w) => w.id === id);
     const at = `${method} ${kind}${id && !["order", "dismiss", "speech", "link", "revoke"].includes(id) ? "/:id" : id ? "/" + id : ""}${what ? "/" + what : ""}`;
     switch (at) {
-      case "GET me": return { device: { id: "dev_1", name: "Sample computer" }, server: { name: "Andy", apiVersion: 1 }, capabilities: { chat: true, board: true, speech: true, fullAccess: true, attachments: true, steer: true, dashboard: true, names: true, effort: true, playerMessages: true }, alerts: { enabled: true } };
+      case "GET me": return { device: { id: "dev_1", name: "Sample computer" }, server: { name: "Andy", apiVersion: 1 }, capabilities: { chat: true, board: true, speech: true, fullAccess: true, attachments: true, steer: true, dashboard: true, names: true, effort: true, playerMessages: true, ...(as === "owner" ? { alerts: true, commands: true, models: true, fork: true, goals: true, desktop: true, approvals: true, people: true } : { people: true, fullAccess: false, dashboard: false, speech: false, playerMessages: false }) }, tier: as, owner: { displayName: as === "owner" ? "Sam Sample" : "Riley Sampleton" }, alerts: { enabled: as === "owner" } };
       case "GET threads": return { items: threads.filter((t) => !t.archived), nextCursor: null };
-      case "POST threads": { const made = { id: `thr_${++serial}`, title: body.title || "New conversation", preview: "", updatedAt: new Date().toISOString(), effort: { mode: "auto" }, fullAccess: Boolean(body.fullAccess) }; threads.unshift(made); messages[made.id] = []; return made; }
+      case "POST threads": { const made = { id: `thr_${++serial}`, title: body.title || "New conversation", yourRole: "owner", preview: "", updatedAt: new Date().toISOString(), effort: { mode: "auto" }, fullAccess: Boolean(body.fullAccess) }; threads.unshift(made); messages[made.id] = []; return made; }
+      case "GET threads/:id/people": return roster(id);
+      case "PUT threads/:id/people": case "DELETE threads/:id/people": {
+        const list = (guests[id] ??= []), at = list.findIndex((one) => one.id === parts[3]);
+        if (method === "DELETE") list.splice(at, 1); else if (at >= 0) list[at].role = body.role; else list.push({ id: parts[3], name: crew.find((c) => c.id === parts[3]).name, role: body.role });
+        Object.assign(thread, { people: list, shared: list.length > 0 });
+        return roster(id);
+      }
       case "GET threads/:id": return thread ?? problem(404, "not_found", "That conversation is gone.");
       case "PATCH threads/:id": { const { effort, ...rest } = body; Object.assign(thread, rest, effort ? { effort: { mode: effort } } : {}); return thread; }
       case "POST threads/:id/fork": { const made = { id: `thr_${++serial}`, title: body.title, preview: "", updatedAt: new Date().toISOString(), parentThreadId: id }; threads.unshift(made); messages[made.id] = body.copyHistory ? [...messages[id]] : []; return { thread: made, ...(body.prompt ? ask(made.id, body.prompt) : {}) }; }
       case "POST threads/:id/commands": return body.input === "/retry" ? { action: "started_run", summary: "Trying again", ...ask(id, "Try that again.") } : { action: "done", summary: "Done" };
       case "GET threads/:id/messages": { const all = messages[id] ?? [], end = query.get("before") ? all.findIndex((m) => m.id === query.get("before")) : all.length, start = Math.max(0, end - Number(query.get("limit") ?? 50)); return { items: all.slice(start, end), nextCursor: start > 0 ? all[start].id : null }; }
       case "POST threads/:id/messages": return ask(id, body.text);
-      case "GET commands": return { items: COMMANDS };
-      case "GET models": return MODELS;
+      case "GET commands": return as === "owner" ? { items: COMMANDS } : problem(404, "not_found", "Not found.");
+      case "GET models": return as === "owner" ? MODELS : problem(404, "not_found", "Not found.");
       case "GET runs": return { items: query.get("status") === "active" ? runs.filter((r) => !r.endedAt) : runs };
       case "GET runs/:id": return run ?? problem(404, "not_found", "That run is gone.");
       case "POST runs/:id/stop": run.status = "cancelled"; run.endedAt = new Date().toISOString(); tellRun(id, "run.cancelled", {}); over(id); return run;
       case "POST runs/:id/steer": return { accepted: true };
-      case "GET alerts": return { items: alerts };
+      case "GET alerts": return as === "owner" ? { items: alerts } : problem(404, "not_found", "Not found.");
       case "POST alerts/dismiss": alerts = alerts.filter((a) => !body.ids.includes(a.id)); return { dismissed: body.ids };
-      case "GET widgets": return { items: widgets };
+      case "GET widgets": return as === "owner" ? { items: widgets } : problem(404, "not_found", "Not found.");
       case "PUT widgets/order": widgets = body.ids.map((w) => widgets.find((x) => x.id === w)).filter(Boolean); return { items: widgets };
       case "PATCH widgets/:id": Object.assign(widget, body); return widget;
       case "DELETE widgets/:id": widgets = widgets.filter((w) => w.id !== id); return { deleted: true };
@@ -239,6 +262,7 @@ export function sample({ long = 0, quick = 1, quiet = false } = {}) {
     // Deciding how hard to work takes a moment, and the answer waits for it.
     if (request.method === "POST" && inside[0] === "threads" && inside[2] === "messages") await wait(1400 / quick);
     const kind = request.headers["content-type"] ?? "", body = kind.startsWith("application/json") && raw.length ? JSON.parse(raw) : {};
+    if (!listed(request.method, inside)) return reply(400, { error: { code: "not_listed", message: `${request.method} ${url.pathname} is not in routes.rs` } });
     const value = route(request.method, inside, url.searchParams, body, request.headers["idempotency-key"]);
     if (value.status && value.value?.error) reply(value.status, value.value); else reply(200, value);
   });

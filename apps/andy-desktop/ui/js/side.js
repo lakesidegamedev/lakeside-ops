@@ -7,7 +7,8 @@ import { elapsed, menu, stateRing, ticker } from "./parts.js";
 import { activitySheet, settingsSheet } from "./sheets.js";
 import { renameSheet } from "./rename.js";
 import { linkedSheet } from "./chat.js";
-import { archive, fork, goHome, goTo, guest, isActive, on, openThread, runOf, store, thread, waitingCount } from "./store.js";
+import { canShare, peopleSheet } from "./people.js";
+import { archive, fork, goHome, goTo, guest, guestIn, isActive, on, openThread, runOf, store, thread, waitingCount, waitingWords } from "./store.js";
 import { ago, doing } from "./text.js";
 import { modelMark } from "./parts.js";
 
@@ -15,9 +16,9 @@ export function threadMenu(id) {
   const item = thread(id);
   if (!item) return;
   menu([
-    ["Open", () => openThread(id)], ["Rename", () => renameSheet(id)], !item.local && null,
-    !item.local && ["New linked thread", () => linkedSheet(id)], !item.local && ["Branch with history", () => fork(id, item.title + " branch")], null,
-    ["Archive", () => archive(id), { off: Boolean(runOf(id)) }]
+    ["Open", () => openThread(id)], !guestIn(item) && ["Rename", () => renameSheet(id)], store.can.people && canShare(item) && ["People", () => peopleSheet(id)],
+    ...(!item.local && store.can.fork && !guestIn(item) ? [null, ["New linked thread", () => linkedSheet(id)], ["Branch with history", () => fork(id, item.title + " branch")]] : []),
+    ...(guestIn(item) ? [] : [null, ["Archive", () => archive(id), { off: Boolean(runOf(id)) }]])
   ]);
 }
 
@@ -35,7 +36,7 @@ export function sidebar(openPalette) {
   const head = (title) => { if (!heads.has(title)) heads.set(title, h("h4.side-head", null, title)); return heads.get(title); };
   function row(item) {
     let known = rows.get(item.id);
-    const run = runOf(item.id), waiting = run?.status === "waiting", is = `${run?.status}|${run?.id}|${Boolean(item.local)}`;
+    const run = runOf(item.id), waiting = run?.status === "waiting", is = `${run?.status}|${run?.id}|${Boolean(item.local)}|${item.shared}`;
     if (!known) {
       const title = h("b.clip"), under = h("small.clip.muted"), sign = h("span.side-sign"), when = h("span.tiny.muted");
       const button = h("button.thread", { "data-id": item.id, onclick: () => openThread(known.id), oncontextmenu: (event) => { event.preventDefault(); threadMenu(known.id); } }, sign, h("span.grow", null, title, under), when);
@@ -46,14 +47,15 @@ export function sidebar(openPalette) {
     known.at = item.updatedAt;
     if (known.is !== is) {
       known.is = is;
-      known.sign.replaceChildren(run ? stateRing(run.status, 14) : item.local ? modelMark(item.local.model, 14) : "");
-      known.sign.hidden = !run && !item.local;
+      known.sign.replaceChildren(run ? stateRing(run.status, 14) : item.local ? modelMark(item.local.model, 14) : item.shared ? icon("users", 14) : "");
+      known.sign.title = item.from ? `Shared by ${item.from}` : item.shared ? "Shared" : "";
+      known.sign.hidden = !run && !item.local && !item.shared;
       known.when.replaceChildren(run ? elapsed(run.startedAt) : ticker(() => ago(known.at)));
       known.node.classList.toggle("live", Boolean(run));
       known.node.classList.toggle("needs", waiting);
     }
     say(known.title, item.title || "New conversation");
-    if (run) swap(known.under, waiting ? "Needs your answer" : doing(run)); else say(known.under, item.preview || "");
+    if (run) swap(known.under, waiting ? waitingWords() : doing(run)); else say(known.under, item.preview || "");
     known.under.hidden = !run && !item.preview;
     known.node.setAttribute("aria-current", String(store.selected === item.id));
     return known.node;
@@ -70,6 +72,7 @@ export function sidebar(openPalette) {
     say(count, busy ? String(busy) : "");
     say(needed, needs ? String(needs) : "");
     node.classList.toggle("guest", guest());
+    node.querySelector('[data-go="Dashboard"]').hidden = Boolean(store.me) && !store.can.dashboard;
     for (const link of node.querySelectorAll(".side-links .side-row")) link.setAttribute("aria-current", String(store.page === ({ Dashboard: "dashboard", Workboard: "board" }[link.dataset.go] ?? "home")));
     drawn = true;
   }

@@ -6,6 +6,9 @@ const ROUTES: &[(&str, &str)] = &[
     ("POST", "/app/v1/threads"),
     ("GET", "/app/v1/threads/:id"),
     ("PATCH", "/app/v1/threads/:id"),
+    ("GET", "/app/v1/threads/:id/people"),
+    ("PUT", "/app/v1/threads/:id/people/:id"),
+    ("DELETE", "/app/v1/threads/:id/people/:id"),
     ("POST", "/app/v1/threads/:id/fork"),
     ("POST", "/app/v1/threads/:id/commands"),
     ("GET", "/app/v1/threads/:id/messages"),
@@ -57,6 +60,8 @@ mod tests {
         assert!(allowed("GET", "/app/v1/threads/thr_1/messages"));
         assert!(allowed("PUT", "/app/v1/widgets/order"));
         assert!(allowed("POST", "/app/v1/board/threads/brd_1/posts"));
+        assert!(allowed("PUT", "/app/v1/threads/thr_1/people/usr_1"));
+        assert!(allowed("DELETE", "/app/v1/threads/thr_1/people/owner"));
         for (method, path) in [
             ("DELETE", "/app/v1/threads/thr_1"),
             ("GET", "/app/v1/threads/../me"),

@@ -11,11 +11,12 @@ import { closeSheets, menu, onSheets, picked, round, shimmer, showToast, topShee
 import { modelName } from "./models.js";
 import { modelSheet } from "./picker.js";
 import { palette } from "./palette.js";
+import { canShare, faces, peopleSheet, roleName } from "./people.js";
 import { renameSheet } from "./rename.js";
 import { applyLook, applyZoom, connectScreen, localToolsSheet, settingsSheet } from "./sheets.js";
 import { rail } from "./rail.js";
 import { sidebar } from "./side.js";
-import { archive, begin, fork, goHome, goTo, load, moving, on, openThread, refresh, runOf, setLocal, shout, startChat, stop, store, tell, thread, toast, waitingCount } from "./store.js";
+import { archive, begin, fork, goHome, goTo, guestIn, load, moving, on, openThread, refresh, runOf, setLocal, shout, startChat, stop, store, tell, thread, toast, waitingCount, waitingWords, watchShared } from "./store.js";
 import { doing, storm } from "./text.js";
 import { dashboard } from "./widgets.js";
 import { workPane } from "./work.js";
@@ -43,22 +44,29 @@ const orb = new Light("orb", { className: "small-orb" }), title = h("b.clip"), s
 const nameplate = h("button.nameplate.glass", { onclick: threadActions, "aria-label": "Conversation options" }, h("span.plate-orb", null, orb.canvas), h("span.plate-words", null, title, status), icon("chevron-down", 13, 2.2));
 const heading = h("h1.page-title", { "data-tauri-drag-region": true });
 const paneButton = round("pane", "Workspace", () => pane.toggle(), { size: 17 }), sideButton = round("sidebar", "Sidebar", () => flipSide(), { size: 17 });
-const strip = h("header.strip", { "data-tauri-drag-region": true }, sideButton, nameplate, heading, h("span.grow", { "data-tauri-drag-region": true }), paneButton);
+const shareButton = h("button.share.glass", { "aria-label": "People in this chat", title: "People in this chat", hidden: true, onclick: () => peopleSheet(store.selected) });
+const strip = h("header.strip", { "data-tauri-drag-region": true }, sideButton, nameplate, heading, h("span.grow", { "data-tauri-drag-region": true }), shareButton, paneButton);
 
 function threadActions() {
   const item = thread(store.selected);
   if (!item) return;
   const local = item.local;
-  menu([["Model", modelSheet], ["Rename", () => renameSheet(item.id)], null, !local && ["New linked thread", () => linkedSheet(item.id)], !local && ["Branch with history", () => fork(item.id, item.title + " branch")], local && ["Studio tools", () => localToolsSheet(item.id, setLocal)], !local && ["Show his screen", () => pane.show("screen")], null, ["Archive", () => archive(item.id), { off: Boolean(runOf(item.id)) }]]);
+  if (guestIn(item)) return peopleSheet(item.id);
+  menu([(local || store.can.models) && ["Model", modelSheet], ["Rename", () => renameSheet(item.id)], store.can.people && canShare(item) && ["People", () => peopleSheet(item.id)], null,
+    !local && store.can.fork && ["New linked thread", () => linkedSheet(item.id)], !local && store.can.fork && ["Branch with history", () => fork(item.id, item.title + " branch")], local && ["Studio tools", () => localToolsSheet(item.id, setLocal)],
+    !local && store.can.desktop && ["Show his screen", () => pane.show("screen")], (local || store.can.fork || store.can.desktop) && null, ["Archive", () => archive(item.id), { off: Boolean(runOf(item.id)) }]]);
 }
 function plate() {
   const item = thread(store.selected), run = item && runOf(item.id);
   nameplate.hidden = !item;
   heading.hidden = Boolean(item) || store.page === "home";
   say(heading, store.page === "dashboard" ? "Dashboard" : store.page === "board" ? "Workboard" : "");
+  const share = item && store.can.people && canShare(item), who = share ? (item.people ?? []).map((p) => p.id + p.name).join() : null;
+  shareButton.hidden = !share;
+  if (share && shareButton.dataset.who !== who) { shareButton.dataset.who = who; shareButton.replaceChildren(...[faces(item.id), icon("user-plus", 16), !who && "Share"].filter(Boolean)); }
   if (!item) return;
   say(title, item.title || "New conversation");
-  swap(status, run ? (run.status === "waiting" ? "Needs your answer" : doing(run)) : item.local ? `${modelName(item.local.model)}, on this computer` : item.model ? modelName(item.model) : "Ready");
+  swap(status, run ? (run.status === "waiting" ? waitingWords() : doing(run)) : item.local ? `${modelName(item.local.model)}, on this computer` : guestIn(item) ? `${item.from ? `Shared by ${item.from}, ` : ""}${roleName(item.yourRole).toLowerCase()}` : item.model ? modelName(item.model) : "Ready");
   status.classList.toggle("on", Boolean(run) && run.status !== "waiting");
   orb.set({ storm: storm(run), energy: run ? (run.status === "waiting" ? 0.35 : 0.85) : 0.05, warm: run?.status === "waiting" ? 1 : 0, alive: true, working: Boolean(run) && run.status !== "waiting" });
 }
@@ -133,6 +141,7 @@ addEventListener("contextmenu", (event) => { if (!event.target.closest("textarea
 addEventListener("dragover", (event) => event.preventDefault());
 addEventListener("drop", (event) => event.preventDefault());
 
+setInterval(() => { if (!document.hidden) watchShared(); }, 4000);
 let looked = Date.now();
 setInterval(() => { if (Date.now() - looked >= (document.hidden ? 60_000 : 20_000)) { looked = Date.now(); refresh(); } }, 5000);
 addEventListener("focus", () => { if (Date.now() - looked > 4000) { looked = Date.now(); refresh(); } });

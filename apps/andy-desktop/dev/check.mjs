@@ -10,8 +10,12 @@ const cache = path.join(homedir(), ".cache/ms-playwright");
 const find = async () => path.join(cache, (await readdir(cache)).filter((n) => n.startsWith("chromium-")).sort().at(-1), "chrome-linux64/chrome");
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM ?? (await find()), args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
-let failed = 0;
+// PART=2/3 runs every third check, starting at the second, so the parts can run side by side.
+const [part, parts] = (process.env.PART ?? "1/1").split("/").map(Number);
+let failed = 0, turn = 0;
+const mine = () => turn++ % parts === part - 1;
 async function check(name, options, act) {
+  if (!mine()) return;
   const fake = sample(options), url = await fake.start(), page = await browser.newPage({ viewport: { width: 1280, height: 820 } }), errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
@@ -186,8 +190,48 @@ await check("files open, change and save", { query: "folder=1" }, async (p) => {
   await p.waitForSelector(".unsaved", { state: "detached" });
 });
 
+await check("a chat stays yours until you add someone, and you say what they can do", {}, async (p, fake) => {
+  await open(p, "thr_brief");
+  await p.click(".share");
+  await p.waitForSelector('.member [aria-label="What Riley Sampleton can do"], .member:has-text("Riley Sampleton") .pill');
+  assert.equal(await p.locator(".sheet").innerText().then((t) => t.includes("Only you can see this chat.")), true);
+  await p.click('.member:has-text("Riley Sampleton") .pill');
+  await p.selectOption('[aria-label="What Riley Sampleton can do"]', "creator");
+  await pause(300);
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-people.png") });
+  assert.equal(await p.inputValue('[aria-label="What Riley Sampleton can do"]'), "creator");
+  assert.deepEqual(fake.seen.filter((s) => s.path.includes("/people/")).map((s) => s.method + " " + s.path.split("/").at(-1)), ["PUT usr_2", "PUT usr_2"]);
+  await p.keyboard.press("Escape");
+  assert.equal(await p.locator(".share .face").count(), 1);
+  await p.click(".share");
+  await p.click('[aria-label="Remove Riley Sampleton"]');
+  await p.waitForSelector('.member:has-text("Riley Sampleton") .pill');
+});
+await check("a creator gets chats and nothing that is the owner's", { as: "creator" }, async (p, fake) => {
+  assert.equal(await p.locator('.side [data-go="Dashboard"]').isVisible(), false);
+  await p.click(".plus");
+  await pause(300);
+  const belt = await p.locator(".belt").innerText();
+  for (const word of ["Full access", "Model", "Deploy", "Goal", "His screen"]) assert.equal(belt.includes(word), false, word);
+  await p.click(".plus");
+  await ask(p, "Find me a close race");
+  await p.waitForSelector(".working");
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-creator.png") });
+  await open(p, "thr_brief");
+  await p.waitForSelector(".reading:not([hidden])");
+  assert.equal(await p.locator(".chat:not(.going) .field").isVisible(), false);
+  assert.equal(await p.locator(".chat:not(.going) .author").first().innerText(), "Sam Sample");
+  await open(p, "thr_pages");
+  await pause(500);
+  assert.equal(await p.locator(".chat:not(.going) .field").isVisible(), true);
+  await p.click(".share");
+  await p.waitForSelector('.sheet .pill:has-text("Leave this chat")');
+  assert.deepEqual([...new Set(fake.seen.map((s) => s.path.split("/")[3]))].filter((k) => ["alerts", "commands", "models", "widgets"].includes(k)), []);
+});
+
 // What it costs -----------------------------------------------------------------------------------
 async function cost(name, options, before, during, ms) {
+  if (!mine()) return;
   const fake = sample(options), url = await fake.start(), page = await browser.newPage({ viewport: { width: 1280, height: 820 } }), tools = await page.context().newCDPSession(page);
   await page.goto(url);
   await page.waitForSelector(".composer");

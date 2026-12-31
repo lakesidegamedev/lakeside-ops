@@ -6,7 +6,7 @@ import { Light } from "./light.js";
 import { animate, calm, onFrame, spring, swap } from "./motion.js";
 import { brand, modelName } from "./models.js";
 import { mark, modelMark, sheet } from "./parts.js";
-import { chosenEffort, chosenModel, LEVELS, level, setEffort, store } from "./store.js";
+import { chosenEffort, chosenModel, current, guestIn, LEVELS, level, setEffort, store } from "./store.js";
 import { modelSheet } from "./picker.js";
 
 const SPEED = 13, BACK = 1.2;
@@ -222,6 +222,8 @@ export class ModelReel {
 
 /** Effort first, then the model for anyone who wants a particular one. */
 export function effortSheet() {
+  // How hard he works in a shared chat is up to whoever shared it.
+  if (guestIn(current())) return;
   sheet("Effort", (body, close) => {
     const now = chosenEffort(), model = chosenModel();
     const row = (item) => {
@@ -232,7 +234,7 @@ export function effortSheet() {
         used && h("small.muted", null, modelName(used)), used && modelMark(used, 16), (item?.id ?? null) === now && icon("check", 15, 2.4));
     };
     body.append(h("div.choice-rows", null, row(null), LEVELS.map(row)),
-      h("button.card.jump", { onclick: () => { close(); modelSheet(); } }, h("b.grow", null, "Model"), model && modelMark(model, 16), h("span.foot.muted", null, model ? modelName(model) : "Automatic"), icon("chevron-right", 14)),
+      store.can.models && h("button.card.jump", { onclick: () => { close(); modelSheet(); } }, h("b.grow", null, "Model"), model && modelMark(model, 16), h("span.foot.muted", null, model ? modelName(model) : "Automatic"), icon("chevron-right", 14)),
       model && h("p.foot.muted", null, "This conversation always uses the model you picked. Effort changes how long it thinks."));
   });
 }
