@@ -4,7 +4,7 @@ const params = new URLSearchParams(location.search), TOKEN = "sample-token-for-t
 const kept = { look: params.get("look") ?? "dark", ...JSON.parse(params.get("kept") ?? "{}") };
 let hear = () => {}, paired = params.get("paired") !== "0";
 const following = new Map();
-const headers = (more) => ({ authorization: "Bearer " + TOKEN, "x-andy-draws": "people,next,updates,message", ...more });
+const headers = (more) => ({ authorization: "Bearer " + TOKEN, "x-andy-draws": "people,next,updates,message,thread,watch", ...more });
 async function ask(method, path, body, query, key) {
   const tail = new URLSearchParams(Object.entries(query ?? {}).filter(([, v]) => v != null));
   const answer = await fetch(path + (tail.size ? "?" + tail : ""), { method, headers: headers({ ...(body ? { "content-type": "application/json" } : {}), ...(key ? { "idempotency-key": key } : {}) }), body: body ? JSON.stringify(body) : undefined });
@@ -32,7 +32,7 @@ async function follow(id) {
 }
 const FILES = { "src/party.js": "// Works out what each party has in the bank.\nexport async function money(parties) {\n  const totals = new Map();\n  for (const party of parties) {\n    const members = await party.members({ limit: 50 });\n    totals.set(party.id, members.reduce((sum, m) => sum + m.paid, 0));\n  }\n  return totals;\n}\n", "src/turn.js": "export const LENGTH = 60;\n", "README.md": "# Example project\n\nA small sample.\n" };
 const SERVERS = [{ key: "engine", name: "Game engine", about: "Turns, health and the economy's pulse" }, { key: "support", name: "Support", about: "Player tickets and suggestions" }];
-let way = params.get("tools") ?? "none", port = null, frame = null;
+let way = params.get("tools") ?? "none", port = null, frame = null, lent = true;
 const local = [{ id: "ollama", name: "Ollama", online: true, base: "http://127.0.0.1:11434", keyed: false, models: [{ id: "llama-5-8b", away: false }, { id: "qwen3.5-coder:14b", away: false }] }];
 
 const DOES = {
@@ -64,7 +64,9 @@ const DOES = {
   tools_state: () => ({ way, servers: way === "none" ? [] : SERVERS, relay: { port } }),
   tools_connect: () => { way = "key"; return { lasting: true }; },
   tools_disconnect: () => { way = "none"; },
-  relay_do: ({ what }) => { if (what === "start") port = 4100; if (what === "stop") port = null; }
+  relay_do: ({ what }) => { if (what === "start") port = 4100; if (what === "stop") port = null; },
+  work_state: () => ({ offered: params.get("lent") !== "0", on: lent, busy: false, state: lent ? "You are using it" : "Off" }),
+  work_set: ({ on }) => { lent = on; return DOES.work_state(); }
 };
 export async function call(name, args) { return DOES[name]?.(args ?? {}) ?? null; }
 export async function listen(heard) { hear = heard; window.hear = heard; }

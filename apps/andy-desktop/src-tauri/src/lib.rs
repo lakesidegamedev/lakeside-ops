@@ -1,10 +1,11 @@
 //! The window around Andy: what the page may ask for, and everything the
 //! operating system draws (menus, tray, notifications, the quick question).
 mod commands;
+mod load;
 mod shell;
 mod views;
 
-use andy_core::{client::Client, files::Folders, providers::Providers, relay::Relay, settings::Settings, tools::Tools, vault::Vault, Emit};
+use andy_core::{client::Client, files::Folders, providers::Providers, relay::Relay, settings::Settings, tools::Tools, vault::Vault, worker::Worker, Emit};
 use serde_json::Value;
 use std::{sync::{Arc, Mutex}, time::{Duration, Instant, SystemTime}};
 use tauri::{ipc::Channel, Manager, RunEvent, WindowEvent};
@@ -17,6 +18,7 @@ pub struct App {
     pub relay: Arc<Relay>,
     pub providers: Arc<Providers>,
     pub views: views::Views,
+    pub worker: Arc<Worker>,
     pub news: Arc<Mutex<Option<Channel<Value>>>>,
     pub started: Instant,
     /// Invented data from a test server. Only in development builds.
@@ -52,9 +54,14 @@ pub fn run() {
             let tools = Tools::new(client.clone());
             let relay = Relay::new(tools.clone());
             if settings.get("relay") == true { let relay = relay.clone(); tauri::async_runtime::spawn(async move { let _ = relay.start().await; }); }
+            let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "This computer".into());
+            let work = home.join("work");
+            let worker = Worker::new(client.clone(), settings.clone(), emit.clone(), load::probe(work.clone()), work, name, 1.0);
+            // Only a Windows computer is lent. A Mac is somebody's laptop, and the queue already has Linux.
+            if cfg!(windows) && sample.is_none() { tauri::async_runtime::spawn(worker.clone().run()); }
             app.manage(App {
                 folders: Folders::new(settings.clone()), providers: Providers::new(tools.clone(), emit), views: views::Views::default(),
-                client: client.clone(), settings, tools, relay, news, started, sample,
+                client: client.clone(), settings, tools, relay, worker, news, started, sample,
             });
             shell::open_main(app.handle())?;
             shell::furnish(app.handle());

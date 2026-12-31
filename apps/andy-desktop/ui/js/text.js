@@ -1,6 +1,7 @@
 // Turns a reply into blocks that can be drawn. Works line by line, so a reply
 // that is still arriving never flickers between shapes.
-export const NATIVE = new Set(["chart", "stats", "ask", "widget", "people", "next", "message"]);
+export const NATIVE = new Set(["chart", "stats", "ask", "widget", "people", "next", "message", "thread", "report"]);
+const EFFORTS = new Set(["low", "medium", "medium_high", "high", "max"]);
 const UNITS = new Set(["$", "€", "£", "¥"]);
 export const isDigit = (c) => c >= "0" && c <= "9";
 const text = (value) => (typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : "");
@@ -38,6 +39,26 @@ export function figure(value, unit = "") {
   return sign + shown + (unit === "%" ? "%" : " " + unit);
 }
 
+/** "[words](address)" becomes "words". One cut off halfway loses its address too. */
+export function unlinked(line) {
+  let out = "", rest = line;
+  for (;;) {
+    const open = rest.indexOf("["), close = open < 0 ? -1 : rest.indexOf("](", open);
+    if (close < 0) return out + rest;
+    out += rest.slice(0, open) + rest.slice(open + 1, close);
+    const end = rest.indexOf(")", close + 2);
+    if (end < 0) return out;
+    rest = rest.slice(end + 1);
+  }
+}
+
+/** A finished thread's line, when it is all the message says. */
+export function reportIn(message) {
+  if (!message?.text?.startsWith("```report\n")) return null;
+  const blocks = parse(message.text);
+  return blocks.length === 1 && blocks[0].type === "report" ? blocks[0] : null;
+}
+
 function native(language, body) {
   let value;
   try { value = JSON.parse(body); } catch { return null; }
@@ -57,6 +78,14 @@ function native(language, body) {
   if (language === "message") {
     const to = text(value?.to), words = text(value?.text);
     return to && words && words.length <= 1800 ? { type: "message", to, text: words, reason: text(value.reason) } : null;
+  }
+  if (language === "thread") {
+    const title = text(value?.title), goal = text(value?.goal);
+    return title && goal ? { type: "thread", title, goal, effort: EFFORTS.has(value.effort) ? value.effort : null } : null;
+  }
+  if (language === "report") {
+    const id = text(value?.thread), title = text(value?.title);
+    return id && title ? { type: "report", thread: id, title, line: unlinked(text(value.line)), worked: value.state !== "failed", waits: value.state === "waiting" } : null;
   }
   if (language === "widget") return text(value?.id) ? { type: "widget", id: text(value.id) } : null;
   const options = list(value?.options).map(text).filter(Boolean), question = text(value?.question);
@@ -113,6 +142,34 @@ function table(lines) {
   const ruled = rule.length === header.length && rule.every((cell) => cell.includes("-") && [...cell].every((c) => c === "-" || c === ":"));
   if (header.length < 2 || !ruled) return null;
   return { type: "table", header, rows: lines.slice(2).map((line) => { const found = cells(line); return header.map((_, i) => found[i] ?? ""); }) };
+}
+
+/** Where the part of an unfinished reply that can no longer change ends: just past the last empty line outside a code block. */
+export function settledTo(source, from = 0) {
+  let at = from, safe = from, fence = false;
+  for (;;) {
+    const end = source.indexOf("\n", at);
+    if (end < 0) return safe;
+    const line = source.slice(at, end).trim();
+    if (line.startsWith("```")) fence = !fence;
+    at = end + 1;
+    if (!line && !fence) safe = at;
+  }
+}
+
+/** Reads a reply that is still arriving. Only its last part is read again. */
+export class Reader {
+  constructor() { this.source = ""; this.blocks = []; }
+  read(text, streaming) {
+    if (!text.startsWith(this.source)) { this.source = ""; this.blocks = []; }
+    const to = settledTo(text, this.source.length);
+    if (to > this.source.length) {
+      const more = parse(text.slice(this.source.length, to), streaming);
+      // Lines of one quote can have an empty line between them, so a quote is never settled.
+      if (more.at(-1)?.type !== "quote") { this.blocks = [...this.blocks, ...more]; this.source = text.slice(0, to); }
+    }
+    return [...this.blocks, ...parse(text.slice(this.source.length), streaming)];
+  }
 }
 
 export function parse(source, streaming = false) {

@@ -26,6 +26,15 @@ To run the real app against invented data, start `npm run sample` and set `ANDY_
 - Files are only reachable inside folders the owner opened. A file that changed on disk is never overwritten without asking.
 - Tokens and keys live in the system key store. Requests to Andy must be on the list in `core/src/routes.rs`.
 
+## Lending the computer
+
+On the owner's Windows computer the app can run the studio's builds and checks while nobody is using it. `core/src/worker.rs` does it, and Settings has the switch.
+
+- The app asks its paired server for work. Nothing listens here, and only the owner's own devices are offered any.
+- A job is one package script or cargo command, in a folder of its own under the app's data, at the lowest priority, without the owner's environment. The app checks that again itself.
+- It starts after five minutes without a key or the mouse, with a calm processor and graphics card and 8 GB of memory free. When the owner has been back for three minutes, or turns it off, the job is stopped and handed back.
+- A pass counts. A failure is checked again on the studio's own machine before anybody is told.
+
 ## Studio tools
 
 There are two ways to reach the studio's MCP tools, and neither opens a port to the network. Every call goes out over HTTPS and the far end decides what is allowed.

@@ -54,6 +54,7 @@ export function sidebar(openPalette) {
       known.node.classList.toggle("live", Boolean(run));
       known.node.classList.toggle("needs", waiting);
     }
+    if (!run) say(known.when.firstChild, ago(known.at));
     say(known.title, item.title || "New conversation");
     if (run) swap(known.under, waiting ? waitingWords() : doing(run)); else say(known.under, item.preview || "");
     known.under.hidden = !run && !item.preview;

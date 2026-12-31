@@ -45,7 +45,7 @@ const MODELS = { current: { provider: "gemini", model: "gemini-4-hydrogen" }, le
   { slug: "ollama-cloud", name: "Ollama Cloud", models: ["deepseek-v4-pro", "deepseek-v4-flash", "qwen3.5-coder", "kimi-k3", "glm-5", "minimax-m3", "mistral-large-3", "llama-5-70b"] }] };
 const COMMANDS = [["goal", "target", "Set a goal and keep working until it is met", "goal"], ["tickets", "ticket", "Go through open support tickets", ""], ["deploy", "shippingbox", "Check what is live", ""], ["branch", "arrow.triangle.branch", "Continue in a copy of this conversation", "optional name"], ["retry", "arrow.clockwise", "Try the last message again", ""], ["compress", "archivebox", "Shorten what Andy remembers of this conversation", ""], ["reasoning", "brain", "How long Andy thinks", "level", ["low", "medium", "high"]], ["stop", "stop", "Stop what Andy is doing", ""]].map(([name, icon, description, argHint, choices = []]) => ({ name, icon, description, argHint, choices }));
 
-export function sample({ long = 0, quick = 1, quiet = false, as = "owner" } = {}) {
+export function sample({ long = 0, quick = 1, quiet = false, as = "owner", side = false } = {}) {
   const token = "sample-token-for-tests-only", seen = [];
   const threads = [
     { id: "thr_turn", title: "Turn health check", preview: "Check why the last turn paused.", updatedAt: ago(1), effort: { mode: "auto" }, goal: { threadId: "thr_turn", objective: "Find why the last turn paused and verify worker health", status: "active", turnsUsed: 1, maxTurns: 10, subgoals: [{ id: "g1", text: "Inspect last turn record", done: true }, { id: "g2", text: "Confirm worker log and retry state", done: false }] } },
@@ -65,6 +65,13 @@ export function sample({ long = 0, quick = 1, quiet = false, as = "owner" } = {}
     thr_pages: [person("m_p1", "owner", "Which pages are slow?", 2905), person("m_p2", "andy", BRIEF, 2904), person("m_p3", "owner", "Go through tickets", 2903), person("m_p4", "andy", TABLE, 2900)]
   };
   if (long) { threads.push({ id: "thr_long", title: "A very long conversation", preview: PLAIN, updatedAt: ago(4000) }); messages.thr_long = Array.from({ length: long }, (_, i) => person("m_l" + i, i % 2 ? "andy" : "owner", i % 2 ? [PLAIN, TABLE, LONG.slice(0, 1400), BRIEF][(i >> 1) % 4] : `Question ${i / 2 + 1}: how did that go?`, 5000 - i)); }
+  let watches = [];
+  if (side) {
+    threads.push({ id: "thr_main", title: "Main chat", preview: "The runoff pages are fixed.", updatedAt: ago(0.5) }, { id: "thr_done", title: "Runoff pages", preview: "Fixed.", updatedAt: ago(30), parentThreadId: "thr_main" });
+    messages.thr_main = [person("m_s1", "andy", fence("report", { thread: "thr_done", title: "Runoff pages", state: "done", line: "Fixed in [the pull request](https://example.com/1) and checked" }), 30), person("m_s2", "andy", fence("report", { thread: "thr_brief", title: "Party money", state: "done", line: "Merged, and waiting for the next release" }), 20),
+      person("m_s3", "owner", "Work out why banks stopped lending", 3), person("m_s4", "andy", "This needs a few turns of checking, so it deserves its own thread.\n\n" + fence("thread", { title: "Bank lending", goal: "Find out why banks stopped lending this week, fix the cause and check it on the next two turns.", effort: "high" }), 2)];
+    watches = [{ id: "wch_1", threadId: "thr_brief", parentThreadId: "thr_main", title: "Waiting for the release", state: "watching", line: "", steps: [{ key: "a", label: "Checks running", state: "now" }], startedAt: ago(20) }, { id: "wch_2", threadId: "thr_pages", parentThreadId: "thr_main", title: "Party page speed", state: "watching", steps: [{ key: "a", label: "Looking again tomorrow", state: "now" }], startedAt: ago(15) }];
+  }
   const choices = [{ id: "approve", label: "Approve", style: "primary", requiresUnlock: true }, { id: "reject", label: "Reject", style: "destructive" }];
   const approval = { id: "apr_release", runId: "run_waiting", threadId: "thr_release", revision: 1, title: "Merge PR #1234 into development?", summary: "Merges the exact tested revision after required checks pass. This does not deploy to production.", target: { label: "example/project#1234" }, choices, status: "pending", createdAt: ago(7) };
   const runs = [
@@ -170,7 +177,7 @@ export function sample({ long = 0, quick = 1, quiet = false, as = "owner" } = {}
     const [kind, id, what] = parts, thread = threads.find((t) => t.id === id), run = runs.find((r) => r.id === id), widget = widgets.find((w) => w.id === id);
     const at = `${method} ${kind}${id && !["order", "dismiss", "speech", "link", "revoke"].includes(id) ? "/:id" : id ? "/" + id : ""}${what ? "/" + what : ""}`;
     switch (at) {
-      case "GET me": return { device: { id: "dev_1", name: "Sample computer" }, server: { name: "Andy", apiVersion: 1 }, capabilities: { chat: true, board: true, speech: true, fullAccess: true, attachments: true, steer: true, dashboard: true, names: true, effort: true, playerMessages: true, ...(as === "owner" ? { alerts: true, commands: true, models: true, fork: true, goals: true, desktop: true, approvals: true, people: true } : { people: true, fullAccess: false, dashboard: false, speech: false, playerMessages: false }) }, tier: as, owner: { displayName: as === "owner" ? "Sam Sample" : "Riley Sampleton" }, alerts: { enabled: as === "owner" } };
+      case "GET me": return { device: { id: "dev_1", name: "Sample computer" }, server: { name: "Andy", apiVersion: 1 }, capabilities: { chat: true, board: true, speech: true, fullAccess: true, attachments: true, steer: true, dashboard: true, names: true, effort: true, playerMessages: true, ...(side ? { mainChat: true, watches: true } : {}), ...(as === "owner" ? { alerts: true, commands: true, models: true, fork: true, goals: true, desktop: true, approvals: true, people: true } : { people: true, fullAccess: false, dashboard: false, speech: false, playerMessages: false }) }, tier: as, owner: { displayName: as === "owner" ? "Sam Sample" : "Riley Sampleton" }, alerts: { enabled: as === "owner" } };
       case "GET threads": return { items: threads.filter((t) => !t.archived), nextCursor: null };
       case "POST threads": { const made = { id: `thr_${++serial}`, title: body.title || "New conversation", yourRole: "owner", preview: "", updatedAt: new Date().toISOString(), effort: { mode: "auto" }, fullAccess: Boolean(body.fullAccess) }; threads.unshift(made); messages[made.id] = []; return made; }
       case "GET threads/:id/people": return roster(id);
@@ -183,6 +190,8 @@ export function sample({ long = 0, quick = 1, quiet = false, as = "owner" } = {}
       case "GET threads/:id": return thread ?? problem(404, "not_found", "That conversation is gone.");
       case "PATCH threads/:id": { const { effort, ...rest } = body; Object.assign(thread, rest, effort ? { effort: { mode: effort } } : {}); return thread; }
       case "POST threads/:id/fork": { const made = { id: `thr_${++serial}`, title: body.title, preview: "", updatedAt: new Date().toISOString(), parentThreadId: id }; threads.unshift(made); messages[made.id] = body.copyHistory ? [...messages[id]] : []; return { thread: made, ...(body.prompt ? ask(made.id, body.prompt) : {}) }; }
+      case "POST threads/:id/cards": { const made = { id: `thr_${++serial}`, title: body.title, preview: body.goal, updatedAt: new Date().toISOString(), parentThreadId: id, card: body.card }; threads.unshift(made); messages[made.id] = []; return { thread: made, run: ask(made.id, body.goal).run }; }
+      case "GET watches": return { items: watches };
       case "POST threads/:id/commands": return body.input === "/retry" ? { action: "started_run", summary: "Trying again", ...ask(id, "Try that again.") } : { action: "done", summary: "Done" };
       case "GET threads/:id/messages": { const all = messages[id] ?? [], end = query.get("before") ? all.findIndex((m) => m.id === query.get("before")) : all.length, start = Math.max(0, end - Number(query.get("limit") ?? 50)); return { items: all.slice(start, end), nextCursor: start > 0 ? all[start].id : null }; }
       case "POST threads/:id/messages": return ask(id, body.text);

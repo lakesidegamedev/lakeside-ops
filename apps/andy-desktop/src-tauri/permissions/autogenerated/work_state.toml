@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-work-state"
+description = "Enables the work_state command without any pre-configured scope."
+commands.allow = ["work_state"]
+
+[[permission]]
+identifier = "deny-work-state"
+description = "Denies the work_state command without any pre-configured scope."
+commands.deny = ["work_state"]

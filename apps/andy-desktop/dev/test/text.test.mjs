@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chosenOf, closed, doing, figure, headline, inline, parse, plain, stepParts, stepRows } from "../../ui/js/text.js";
+import { chosenOf, closed, doing, figure, headline, inline, parse, plain, Reader, reportIn, stepParts, stepRows } from "../../ui/js/text.js";
 import { brand, counted, favourites, modelName } from "../../ui/js/models.js";
 
 const types = (source, streaming) => parse(source, streaming).map((b) => b.type);
@@ -71,4 +71,19 @@ test("an answer lights the options it names", () => {
   assert.deepEqual(chosenOf(one, "Something else"), []);
   assert.deepEqual(chosenOf(many, "A, with a comma, C"), ["A, with a comma", "C"]);
   assert.deepEqual(chosenOf(many, "B, and more"), []);
+});
+
+test("a reply read as it arrives ends up the same as one read whole", () => {
+  const text = "One.\n\n> first\n\n> second\n\n```js\na\n\nb\n```\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n- x\n\n```stats\n[{\"label\":\"a\",\"value\":\"1\"}]\n```\n\nLast words";
+  const reader = new Reader();
+  for (let i = 1; i <= text.length; i++) assert.deepEqual(reader.read(text.slice(0, i), true), parse(text.slice(0, i), true), `at ${i}`);
+});
+
+test("thread offers and finished threads are read, and a cut off link leaves no address", () => {
+  const [offer] = parse('```thread\n{"title":"Banks","goal":"Look","effort":"odd"}\n```');
+  assert.deepEqual([offer.type, offer.effort], ["thread", null]);
+  const line = reportIn({ text: '```report\n{"thread":"thr_1","title":"Banks","state":"failed","line":"See [this](https://a.b/c) and [that](https://a.' + '"}\n```' });
+  assert.deepEqual([line.worked, line.line], [false, "See this and that"]);
+  assert.equal(reportIn({ text: '```report\n{"thread":"thr_1","title":"Banks","state":"waiting","line":"Needs you"}\n```' }).waits, true);
+  assert.equal(reportIn({ text: "Words" }), null);
 });

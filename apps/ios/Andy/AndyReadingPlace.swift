@@ -28,7 +28,11 @@ struct AndyFocus: Equatable {
 @MainActor
 final class AndyPlaces {
     private var places: [String: AndyPlace] = [:]
+    /// Measured inside the conversation, not on the screen, so scrolling and the panel sliding over it change nothing here.
     var rows: [String: CGRect] = [:]
+    /// How tall everything drawn is.
+    var height: CGFloat = 0
+    static let space = "andy-conversation"
     /// Where the messages begin on screen, under the header.
     var viewTop: CGFloat = 0
     /// Going back to a place, when the view must not follow the newest words.
@@ -41,10 +45,10 @@ final class AndyPlaces {
     func move(from old: String, to new: String) { places[new] = places.removeValue(forKey: old) }
 
     /// Remembers the first message on screen, or forgets the place at the end of the conversation.
-    func note(_ threadID: String, messages: [String], viewBottom: CGFloat, gap: CGFloat) {
+    func note(_ threadID: String, messages: [String], viewBottom: CGFloat, gap: CGFloat, top: CGFloat = 0) {
         guard gap >= 40 else { return set(threadID, nil) }
         let height = viewBottom - viewTop
-        let visible = messages.compactMap { id in rows[id].map { (id, $0) } }.filter { $0.1.maxY > viewTop + 1 }
+        let visible = messages.compactMap { id in rows[id].map { (id, $0.offsetBy(dx: 0, dy: top)) } }.filter { $0.1.maxY > viewTop + 1 }
         guard height > 0, let first = visible.min(by: { $0.1.minY < $1.1.minY }) else { return }
         set(threadID, AndyPlace(message: first.0, anchor: AndyPlace.anchor(top: first.1.minY, height: first.1.height, viewTop: viewTop, viewHeight: height)))
     }
@@ -69,7 +73,7 @@ struct AndyPlaceMark: ViewModifier {
                     .padding(-10)
                     .animation(.easeInOut(duration: 0.35), value: found)
             }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global).integral } action: { places.rows[id] = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(AndyPlaces.space)).integral } action: { places.rows[id] = $0 }
             .onDisappear { places.rows[id] = nil }
     }
 }

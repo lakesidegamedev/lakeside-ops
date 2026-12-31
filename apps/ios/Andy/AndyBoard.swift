@@ -146,7 +146,9 @@ struct AndyPersonFace: View {
             Circle().fill(AndyTheme.raised)
             Text(name.first.map { String($0).uppercased() } ?? "?").font(.system(size: size * 0.44, weight: .semibold)).foregroundStyle(AndyTheme.text)
             if let picture {
-                AsyncImage(url: picture) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
+                AndyCachedImageView(url: picture) { image, _ in
+                    if let image { Image(uiImage: image).resizable().scaledToFill() }
+                }
             }
         }
         .frame(width: size, height: size)

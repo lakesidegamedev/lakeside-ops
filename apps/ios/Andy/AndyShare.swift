@@ -10,7 +10,7 @@ enum AndyShareText {
     static func blocks(_ text: String) -> [AndyBlock] {
         AndyBlockParser.parse(text).filter { block in
             switch block {
-            case .image, .divider, .next, .widget, .pending, .thread, .message: return false
+            case .image, .divider, .next, .widget, .pending, .thread, .message, .gadget: return false
             default: return true
             }
         }
@@ -56,13 +56,21 @@ enum AndyShareText {
             }
         case .chart(let chart): return (chart.title.isEmpty ? [] : [chart.title]) + figures(chart) + (chart.note.isEmpty ? [] : [chart.note])
         case .stats(let stats): return stats.map { $0.label + ": " + $0.value + ($0.change.isEmpty ? "" : " (" + $0.change + ")") }
-        case .choice(let choice): return [AndyText.bare(choice.question)] + choice.options.map { "• " + $0 }
+        case .choice(let choice):
+            var out: [String] = []
+            if !choice.title.isEmpty { out.append(AndyText.bare(choice.title)) }
+            for (index, item) in choice.items.enumerated() {
+                let prefix = choice.isMultiPart ? "\(index + 1). " : ""
+                out.append(prefix + AndyText.bare(item.question))
+                out.append(contentsOf: item.options.map { opt in opt.detail.isEmpty ? "• " + opt.label : "• " + opt.label + ": " + opt.detail })
+            }
+            return out
         case .people(let rows):
             return rows.map { row in
                 [row.who.joined(separator: " and ") + (row.value.isEmpty ? "" : " (" + row.value + ")"), row.detail].filter { !$0.isEmpty }.joined(separator: ": ")
             }
         case .report(let report): return [report.line.isEmpty ? report.title : report.title + ": " + report.line]
-        case .image, .divider, .next, .widget, .pending, .thread, .message: return []
+        case .image, .divider, .next, .widget, .pending, .thread, .message, .gadget: return []
         }
     }
 

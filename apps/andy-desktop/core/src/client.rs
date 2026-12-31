@@ -76,7 +76,7 @@ impl Client {
     fn request(&self, method: Method, base: &str, path: &str, token: Option<&str>) -> RequestBuilder {
         let request = self.http.lock().unwrap().request(method, format!("{base}{path}"))
             .header("User-Agent", format!("Andy (desktop {})", self.version))
-            .header("X-Andy-Draws", "people,next,updates,message");
+            .header("X-Andy-Draws", "people,next,updates,message,thread,watch");
         match token { Some(token) => request.bearer_auth(token), None => request }
     }
     async fn send(&self, method: Method, path: &str, body: Body, accept: &str, patience: u64, key: Option<&str>) -> Result<reqwest::Response> {
@@ -172,6 +172,20 @@ impl Client {
     pub async fn speech(self: &Arc<Self>, text: &str, voice: &str, speed: f64) -> Result<Vec<u8>> {
         let response = self.send(Method::POST, "/app/v1/voice/speech", Body::Json(json!({"text": text, "voice": voice, "speed": speed})), "audio/mpeg", 25, None).await?;
         response.bytes().await.map(|b| b.to_vec()).map_err(|_| Error::network())
+    }
+    /// What the build queue is told about this computer, and what it answers.
+    pub async fn lend(&self, tail: &str, body: Value) -> Result<Value> {
+        let response = self.send(Method::POST, &format!("/app/v1/pc{tail}"), Body::Json(body), "application/json", 30, None).await?;
+        response.json::<Value>().await.map_err(|_| Error::new(502, "invalid_response", "Andy returned an unexpected response."))
+    }
+    /// A large file, straight to disk.
+    pub async fn fetch(&self, path: &str, to: &std::path::Path) -> Result<()> {
+        use tokio::io::AsyncWriteExt;
+        let mut response = self.send(Method::GET, path, Body::None, "application/octet-stream", 1200, None).await?;
+        let kept = |_| Error::refused("The file could not be kept on this computer.");
+        let mut file = tokio::fs::File::create(to).await.map_err(kept)?;
+        while let Some(part) = response.chunk().await.map_err(|_| Error::network())? { file.write_all(&part).await.map_err(kept)?; }
+        file.flush().await.map_err(kept)
     }
     /// A short-lived address for Andy's own screen, checked to be his.
     pub async fn desktop_link(self: &Arc<Self>) -> Result<Url> {

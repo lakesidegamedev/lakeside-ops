@@ -17,11 +17,13 @@ function stir() {
 }
 for (const name of ["pointermove", "pointerdown", "keydown", "wheel", "focus"]) addEventListener(name, stir, { passive: true, capture: true });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) stir(); for (const light of lights) light.wake(); });
+// Behind another window only his work keeps moving.
+addEventListener("blur", () => { resting = true; });
 setInterval(() => { if (!resting && performance.now() > quietAt) resting = true; }, 5000);
 
 export class Light {
   /** `scale` is how many pixels to draw for each one shown. Soft light needs few. */
-  constructor(name, { scale = 1, fps = 0, className = "" } = {}) {
+  constructor(name, { scale = 1, fps = 30, className = "" } = {}) {
     this.name = name;
     this.scale = scale;
     this.gap = fps ? 1 / fps : 0;
@@ -91,7 +93,7 @@ export class Light {
     if (this.stop || !this.canvas.isConnected) return;
     this.stop = onFrame((step) => {
       if (!this.canvas.isConnected) { this.stop = null; return false; }
-      const still = calm() || !this.alive || document.hidden || (away() && !this.working);
+      const still = (this.size && (this.size[0] < 1 || this.size[1] < 1)) || calm() || !this.alive || document.hidden || (away() && !this.working);
       this.waited += step;
       if (!still && this.waited < this.gap * 0.92) return;
       const passed = this.waited;
@@ -102,7 +104,7 @@ export class Light {
     });
   }
 
-  settled() { return Math.abs(this.now.energy - this.goal.energy) < 0.004 && Math.abs(this.now.warm - this.goal.warm) < 0.004 && Math.abs(this.now.storm - this.goal.storm) < 0.004; }
+  settled() { return !this.now || Math.abs(this.now.energy - this.goal.energy) < 0.004 && Math.abs(this.now.warm - this.goal.warm) < 0.004 && Math.abs(this.now.storm - this.goal.storm) < 0.004; }
 
   paint(step, jump) {
     const gl = this.prepare();

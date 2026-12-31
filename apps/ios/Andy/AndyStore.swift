@@ -44,6 +44,7 @@ final class AndyStore: ObservableObject {
     /// The open conversation. Nothing open means the home screen.
     @AndyChanged var selectedThreadID: String? = nil
     @AndyChanged var panel: AndyPanel? = nil
+    @AndyChanged var openUsageOnSettings = false
     /// The run whose approval the review sheet shows.
     @AndyChanged private(set) var reviewRunID: String? = nil
     @AndyChanged var connectError: String? = nil
@@ -144,6 +145,8 @@ final class AndyStore: ObservableObject {
     private var follows = AndyFollowPace()
 
     var capabilities: AndyCapabilities { connection?.capabilities ?? AndyCapabilities() }
+    /// Studio health and plan usage are the owner's. Other people's apps never hear about them.
+    var showsStudio: Bool { capabilities.models || connection?.isPreview == true }
 
     /// Someone the owner let in: they have the Workboard and nothing else.
     var boardOnly: Bool { capabilities.board && !capabilities.chat }
@@ -257,6 +260,7 @@ final class AndyStore: ObservableObject {
         boardMissing = false
         threads = []
         messages = [:]
+        readBefore = []
         runs = []
         forgetNeeds()
         allowance = nil
@@ -602,6 +606,7 @@ final class AndyStore: ObservableObject {
         board = nil
         threads = []
         messages = [:]
+        readBefore = []
         runs = []
         forgetNeeds()
         allowance = nil
@@ -869,7 +874,7 @@ final class AndyStore: ObservableObject {
             for wait in [1.5, 5] {
                 try? await Task.sleep(for: .seconds(wait))
                 guard let self, let client = self.client, let value = try? await client.threads(limit: 50) else { return }
-                for thread in self.listed(value) { self.upsertThread(thread) }
+                self.upsertThreads(self.listed(value))
                 await self.refreshWatches()
                 await self.refreshRuns()
                 if let main = self.mainThread, self.selectedThreadID == main.id, threadID != main.id, self.activeRun(in: main.id) == nil {
@@ -886,10 +891,11 @@ final class AndyStore: ObservableObject {
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
-    /// Threads worth one tap from the header: moving, waiting, or this one.
+    /// Chats worth one tap or one swipe from the header.
     func railThreads(current: String) -> [AndyThread] {
-        threads.filter { !$0.archived && ($0.id == current || $0.main || activeRun(in: $0.id) != nil) }
-            .sorted { $0.main != $1.main ? $0.main : $0.title < $1.title }
+        let active = Set(threads.compactMap { activeRun(in: $0.id) == nil ? nil : $0.id })
+        railOrder = AndyRailOrder.ids(threads, current: current, active: active, held: railOrder)
+        return railOrder.compactMap { id in threads.first { $0.id == id } }
     }
 
     func refreshAll() async {
@@ -906,6 +912,16 @@ final class AndyStore: ObservableObject {
             guard !Task.isCancelled else { return }
             self?.statusToast = nil
         }
+    }
+
+    /// Many at once: one sort and one redraw instead of one for each.
+    private func upsertThreads(_ fresh: [AndyThread]) {
+        var next = threads
+        for thread in fresh {
+            if let index = next.firstIndex(where: { $0.id == thread.id }) { next[index] = thread } else { next.append(thread) }
+        }
+        next.sort { $0.updatedAt > $1.updatedAt }
+        threads = next
     }
 
     private func upsertThread(_ thread: AndyThread) {
@@ -1562,6 +1578,9 @@ final class AndyStore: ObservableObject {
             && (fixtureMode || run.id.hasPrefix("run_pending_") || choosing.contains(run.id))
     }
 
+    /// Not published: it is worked out while the row is drawn.
+    private var railOrder: [String] = []
+
     func viewID(_ threadID: String) -> String { viewIDs[threadID] ?? threadID }
 
     /// Puts a new conversation on screen the moment it is sent. It has only this
@@ -2074,6 +2093,24 @@ final class AndyStore: ObservableObject {
 
     private static func stepsCard(_ runID: String) -> String { "steps:" + runID }
 
+    private static func reportCard(_ messageID: String) -> String { "report:" + messageID }
+
+    /// Work from a finished thread that has not landed yet, or got stuck on the way.
+    func unfinished(in threadID: String) -> AndyWatch? {
+        watches.filter { $0.threadID == threadID && $0.state != .done && $0.state != .replaced }.max { $0.startedAt < $1.startedAt }
+    }
+
+    /// Puts one line away. It changes nothing about the thread or the work behind it.
+    func putAway(_ report: AndyThreadReport, message: String) {
+        hidden.hide(Self.reportCard(message), report.worked ? .calm : .failed)
+    }
+
+    /// A line put away stays away unless the work behind it runs into trouble.
+    func isAway(_ message: AndyMessage) -> Bool {
+        guard !hidden.isEmpty, message.text.hasPrefix("```report"), hidden.ids.contains(Self.reportCard(message.id)) else { return false }
+        return AndyThreadReport.alone(in: message.text).flatMap { unfinished(in: $0.thread) }?.state != .trouble
+    }
+
     func hides(_ watch: AndyWatch) -> Bool { hidden.hides(watch.id, urgency(of: watch)) }
 
     func hidesSteps(of run: AndyRun) -> Bool { hidden.hides(Self.stepsCard(run.id), urgency(of: run)) }
@@ -2245,6 +2282,20 @@ final class AndyStore: ObservableObject {
 
     private static let boardFixture = #"{"me":"owner","people":[{"id":"owner","name":"Morgan","tier":"owner"},{"id":"usr_sam","name":"Sam","tier":"developer"},{"id":"usr_kit","name":"Kit","tier":"moderator"}],"decisions":[{"id":"apr_release","runId":"run_waiting","threadId":"thr_release","revision":1,"title":"Merge PR #1234 into development?","summary":"Merges the exact tested revision after required checks pass. This does not deploy to production.","status":"pending","createdAt":"2026-12-30T17:00:00Z","targetLabel":"lakesidegamedev/example#1234","choices":[{"id":"approve","label":"Approve","style":"primary","requiresUnlock":true},{"id":"reject","label":"Reject","style":"destructive"}],"places":[{"kind":"app","person":"owner","seen":true},{"kind":"app","person":"usr_sam","seen":false},{"kind":"discord","label":"Studio","url":"https://discord.com/channels/1/2/3"}],"canDecide":true,"sharedWith":["usr_sam"]},{"id":"apr_done","runId":"run_done","threadId":"thr_done","revision":2,"title":"Close the old pull request?","summary":"A newer one replaced it.","status":"approved","createdAt":"2026-12-29T17:00:00Z","choices":[],"places":[{"kind":"app","person":"owner","seen":true},{"kind":"discord","label":"Studio","url":"https://discord.com/channels/1/2/4"}],"decidedBy":{"person":"usr_sam","name":"Sam","where":"discord"},"decidedAt":"2026-12-29T17:05:00Z","canDecide":false,"sharedWith":[]}],"threads":[{"id":"bth_plan","title":"Plan the weekend release","createdBy":"owner","members":["owner","usr_sam","andy"],"updatedAt":"2026-12-30T17:10:00Z","working":false,"unread":true,"last":{"author":"usr_sam","text":"I can test it on Saturday."}}]}"#
     private static let sharedFixture = #"{"thread":{"id":"bth_plan","title":"Plan the weekend release","createdBy":"owner","members":["owner","usr_sam","andy"],"updatedAt":"2026-12-30T17:10:00Z","working":false,"unread":true,"last":{"author":"usr_sam","text":"I can test it on Saturday."}},"posts":[{"id":"p1","author":"owner","text":"Can we ship this weekend?","at":"2026-12-30T17:00:00Z"},{"id":"p2","author":"andy","text":"Two checks are left. Both should finish tonight.","at":"2026-12-30T17:02:00Z"},{"id":"p3","author":"usr_sam","text":"I can test it on Saturday.","at":"2026-12-30T17:10:00Z"}]}"#
+
+    // MARK: - Usage
+
+    func loadUsage() async throws -> AndyUsageSummary {
+        if fixtureMode {
+            let sample = try JSONValue.parse(#"{"windows":{"24h":{"turns":28,"inputTokens":412000,"outputTokens":46000,"cachedTokens":295000,"cacheHitPct":71.6,"listPriceUsd":1.42,"failedTurns":0},"7d":{"turns":164,"inputTokens":2480000,"outputTokens":310000,"cachedTokens":1820000,"cacheHitPct":73.4,"listPriceUsd":8.91,"failedTurns":1}},"models":[{"provider":"google-ai-ultra","model":"gemini-helium","turns":84,"listPriceUsd":3.2,"cacheHitPct":76},{"provider":"claude","model":"claude-sonnet-5-6","turns":52,"listPriceUsd":4.1,"cacheHitPct":71},{"provider":"ollama-cloud","model":"deepseek-v4.1-flash","turns":28,"listPriceUsd":0.16,"cacheHitPct":64}],"quotas":[{"provider":"claude","period":"weekly","usedPct":42,"remainingPct":58,"state":"open"},{"provider":"google-ai-ultra","period":"daily","usedPct":68,"remainingPct":32,"state":"open"}],"note":"Preview data. Prices are public list prices, used to compare models."}"#)
+            return AndyUsageSummary(sample)
+        }
+        guard let client else {
+            throw AndyAPIError(status: 0, code: "offline", message: "Connect to Andy to view usage.", retryable: true)
+        }
+        let value = try await client.usage()
+        return AndyUsageSummary(value)
+    }
 
     // MARK: - Dashboard
 
@@ -2644,13 +2695,16 @@ final class AndyStore: ObservableObject {
         }
     }
 
+    /// Conversations whose history was read since the app started.
+    private var readBefore: Set<String> = []
+
     private func loadMessages(_ threadID: String, reaching wanted: String? = nil) async {
         guard let client, !fixtureMode, !Self.isLocal(threadID) else { return }
         do {
             showCopy(of: threadID)
             var collected: [AndyMessage] = []
             var cursor: String? = nil
-            var whole = false
+            var whole = false, passing = false
             while collected.count < 300 || (collected.count < 4000 && wanted.map { id in !collected.contains { $0.id == id } } ?? false) {
                 let page = try await client.messages(threadID: threadID, before: cursor, limit: collected.isEmpty ? 40 : 100)
                 if cursor == nil { keep("m-" + threadID, page, from: client) }
@@ -2663,7 +2717,12 @@ final class AndyStore: ObservableObject {
                     break
                 }
                 cursor = next
+                // Read before in this session, the newest page is all that can be new, as long as it reaches what is here.
+                if wanted == nil, readBefore.contains(threadID), let first = collected.first, messages[threadID]?.contains(where: { $0.id == first.id }) == true { break }
+                // Somebody swiping past needs no more of it for now.
+                if wanted == nil, selectedThreadID != threadID { passing = true; break }
             }
+            if !passing { readBefore.insert(threadID) }
             if let existing = messages[threadID] {
                 // Words sent while this page was on its way are newer than anything on it.
                 let newest = collected.last?.at ?? .distantPast

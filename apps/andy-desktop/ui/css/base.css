@@ -58,7 +58,8 @@ code, pre, kbd { font-family: ui-monospace, "SF Mono", Menlo, "Cascadia Code", C
 /* A cheap card: no blur, just light on its edge. */
 .card { background: var(--surface); border: .8px solid var(--hairline); border-radius: 22px; box-shadow: inset 0 1px 0 var(--top-light); }
 /* A pane beside the conversation: a sheet of glass with a lit edge. The light behind arrives soft. */
-.side, .rail-part, .work { background: var(--side); -webkit-backdrop-filter: blur(36px) saturate(1.15); backdrop-filter: blur(36px) saturate(1.15); box-shadow: inset 1px 0 0 var(--lit), inset 0 1px 0 var(--top-light); }
+/* No blur here: what lies behind is already soft light, and blurring it on every frame costs a great deal. */
+.side, .rail-part, .work { background: var(--side); box-shadow: inset 1px 0 0 var(--lit), inset 0 1px 0 var(--top-light); }
 .side { box-shadow: inset -1px 0 0 var(--lit), inset 0 1px 0 var(--top-light); }
 /* Real glass, only on what floats above moving words. */
 .glass { position: relative; background: var(--glass); -webkit-backdrop-filter: blur(26px) saturate(1.5); backdrop-filter: blur(26px) saturate(1.5); box-shadow: 0 8px 28px var(--shadow); }
@@ -114,7 +115,7 @@ kbd { font-size: .68rem; color: var(--muted); }
 .rail-part > header { flex: none; height: 4.375rem; display: flex; align-items: center; padding: 0 28px; font-size: 1.12rem; font-weight: 650; letter-spacing: -.015em; }
 .rail-part > .rail-body { position: relative; flex: 1; min-height: 0; } .rail-body > * { position: absolute; inset: 0; padding-top: 14px !important; -webkit-mask-image: none !important; mask-image: none !important; }
 .with-rail { --read: 56rem; } .with-rail[data-platform]:not([data-platform="macos"]) .strip { padding-right: 16px; }
-@media (prefers-reduced-transparency: reduce) { .glass { background: var(--glass-solid); } .glass, .side, .rail-part, .work { -webkit-backdrop-filter: none; backdrop-filter: none; } }
+@media (prefers-reduced-transparency: reduce) { .glass { background: var(--glass-solid); } .glass { -webkit-backdrop-filter: none; backdrop-filter: none; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 .still *, .still *::before, .still *::after { animation: none !important; transition: none !important; }
 .share { display: flex; align-items: center; gap: 8px; height: 2.5rem; padding: 0 13px; border-radius: 1.25rem; font-size: .84rem; font-weight: 600; flex: none; } .share[hidden] { display: none; } .share .icon { color: var(--muted); } .share .face { box-shadow: 0 0 0 2px var(--solid); } .share .face + .face { margin-left: -6px; }

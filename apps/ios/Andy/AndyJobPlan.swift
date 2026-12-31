@@ -29,13 +29,28 @@ enum AndyJobPlan {
             .filter { now.timeIntervalSince($0.startedAt) >= (leavingApp ? leaving : real) }
             .sorted { ($0.status == .waiting ? 1 : 0, $0.startedAt) > ($1.status == .waiting ? 1 : 0, $1.startedAt) }
         let room = max(0, limit - kept.filter { $0.status.isActive }.count)
+        let activeTotal = ours.filter { $0.status.isActive && $0.status != .stopping }.count
         return (kept + fresh.prefix(room)).map { run in
-            AndyJobCard(runID: run.id, threadID: run.threadID, startedAt: min(run.startedAt, now), state: state(run, now: now, title: title(run), reply: reply(run)))
+            let otherActive = run.status.isActive ? max(0, activeTotal - 1) : 0
+            return AndyJobCard(
+                runID: run.id,
+                threadID: run.threadID,
+                startedAt: min(run.startedAt, now),
+                state: state(run, now: now, title: title(run), reply: reply(run), otherActive: otherActive)
+            )
         }
     }
 
-    static func state(_ run: AndyRun, now: Date, title: String, reply: String?) -> AndyJobState {
-        var state = AndyJobState(phase: .working, title: short(title, 60), line: "", heardAt: now.timeIntervalSince1970)
+    static func state(_ run: AndyRun, now: Date, title: String, reply: String?, otherActive: Int = 0) -> AndyJobState {
+        let cleanedTitle = short(title, 60)
+        var state = AndyJobState(
+            phase: .working,
+            title: cleanedTitle,
+            line: "",
+            heardAt: now.timeIntervalSince1970,
+            kind: kind(title: cleanedTitle, doing: run.doing),
+            otherActive: otherActive > 0 ? otherActive : nil
+        )
         switch run.status {
         case .queued, .running, .stopping:
             state.line = short(run.doing, 140)
@@ -44,6 +59,7 @@ enum AndyJobPlan {
             state.line = short(run.approval?.smart.headline ?? "", 140)
         case .done, .failed, .cancelled:
             state.endedAt = (run.endedAt ?? run.updatedAt).timeIntervalSince1970
+            state.otherActive = nil
             if run.status == .cancelled {
                 state.phase = .stopped
             } else if run.status == .failed {
@@ -60,10 +76,23 @@ enum AndyJobPlan {
         return state
     }
 
+    /// Detects the broad job type so the Lock Screen and Island can show a clear icon.
+    static func kind(title: String, doing: String) -> AndyJobKind {
+        let words = Set((title + " " + doing).lowercased().split { !$0.isLetter && !$0.isNumber }.map { $0.count > 3 && $0.hasSuffix("s") ? $0.dropLast() : $0 })
+        let kinds: [(AndyJobKind, Set<Substring>)] = [
+            (.release, ["release", "deploy", "promote", "testflight"]),
+            (.ticket, ["ticket", "support"]),
+            (.turn, ["turn", "worker", "heartbeat"]),
+            (.build, ["build", "pr", "ci", "check", "test", "merge", "fix"]),
+        ]
+        for (kind, names) in kinds where !names.isDisjoint(with: words) { return kind }
+        return .work
+    }
+
     /// A reply that ends with choices is waiting for one of them.
     static func question(in reply: String?) -> String? {
         guard let reply else { return nil }
-        for case .choice(let choice) in AndyBlockParser.parse(reply).reversed() { return choice.question }
+        for case .choice(let choice) in AndyBlockParser.parse(reply).reversed() { return choice.headline }
         return nil
     }
 

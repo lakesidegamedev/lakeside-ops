@@ -218,4 +218,43 @@ final class AndyMakerTests: XCTestCase {
         XCTAssertNil(AndyWire.route(.object(["level": .string("high"), "model": .string("pro")]))?.place)
         XCTAssertEqual(AndyWire.route(.object(["level": .string("high"), "place": .string("US")]))?.place, "US")
     }
+
+    func testAndyCacheServesFromMemoryAndClearsCleanly() throws {
+        AndyCache.clear()
+        let key = "perf_test_cache"
+        let value = try JSONValue.parse(#"{"ok":true,"count":42}"#)
+        AndyCache.save(key, value)
+        XCTAssertEqual(AndyCache.load(key), value)
+        XCTAssertNotNil(AndyCache.savedAt(key))
+        AndyCache.settle()
+        AndyCache.clearMemory()
+        XCTAssertEqual(AndyCache.load(key), value)
+        AndyCache.clear()
+        XCTAssertNil(AndyCache.load(key))
+    }
+
+    func testIncrementalStreamingParserMatchesFullParse() {
+        let sample = """
+        First paragraph with **bold** details and enough words to cross the incremental streaming threshold cleanly while staying readable.
+
+        Second paragraph explaining the root cause clearly with extra context so the prefix cache engages across multiple blocks.
+
+        ```json
+        {"kept": true,
+
+        "still_inside_fence": true}
+        ```
+
+        Final live line still streaming in
+        """
+        XCTAssertEqual(
+            AndyBlockParser.parse(sample, streaming: true),
+            AndyBlockParser.parse(sample, streaming: false).map { block in block }
+        )
+    }
+
+    func testImageCacheIsBounded() {
+        XCTAssertEqual(AndyImageCache.shared.countLimit, 40)
+        XCTAssertEqual(AndyImageCache.shared.totalCostLimit, 40 * 1024 * 1024)
+    }
 }
