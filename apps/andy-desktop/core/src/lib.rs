@@ -12,6 +12,7 @@ pub mod settings;
 pub mod sse;
 pub mod tools;
 pub mod vault;
+pub mod worker;
 
 use std::sync::Arc;
 

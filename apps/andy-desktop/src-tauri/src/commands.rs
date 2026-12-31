@@ -220,6 +220,13 @@ async fn relay_do(app: AppHandle, state: State<'_, App>, what: String, server: O
     Ok(state.relay.state())
 }
 
+// Lending this computer --------------------------------------------------------------
+
+#[tauri::command]
+fn work_state(state: State<'_, App>) -> Value { state.worker.state() }
+#[tauri::command]
+fn work_set(state: State<'_, App>, on: bool) -> Value { state.worker.set(on); state.worker.state() }
+
 // The quick question ---------------------------------------------------------------------
 
 #[tauri::command]
@@ -236,6 +243,6 @@ pub fn all() -> Box<Handler> {
         boot, ready, listen, pair, sign_out, api, upload, speech, follow, unfollow, decide, keep, set_look, open_link, context_menu, notify,
         attention, window_do, folders, folder_open, folder_close, entries, read_file, write_file, find_files, ports, view_open, view_place,
         view_do, local_models, provider_save, provider_remove, ollama_set, local_chat, local_stop, local_answer, chats_load, chats_save,
-        tools_state, tools_connect, tools_disconnect, tools_list, relay_do, quick_send, quick_hide,
+        tools_state, tools_connect, tools_disconnect, tools_list, relay_do, work_state, work_set, quick_send, quick_hide,
     ])
 }

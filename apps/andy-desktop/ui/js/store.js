@@ -341,6 +341,7 @@ async function check(id) {
 function hear(news) {
   switch (news.type) {
     case "run-event": return onEvent(news.runId, news.name, news.data ?? {});
+    case "work": return void dispatchEvent(new CustomEvent("andy-work", { detail: news }));
     case "run-restart": {
       const run = runBy(news.runId), id = streaming.get(news.runId);
       // The words come again from the start.

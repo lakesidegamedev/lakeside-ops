@@ -84,5 +84,6 @@ test("thread offers and finished threads are read, and a cut off link leaves no 
   assert.deepEqual([offer.type, offer.effort], ["thread", null]);
   const line = reportIn({ text: '```report\n{"thread":"thr_1","title":"Banks","state":"failed","line":"See [this](https://a.b/c) and [that](https://a.' + '"}\n```' });
   assert.deepEqual([line.worked, line.line], [false, "See this and that"]);
+  assert.equal(reportIn({ text: '```report\n{"thread":"thr_1","title":"Banks","state":"waiting","line":"Needs you"}\n```' }).waits, true);
   assert.equal(reportIn({ text: "Words" }), null);
 });

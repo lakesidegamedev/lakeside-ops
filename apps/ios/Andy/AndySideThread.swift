@@ -34,6 +34,8 @@ struct AndyThreadReport: Equatable {
     let title: String
     let line: String
     let worked: Bool
+    /// He cannot go on without an answer.
+    let waits: Bool
 
     init?(_ value: JSONValue) {
         guard let thread = nonempty(value["thread"]), let title = nonempty(value["title"]) else { return nil }
@@ -41,6 +43,7 @@ struct AndyThreadReport: Equatable {
         self.title = title
         line = Self.plain(value["line"].string)
         worked = value["state"].string != "failed"
+        waits = value["state"].string == "waiting"
     }
 
     /// "[words](address)" becomes "words". One cut off halfway loses its address too.
@@ -245,6 +248,8 @@ struct AndyThreadReportCard: View {
                 Group {
                     if let pending {
                         AndyStateRing(status: pending.state == .trouble ? .failed : pending.state == .ready ? .waiting : .running, size: 14)
+                    } else if report.waits {
+                        AndyStateRing(status: .waiting, size: 14)
                     } else {
                         Image(systemName: report.worked ? "checkmark" : "exclamationmark.triangle")
                             .font(.system(size: 13, weight: .semibold))

@@ -85,7 +85,7 @@ function native(language, body) {
   }
   if (language === "report") {
     const id = text(value?.thread), title = text(value?.title);
-    return id && title ? { type: "report", thread: id, title, line: unlinked(text(value.line)), worked: value.state !== "failed" } : null;
+    return id && title ? { type: "report", thread: id, title, line: unlinked(text(value.line)), worked: value.state !== "failed", waits: value.state === "waiting" } : null;
   }
   if (language === "widget") return text(value?.id) ? { type: "widget", id: text(value.id) } : null;
   const options = list(value?.options).map(text).filter(Boolean), question = text(value?.question);

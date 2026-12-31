@@ -117,12 +117,25 @@ export function settingsSheet(at) {
       store.can.speech && section("Voice", h("div.fact", null, h("span", null, "Andy's voice"), h("div.half", null, h("select.pick", { "aria-label": "Andy's voice", onchange: (e) => keep("voice", e.target.value) }, VOICES.map(([id, name]) => h("option", { value: id, selected: id === chosenVoice() }, name))))), h("div.fact", null, h("span", null, "Speed"), h("div.half.row", null, speed, shown))),
       h("section.setting", { id: "local" }, h("h4.group", null, "Models without Andy"), local),
       h("section.setting", { id: "tools" }, h("h4.group", null, "Studio tools"), tools),
+      lendingSection(),
       section("Connection", line("Server", boot.server ? new URL(boot.server).host : "Not connected"), line("This device", me?.device?.name ?? boot.device ?? boot.name), line("Quick question", boot.platform === "macos" ? "Cmd Shift Space" : "Ctrl Shift Space"), line("Version", boot.version)),
       boot.paired && pill("Sign out of this device", async () => { if (await ask("Sign out of this device?", "You will need a new pairing code to connect again.", "Sign out", { danger: true })) { close(); call("sign_out"); } }, { quiet: true, wide: true, danger: true }));
     localProviders(local);
     studioTools(tools);
     if (at) requestAnimationFrame(() => body.querySelector("#" + at)?.scrollIntoView({ block: "start" }));
   }, { wide: true });
+}
+/** Lets the studio run builds here while nobody is at the keyboard. Only shown where the server takes this computer. */
+function lendingSection() {
+  const row = h("div.fact"), holder = h("section.setting", { hidden: true }, h("h4.group", null, "This computer"), h("div.card.facts", null, row), h("p.foot.muted.hint", null, "Runs the studio's builds and checks at low priority after five minutes without you. When you come back it hands them over."));
+  const draw = (state) => {
+    holder.hidden = !state?.offered;
+    if (state?.offered) row.replaceChildren(h("span.grow", null, h("b", null, "Help with builds when idle"), h("small.muted", null, state.state)), toggle(state.on, async (on) => draw(await call("work_set", { on }).catch(() => null)), "Help with builds when idle"));
+  };
+  const heard = (event) => { if (!holder.isConnected) return removeEventListener("andy-work", heard); draw(event.detail); };
+  addEventListener("andy-work", heard);
+  call("work_state").then(draw, () => {});
+  return holder;
 }
 /** Words grow with a big screen, so a 5K window is read and not squinted at. */
 export function applyZoom() { document.documentElement.style.fontSize = 16 * (store.kept.zoom ?? 1) * Math.min(1.5, Math.max(1, Math.min(innerHeight / 1300, innerWidth / 1900))) + "px"; }

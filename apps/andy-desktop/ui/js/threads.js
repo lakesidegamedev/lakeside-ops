@@ -63,7 +63,7 @@ export function reportLine(report, message) {
     const left = unfinished(report.thread);
     return h("div.report-line", { oncontextmenu: (event) => { event.preventDefault(); menu([["Open", () => openThread(report.thread)], ["Put away", hide]]); } },
       h("button.report-open", { onclick: () => openThread(report.thread) },
-        h("span.side-mark", { "data-tone": left ? null : report.worked ? "good" : "warn" }, left ? stateRing(RINGS[left.state] ?? "running", 14) : icon(report.worked ? "check" : "warning", 14, 2.4)),
+        h("span.side-mark", { "data-tone": left || report.waits ? null : report.worked ? "good" : "warn" }, left ? stateRing(RINGS[left.state] ?? "running", 14) : report.waits ? stateRing("waiting", 14) : icon(report.worked ? "check" : "warning", 14, 2.4)),
         h("span.grow", null, h("b.clip", null, report.title), h("small.clip.muted", null, left?.title ?? report.line)), thread(report.thread) && icon("chevron-right", 13)),
       plainIcon("x", "Put away", hide, 13));
   });

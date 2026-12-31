@@ -48,6 +48,8 @@
     "allow-tools-connect",
     "allow-tools-disconnect",
     "allow-tools-list",
+    "allow-work-state",
+    "allow-work-set",
     "allow-relay-do",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize"
