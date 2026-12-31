@@ -9,7 +9,8 @@ import { fadeIn, leave, spring } from "./motion.js";
 import { ask, line, openLink, pill, segments, sheet, spinner, stateRing, ticker, toggle } from "./parts.js";
 import { StepList } from "./steps.js";
 import { TONE_LIST, applyTone } from "./tones.js";
-import { VOICES, chosenVoice } from "./voice.js";
+import { chime, soundsOn } from "./chimes.js";
+import { VOICES, chosenVoice, setReading } from "./voice.js";
 import { askAndy, dismiss, isActive, isOwner, keep, loadAlerts, on, openThread, refresh, runBy, stop, store, STUDIO, thread } from "./store.js";
 import { ago, webLink } from "./text.js";
 
@@ -114,7 +115,8 @@ export function settingsSheet(at) {
     const local = h("div.providers"), tools = h("div.tools-setting");
     body.append(
       section("Look", h("div.fact.tall", null, segments([["system", "System"], ["light", "Light"], ["dark", "Dark"]], store.kept.look ?? "dark", setLook)), h("div.fact", null, h("span", null, "Colour"), tones()), h("div.fact", null, h("span", null, "Text size"), h("div.half", null, zoom))),
-      store.can.speech && section("Voice", h("div.fact", null, h("span", null, "Andy's voice"), h("div.half", null, h("select.pick", { "aria-label": "Andy's voice", onchange: (e) => keep("voice", e.target.value) }, VOICES.map(([id, name]) => h("option", { value: id, selected: id === chosenVoice() }, name))))), h("div.fact", null, h("span", null, "Speed"), h("div.half.row", null, speed, shown))),
+      store.can.speech && section("Voice", h("div.fact", null, h("span", null, "Andy's voice"), h("div.half", null, h("select.pick", { "aria-label": "Andy's voice", onchange: (e) => keep("voice", e.target.value) }, VOICES.map(([id, name]) => h("option", { value: id, selected: id === chosenVoice() }, name))))), h("div.fact", null, h("span", null, "Speed"), h("div.half.row", null, speed, shown)), h("div.fact", null, h("span", null, "Read replies aloud"), toggle(Boolean(store.kept.speakReplies), setReading, "Read replies aloud"))),
+      section("Sounds", h("div.fact", null, h("span.grow", null, h("b", null, "Sounds"), h("small.muted", null, "When he is done, needs you, or could not finish")), toggle(soundsOn(), (now) => { keep("sounds", now); if (now) chime("done"); }, "Sounds"))),
       h("section.setting", { id: "local" }, h("h4.group", null, "Models without Andy"), local),
       h("section.setting", { id: "tools" }, h("h4.group", null, "Studio tools"), tools),
       lendingSection(),

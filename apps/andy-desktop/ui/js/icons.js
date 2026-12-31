@@ -3,7 +3,7 @@ import {
   Activity, AlignLeft, Archive, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, Bell, BookOpen, Bot, Brain, Calendar, Camera, ChartBar, ChartLine,
   Check, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleCheck, CircleHelp, CircleStop, Clock, CloudOff, Code, Coins, Copy, Cpu, CreditCard, Database,
   Ellipsis, Eye, FileText, Flag, Flame, Folder, FolderOpen, Gauge, GitBranch, Globe, HardDrive, Hammer, Hand, History, House, Image, Info, Key, LayoutDashboard, List,
-  ListChecks, ListPlus, Lock, Map as MapIcon, Maximize2, Menu, MessageCircle, Mic, Minus, Monitor, Moon, OctagonAlert, Package, PanelLeft, PanelRight, Pause, Pencil,
+  ListChecks, ListPlus, Lock, Map as MapIcon, Maximize2, Menu, MessageCircle, Mic, MicOff, Minus, Monitor, Moon, OctagonAlert, Package, PanelLeft, PanelRight, Pause, Pencil,
   Play, Plug, Plus, Redo2, RefreshCw, Save, Search, Send, Server, Settings, Shield, ShieldCheck, Sparkle, Sparkles, Square, SquarePen, Sun, Target, Terminal,
   Ticket, Trash2, TriangleAlert, Undo2, User, UserPlus, Users, Volume2, WandSparkles, Wrench, X, Zap
 } from "lucide";
@@ -14,7 +14,7 @@ const SET = {
   "chevron-down": ChevronDown, "chevron-left": ChevronLeft, "chevron-right": ChevronRight, circle: Circle, "circle-check": CircleCheck, "stop-circle": CircleStop,
   clock: Clock, "cloud-off": CloudOff, code: Code, copy: Copy, cpu: Cpu, more: Ellipsis, file: FileText, flame: Flame, folder: Folder, "folder-open": FolderOpen,
   gauge: Gauge, branch: GitBranch, globe: Globe, home: House, image: Image, key: Key, dashboard: LayoutDashboard, list: List, "list-plus": ListPlus, lock: Lock,
-  expand: Maximize2, menu: Menu, chat: MessageCircle, mic: Mic, minus: Minus, monitor: Monitor, moon: Moon, octagon: OctagonAlert, sidebar: PanelLeft,
+  expand: Maximize2, menu: Menu, chat: MessageCircle, mic: Mic, "mic-off": MicOff, minus: Minus, monitor: Monitor, moon: Moon, octagon: OctagonAlert, sidebar: PanelLeft,
   pane: PanelRight, pencil: Pencil, play: Play, plug: Plug, plus: Plus, redo: Redo2, refresh: RefreshCw, save: Save, search: Search, send: Send,
   board: Users, users: Users, "user-plus": UserPlus, eye: Eye, settings: Settings, sparkle: Sparkle, stop: Square, compose: SquarePen, sun: Sun, target: Target, terminal: Terminal, trash: Trash2, warning: TriangleAlert,
   undo: Undo2, volume: Volume2, wand: WandSparkles, wrench: Wrench, x: X, bolt: Zap, chart: ChartLine, info: Info, history: History, text: AlignLeft

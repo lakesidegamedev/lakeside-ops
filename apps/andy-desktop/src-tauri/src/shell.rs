@@ -1,6 +1,7 @@
 use crate::App;
 use serde_json::{json, Value};
 use tauri::{menu::{Menu, MenuBuilder, MenuItemBuilder}, tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}, window::{Color, Effect, EffectsBuilder}, AppHandle, Manager, Theme, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 /// The one shortcut that works from any program.
@@ -83,6 +84,15 @@ pub fn show_main(app: &AppHandle) {
         let _ = window.show();
         let _ = window.set_focus();
     }
+}
+
+/// Said once, the first time the window is closed, because the app is still open after that.
+pub fn still_here(app: &AppHandle) {
+    let state = app.state::<App>();
+    if state.settings.get("toldTray") == true { return; }
+    state.settings.set("toldTray", json!(true));
+    let place = if cfg!(target_os = "macos") { "in the menu bar" } else { "by the clock" };
+    let _ = app.notification().builder().title("Andy is still open").body(format!("He stays {place} so he can tell you when he needs you. Right click his icon there to quit.")).show();
 }
 
 pub fn quick(app: &AppHandle) {

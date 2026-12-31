@@ -2,13 +2,23 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { readdir } from "node:fs/promises";
-import { homedir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { sample } from "./server.mjs";
 
 const cache = path.join(homedir(), ".cache/ms-playwright");
 const find = async () => path.join(cache, (await readdir(cache)).filter((n) => n.startsWith("chromium-")).sort().at(-1), "chrome-linux64/chrome");
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM ?? (await find()), args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+/** What the pretend microphone hears, over and over: a second and a half that rises and falls like words, then quiet. */
+function humming(file) {
+  const rate = 48_000, length = 12 * rate, sound = Buffer.alloc(44 + length * 2);
+  sound.write("RIFF", 0); sound.writeUInt32LE(36 + length * 2, 4); sound.write("WAVEfmt ", 8); sound.writeUInt32LE(16, 16); sound.writeUInt16LE(1, 20); sound.writeUInt16LE(1, 22); sound.writeUInt32LE(rate, 24); sound.writeUInt32LE(rate * 2, 28); sound.writeUInt16LE(2, 32); sound.writeUInt16LE(16, 34); sound.write("data", 36); sound.writeUInt32LE(length * 2, 40);
+  for (let i = 2 * rate; i < 3.5 * rate; i++) { const t = i / rate; let x = 0; for (let k = 1; k < 14; k++) x += Math.sin(2 * Math.PI * (130 + 25 * Math.sin(5 * t)) * k * t) / k; sound.writeInt16LE(Math.round(x * 5200 * (0.55 + 0.45 * Math.sin(2 * Math.PI * 4 * t))), 44 + i * 2); }
+  writeFileSync(file, sound);
+}
+const HEARD = path.join(tmpdir(), `andy-heard-${process.pid}.wav`);
+humming(HEARD);
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM ?? (await find()), args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--autoplay-policy=no-user-gesture-required", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--use-file-for-fake-audio-capture=" + HEARD] });
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 // PART=2/3 runs every third check, starting at the second, so the parts can run side by side.
 const [part, parts] = (process.env.PART ?? "1/1").split("/").map(Number);
@@ -281,6 +291,86 @@ await check("pinned chats keep the order they were given, and the server is told
   assert.equal(fake.seen.filter((s) => s.path.endsWith("/threads/order")).length, 5);
 });
 
+await check("a spoken conversation hears a sentence, sends it and says the answer", { side: true, quick: 3, quiet: true }, async (p, fake) => {
+  await open(p, "thr_brief");
+  await p.evaluate(() => { window.willHear = ["Any alt ring worth a look?"]; });
+  await p.click(".composer .mic");
+  await p.waitForSelector('.talk[data-state="listening"]');
+  assert.equal(await p.locator(".composer .mic").count(), 0);
+  await p.waitForSelector('.talk[data-state="hearing"]', { timeout: 15000 });
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-hearing.png") });
+  await p.waitForFunction(() => [...document.querySelectorAll(".chat:not(.going) .bubble")].some((n) => n.textContent === "Any alt ring worth a look?"), null, { timeout: 8000 });
+  // The answer is said in order, from its first words, and a second hum that is no words changes nothing.
+  await p.waitForFunction(() => (window.aloud ?? []).length > 1, null, { timeout: 25000 });
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-talk.png") });
+  assert.equal(await p.locator(".chat:not(.going) .bubble", { hasText: "Any alt ring" }).count(), 1);
+  await p.click('.side [data-go="Dashboard"]');
+  await p.waitForSelector(".stage > .talk");
+  await p.click('.talk [aria-label="End"]');
+  await p.waitForFunction(() => !document.querySelector(".talk"));
+  await open(p, "thr_brief");
+  await p.waitForSelector(".composer .mic");
+});
+await check("replies are read as they are written once that is on, and not before", { quick: 3, quiet: true }, async (p) => {
+  await open(p, "thr_brief");
+  await pause(600);
+  await ask(p, "How are turns?");
+  await p.waitForFunction(() => !window.andy.store.runs.some((r) => r.threadId === "thr_brief" && !r.endedAt), null, { timeout: 25000 });
+  assert.equal(await p.evaluate(() => (window.aloud ?? []).length), 0);
+  await p.click(".plus");
+  await p.locator(".belt-row", { hasText: "Read replies aloud" }).getByRole("switch").click();
+  await p.click(".plus");
+  await pause(400);
+  // Nothing that is already there is read.
+  assert.equal(await p.evaluate(() => (window.aloud ?? []).length), 0);
+  await ask(p, "And pages?");
+  await p.waitForFunction(() => (window.aloud ?? []).length > 0, null, { timeout: 25000 });
+});
+await check("a sound for done, for needing you and for failing, and none for what you are watching", { quiet: true }, async (p) => {
+  const end = (id, name, data) => p.evaluate(([id, name, data]) => {
+    const { store } = window.andy, at = new Date().toISOString();
+    store.runs.unshift({ id: "run_" + name + id, threadId: id, status: "running", title: "Work", startedAt: at, updatedAt: at, progress: [] });
+    hear({ type: "run-event", runId: "run_" + name + id, name, data });
+  }, [id, name, data ?? {}]);
+  const rung = () => p.evaluate(() => (window.rung ?? []).join());
+  await p.evaluate(() => { document.hasFocus = () => true; });
+  await open(p, "thr_brief");
+  await end("thr_brief", "run.completed");
+  await pause(900);
+  assert.equal(await rung(), "");
+  await end("thr_deploy", "run.completed");
+  await pause(500);
+  assert.equal(await rung(), "done");
+  // Two things at once make one sound, the more pressing.
+  await end("thr_ring", "run.completed");
+  await end("thr_brief", "run.failed", { error: { message: "It timed out." } });
+  await pause(500);
+  assert.equal(await rung(), "done,failed");
+  await pause(1500);
+  await end("thr_release", "approval.requested", { approval: { id: "a1", title: "Merge it?", status: "pending", choices: [] } });
+  await pause(500);
+  assert.equal(await rung(), "done,failed,needs");
+  await p.keyboard.press("Control+,");
+  await p.locator(".fact", { hasText: "When he is done" }).getByRole("switch").click();
+  await p.keyboard.press("Escape");
+  await end("thr_deploy", "run.failed");
+  await pause(500);
+  assert.equal(await rung(), "done,failed,needs");
+});
+await check("threads of the main chat sit under it until they are closed", { side: true }, async (p, fake) => {
+  const order = () => p.evaluate(() => [...document.querySelectorAll(".side .thread")].slice(0, 3).map((n) => [n.dataset.id, Boolean(n.closest(".linked"))].join()));
+  assert.deepEqual(await order(), ["thr_main,false", "thr_going,true", "thr_done,true"]);
+  assert.equal(await p.locator('.side [data-id="thr_done"]').count(), 1);
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-linked.png") });
+  // Work that is going has nothing to press by mistake.
+  assert.equal(await p.locator('.linked:has([data-id="thr_going"]) [aria-label="Close this thread"]').isVisible(), false);
+  await p.hover('.side [data-id="thr_done"]');
+  await p.click('.linked:has([data-id="thr_done"]) [aria-label="Close this thread"]');
+  await p.waitForFunction(() => !document.querySelector('.side [data-id="thr_done"]'));
+  await p.waitForFunction(() => document.querySelector(".toast")?.textContent.includes("Archived") ?? true);
+  assert.equal(fake.seen.filter((s) => s.method === "PATCH" && s.path.endsWith("/threads/thr_done")).length, 1);
+});
+
 // What it costs -----------------------------------------------------------------------------------
 async function cost(name, options, before, during, ms) {
   if (!mine()) return;
@@ -303,4 +393,5 @@ await cost("at rest, nothing running", {}, async (p) => { await p.evaluate(() =>
 await cost("writing a long reply in a 300 message chat", { long: 300 }, async (p) => { await open(p, "thr_long"); await pause(1500); await ask(p, "Tell me the long version"); await p.waitForSelector(".working"); await pause(7500); }, async () => {}, 6000);
 await cost("scrolling 300 messages", { long: 300 }, async (p) => { await open(p, "thr_long"); await pause(1800); await p.mouse.move(800, 400); }, async (p) => { for (let i = 0; i < 60; i++) { await p.mouse.wheel(0, -400); await pause(16); } }, 300);
 await browser.close();
+rmSync(HEARD, { force: true });
 if (failed) process.exit(1);

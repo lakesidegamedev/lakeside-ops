@@ -29,4 +29,21 @@ final class AndyDrawerTests: XCTestCase {
         XCTAssertEqual(dates, dates.sorted(by: >))
         XCTAssertEqual(shelf, AndyThreadShelf.build(from: store))
     }
+
+    func testThreadsOfTheMainChatSitUnderItUntilTheyAreClosed() async {
+        let store = AndyStore(fixtures: true)
+        var main = AndyThread(id: "thr_home", title: "Main chat", preview: "", updatedAt: Date())
+        main.main = true
+        var done = AndyThread(id: "thr_kid", title: "Runoff pages", preview: "Fixed.", updatedAt: Date().addingTimeInterval(-60), parentThreadID: "thr_home")
+        done.job = "failed"
+        store.threads = store.threads.filter { !$0.main } + [main, done]
+        let shelf = AndyThreadShelf.build(from: store)
+        XCTAssertEqual(shelf.main?.id, "thr_home")
+        XCTAssertEqual(shelf.linked.map(\.id), ["thr_kid"])
+        XCTAssertEqual(shelf.linked.first?.closes, true)
+        XCTAssertEqual(shelf.linked.first?.standing, .failed)
+        XCTAssertFalse((shelf.live + shelf.earlier).contains { $0.id == "thr_kid" })
+        await store.archiveThread("thr_kid")
+        XCTAssertTrue(AndyThreadShelf.build(from: store).linked.isEmpty)
+    }
 }

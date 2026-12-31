@@ -631,6 +631,7 @@ enum AndyWire {
             effort: AndyEffort(rawValue: value["effort"]["mode"].string),
             main: value["main"].bool,
             card: nonempty(value["card"]),
+            job: nonempty(value["job"]),
             pinned: value["pinned"].number.map { Int($0) }
         )
     }
