@@ -247,6 +247,16 @@ final class AndyReader: NSObject, ObservableObject {
 }
 
 /// Under a reply: reads this one, or stops it.
+private struct AndyVoiceReaderKey: EnvironmentKey { static let defaultValue: AndyReader? = nil }
+
+extension EnvironmentValues {
+    /// Held for its actions only. Watching it would redraw every message while he reads.
+    var andyVoiceReader: AndyReader? {
+        get { self[AndyVoiceReaderKey.self] }
+        set { self[AndyVoiceReaderKey.self] = newValue }
+    }
+}
+
 struct AndyReadButton: View {
     @EnvironmentObject private var reader: AndyReader
     let message: AndyMessage

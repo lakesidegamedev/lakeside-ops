@@ -159,6 +159,7 @@ final class LaunchTests: XCTestCase {
         open("thr_turn", in: app)
         XCTAssertTrue(any("andy-working", in: app).waitForExistence(timeout: 5))
         XCTAssertTrue(any("andy-goal-banner", in: app).exists)
+        attach("thinking", app: app)
         app.buttons["andy-tools"].tap()
         XCTAssertTrue(app.buttons["andy-tool-desktop"].waitForExistence(timeout: 5))
         XCTAssertTrue(any("andy-tool-full-access", in: app).exists)
@@ -343,9 +344,15 @@ final class LaunchTests: XCTestCase {
     }
 
     func testAWatchedFixShowsWhatHappensNext() {
-        let app = fixtureApp(extra: ["--watching"])
+        let app = fixtureApp(extra: ["--watching", "--low-plan"])
         open("thr_brief", in: app)
         XCTAssertTrue(app.buttons["andy-watch-wch_checks"].waitForExistence(timeout: 5))
+        // Two alerts about the same plan are one quiet line, and a tap puts it away.
+        let plan = app.buttons["andy-plan-line"]
+        XCTAssertTrue(plan.label.hasPrefix("Ollama is nearly used up until"))
+        attach("quiet-chat", app: app)
+        plan.tap()
+        XCTAssertTrue(plan.waitForNonExistence(timeout: 5))
         // One line until it is opened.
         app.buttons["andy-watch-wch_checks"].tap()
         XCTAssertEqual(any("andy-watch-step-checks", in: app).value as? String, "Now")

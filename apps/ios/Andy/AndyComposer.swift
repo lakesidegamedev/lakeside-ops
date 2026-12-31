@@ -39,6 +39,9 @@ struct AndyComposer: View {
                 AndyReconnecting(back: store.returned) { store.dismissOffline() }
                     .transition(.andyRise)
             }
+            if store.lastError == nil, voice.problem == nil, !store.offline, let line = store.planLine {
+                AndyPlanLine(text: line) { store.sawPlanLine() }.transition(.opacity)
+            }
             if let threadID, let next = store.queued[threadID] { queuedRow(next, threadID: threadID) }
             if store.capabilities.commands, drafts[threadID].hasPrefix("/") {
                 AndySlashPalette(query: drafts[threadID], commands: store.commands) { completed, submit in

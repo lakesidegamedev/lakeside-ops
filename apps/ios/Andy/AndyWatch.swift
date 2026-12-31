@@ -126,9 +126,19 @@ struct AndyWatch: Identifiable, Equatable {
             } else {
                 continue
             }
-            places[place, default: []].append(watch)
+            // Nothing can be done about one that a newer version took over from.
+            if watch.state != .replaced { places[place, default: []].append(watch) }
         }
-        return places
+        // One line for each pull request, however many times he has looked at it.
+        var newest: [URL: AndyWatch] = [:]
+        for watch in places.values.joined() {
+            guard let pull = watch.pull else { continue }
+            if let other = newest[pull], other.startedAt >= watch.startedAt { continue }
+            newest[pull] = watch
+        }
+        return places.mapValues { list in
+            list.filter { $0.approvalRunID != nil || $0.pull == nil || newest[$0.pull!]?.id == $0.id }
+        }.filter { !$0.value.isEmpty }
     }
 }
 
@@ -197,27 +207,20 @@ struct AndyWatchGroup: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 4) {
-                Button { withAnimation(AndyMotion.quick) { expanded.toggle() } } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "eye").font(.system(size: 13)).foregroundStyle(AndyTheme.muted).frame(width: 18)
-                        Text(title).font(.callout.weight(.semibold)).lineLimit(1)
-                        Text(summary).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1)
-                        Spacer(minLength: 6)
-                        Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(AndyTheme.muted)
-                            .rotationEffect(.degrees(expanded ? 90 : 0))
-                    }
-                    .frame(height: 44)
-                    .contentShape(Rectangle())
+        VStack(alignment: .leading, spacing: 2) {
+            Button { withAnimation(AndyMotion.quick) { expanded.toggle() } } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "eye").font(.system(size: 12)).frame(width: 17)
+                    Text(summary.isEmpty ? title : title + " · " + summary).lineLimit(1)
+                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).rotationEffect(.degrees(expanded ? 90 : 0))
                 }
-                .buttonStyle(AndyPress())
-                .accessibilityIdentifier("andy-watch-group")
-                AndyHideButton(identifier: "andy-watch-group-hide", hide: hideAll)
+                .font(.footnote)
+                .foregroundStyle(AndyTheme.muted)
+                .frame(minHeight: 34)
+                .contentShape(Rectangle())
             }
-            .padding(.leading, 14)
-            .padding(.trailing, 4)
-            .andyCard(radius: 16)
+            .buttonStyle(AndyPress())
+            .accessibilityIdentifier("andy-watch-group")
             .modifier(AndyTuck(hide: hideAll))
             if expanded {
                 ForEach(watches) { AndyWatchCard(watch: $0, away: $0.threadID != thread) }
@@ -237,15 +240,13 @@ struct AndyWatchCard: View {
     private var approval: AndyApproval? { store.approval(for: watch) }
 
     var body: some View {
-        let approval = self.approval
-        let hide: (() -> Void)? = approval == nil ? { [store, watch] in store.hide(watch) } : nil
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 4) {
-                Button { withAnimation(AndyMotion.quick) { expanded.toggle() } } label: { heading(deciding: approval != nil) }
-                    .buttonStyle(.plain)
-                    .accessibilityHint(expanded ? "Closes the details" : "Shows the details")
-                    .accessibilityIdentifier("andy-watch-\(watch.id)")
-                if let approval {
+        if let approval {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 4) {
+                    Button { withAnimation(AndyMotion.quick) { expanded.toggle() } } label: { heading(deciding: true) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(expanded ? "Closes the details" : "Shows the details")
+                        .accessibilityIdentifier("andy-watch-\(watch.id)")
                     Button("Review") {
                         AndyHaptics.light()
                         store.review(approval)
@@ -253,34 +254,43 @@ struct AndyWatchCard: View {
                     .buttonStyle(AndyPill())
                     .padding(.trailing, 8)
                     .accessibilityIdentifier("andy-watch-review-\(watch.id)")
-                } else if let hide {
-                    AndyHideButton(identifier: "andy-watch-hide-\(watch.id)", hide: hide)
                 }
+                .frame(minHeight: 46)
+                if expanded { details.padding(.trailing, 10).padding(.bottom, 14) }
             }
-            .frame(height: 44)
-            if expanded { details.padding(.trailing, 10).padding(.bottom, 14) }
+            .padding(.leading, 14)
+            .padding(.trailing, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .andyCard(radius: 16)
+            .accessibilityElement(children: .contain)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                Button { withAnimation(AndyMotion.quick) { expanded.toggle() } } label: { heading(deciding: false) }
+                    .buttonStyle(AndyPress())
+                    .accessibilityHint(expanded ? "Closes the details" : "Shows the details")
+                    .accessibilityIdentifier("andy-watch-\(watch.id)")
+                if expanded { details.padding(.leading, 27).padding(.bottom, 8) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(AndyTuck(hide: { [store, watch] in store.hide(watch) }))
+            .accessibilityElement(children: .contain)
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .andyCard(radius: 16)
-        .modifier(AndyTuck(hide: hide))
-        .accessibilityElement(children: .contain)
     }
 
+    /// One sentence that may take a second line, so nothing on it is ever cut to dots.
     private func heading(deciding: Bool) -> some View {
         HStack(spacing: 10) {
-            headMark.frame(width: 18, height: 18)
-            Text(watch.title).font(.callout.weight(.semibold)).lineLimit(1).layoutPriority(1)
-            if !deciding {
-                Text(watch.status).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1)
-            }
-            Spacer(minLength: 6)
-            if !deciding { time.font(.caption).foregroundStyle(AndyTheme.muted).lineLimit(1) }
+            headMark.frame(width: 17, height: 17)
+            Text(deciding || watch.finished ? watch.title : watch.title + " · " + watch.status)
+                .font(deciding ? Font.callout.weight(.semibold) : Font.footnote)
+                .foregroundStyle(deciding ? AndyTheme.text : AndyTheme.muted)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+            if deciding { Spacer(minLength: 6) }
             Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(AndyTheme.muted)
                 .rotationEffect(.degrees(expanded ? 90 : 0))
         }
-        .frame(height: 44)
+        .frame(minHeight: 34)
         .contentShape(Rectangle())
     }
 
@@ -291,7 +301,7 @@ struct AndyWatchCard: View {
         case .ready: mark(.now)
         case .replaced: mark(.next)
         // A watch can run for hours, so its line holds still.
-        case .watching, .checking: Circle().fill(AndyTheme.accent).frame(width: 9, height: 9)
+        case .watching, .checking: Circle().fill(AndyTheme.accent).frame(width: 7, height: 7)
         }
     }
 
@@ -311,10 +321,19 @@ struct AndyWatchCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("andy-watch-line-\(watch.id)")
             }
-            if away || watch.pull != nil {
-                Button(away ? "Open the thread" : "Open the pull request", action: open)
-                    .buttonStyle(AndyPill(solid: false))
-                    .accessibilityIdentifier("andy-watch-open-\(watch.id)")
+            HStack(spacing: 8) {
+                if away || watch.pull != nil {
+                    Button(away ? "Open the thread" : "Open the pull request", action: open)
+                        .buttonStyle(AndyPill(solid: false))
+                        .accessibilityIdentifier("andy-watch-open-\(watch.id)")
+                }
+                if approval == nil {
+                    Button("Hide") { withAnimation(AndyMotion.quick) { store.hide(watch) } }
+                        .buttonStyle(AndyPill(solid: false))
+                        .accessibilityIdentifier("andy-watch-hide-\(watch.id)")
+                }
+                Spacer(minLength: 0)
+                time.font(.caption).foregroundStyle(AndyTheme.muted)
             }
         }
     }

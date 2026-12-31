@@ -65,6 +65,9 @@ final class AndyStore: ObservableObject {
     @AndyChanged var desktopError: String? = nil
     @AndyChanged var commands: [AndySlashCommand] = AndySlashCommand.builtIn
     @AndyChanged var statusToast: String? = nil
+    /// Requests a day and how many are used, for people who have a number.
+    @AndyChanged private(set) var allowance: AndyAllowance? = nil
+    @AndyChanged private var planSeen = UserDefaults.standard.string(forKey: "andy-plan-seen") ?? ""
     /// Andy has not answered for several seconds. Short drops never set this.
     @AndyChanged private(set) var offline = false
     /// He just came back after a drop the owner saw.
@@ -228,6 +231,7 @@ final class AndyStore: ObservableObject {
             alertsEnabled: alertsCapability == .null ? true : alertsCapability.bool,
             capabilities: AndyWire.capabilities(capabilities)
         )
+        allowance = value["dailyLimit"].number.map { AndyAllowance(limit: Int($0), used: Int(value["usedToday"].number ?? 0)) }
     }
 
     private func clearSessionState() {
@@ -258,6 +262,7 @@ final class AndyStore: ObservableObject {
         messages = [:]
         runs = []
         forgetNeeds()
+        allowance = nil
         alerts = []
         watches = []
         clearScreen()
@@ -454,7 +459,26 @@ final class AndyStore: ObservableObject {
     }
 
     var activeAlerts: [AndyAlert] {
-        alerts.filter { $0.dismissedAt == nil }
+        alerts.filter { $0.dismissedAt == nil && !AndyPlanNote.isQuota($0) }
+    }
+
+    /// What to say about a limit, and what marks it as said. A plan is mentioned once until it starts over.
+    private var limitNote: AndyPlanNote? {
+        if let allowance, let text = AndyPlanNote.left(limit: allowance.limit, used: allowance.used) {
+            return AndyPlanNote(id: "today-\(allowance.used)", text: text)
+        }
+        return AndyPlanNote.from(alerts.filter { $0.dismissedAt == nil })
+    }
+
+    var planLine: String? { limitNote.flatMap { $0.id == planSeen ? nil : $0.text } }
+
+    /// The same words for the model picker, which keeps showing them.
+    var planState: String? { limitNote?.text }
+
+    func sawPlanLine() {
+        guard let note = limitNote, note.id != planSeen else { return }
+        planSeen = note.id
+        UserDefaults.standard.set(note.id, forKey: "andy-plan-seen")
     }
 
     var alertCount: Int { activeAlerts.count }
@@ -583,6 +607,7 @@ final class AndyStore: ObservableObject {
         messages = [:]
         runs = []
         forgetNeeds()
+        allowance = nil
         alerts = []
         watches = []
         outbox = AndyOutbox()
@@ -931,6 +956,8 @@ final class AndyStore: ObservableObject {
             return
         }
         countModelUse()
+        sawPlanLine()
+        allowance?.used += 1
         if selectedThreadID == nil, !fresh, capabilities.mainChat {
             await refreshMain()
             if let main = mainThread, attachments.isEmpty || activeRun(in: main.id) == nil {
@@ -3271,6 +3298,14 @@ final class AndyStore: ObservableObject {
                 approval: nil
             )
         ]
+        if ProcessInfo.processInfo.arguments.contains("--low-plan") {
+            planSeen = ""
+            alerts += [
+                AndyAlert(id: "al_plan_a", kind: "quota", severity: .info, title: "ollama-cloud is almost used up", summary: "", createdAt: now, updatedAt: now),
+                AndyAlert(id: "al_plan_b", kind: "quota", severity: .warning, title: "Ollama Cloud quota warning",
+                          summary: "Weekly reset: <t:\(Int(now.timeIntervalSince1970) + 200_000):R>", createdAt: now, updatedAt: now)
+            ]
+        }
         if ProcessInfo.processInfo.arguments.contains("--watching") {
             watches = AndyWatch.samples(now: now)
             if withMain { threads.append(AndyWatch.sampleThread(now: now)) }

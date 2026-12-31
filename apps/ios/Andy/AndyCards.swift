@@ -84,25 +84,6 @@ struct AndyTuck: ViewModifier {
     }
 }
 
-/// The cross at the end of a card's line.
-struct AndyHideButton: View {
-    let identifier: String
-    let hide: () -> Void
-
-    var body: some View {
-        Button {
-            AndyHaptics.light()
-            withAnimation(AndyMotion.quick) { hide() }
-        } label: {
-            Image(systemName: "xmark").font(.caption2.weight(.semibold)).foregroundStyle(AndyTheme.muted)
-                .frame(width: 36, height: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(AndyPress())
-        .accessibilityLabel("Hide")
-        .accessibilityIdentifier(identifier)
-    }
-}
-
 /// The work in hand, one line for each stretch of steps. A new step changes the
 /// words on the line and nothing else.
 struct AndyLiveSteps: View {
@@ -158,7 +139,6 @@ struct AndyLiveSteps: View {
             }
             .buttonStyle(AndyPress())
             .accessibilityIdentifier("andy-live-steps")
-            if let hide { AndyHideButton(identifier: "andy-live-steps-hide", hide: hide) }
         }
         .frame(height: 34)
         .modifier(AndyTuck(hide: hide))

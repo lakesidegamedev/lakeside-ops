@@ -89,6 +89,7 @@ struct AndyChatView: View {
             .modifier(AndyReturnToPlace(threadID: thread.id, messages: drawn, proxy: proxy, pinned: $pinned))
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
+            .mask { AndyEdgeFade() }
             .safeAreaInset(edge: .top, spacing: 0) {
                 header.onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY.rounded() } action: { store.places.viewTop = $0 }
             }
@@ -121,7 +122,6 @@ struct AndyChatView: View {
                 .padding(.top, 6)
                 .animation(AndyMotion.quick, value: pinned)
                 .frame(maxWidth: .infinity)
-                .background { AndyFooterFade() }
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY.rounded() } action: {
                     scroll.box = $0
                     settle(proxy: proxy)
@@ -165,10 +165,8 @@ struct AndyChatView: View {
     private func row(_ index: Int, _ message: AndyMessage, in messages: [AndyMessage], idle: Bool, watches: [String: AndyWatch.Shelf]) -> some View {
         let finished = finishedRun(message)
         let latest = idle && message.id == messages.last?.id
-        // An older answer is only named from its own run. The thread's model may have changed since.
-        let maker = message.role == .andy
-            ? AndyMaker(model: finished?.route?.model ?? (latest ? thread.model : nil), provider: thread.provider, place: finished?.route?.place)
-            : nil
+        // The header names the model. An answer only does when it came from another one than the answer before it.
+        let maker = changedMaker(index, message, run: finished, in: messages)
         return VStack(alignment: .leading, spacing: 20) {
             if AndyTimeMark.shows(message, after: index == 0 ? nil : messages[index - 1]) { AndyTimeMark(date: message.at) }
             AndyMessageRow(
@@ -183,6 +181,13 @@ struct AndyChatView: View {
             .modifier(AndyPlaceMark(id: message.id, places: store.places, found: store.lit == message.id))
             AndyWatches(thread: thread, shelf: watches[message.id])
         }
+    }
+
+    private func changedMaker(_ index: Int, _ message: AndyMessage, run: AndyRun?, in messages: [AndyMessage]) -> AndyMaker? {
+        guard message.role == .andy, let model = run?.route?.model,
+              let before = messages[..<index].last(where: { $0.role == .andy }).flatMap({ finishedRun($0) })?.route?.model,
+              AndyFormat.modelName(before) != AndyFormat.modelName(model) else { return nil }
+        return AndyMaker(model: model, provider: thread.provider, place: nil)
     }
 
     /// The newest reply, once he is done with it. Its follow-ups float above the message box.
@@ -311,7 +316,7 @@ struct AndyChatView: View {
                     if store.capabilities.models {
                         Button { showModels = true } label: {
                             Label("Model", systemImage: "cpu")
-                            Text(modelName)
+                            Text((speaker?.line ?? modelName) + (thread.fullAccess ? ", full access" : ""))
                         }
                         .accessibilityIdentifier("andy-menu-model")
                         Divider()
@@ -330,7 +335,8 @@ struct AndyChatView: View {
                     Button("Archive", systemImage: "archivebox", role: .destructive) { Task { await store.archiveThread(thread.id) } }
                 } label: {
                     HStack(spacing: 6) {
-                        AndyOrb(size: 38, energy: run == nil ? 0 : run?.status == .waiting ? 0.35 : 0.85, warm: run?.status == .waiting ? 1 : 0, storm: run?.storm ?? 0, alive: run != nil && run?.status != .waiting)
+                        // The ball in the conversation does the moving. This one takes over once that is scrolled away.
+                        AndyOrb(size: 38, energy: run == nil ? 0 : run?.status == .waiting ? 0.35 : pinned ? 0.2 : 0.85, warm: run?.status == .waiting ? 1 : 0, storm: pinned ? 0 : run?.storm ?? 0, alive: run != nil && run?.status != .waiting && !pinned)
                         VStack(alignment: .leading, spacing: 0) {
                             Text(thread.title.isEmpty ? "New conversation" : thread.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                             HStack(spacing: 4) {
@@ -359,7 +365,6 @@ struct AndyChatView: View {
         }
         .padding(.top, 2)
         .padding(.bottom, 6)
-        .background { AndyHeaderFade() }
     }
 
     /// Who is on this conversation now, or answered it last.
@@ -372,16 +377,13 @@ struct AndyChatView: View {
 
     private var status: String {
         guard let run else {
-            let line = speaker?.line ?? "Automatic"
-            return thread.fullAccess ? line + ", full access" : line
+            return modelName
         }
-        let state: String
         switch run.status {
-        case .waiting: state = "Needs your answer"
-        case .stopping: state = "Stopping"
-        default: state = "Working"
+        case .waiting: return "Needs your answer"
+        case .stopping: return "Stopping"
+        default: return "Working"
         }
-        return speaker.map { state + " · " + $0.line } ?? state
     }
 
     /// A decision from anywhere else, so it is never missed while reading here.
@@ -503,17 +505,22 @@ struct AndyAboveBox: ViewModifier {
     func body(content: Content) -> some View { content.frame(height: 48).padding(.bottom, 10) }
 }
 
-/// The same at the bottom, so nothing is read through the arrow, the follow-ups or the message box.
-struct AndyFooterFade: View {
+/// The conversation itself fades away under the header and the message box, so the light behind it carries on to the edges
+/// of the screen instead of stopping at a painted strip.
+struct AndyEdgeFade: View {
     var body: some View {
-        VStack(spacing: 0) {
-            LinearGradient(colors: [AndyTheme.background.opacity(0), AndyTheme.background], startPoint: .top, endPoint: .bottom)
-                .frame(height: 18)
-            AndyTheme.background
+        GeometryReader { area in
+            let top = area.safeAreaInsets.top, bottom = area.safeAreaInsets.bottom
+            VStack(spacing: 0) {
+                Color.clear.frame(height: max(0, top - 14))
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 28)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 30)
+                Color.clear.frame(height: max(0, bottom - 10))
+            }
+            .frame(width: area.size.width, height: area.size.height + top + bottom)
+            .offset(y: -top)
         }
-        .padding(.top, -18)
-        .ignoresSafeArea(edges: .bottom)
-        .allowsHitTesting(false)
     }
 }
 
@@ -532,23 +539,45 @@ struct AndyWorking: View {
         return writing && !busy && run.status != .stopping ? "Writing to you…" : run.doing
     }
 
+    /// The ball is large while there is nothing to read yet, and steps back once the words come.
+    private var thinking: Bool { !writing && run.status != .stopping }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                AndySpinner(size: 17).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
-                AndyShimmerText(text: label)
-                    .font(.subheadline)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .id(label)
-                    .transition(.blurReplace)
-                AndyElapsed(since: run.startedAt).font(.footnote).foregroundStyle(AndyTheme.muted)
+        HStack(spacing: thinking ? 4 : 2) {
+            AndyThinkingBall(size: thinking ? 96 : 42, storm: thinking ? run.storm : 0.2, energy: run.status == .stopping ? 0.1 : thinking ? 0.9 : 0.4)
+                .padding(.leading, thinking ? -14 : -6)
+                .padding(.vertical, thinking ? -10 : -4)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    AndyShimmerText(text: label)
+                        .font(.subheadline)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .id(label)
+                        .transition(.blurReplace)
+                    AndyElapsed(since: run.startedAt).font(.footnote).foregroundStyle(AndyTheme.muted)
+                }
+                if thinking { AndyModelReel(model: model, deciding: deciding, candidates: candidates, answer: answer, book: spins).transition(.opacity) }
             }
-            AndyModelReel(model: model, deciding: deciding, candidates: candidates, answer: answer, book: spins).padding(.leading, 23)
         }
         .animation(AndyMotion.settle, value: label)
+        .animation(AndyMotion.settle, value: thinking)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("andy-working")
+    }
+}
+
+/// Andy's ball in the conversation. It is always drawn at one size and scaled, so growing and shrinking stays smooth.
+struct AndyThinkingBall: View {
+    let size: CGFloat
+    let storm: Double
+    let energy: Double
+    private static let drawn: CGFloat = 96
+
+    var body: some View {
+        AndyOrb(size: Self.drawn, energy: energy, storm: storm)
+            .scaleEffect(size / Self.drawn)
+            .frame(width: size, height: size)
     }
 }
 
@@ -603,6 +632,7 @@ struct AndyMessageRow: View, Equatable {
     let store: AndyStore
     @State private var showSteps = false
     @State private var copied = false
+    @Environment(\.andyVoiceReader) private var reader
 
     static func == (left: AndyMessageRow, right: AndyMessageRow) -> Bool {
         left.message == right.message && left.run == right.run && left.latest == right.latest && left.answer == right.answer
@@ -688,12 +718,14 @@ struct AndyMessageRow: View, Equatable {
                     }
                 }
             }
-            if message.status != .streaming { actions }
+            // Older answers keep theirs under a long press, so the page is words and not buttons.
+            if message.status != .streaming, latest || maker != nil { actions }
             if let approval = run?.approval, approval.status != .pending { AndyApprovalCard(approval: approval, compact: true) }
         }
         .accessibilityElement(children: .contain)
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") { copy() }
+            if message.status != .streaming, let reader { Button("Read aloud", systemImage: "speaker.wave.2") { reader.toggle(message) } }
             if message.status != .streaming { AndyShareChoices(message: message, title: store.currentThread?.title) }
             Button("Branch from here", systemImage: "arrow.triangle.branch") { branch() }
         }
@@ -715,9 +747,9 @@ struct AndyMessageRow: View, Equatable {
 
     private var actions: some View {
         HStack(spacing: 2) {
-            action(copied ? "checkmark" : "doc.on.doc", "Copy", "andy-copy-msg") { copy() }
-            AndyReadButton(message: message)
             if latest {
+                action(copied ? "checkmark" : "doc.on.doc", "Copy", "andy-copy-msg") { copy() }
+                AndyReadButton(message: message)
                 action("arrow.triangle.branch", "Branch from here", "andy-branch-msg") { branch() }
             }
             if let maker {

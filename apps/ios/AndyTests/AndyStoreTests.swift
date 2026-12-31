@@ -586,6 +586,35 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertEqual(place(watch, thread: "thr_main", main: true), "")
         watch.state = .replaced
         XCTAssertNil(place(watch, thread: "thr_main", main: true))
+        XCTAssertNil(place(watch))
+    }
+
+    func testOnePullRequestIsOneLine() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        let messages = [AndyMessage(id: "one", role: .andy, text: "Done.", at: start, status: .final), AndyMessage(id: "two", role: .andy, text: "Done.", at: start.addingTimeInterval(100), status: .final)]
+        func watch(_ id: String, _ message: String, _ after: TimeInterval, pull: String?) -> AndyWatch {
+            AndyWatch(id: id, threadID: "t", messageID: message, title: id, state: .done, pull: pull.flatMap { URL(string: $0) }, startedAt: start.addingTimeInterval(after))
+        }
+        let link = "https://github.com/lakesidegamedev/example/pull/1"
+        let placed = AndyWatch.placed([watch("old", "one", 1, pull: link), watch("new", "two", 101, pull: link), watch("other", "one", 2, pull: nil)], thread: "t", main: false, messages: messages)
+        XCTAssertEqual(placed["one"]?.map(\.id), ["other"])
+        XCTAssertEqual(placed["two"]?.map(\.id), ["new"])
+    }
+
+    func testAPlanRunningLowIsOneLineAndNotAnAlert() {
+        let now = Date(timeIntervalSince1970: 1_798_700_000)
+        func alert(_ id: String, _ title: String, _ summary: String = "", kind: String = "quota") -> AndyAlert {
+            AndyAlert(id: id, kind: kind, severity: .warning, title: title, summary: summary, createdAt: now, updatedAt: now)
+        }
+        let two = [alert("a", "Ollama Cloud quota warning", "Reset: <t:1799020800:R>"), alert("b", "ollama-cloud is almost used up")]
+        let note = AndyPlanNote.from(two, now: now)
+        XCTAssertEqual(note?.text.hasPrefix("Ollama is nearly used up until "), true)
+        XCTAssertEqual(note, AndyPlanNote.from(two.reversed(), now: now))
+        XCTAssertNil(AndyPlanNote.from([alert("c", "Turn worker", kind: "turn")], now: now))
+        XCTAssertNil(AndyPlanNote.left(limit: 40, used: 20))
+        XCTAssertEqual(AndyPlanNote.left(limit: 40, used: 38), "2 requests left today")
+        XCTAssertNil(AndyPlanNote.left(limit: 3, used: 1))
+        XCTAssertEqual(AndyPlanNote.left(limit: 3, used: 3), "That was your last request for today.")
     }
 
     func testAnOlderServerOffersNoWatches() async {
