@@ -82,7 +82,7 @@ final class AndyJobTests: XCTestCase {
     func testLiveActivityTracksKindProgressAndOtherActiveJobs() {
         let first = AndyRun(
             id: "a", threadID: "thr_a", threadTitle: "Release 3.4", status: .running, title: "Release 3.4",
-            startedAt: now.addingTimeInterval(-30), updatedAt: now,
+            startedAt: now.addingTimeInterval(-10), updatedAt: now,
             progress: [
                 AndyProgressStep(id: "s1", label: "Checking builds", state: .done, at: now),
                 AndyProgressStep(id: "s2", label: "Running smoke test", state: .running, at: now),
