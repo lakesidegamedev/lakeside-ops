@@ -131,6 +131,11 @@ private struct AndyGlanceView: View {
                     HStack(spacing: 8) {
                         Link(destination: URL(string: "andy://new")!) { button("square.and.pencil", "Ask") }
                         Link(destination: URL(string: "andy://voice")!) { button("waveform", "Talk") }
+                        if entry.glance.alerts > 0 {
+                            Link(destination: URL(string: "andy://alerts")!) { button("exclamationmark.circle", "\(entry.glance.alerts)") }
+                        } else {
+                            Link(destination: URL(string: "andy://activity")!) { button("checklist", "Work") }
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

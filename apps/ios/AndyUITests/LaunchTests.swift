@@ -73,8 +73,9 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons["andy-open-settings"].waitForExistence(timeout: 5))
         app.buttons["andy-open-settings"].tap()
         XCTAssertTrue(app.staticTexts["andy-settings-connection"].waitForExistence(timeout: 5))
-        // Plans, requests and people are looked after on the server.
-        for section in ["usage", "plans", "requests", "people"] { XCTAssertFalse(app.staticTexts["andy-settings-\(section)"].exists, section) }
+        // Usage has a screen of its own; plans, requests and people stay on the server.
+        XCTAssertTrue(app.buttons["andy-open-usage"].exists)
+        for section in ["plans", "requests", "people"] { XCTAssertFalse(app.staticTexts["andy-settings-\(section)"].exists, section) }
         XCTAssertTrue(app.staticTexts["Preview data. No server is connected."].exists)
         attach("settings", app: app)
     }

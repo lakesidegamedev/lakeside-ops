@@ -146,4 +146,66 @@ final class AndyBlockTests: XCTestCase {
         XCTAssertEqual(AndyBlockParser.parse(cut, streaming: true), [.paragraph("One."), .code("a\n\nb", language: "swift")])
         XCTAssertEqual(String(cut[..<AndyBlockParser.settled(cut)]), "One.\n\n")
     }
+
+    func testMultiPartAskParsesOptionsWithDetailsAndFormatsOneReply() throws {
+        let markdown = """
+        ```ask
+        {"title":"Two quick choices","questions":[{"id":"q1","question":"How should rates show?","detail":"Pick what appears on every button.","options":[{"label":"Full alignment","detail":"Real per-100 rates."},{"label":"Trim old rates"}],"multi":false},{"id":"q2","question":"Where should it appear?","options":["Both screens","Sector detail only"],"multi":true}]}
+        ```
+        """
+        guard case .choice(let choice)? = AndyBlockParser.parse(markdown).first else {
+            return XCTFail("Expected multi-part choice block")
+        }
+        XCTAssertTrue(choice.isMultiPart)
+        XCTAssertEqual(choice.headline, "Two quick choices")
+        XCTAssertEqual(choice.items.count, 2)
+        XCTAssertEqual(choice.items[0].options[0].detail, "Real per-100 rates.")
+        let reply = choice.formattedAnswer(["q1": ["Full alignment"], "q2": ["Both screens", "Sector detail only"]])
+        XCTAssertEqual(reply, "1. How should rates show?: Full alignment\n2. Where should it appear?: Both screens, Sector detail only")
+        let picked = choice.pickedByItem(in: reply)
+        XCTAssertEqual(picked["q1"], ["Full alignment"])
+        XCTAssertEqual(picked["q2"], ["Both screens", "Sector detail only"])
+        XCTAssertEqual(AndyText.plain(markdown), "Two quick choices How should rates show? Where should it appear?")
+    }
+
+    func testInvalidMultiPartAskFallsBackToCode() {
+        let bad = "```ask\n{\"questions\":[{\"question\":\"Only one?\",\"options\":[\"A\",\"B\"]}]}\n```"
+        guard case .code = AndyBlockParser.parse(bad).first else {
+            return XCTFail("Single-item questions array must be rejected")
+        }
+    }
+
+    func testChartSliceFilterAndDelta() throws {
+        let json = try JSONValue.parse("""
+        {"type":"line","title":"Turns","unit":"s","x":["M","T","W","Th","F","Sa","Su"],"series":[{"name":"Web","values":[10,12,11,15,14,18,20]},{"name":"Worker","values":[5,6,5,7,6,8,10]}]}
+        """)
+        let chart = try XCTUnwrap(AndyChart(json))
+        let last3 = chart.sliced(last: 3)
+        XCTAssertEqual(last3.x, ["F", "Sa", "Su"])
+        XCTAssertEqual(last3.series[0].values, [14, 18, 20])
+        let onlyWorker = chart.filtered(indices: [1])
+        XCTAssertEqual(onlyWorker.series.map(\.name), ["Worker"])
+        let delta = chart.delta(at: 6, comparedToStart: true)
+        XCTAssertEqual(delta?.text, "+100.0%")
+        XCTAssertEqual(delta?.positive, true)
+    }
+
+    func testGadgetBlockParsesControlsAndFormatsAppliedReply() throws {
+        let markdown = """
+        ```gadget
+        {"title":"Alert tuning","apply":"Save","controls":[{"id":"stale","type":"slider","label":"Stale limit","min":5,"max":60,"step":5,"value":15,"unit":"min"},{"id":"ping","type":"toggle","label":"Ping failures","value":true},{"id":"scope","type":"choice","label":"Scope","options":["Prod","Both"],"value":"Prod"}]}
+        ```
+        """
+        guard case .gadget(let gadget)? = AndyBlockParser.parse(markdown).first else {
+            return XCTFail("Expected gadget block")
+        }
+        XCTAssertEqual(gadget.title, "Alert tuning")
+        XCTAssertEqual(gadget.applyLabel, "Save")
+        let reply = gadget.formattedAnswer(numbers: ["stale": 25], toggles: ["ping": false], choices: ["scope": "Both"])
+        XCTAssertEqual(reply, "Stale limit: 25 min\nPing failures: Off\nScope: Both")
+        let parsed = gadget.appliedValues(in: reply)
+        XCTAssertEqual(parsed["stale"], "25 min")
+        XCTAssertEqual(parsed["ping"], "Off")
+        XCTAssertEqual(parsed["scope"], "Both")
+    }
 }

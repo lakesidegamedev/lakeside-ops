@@ -87,7 +87,7 @@ final class AndyAPIClient {
         request.httpMethod = method
         request.setValue(accept, forHTTPHeaderField: "Accept")
         request.setValue("Andy (iOS)", forHTTPHeaderField: "User-Agent")
-        request.setValue("people,next,updates,message,thread,watch", forHTTPHeaderField: "X-Andy-Draws")
+        request.setValue("people,next,updates,message,thread,watch,ask_multi,gadget", forHTTPHeaderField: "X-Andy-Draws")
         if let token, !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -410,6 +410,10 @@ final class AndyAPIClient {
 
     func widgets() async throws -> JSONValue {
         try await send(makeRequest(path: "/app/v1/widgets", timeout: 20))
+    }
+
+    func usage() async throws -> JSONValue {
+        try await send(makeRequest(path: "/app/v1/usage", timeout: 20))
     }
 
     func orderWidgets(_ ids: [String]) async throws {

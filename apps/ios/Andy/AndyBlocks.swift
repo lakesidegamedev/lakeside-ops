@@ -57,6 +57,50 @@ struct AndyChart: Equatable {
         return gap(0..<edge) >= gap((x.count - edge)..<x.count)
     }
 
+    /// Returns a chart trimmed to the most recent `last` points when possible.
+    func sliced(last count: Int?) -> AndyChart {
+        guard let count, count >= 2, count < x.count else { return self }
+        let start = x.count - count
+        let trimmedX = Array(x[start...])
+        let trimmedSeries = series.map { AndyChartSeries(name: $0.name, values: Array($0.values[start...])) }
+        return AndyChart(kind: kind, title: title, unit: unit, x: trimmedX, series: trimmedSeries, note: note, horizontal: horizontal, target: target)
+    }
+
+    /// Returns a copy containing only the requested series indices.
+    func filtered(indices: [Int]) -> AndyChart {
+        let kept = indices.filter { series.indices.contains($0) }.map { series[$0] }
+        guard !kept.isEmpty else { return self }
+        return AndyChart(kind: kind, title: title, unit: unit, x: x, series: kept, note: note, horizontal: horizontal, target: target)
+    }
+
+    /// Change from the previous visible point (or first to last when unscrubbed) for series 0.
+    func delta(at index: Int?, comparedToStart: Bool = false) -> (text: String, positive: Bool?)? {
+        guard let values = series.first?.values, values.count >= 2 else { return nil }
+        let targetIndex = min(max(0, index ?? values.count - 1), values.count - 1)
+        let baseIndex = comparedToStart ? 0 : max(0, targetIndex - 1)
+        guard targetIndex > baseIndex, let current = values[targetIndex], let base = values[baseIndex] else { return nil }
+        let diff = current - base
+        if diff == 0 { return ("0", nil) }
+        if unit != "%", abs(base) > 1e-9 {
+            let pct = (diff / abs(base)) * 100
+            let sign = pct > 0 ? "+" : ""
+            return (String(format: "%@%.1f%%", sign, pct), diff > 0)
+        }
+        let sign = diff > 0 ? "+" : ""
+        return (sign + label(diff), diff > 0)
+    }
+
+    private init(kind: Kind, title: String, unit: String, x: [String], series: [AndyChartSeries], note: String, horizontal: Bool, target: Double?) {
+        self.kind = kind
+        self.title = title
+        self.unit = unit
+        self.x = x
+        self.series = series
+        self.note = note
+        self.horizontal = horizontal
+        self.target = target
+    }
+
     func label(_ value: Double) -> String {
         let size = abs(value)
         let text: String
@@ -75,6 +119,113 @@ struct AndyChart: Equatable {
     }
 }
 
+struct AndyGadgetControl: Equatable, Identifiable {
+    enum Kind: Equatable {
+        case slider(min: Double, max: Double, step: Double, value: Double, unit: String)
+        case toggle(value: Bool)
+        case choice(options: [String], value: String)
+    }
+
+    let id: String
+    let label: String
+    let detail: String
+    let kind: Kind
+
+    init?(_ value: JSONValue, fallbackID: String) {
+        let label = value["label"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !label.isEmpty else { return nil }
+        let rawID = value["id"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+        let id = rawID.isEmpty ? fallbackID : rawID
+        let detail = value["detail"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch value["type"].string {
+        case "slider":
+            guard let minVal = value["min"].number, let maxVal = value["max"].number, maxVal > minVal, minVal.isFinite, maxVal.isFinite else { return nil }
+            let rawStep = value["step"].number ?? 1
+            let step = rawStep > 0 && rawStep.isFinite ? rawStep : 1
+            let initial = min(maxVal, max(minVal, value["value"].number ?? minVal))
+            let unit = value["unit"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.init(id: id, label: label, detail: detail, kind: .slider(min: minVal, max: maxVal, step: step, value: initial, unit: unit))
+        case "toggle":
+            self.init(id: id, label: label, detail: detail, kind: .toggle(value: value["value"].bool))
+        case "choice":
+            let options = value["options"].array.map { $0.string.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            guard options.count >= 2, options.count <= 6, Set(options).count == options.count else { return nil }
+            let rawDefault = value["value"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+            let initial = options.contains(rawDefault) ? rawDefault : options[0]
+            self.init(id: id, label: label, detail: detail, kind: .choice(options: options, value: initial))
+        default:
+            return nil
+        }
+    }
+
+    private init(id: String, label: String, detail: String, kind: Kind) {
+        self.id = id
+        self.label = label
+        self.detail = detail
+        self.kind = kind
+    }
+
+    static func formatSlider(_ value: Double, unit: String) -> String {
+        let text = value == value.rounded() ? String(Int(value.rounded())) : String(format: "%.1f", value)
+        if unit.isEmpty { return text }
+        if unit == "%" || ["$", "€", "£", "¥"].contains(unit) {
+            return unit == "%" ? text + "%" : unit + text
+        }
+        return text + " " + unit
+    }
+}
+
+struct AndyGadget: Equatable {
+    let title: String
+    let applyLabel: String
+    let controls: [AndyGadgetControl]
+
+    init?(_ value: JSONValue) {
+        let raw = value["controls"].array
+        guard !raw.isEmpty, raw.count <= 6 else { return nil }
+        var built: [AndyGadgetControl] = []
+        var seen = Set<String>()
+        for (index, item) in raw.enumerated() {
+            guard let control = AndyGadgetControl(item, fallbackID: "c\(index + 1)"), !seen.contains(control.id) else { return nil }
+            seen.insert(control.id)
+            built.append(control)
+        }
+        self.title = value["title"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+        let apply = value["apply"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.applyLabel = apply.isEmpty ? "Apply" : apply
+        self.controls = built
+    }
+
+    func formattedAnswer(numbers: [String: Double], toggles: [String: Bool], choices: [String: String]) -> String {
+        controls.map { control in
+            switch control.kind {
+            case .slider(_, _, _, let initial, let unit):
+                let value = numbers[control.id] ?? initial
+                return "\(control.label): \(AndyGadgetControl.formatSlider(value, unit: unit))"
+            case .toggle(let initial):
+                let on = toggles[control.id] ?? initial
+                return "\(control.label): \(on ? "On" : "Off")"
+            case .choice(_, let initial):
+                let chosen = choices[control.id] ?? initial
+                return "\(control.label): \(chosen)"
+            }
+        }
+        .joined(separator: "\n")
+    }
+
+    func appliedValues(in answer: String) -> [String: String] {
+        var out: [String: String] = [:]
+        let lines = answer.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        for control in controls {
+            let prefix = control.label + ": "
+            if let line = lines.first(where: { $0.hasPrefix(prefix) }) {
+                out[control.id] = String(line.dropFirst(prefix.count))
+            }
+        }
+        return out
+    }
+}
+
 struct AndyStat: Equatable {
     let label: String
     let value: String
@@ -82,26 +233,56 @@ struct AndyStat: Equatable {
     let good: Bool?
 }
 
-struct AndyChoice: Equatable {
-    let question: String
-    let options: [String]
-    let multi: Bool
+struct AndyChoiceOption: Equatable, Hashable {
+    let label: String
+    let detail: String
 
     init?(_ value: JSONValue) {
-        let options = value["options"].array.map(\.string).filter { !$0.isEmpty }
-        guard !value["question"].string.isEmpty, options.count >= 2, options.count <= 6, Set(options).count == options.count else { return nil }
-        self.question = value["question"].string
-        self.options = options
+        switch value {
+        case .string(let text):
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            self.label = trimmed
+            self.detail = ""
+        case .object:
+            let label = value["label"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !label.isEmpty else { return nil }
+            self.label = label
+            self.detail = value["detail"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+        default:
+            return nil
+        }
+    }
+}
+
+struct AndyChoiceItem: Equatable, Identifiable {
+    let id: String
+    let question: String
+    let detail: String
+    let options: [AndyChoiceOption]
+    let multi: Bool
+
+    var optionLabels: [String] { options.map(\.label) }
+
+    init?(_ value: JSONValue, fallbackID: String = "q1") {
+        let question = value["question"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsed = value["options"].array.compactMap(AndyChoiceOption.init)
+        let labels = parsed.map(\.label)
+        guard !question.isEmpty, parsed.count >= 2, parsed.count <= 6, Set(labels).count == labels.count else { return nil }
+        let rawID = value["id"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.id = rawID.isEmpty ? fallbackID : rawID
+        self.question = question
+        self.detail = value["detail"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.options = parsed
         self.multi = value["multi"].bool
     }
 
-    /// The options an answer names. Empty when the owner answered in their own words.
     func picked(in answer: String) -> [String] {
         var rest = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        if options.contains(rest) { return [rest] }
+        if optionLabels.contains(rest) { return [rest] }
         guard multi else { return [] }
         var found: [String] = []
-        for option in options {
+        for option in optionLabels {
             if rest == option {
                 return found + [option]
             }
@@ -111,6 +292,76 @@ struct AndyChoice: Equatable {
             }
         }
         return []
+    }
+}
+
+struct AndyChoice: Equatable {
+    let title: String
+    let items: [AndyChoiceItem]
+
+    var isMultiPart: Bool { items.count > 1 }
+    var headline: String { title.isEmpty ? (items.first?.question ?? "") : title }
+    /// Legacy single-question accessors kept for existing callers.
+    var question: String { items.first?.question ?? "" }
+    var options: [String] { items.first?.optionLabels ?? [] }
+    var multi: Bool { items.first?.multi ?? false }
+
+    init?(_ value: JSONValue) {
+        let rawItems = value["questions"].array
+        if !rawItems.isEmpty {
+            guard rawItems.count >= 2, rawItems.count <= 6 else { return nil }
+            var built: [AndyChoiceItem] = []
+            var seen = Set<String>()
+            for (index, raw) in rawItems.enumerated() {
+                guard let item = AndyChoiceItem(raw, fallbackID: "q\(index + 1)"), !seen.contains(item.id) else { return nil }
+                seen.insert(item.id)
+                built.append(item)
+            }
+            self.title = value["title"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.items = built
+            return
+        }
+        guard let single = AndyChoiceItem(value, fallbackID: "q1") else { return nil }
+        self.title = value["title"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.items = [single]
+    }
+
+    /// Formats selected answers for sending back as one clear owner reply.
+    func formattedAnswer(_ selections: [String: Set<String>]) -> String {
+        guard isMultiPart else {
+            guard let item = items.first, let chosen = selections[item.id] else { return "" }
+            return item.optionLabels.filter(chosen.contains).joined(separator: ", ")
+        }
+        return items.enumerated().compactMap { index, item in
+            guard let chosen = selections[item.id] else { return nil }
+            let picked = item.optionLabels.filter(chosen.contains)
+            guard !picked.isEmpty else { return nil }
+            return "\(index + 1). \(item.question): \(picked.joined(separator: ", "))"
+        }
+        .joined(separator: "\n")
+    }
+
+    /// The options an answer names for a single-question card.
+    func picked(in answer: String) -> [String] {
+        items.first?.picked(in: answer) ?? []
+    }
+
+    /// The options an answer names for each question in a multi-part card.
+    func pickedByItem(in answer: String) -> [String: [String]] {
+        if !isMultiPart, let first = items.first {
+            return [first.id: first.picked(in: answer)]
+        }
+        var result: [String: [String]] = [:]
+        let lines = answer.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        for (index, item) in items.enumerated() {
+            let prefix = "\(index + 1). \(item.question): "
+            if let line = lines.first(where: { $0.hasPrefix(prefix) }) {
+                result[item.id] = item.picked(in: String(line.dropFirst(prefix.count)))
+            } else if let line = lines.first(where: { $0.hasPrefix(item.question + ": ") }) {
+                result[item.id] = item.picked(in: String(line.dropFirst(item.question.count + 2)))
+            }
+        }
+        return result
     }
 }
 
@@ -126,6 +377,7 @@ enum AndyBlock: Equatable {
     case chart(AndyChart)
     case stats([AndyStat])
     case choice(AndyChoice)
+    case gadget(AndyGadget)
     case people([AndyPeopleRow])
     case next([String])
     /// Words for a player, sent only when the owner taps.
@@ -137,7 +389,7 @@ enum AndyBlock: Equatable {
     /// Something still arriving that would look broken half finished.
     case pending(String)
 
-    static let nativeFences: Set<String> = ["chart", "stats", "ask", "widget", "people", "next", "message", "thread", "report"]
+    static let nativeFences: Set<String> = ["chart", "stats", "ask", "gadget", "widget", "people", "next", "message", "thread", "report"]
 }
 
 /// Work done once for each piece of text that will not change.
@@ -162,7 +414,7 @@ final class AndyMemo<Value>: @unchecked Sendable {
 /// Turns a reply into blocks the phone can draw. Works line by line, so a
 /// reply that is still streaming never flickers between shapes.
 enum AndyBlockParser {
-    private static let finished = AndyMemo<[AndyBlock]>(limit: 400)
+    private static let finished = AndyMemo<[AndyBlock]>(limit: 800)
 
     /// A finished reply is read once, however often it is redrawn.
     static func parse(_ text: String, streaming: Bool = false) -> [AndyBlock] {
@@ -301,6 +553,8 @@ enum AndyBlockParser {
             if let offer = AndyThreadOffer(value) { return .thread(offer) }
         case "report":
             if let report = AndyThreadReport(value) { return .report(report) }
+        case "gadget":
+            if let gadget = AndyGadget(value) { return .gadget(gadget) }
         case "widget":
             if let id = nonempty(value["id"]) { return .widget(id) }
         default:
@@ -378,8 +632,9 @@ enum AndyText {
         AndyBlockParser.parse(text).compactMap { block -> String? in
             switch block {
             case .paragraph(let text), .heading(_, let text), .item(_, let text, _), .quote(let text): return bare(text)
-            case .choice(let choice): return choice.question
+            case .choice(let choice): return choice.isMultiPart ? ([choice.headline] + choice.items.map(\.question)).filter { !$0.isEmpty }.joined(separator: " ") : choice.question
             case .thread(let offer): return offer.title
+            case .gadget(let gadget): return gadget.title.isEmpty ? gadget.controls.map(\.label).joined(separator: ", ") : gadget.title
             case .report(let report): return report.title + ": " + report.line
             default: return nil
             }
@@ -395,6 +650,11 @@ enum AndyText {
             switch block {
             case .paragraph(let text), .heading(_, let text), .item(_, let text, _), .quote(let text): return bare(text)
             case .choice(let choice):
+                if choice.isMultiPart {
+                    return choice.items.map { item in
+                        item.question + " " + item.optionLabels.dropLast().joined(separator: ", ") + " or " + (item.optionLabels.last ?? "") + "?"
+                    }.joined(separator: " ")
+                }
                 return choice.question + " " + choice.options.dropLast().joined(separator: ", ") + " or " + (choice.options.last ?? "") + "?"
             default: return nil
             }

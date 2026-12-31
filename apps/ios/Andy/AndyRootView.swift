@@ -167,7 +167,7 @@ struct AndyRootView: View {
             Group {
                 switch panel {
                 case .activity: AndyActivityView()
-                case .settings: AndySettingsView()
+                case .settings: AndySettingsView(startWithUsage: store.openUsageOnSettings)
                 case .review: AndyReviewSheet()
                 default: AndyAlertsSheet()
                 }
@@ -202,10 +202,29 @@ struct AndyRootView: View {
             Task { await voice.start(with: store) }
         case .compose: store.goHome(compose: true)
         case .desktop: store.panel = .desktop
-        case .thread(let id):
+        case .activity: store.panel = .activity
+        case .alerts: store.panel = .alerts
+        case .settings:
+            store.openUsageOnSettings = false
+            store.panel = .settings
+        case .usage:
+            store.openUsageOnSettings = true
+            store.panel = .settings
+        case .smoke:
+            store.panel = .activity
+        case .approval(let id):
+            Task {
+                if !store.runs.contains(where: { $0.approval?.id == id }) { await store.refreshRuns() }
+                if let run = store.runs.first(where: { $0.approval?.id == id }) {
+                    store.openRun(run)
+                } else {
+                    store.panel = .activity
+                }
+            }
+        case .thread(let id, let messageID):
             Task {
                 if !store.threads.contains(where: { $0.id == id }) { await store.refreshAll() }
-                store.openThread(id)
+                store.openThread(id, reaching: messageID)
             }
         }
     }
