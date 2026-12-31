@@ -72,6 +72,7 @@ struct AndyModelPicker: View {
                 .background(AndyTheme.surface, in: Capsule())
                 .padding(.vertical, 14)
                 if needle.isEmpty {
+                    if let plans = store.planState { Text(plans).font(.footnote).foregroundStyle(AndyTheme.muted).padding(.bottom, 8) }
                     row("Automatic", value: nil, detail: "Andy picks")
                     if !favourites.isEmpty {
                         heading("Most used")

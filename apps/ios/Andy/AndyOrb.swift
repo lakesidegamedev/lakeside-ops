@@ -23,23 +23,18 @@ enum AndyShaders {
 
     fragment float4 andyVeil(float4 pos [[position]], constant U &u [[buffer(0)]]) {
         float x = pos.x / u.R.x, y = pos.y / u.R.y, s = u.flow;
-        float2 w = float2(soft(float2(x * 1.1 + s, y * 1.3 - s * 0.5)), soft(float2(x * 1.2 - s * 0.6, y * 1.1 + s) + 5.2));
-        float ridge = 0.80 - 0.20 * u.energy - 0.26 * (w.x - 0.5) - 0.10 * sin(x * 3.0 + s * 2.0);
-        float body = smoothstep(ridge - 0.34, 1.12, y);
-        float seam = exp(-sq((y - ridge - 0.10 + 0.18 * (w.y - 0.5)) / 0.085)) * (0.35 + 0.65 * w.y);
-        float crown = exp(-sq((y + 0.02) / 0.17)) * (0.35 + 0.65 * w.x);
+        // One slow rise from the top to the very bottom, with nothing in it that reads as a line or a band.
+        float drift = soft(float2(x * 0.7 + s, y * 0.6 - s * 0.5)) - 0.5;
+        float rise = clamp(y + 0.16 * drift, 0.0, 1.0);
+        float wash = rise * rise * (3.0 - 2.0 * rise) * (1.0 + 0.10 * u.energy);
         float3 K = float3(u.red, u.green, u.blue);
-        float3 blue = K * 0.42, violet = K * 0.40 + float3(0.06, 0.012, 0.010), ice = mix(K, float3(0.62, 0.66, 0.64), 0.45);
-        float3 amber = float3(0.42, 0.29, 0.21), rose = float3(0.30, 0.20, 0.20);
-        float3 c = mix(blue, violet, smoothstep(0.34, 0.70, w.x));
-        c = mix(c, mix(rose, amber, smoothstep(0.3, 0.7, w.x)), u.warm * 0.8);
-        float3 l = mix(ice, float3(1.0, 0.72, 0.45), u.warm * 0.8);
-        float3 night = float3(0.018, 0.019, 0.024) + c * body * (0.60 + 0.30 * u.energy) + l * seam * (0.055 + 0.07 * u.energy) + c * crown * 0.22;
-        float3 paper = float3(0.970, 0.971, 0.975);
-        float3 tint = mix(mix(float3(0.80) + K * 0.205, float3(0.835, 0.82, 0.83) + K * 0.165, smoothstep(0.34, 0.70, w.x)), float3(0.945, 0.905, 0.870), u.warm * 0.8);
-        float3 day = mix(paper, tint, clamp(body * 0.95 + crown * 0.35, 0.0, 1.0)) + seam * 0.06;
-        float3 col = mix(day, night, u.dark);
-        col += (hash(pos.xy + fract(u.t)) - 0.5) / 110.0;
+        float3 c = mix(K * 0.42, float3(0.34, 0.25, 0.20), u.warm * 0.8);
+        float3 night = float3(0.027, 0.031, 0.047) + c * wash * 0.36;
+        float3 paper = float3(0.969, 0.973, 0.980);
+        float3 tint = mix(float3(0.80) + K * 0.205, float3(0.945, 0.905, 0.870), u.warm * 0.8);
+        float3 col = mix(mix(paper, tint, clamp(wash * 0.85, 0.0, 1.0)), night, u.dark);
+        // Too small to see. It only keeps the slow rise from breaking into steps.
+        col += (hash(pos.xy) - 0.5) / 255.0;
         return float4(col, 1.0);
     }
 
@@ -75,8 +70,6 @@ enum AndyShaders {
         float under = pow(max(0.0, dot(n, normalize(float3(0.35, 0.86, 0.30)))), 7.0);
         c += key * 0.34 + bloom * 0.17 + under * A * 0.30;
         c += (A * 0.26 + C * 0.30) * pulse * (0.25 + 0.75 * z);
-        // A whisper of film grain.
-        c += (hash(floor(pos.xy / max(1.0, side / 320.0)) + floor(fract(u.t * 0.02) * 600.0) * 1.37) - 0.5) * (0.018 + 0.055 * sqrt(clamp(c.g, 0.0, 1.0)));
         float ha = exp(-max(0.0, r - 1.0) * (4.2 - 1.7 * u.energy)) * (1.0 - mask) * (1.0 - smoothstep(1.0, 1.42, length(p))) * (0.15 + 0.30 * u.energy + 0.55 * pulse) * mix(0.55, 1.0, u.dark);
         float3 hc = mix(mix(K * 0.62 + 0.25, K * 0.62 + float3(0.41, 0.47, 0.54), u.energy), amber, u.warm);
         return float4(clamp(c, 0.0, 1.0) * mask + hc * ha, clamp(mask + ha, 0.0, 1.0));

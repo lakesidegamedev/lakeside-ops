@@ -62,7 +62,45 @@ struct AndyRoute: Equatable {
 /// The model behind each effort step.
 struct AndyEffortLevel: Equatable {
     let level: AndyEffort
+    /// Who would do it right now.
     let model: String
+    /// Everyone who may, first choice first. Which one it is depends on what is left of each plan.
+    var models: [String] = []
+
+    var shown: [String] { models.count > 1 ? models : [model] }
+}
+
+/// The models that share a level, fading from one to the next. Every row turns over together.
+struct AndyModelTurns: View {
+    let models: [String]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let hold = 2.4
+
+    var body: some View {
+        if models.count < 2 || reduceMotion || AndyMotion.frozen {
+            label(models.first ?? "")
+        } else {
+            TimelineView(.periodic(from: Date(timeIntervalSinceReferenceDate: 0), by: Self.hold)) { context in
+                let turn = Int((context.date.timeIntervalSinceReferenceDate / Self.hold).rounded()) % models.count
+                ZStack(alignment: .trailing) {
+                    ForEach(Array(models.enumerated()), id: \.offset) { index, model in
+                        label(model).opacity(index == turn ? 1 : 0)
+                    }
+                }
+                .animation(.easeInOut(duration: 0.7), value: turn)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(models.map(AndyFormat.modelName).joined(separator: " or "))
+        }
+    }
+
+    private func label(_ model: String) -> some View {
+        HStack(spacing: 13) {
+            Text(AndyFormat.modelName(model)).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1)
+            AndyBrandMark(brand: AndyBrand(model: model), size: 16)
+        }
+    }
 }
 
 /// Where the reel is at a moment: steady while it spins, then a slowing run
@@ -465,9 +503,9 @@ struct AndyEffortSheet: View {
         .sheet(isPresented: $showModels) { AndyModelPicker().environmentObject(store) }
     }
 
-    private func model(_ effort: AndyEffort) -> String? {
+    private func models(_ effort: AndyEffort) -> [String]? {
         guard store.chosenModel == nil else { return nil }
-        return store.effortLevels.first { $0.level == effort }?.model
+        return store.effortLevels.first { $0.level == effort }?.shown
     }
 
     private func row(_ effort: AndyEffort?) -> some View {
@@ -488,10 +526,7 @@ struct AndyEffortSheet: View {
                     Text(effort?.fits ?? "Andy sizes up each message").font(.footnote).foregroundStyle(AndyTheme.muted)
                 }
                 Spacer(minLength: 8)
-                if let name = effort.flatMap(model) {
-                    Text(AndyFormat.modelName(name)).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1)
-                    AndyBrandMark(brand: AndyBrand(model: name), size: 16)
-                }
+                if let names = effort.flatMap(models) { AndyModelTurns(models: names) }
                 if chosen { Image(systemName: "checkmark").font(.footnote.weight(.semibold)) }
             }
             .frame(minHeight: 58)

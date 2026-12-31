@@ -264,7 +264,7 @@ export async function loadModels() {
   if (!store.can.models) return;
   try {
     const value = await api("GET", "/models");
-    store.levels = (value.levels ?? []).map((l) => ({ id: l.id, model: l.model || value.current?.model }));
+    store.levels = (value.levels ?? []).map((l) => ({ id: l.id, model: l.model || value.current?.model, models: l.models ?? [] }));
     store.providers = (value.providers ?? []).map((p) => ({ id: p.slug, name: p.name || p.slug, models: (p.models ?? []).filter((m) => typeof m === "string" && m) })).filter((p) => p.models.length);
     tell("models");
   } catch { /* The picker says so. */ }
@@ -600,7 +600,14 @@ async function change(values, shown) {
   putThread({ ...item, ...shown.thread });
   tell("choice");
   if (item.local) return;
-  try { putThread(await api("PATCH", "/threads/" + item.id, { body: values })); } catch (error) { putThread(before); fail(error); }
+  try {
+    const saved = await api("PATCH", "/threads/" + item.id, { body: values });
+    putThread(saved);
+    // An answer is sized when its message is sent, so say which one a change is for.
+    const choice = "effort" in values ? level(values.effort)?.name ?? "Auto" : "The new model";
+    if (saved.applies === "now") toast("Starting again with your change");
+    else if (saved.applies === "next") toast(choice + " starts with your next message");
+  } catch (error) { putThread(before); fail(error); }
   tell("choice");
 }
 export const setModel = (model) => change({ model }, { options: { model }, thread: { model, provider: null } });

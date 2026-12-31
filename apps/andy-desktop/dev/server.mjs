@@ -38,7 +38,7 @@ const PLAIN = "I checked the current state. Nothing else needs your approval rig
 
 const step = (id, label, state = "done", more = {}) => ({ id, label, state, ...more });
 const person = (id, role, text, minutes, more = {}) => ({ id, role, text, createdAt: ago(minutes), status: "final", names: [], ...more });
-const LEVELS = [["low", "Low", "deepseek-v4-flash"], ["medium", "Medium", "gemini-4-flash"], ["medium_high", "Medium high", "gemini-4-hydrogen"], ["high", "High", "claude-sonnet-5.6"], ["max", "Max", "claude-opus-5.6"]].map(([id, name, model]) => ({ id, name, model, reasoning: id }));
+const LEVELS = [["low", "Low", "deepseek-v4-flash"], ["medium", "Medium", "deepseek-v4-flash"], ["medium_high", "Medium high", "gemini-helium", "claude-sonnet-5.6"], ["high", "High", "gemini-helium", "claude-sonnet-5.6"], ["max", "Max", "claude-opus-5.6", "gemini-4-neon"]].map(([id, name, ...models]) => ({ id, name, model: models[0], models, reasoning: id }));
 const MODELS = { current: { provider: "gemini", model: "gemini-4-hydrogen" }, levels: LEVELS, providers: [
   { slug: "google", name: "Google", models: ["gemini-4-hydrogen", "gemini-4-flash", "gemini-4-pro"] }, { slug: "anthropic", name: "Anthropic", models: ["claude-opus-5.6", "claude-sonnet-5.6", "claude-haiku-5"] },
   { slug: "openai", name: "OpenAI", models: ["gpt-6", "gpt-6-mini"] },

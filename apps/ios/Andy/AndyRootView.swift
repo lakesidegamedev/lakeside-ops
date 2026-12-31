@@ -34,6 +34,7 @@ struct AndyRootView: View {
         .onAppear { reader.follow(store, voice: voice) }
         .environmentObject(desktop)
         .environment(\.andyDrawer, drawer)
+        .environment(\.andyVoiceReader, reader)
         .task {
             // The copy on this phone can already be on screen, with a link waiting.
             follow()
