@@ -886,10 +886,11 @@ final class AndyStore: ObservableObject {
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
-    /// Threads worth one tap from the header: moving, waiting, or this one.
+    /// Chats worth one tap or one swipe from the header.
     func railThreads(current: String) -> [AndyThread] {
-        threads.filter { !$0.archived && ($0.id == current || $0.main || activeRun(in: $0.id) != nil) }
-            .sorted { $0.main != $1.main ? $0.main : $0.title < $1.title }
+        let active = Set(threads.compactMap { activeRun(in: $0.id) == nil ? nil : $0.id })
+        railOrder = AndyRailOrder.ids(threads, current: current, active: active, held: railOrder)
+        return railOrder.compactMap { id in threads.first { $0.id == id } }
     }
 
     func refreshAll() async {
@@ -1562,6 +1563,9 @@ final class AndyStore: ObservableObject {
             && (fixtureMode || run.id.hasPrefix("run_pending_") || choosing.contains(run.id))
     }
 
+    /// Not published: it is worked out while the row is drawn.
+    private var railOrder: [String] = []
+
     func viewID(_ threadID: String) -> String { viewIDs[threadID] ?? threadID }
 
     /// Puts a new conversation on screen the moment it is sent. It has only this
@@ -2073,6 +2077,24 @@ final class AndyStore: ObservableObject {
     }
 
     private static func stepsCard(_ runID: String) -> String { "steps:" + runID }
+
+    private static func reportCard(_ messageID: String) -> String { "report:" + messageID }
+
+    /// Work from a finished thread that has not landed yet, or got stuck on the way.
+    func unfinished(in threadID: String) -> AndyWatch? {
+        watches.filter { $0.threadID == threadID && $0.state != .done && $0.state != .replaced }.max { $0.startedAt < $1.startedAt }
+    }
+
+    /// Puts one line away. It changes nothing about the thread or the work behind it.
+    func putAway(_ report: AndyThreadReport, message: String) {
+        hidden.hide(Self.reportCard(message), report.worked ? .calm : .failed)
+    }
+
+    /// A line put away stays away unless the work behind it runs into trouble.
+    func isAway(_ message: AndyMessage) -> Bool {
+        guard !hidden.isEmpty, message.text.hasPrefix("```report"), hidden.ids.contains(Self.reportCard(message.id)) else { return false }
+        return AndyThreadReport.alone(in: message.text).flatMap { unfinished(in: $0.thread) }?.state != .trouble
+    }
 
     func hides(_ watch: AndyWatch) -> Bool { hidden.hides(watch.id, urgency(of: watch)) }
 

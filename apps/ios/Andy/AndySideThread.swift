@@ -39,8 +39,27 @@ struct AndyThreadReport: Equatable {
         guard let thread = nonempty(value["thread"]), let title = nonempty(value["title"]) else { return nil }
         self.thread = thread
         self.title = title
-        line = value["line"].string
+        line = Self.plain(value["line"].string)
         worked = value["state"].string != "failed"
+    }
+
+    /// "[words](address)" becomes "words". One cut off halfway loses its address too.
+    static func plain(_ line: String) -> String {
+        var out = "", rest = Substring(line)
+        while let open = rest.firstIndex(of: "["), let close = rest[open...].range(of: "](") {
+            out += rest[..<open]
+            out += rest[rest.index(after: open)..<close.lowerBound]
+            guard let end = rest[close.upperBound...].firstIndex(of: ")") else { return out }
+            rest = rest[rest.index(after: end)...]
+        }
+        return out + rest
+    }
+
+    /// The card is the whole message, so putting it away leaves no gap.
+    static func alone(in text: String) -> AndyThreadReport? {
+        guard text.hasPrefix("```report\n"), text.hasSuffix("\n```") else { return nil }
+        let body = text.dropFirst("```report\n".count).dropLast("\n```".count)
+        return (try? JSONDecoder().decode(JSONValue.self, from: Data(body.utf8))).flatMap(AndyThreadReport.init)
     }
 }
 
@@ -206,35 +225,50 @@ struct AndyThreadLive: View {
     }
 }
 
+/// One quiet line for each finished thread. It only shows a tick once nothing is left to land, and a swipe puts the line
+/// away. The thread and whatever Andy still watches for it carry on.
 struct AndyThreadReportCard: View {
     let report: AndyThreadReport
     @EnvironmentObject private var store: AndyStore
+    @Environment(\.andyMessage) private var message
+
+    /// What his work in that thread is still waiting for.
+    private var pending: AndyWatch? { store.unfinished(in: report.thread) }
 
     var body: some View {
+        let pending = self.pending
         Button {
             AndyHaptics.light()
             store.openThread(report.thread)
         } label: {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: report.worked ? "checkmark" : "exclamationmark.triangle")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(report.worked ? AndyTheme.healthy : AndyTheme.warning)
-                    .frame(width: 20, height: 22)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(report.title).font(.callout.weight(.semibold))
-                    if !report.line.isEmpty {
-                        Text(report.line).font(.callout).foregroundStyle(AndyTheme.muted).lineSpacing(2).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 11) {
+                Group {
+                    if let pending {
+                        AndyStateRing(status: pending.state == .trouble ? .failed : pending.state == .ready ? .waiting : .running, size: 14)
+                    } else {
+                        Image(systemName: report.worked ? "checkmark" : "exclamationmark.triangle")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(report.worked ? AndyTheme.healthy : AndyTheme.warning)
                     }
                 }
+                .frame(width: 18)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(report.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                    let line = pending?.title ?? report.line
+                    if !line.isEmpty { Text(line).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(pending == nil ? 2 : 1).multilineTextAlignment(.leading) }
+                }
                 Spacer(minLength: 6)
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(AndyTheme.muted).padding(.top, 5)
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(AndyTheme.muted)
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
-            .andyCard(radius: 22)
         }
         .buttonStyle(AndyPress())
+        .contextMenu {
+            Button("Put away", systemImage: "eye.slash") { store.putAway(report, message: message) }
+        }
+        .modifier(AndyTuck(hide: { [store] in store.putAway(report, message: message) }))
         .accessibilityIdentifier("andy-report-\(report.thread)")
     }
 }
@@ -242,8 +276,8 @@ struct AndyThreadReportCard: View {
 /// Which messages are worth showing.
 enum AndyTranscript {
     /// Words stopped before an answer and then sent again show once.
-    static func shown(_ messages: [AndyMessage]) -> [AndyMessage] {
-        let list = messages.filter { !($0.role == .andy && $0.text.isEmpty) }
+    static func shown(_ messages: [AndyMessage], away: (AndyMessage) -> Bool = { _ in false }) -> [AndyMessage] {
+        let list = messages.filter { !($0.role == .andy && ($0.text.isEmpty || away($0))) }
         var hidden: Set<String> = []
         for (index, message) in list.enumerated() where message.role == .owner {
             guard let next = list[(index + 1)...].firstIndex(where: { $0.role == .owner }), list[next].text == message.text else { continue }

@@ -19,7 +19,7 @@ struct AndyChatView: View {
 
     var body: some View {
         // Worked out once for each redraw. A reply being written redraws this many times a second.
-        let messages = AndyTranscript.shown(store.messages[thread.id] ?? [])
+        let messages = AndyTranscript.shown(store.messages[thread.id] ?? []) { store.isAway($0) }
         let run = self.run
         let next = suggested(messages, run)
         // Placed once for the whole list, not again for every message.
@@ -358,7 +358,7 @@ struct AndyChatView: View {
             }
             .padding(.horizontal, 16)
             waiting
-            rail
+            AndyRail(current: thread.id)
             if let goal = thread.goal, goal.status == .active || goal.status == .paused { AndyGoalBanner(goal: goal).padding(.horizontal, 14) }
         }
         .padding(.top, 2)
@@ -406,46 +406,6 @@ struct AndyChatView: View {
             .buttonStyle(AndyPress())
             .padding(.horizontal, 14)
             .accessibilityIdentifier("andy-chat-approval")
-        }
-    }
-
-    /// Other threads that are doing something, one tap away.
-    @ViewBuilder private var rail: some View {
-        let others = store.railThreads(current: thread.id)
-        if others.count > 1 {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 7) {
-                    ForEach(others) { item in
-                        let on = item.id == thread.id
-                        let state = store.activeRun(in: item.id)?.status
-                        Button {
-                            AndyHaptics.light()
-                            store.openThread(item.id)
-                        } label: {
-                            HStack(spacing: 7) {
-                                Circle().fill(state == .waiting ? AndyTheme.warning : state != nil ? AndyTheme.accent : AndyTheme.border).frame(width: 7, height: 7)
-                                Text(item.title).lineLimit(1)
-                            }
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(on ? AndyTheme.text : AndyTheme.muted)
-                            .padding(.horizontal, 13)
-                            .frame(maxWidth: 190)
-                            .frame(height: 35)
-                            .andyFlat(radius: 18)
-                            .overlay {
-                                if on { Capsule().fill(AndyTheme.text.opacity(0.09)).allowsHitTesting(false) }
-                            }
-                            .overlay {
-                                if on { Capsule().strokeBorder(AndyTheme.text.opacity(0.45), lineWidth: 1).allowsHitTesting(false) }
-                            }
-                        }
-                        .buttonStyle(AndyPress(depth: 0.95))
-                        .accessibilityAddTraits(on ? .isSelected : [])
-                        .accessibilityIdentifier("andy-rail-\(item.id)")
-                    }
-                }
-                .padding(.horizontal, 16)
-            }
         }
     }
 
