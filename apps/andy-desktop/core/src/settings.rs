@@ -19,6 +19,9 @@ pub fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
     })
 }
 
+/// The picture the window opens with. It is large, so it has a file of its own and a small choice never rewrites it.
+const CACHE: &str = "cache";
+
 /// Plain choices and small caches. Nothing secret belongs here.
 pub struct Settings {
     file: PathBuf,
@@ -27,7 +30,10 @@ pub struct Settings {
 
 impl Settings {
     pub fn load(file: PathBuf) -> Self {
-        let values = fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        let mut values: Map<String, Value> = fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        if let Some(cache) = fs::read_to_string(file.with_extension("cache.json")).ok().and_then(|text| serde_json::from_str(&text).ok()) {
+            values.insert(CACHE.into(), cache);
+        }
         Self { file, values: Mutex::new(values) }
     }
     pub fn get(&self, name: &str) -> Value {
@@ -38,8 +44,36 @@ impl Settings {
     }
     pub fn set(&self, name: &str, value: Value) {
         let mut values = self.values.lock().unwrap();
+        if name == CACHE {
+            let file = self.file.with_extension("cache.json");
+            let _ = if value.is_null() { fs::remove_file(file) } else { write_private(&file, &value.to_string()) };
+        }
         if value.is_null() { values.remove(name); } else { values.insert(name.into(), value); }
-        let text = serde_json::to_string(&*values).unwrap_or_default();
-        let _ = write_private(&self.file, &text);
+        if name == CACHE { return; }
+        let rest: std::collections::BTreeMap<&str, &Value> = values.iter().filter(|(key, _)| *key != CACHE).map(|(key, value)| (key.as_str(), value)).collect();
+        let _ = write_private(&self.file, &serde_json::to_string(&rest).unwrap_or_default());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_large_cache_has_its_own_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        // The way it was kept before.
+        fs::write(&file, r#"{"look":"dark","cache":{"old":1}}"#).unwrap();
+        let settings = Settings::load(file.clone());
+        assert_eq!(settings.get("cache"), json!({"old": 1}));
+        settings.set("cache", json!({"new": 2}));
+        settings.set("look", json!("light"));
+        assert!(!fs::read_to_string(&file).unwrap().contains("cache"));
+        let again = Settings::load(file.clone());
+        assert_eq!((again.get("cache"), again.get("look")), (json!({"new": 2}), json!("light")));
+        again.set("cache", Value::Null);
+        assert_eq!(Settings::load(file).get("cache"), Value::Null);
     }
 }

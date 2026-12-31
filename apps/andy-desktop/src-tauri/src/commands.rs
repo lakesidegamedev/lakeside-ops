@@ -11,7 +11,7 @@ use tauri_plugin_opener::OpenerExt;
 type Handler = dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync;
 
 /// Choices the page may keep between visits. Never keys, never addresses.
-const KEPT: &[&str] = &["look", "tone", "voice", "speed", "modelUse", "cache", "sidebar", "pane", "zoom", "previewUrl", "sentNotes"];
+const KEPT: &[&str] = &["look", "tone", "voice", "speed", "modelUse", "cache", "sidebar", "pane", "zoom", "previewUrl", "sentNotes", "putAway"];
 
 #[tauri::command]
 fn boot(state: State<'_, App>) -> Value {
@@ -71,7 +71,7 @@ async fn decide(app: AppHandle, state: State<'_, App>, id: String, choice: Strin
     state.client.respond(&id, &choice, &revision).await
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn keep(state: State<'_, App>, name: String, value: Value) -> Result<()> {
     if !KEPT.contains(&name.as_str()) || value.to_string().len() > 2 * 1024 * 1024 { return Err(Error::refused("That cannot be kept.")); }
     state.settings.set(&name, value);

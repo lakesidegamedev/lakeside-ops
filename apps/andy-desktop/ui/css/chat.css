@@ -42,3 +42,11 @@
 .belt-rows { display: grid; gap: 1px; } .belt-row { display: flex; align-items: center; gap: 13px; padding: 10px 12px; border-radius: 17px; min-height: 46px; } button.belt-row:hover { background: var(--hover); } .belt-row b, .belt-row small { display: block; } .belt-row .icon { color: var(--muted); } .belt-row [data-level] { color: var(--tint); }
 .owner.other { justify-items: start; } .owner.other .bubble { background: var(--raised); } .owner .author { padding: 0 6px; margin-bottom: -4px; }
 .reading { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 14px; text-align: center; } .reading[hidden] { display: none; }
+
+/* Side threads */
+.offer { padding: 16px; display: grid; gap: 12px; } .offer-head { display: flex; align-items: center; gap: 7px; } .offer-words { display: grid; gap: 6px; } .offer-words[hidden] { display: none; } .offer-words p { white-space: pre-wrap; } .offer input, .offer textarea { width: 100%; padding: 10px 13px; border-radius: 14px; background: var(--raised); user-select: text; -webkit-user-select: text; resize: vertical; }
+.side-mark { width: 18px; display: grid; place-items: center; flex: none; color: var(--muted); } .side-mark[data-tone="good"] { color: var(--healthy); } .side-mark[data-tone="warn"] { color: var(--warning); }
+.side-thread { width: 100%; display: flex; align-items: center; gap: 13px; padding: 12px 16px; text-align: left; } .side-thread:hover, .report-open:hover:not(:disabled) { background: var(--hover); }
+.side-thread b, .side-thread small, .report-open b, .report-open small { display: block; } .side-thread .grow, .report-open .grow { min-width: 0; }
+.report-line { display: flex; align-items: center; margin: 0 -10px; } .report-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 11px; padding: 6px 10px; border-radius: 14px; text-align: left; } .report-open b { font-size: .94rem; font-weight: 550; } .report-line > .bare { opacity: 0; transition: opacity .15s; } .report-line:hover > .round, .report-line > .bare:focus-visible { opacity: 1; }
+.watches { display: grid; margin: 0 -10px; }

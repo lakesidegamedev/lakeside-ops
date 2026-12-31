@@ -60,6 +60,25 @@ await check("the background is solid while the window fills the screen", {}, asy
   await p.evaluate(() => { window.asked = null; });
   await p.keyboard.press("F11");
 });
+await check("side threads are cards, and a finished one is a line that can be put away", { side: true }, async (p) => {
+  await open(p, "thr_main");
+  await p.waitForSelector(".offer");
+  assert.equal(await p.locator(".card.code").count(), 0);
+  await p.waitForSelector(".watches .report-open");
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-side.png") });
+  const lines = () => p.evaluate(() => [...document.querySelectorAll(".chat:not(.going) .report-line")].map((n) => n.innerText.replaceAll("\n", " | ")));
+  assert.deepEqual(await lines(), ["Runoff pages | Fixed in the pull request and checked", "Party money | Waiting for the release"]);
+  // Work with a line of its own is not listed a second time.
+  assert.equal(await p.locator(".watches b").innerText(), "Party page speed");
+  await p.hover(".report-line");
+  await p.click('.report-line >> nth=0 >> [aria-label="Put away"]');
+  await p.waitForFunction(() => document.querySelectorAll(".chat:not(.going) .report-line").length === 1);
+  await p.click(".offer .pill >> nth=0");
+  await p.waitForSelector(".side-thread");
+  assert.equal(await p.locator(".offer").count(), 0);
+  await p.click(".side-thread");
+  await p.waitForFunction(() => document.querySelector(".nameplate b").textContent === "Bank lending");
+});
 await check("opening a chat starts at the newest words", { long: 300 }, async (p) => {
   await p.evaluate(() => { window.tops = []; const watch = () => { const s = document.querySelector(".chat:not(.going) .scroller"); if (s?.querySelector(".message")) window.tops.push(s.scrollHeight - s.clientHeight - s.scrollTop); if (window.tops.length < 60) requestAnimationFrame(watch); }; requestAnimationFrame(watch); });
   await open(p, "thr_long");

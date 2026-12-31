@@ -6,11 +6,12 @@ import { chartCard, statsCard } from "./charts.js";
 import { calm, onFrame } from "./motion.js";
 import { face, discordBadge, isPerson, peopleCard, rich } from "./names.js";
 import { copy, openLink, pill, sheet, spinner } from "./parts.js";
-import { chosenOf, closed, inline, isDigit, pace, parse } from "./text.js";
+import { chosenOf, closed, inline, isDigit, pace, parse, Reader } from "./text.js";
+import { reportLine, threadCard } from "./threads.js";
 import { inlineWidget } from "./widgets.js";
 import { keep, messagePlayer, store } from "./store.js";
 
-const PENDING = { chart: "Drawing a chart", stats: "Adding the figures", ask: "One question", widget: "Placing the widget", people: "Looking up the names", next: "Lining up what is next", table: "Laying out a table", message: "Writing the message", image: "Loading an image" };
+const PENDING = { chart: "Drawing a chart", stats: "Adding the figures", ask: "One question", widget: "Placing the widget", people: "Looking up the names", next: "Lining up what is next", table: "Laying out a table", message: "Writing the message", thread: "Setting up a thread", report: "One moment", image: "Loading an image" };
 
 function table({ header, rows }) {
   const numeric = header.map((_, c) => c > 0 && rows.length > 0 && rows.every((r) => !r[c] || (r[c].length <= 14 && [...r[c]].some(isDigit))));
@@ -26,8 +27,8 @@ function table({ header, rows }) {
 }
 
 function code({ code: source, language }) {
-  const button = h("button.link.tiny.muted", { onclick: () => copy(source, button) }, icon("copy", 13), "Copy");
-  return h("div.card.code", null, h("div.code-head", null, h("span.tiny.muted", null, language || "Code"), button), h("pre", null, source));
+  const button = h("button.link.tiny.muted", { onclick: () => copy(words.textContent, button) }, icon("copy", 13), "Copy"), words = h("pre", null, source);
+  return h("div.card.code", null, h("div.code-head", null, h("span.tiny.muted", null, language || "Code"), button), words);
 }
 
 function picture({ alt, url }) {
@@ -127,6 +128,8 @@ function draw(block, soft, options) {
     case "people": return peopleCard(block.rows, options.names ?? []);
     case "message": return playerNote(block, options.names ?? []);
     case "widget": return inlineWidget(block.id);
+    case "thread": return threadCard(block, options.message, options.answer);
+    case "report": return reportLine(block, options.message);
     case "ask": return choice(block, options.choose, options.answer);
     case "pending": return h("div.waiting.foot.muted", null, spinner(13), PENDING[block.kind] ?? "One moment");
     default: return null;
@@ -138,15 +141,28 @@ export class Words {
   constructor() {
     this.node = h("div.words");
     this.parts = [];
+    this.reader = new Reader();
+    this.keys = new WeakMap();
   }
-  show(text, { streaming = false, soft = false, names = [], choose = null, answer = null } = {}) {
-    const blocks = parse(text, streaming).filter((b) => b.type !== "next");
+  key(block) {
+    if (!this.keys.has(block)) this.keys.set(block, JSON.stringify(block));
+    return this.keys.get(block);
+  }
+  show(text, { streaming = false, soft = false, names = [], choose = null, answer = null, message = "" } = {}) {
+    const blocks = (streaming ? this.reader.read(text, true) : parse(text)).filter((b) => b.type !== "next");
+    let offers = 0;
+    for (const block of blocks) if (block.type === "thread") block.index = offers++;
     const seen = new Set(), last = blocks.length - 1, named = names.map((n) => n.name).join("\n");
     const next = blocks.map((block, index) => {
       const fading = soft && index === last, chooser = index === last && block.type === "ask" ? choose : null;
-      const is = JSON.stringify(block) + fading + Boolean(chooser) + named + (block.type === "ask" ? answer : ""), known = this.parts[index];
+      const is = this.key(block) + fading + Boolean(chooser) + named + (block.type === "ask" || block.type === "thread" ? answer : ""), known = this.parts[index];
       if (known?.is === is) return known;
-      return { is, node: draw(block, fading, { names, seen, choose: chooser, answer }) };
+      // Code that grows is added to, so a long listing is not built again for every letter.
+      if (block.type === "code" && known?.code != null && known.language === block.language && block.code.startsWith(known.code)) {
+        known.node.lastChild.append(block.code.slice(known.code.length));
+        return { ...known, is, code: block.code };
+      }
+      return { is, code: block.type === "code" ? block.code : null, language: block.language, node: draw(block, fading, { names, seen, choose: chooser, answer, message }) };
     });
     this.parts = next;
     arrange(this.node, next.map((p) => p.node));
@@ -193,7 +209,7 @@ export class Reply {
     // Never half of a two part character.
     const code = this.text.charCodeAt(end - 1);
     if (code >= 0xd800 && code < 0xdc00) end++;
-    this.words.show(this.text.slice(0, end), { streaming: !done, soft, names: done ? this.options.names : [], choose: done ? this.options.choose : null, answer: this.options.answer });
+    this.words.show(this.text.slice(0, end), { streaming: !done, soft, names: done ? this.options.names : [], choose: done ? this.options.choose : null, answer: this.options.answer, message: this.message.id });
   }
   end() { this.stop?.(); this.stop = null; }
 }

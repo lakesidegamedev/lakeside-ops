@@ -8,8 +8,9 @@ import { copy, pill, plainIcon, sheet, toggle } from "./parts.js";
 import { Reply } from "./reply.js";
 import { StepList, Working } from "./steps.js";
 import { speak } from "./voice.js";
-import { children, draft, fork, isActive, readOnly, messagesOf, on, openThread, runBy, runOf, send, store, thread } from "./store.js";
-import { minutes, parse, stepRows, webLink } from "./text.js";
+import { children, draft, fork, isActive, readOnly, messagesOf, on, openThread, isAway, runBy, runOf, send, store, thread } from "./store.js";
+import { minutes, parse, reportIn, stepRows, webLink } from "./text.js";
+import { watchLines } from "./threads.js";
 
 const NEAR = 1400;
 
@@ -59,7 +60,7 @@ class Row {
     if (run && stepRows(run.progress ?? []).length) parts.push(this.summary(run));
     parts.push(this.reply.node);
     if (message.status === "failed" || message.status === "cancelled") parts.push(h("div.row.ended", null, h("span.foot" + (message.status === "failed" ? ".danger" : ".muted"), null, message.status === "failed" ? "This did not finish." : "Stopped."), latest && !thread(store.selected)?.local && !readOnly(thread(store.selected)) && pill("Carry on", () => send(store.can.commands ? "/continue" : "Carry on."), { quiet: true })));
-    if (message.status !== "streaming" && message.text) parts.push(this.actions(message, latest));
+    if (message.status !== "streaming" && message.text && !reportIn(message)) parts.push(this.actions(message, latest));
     if (run?.approval && run.approval.status !== "pending") parts.push(settledApproval(run.approval));
     arrange(this.node, parts.filter(Boolean));
   }
@@ -146,10 +147,10 @@ export class Chat {
     this.composer.focus();
   }
   listen() {
-    return [on("thread:" + this.id, () => this.draw()), on("words:" + this.id, () => this.flow()), on("threads", () => this.family()), on("typing", (id) => { if (id === this.id) this.next.hide(); })];
+    return [on("thread:" + this.id, () => this.draw()), on("words:" + this.id, () => this.flow()), on("threads", () => this.family()), on("watches", () => this.draw()), on("typing", (id) => { if (id === this.id) this.next.hide(); })];
   }
-  rename(id) { this.offs.forEach((off) => off()); this.id = id; this.next.id = id; this.composer.rename(id); this.offs = this.listen(); this.draw(); }
-  get messages() { return messagesOf(this.id).filter((m) => m.role === "owner" || m.text); }
+  rename(id) { this.offs.forEach((off) => off()); this.id = id; this.watched = null; this.next.id = id; this.composer.rename(id); this.offs = this.listen(); this.draw(); }
+  get messages() { return messagesOf(this.id).filter((m) => m.role === "owner" || (m.text && !isAway(m))); }
 
   /** Only the words of the newest reply changed. */
   flow() {
@@ -188,6 +189,8 @@ export class Chat {
       if (this.approval?.dataset.id !== run.approval.id) { this.approval = approvalCard(run.approval); if (this.opened) fadeIn(this.approval, 24, spring(0.5, 0.2)); }
       wanted.push(this.approval);
     } else this.approval = null;
+    this.watched ??= watchLines(this.id, () => new Set(this.messages.map((m) => reportIn(m)?.thread).filter(Boolean)));
+    if (this.watched.update()) wanted.push(this.watched.node);
     const wrong = this.failure(messages, run);
     if (wrong) wanted.push(h("div.trouble", null, h("p.sub.danger", null, wrong), !thread(this.id)?.local && !readOnly(thread(this.id)) && pill("Try again", () => send(store.can.commands ? "/retry" : messages.at(-1).text), { quiet: true })));
     arrange(this.column, wanted.filter(Boolean));
@@ -211,7 +214,7 @@ export class Chat {
   }
 
   family() {
-    const item = thread(this.id), parent = item && thread(item.parentThreadId), kids = children(this.id).slice(0, 3);
+    const item = thread(this.id), parent = item && thread(item.parentThreadId), kids = children(this.id).filter((k) => !k.card).slice(0, 3);
     const is = [parent?.id, parent?.title, ...kids.map((k) => k.id + k.title)].join("|");
     if (is === this.familyIs) return;
     this.familyIs = is;

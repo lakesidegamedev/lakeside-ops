@@ -34,22 +34,26 @@ export function shimmer(text, active = true) {
 
 // One timer moves every running clock, and only while one is on screen.
 const clocks = new Set();
-let ticking = 0;
+let ticking = 0, beats = 0;
 function beat() {
+  beats++;
   for (const clock of clocks) {
-    if (!clock.node.isConnected) { if (clock.seen) clocks.delete(clock); continue; }
-    clock.seen = true;
+    // A new one may not be on the page yet. One that stays away is gone.
+    if (!clock.node.isConnected) { if (++clock.missed > 3) clocks.delete(clock); continue; }
+    clock.missed = 0;
+    if (beats % clock.every) continue;
     say(clock.node, clock.read());
   }
   if (!clocks.size) { clearInterval(ticking); ticking = 0; }
 }
-export function ticker(read, className = "") {
+/** `every` is how many seconds between looks. "5m ago" needs few. */
+export function ticker(read, className = "", every = 15) {
   const node = h("span.number" + (className ? "." + className : ""), null, read());
-  clocks.add({ node, read, seen: false });
+  clocks.add({ node, read, every, missed: 0 });
   if (!ticking) ticking = setInterval(() => { if (!document.hidden) beat(); }, 1000);
   return node;
 }
-export const elapsed = (since) => ticker(() => minutes((Date.now() - new Date(since)) / 1000), "elapsed");
+export const elapsed = (since) => ticker(() => minutes((Date.now() - new Date(since)) / 1000), "elapsed", 1);
 
 const DRAWN = new Set(["deepseek", "gemini", "claude", "openai", "qwen", "zhipu", "moonshot", "minimax", "mistral", "grok", "meta", "nvidia", "ollama"]);
 /** The maker's own mark in its own colours. */

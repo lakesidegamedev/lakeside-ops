@@ -2,7 +2,7 @@
 // told once per change, however many things moved at the same moment.
 import { call, listen } from "#native";
 import { counted, modelName } from "./models.js";
-import { plain } from "./text.js";
+import { plain, reportIn } from "./text.js";
 
 const ACTIVE = new Set(["queued", "running", "waiting", "stopping"]);
 export const isActive = (run) => ACTIVE.has(run?.status);
@@ -18,7 +18,7 @@ export const level = (id) => LEVELS.find((l) => l.id === id) ?? null;
 
 export const store = {
   boot: null, me: null, can: {}, threads: [], runs: [], messages: new Map(), drafts: new Map(), queued: new Map(),
-  board: null, boardMissing: false, widgets: [], widgetsLoaded: false, refreshing: new Set(), alerts: [], commands: [], providers: [], levels: [],
+  watches: [], board: null, boardMissing: false, widgets: [], widgetsLoaded: false, refreshing: new Set(), alerts: [], commands: [], providers: [], levels: [],
   local: [], selected: null, page: "home", options: { model: null, effort: null, fullAccess: false },
   offline: false, returned: false, error: null, kept: {}, cache: {}, photos: new Map()
 };
@@ -149,14 +149,17 @@ export async function begin() {
   return boot;
 }
 
-let caching = 0;
+let caching = 0, cached = "";
 function remember() {
   clearTimeout(caching);
   caching = setTimeout(() => {
     if (!store.boot?.paired) return;
     const threads = store.threads.filter((t) => !t.local && !t.id.startsWith("thr_pending_")).slice(0, 40);
     const messages = threads.slice(0, 6).map((t) => [t.id, messagesOf(t.id).filter((m) => m.status !== "streaming" && !m.pending).slice(-30)]).filter(([, list]) => list.length);
-    keep("cache", { me: store.me, threads, widgets: store.widgets, levels: store.levels, messages });
+    const next = { me: store.me, threads, widgets: store.widgets, levels: store.levels, messages }, is = JSON.stringify(next);
+    if (is === cached) return;
+    cached = is;
+    keep("cache", next);
   }, 4000);
 }
 
@@ -189,6 +192,7 @@ async function overview(quiet = false) {
     tell("threads", "runs");
     remember();
     loadBoard();
+    loadWatches();
   } catch (error) { if (quiet) throw error; if (error?.status !== 404) fail(error); }
 }
 
@@ -254,7 +258,7 @@ export async function refresh() {
   try {
     // Someone may have shared a chat since the last look.
     if (store.can.people) await overview(true);
-    else { const runs = await api("GET", "/runs", { query: { status: "recent", limit: 50 } }); takeRuns(runs.items ?? []); loadBoard(); }
+    else { const runs = await api("GET", "/runs", { query: { status: "recent", limit: 50 } }); takeRuns(runs.items ?? []); loadBoard(); loadWatches(); }
   } catch { if (guest()) loadBoard(); return; }
   loadAlerts();
 }
@@ -270,6 +274,7 @@ export async function loadModels() {
   } catch { /* The picker says so. */ }
 }
 
+const whole = new Set();
 export async function loadMessages(id) {
   if (thread(id)?.local || id.startsWith("thr_pending_")) return;
   try {
@@ -277,11 +282,15 @@ export async function loadMessages(id) {
     while (all.length < 300) {
       const page = await api("GET", `/threads/${id}/messages`, { query: { limit: all.length ? 100 : 40, before } });
       const items = page.items ?? [];
+      // Everything before the newest page was read when this chat was first opened.
+      const known = all.length ? null : messagesOf(id), from = known?.length && items.length ? known.findIndex((m) => m.id === items[0].id) : -1;
+      if (from > 0 && whole.has(id)) { all = [...known.slice(0, from), ...items]; break; }
       all = [...items, ...all];
       if (!before && !messagesOf(id).length) { store.messages.set(id, all); tell("thread:" + id); }
       before = page.nextCursor;
       if (!before || !items.length) break;
     }
+    whole.add(id);
     const mine = messagesOf(id).filter((m) => (m.status === "streaming" || m.pending) && !all.some((o) => o.id === m.id));
     store.messages.set(id, [...all, ...mine]);
     tell("thread:" + id);
@@ -413,6 +422,7 @@ function onEvent(id, name, data) {
       run.status = "done"; run.error = null; done();
       if (data.messageId) run.resultMessageId = data.messageId;
       if (store.can.dashboard) loadWidgets();
+      loadWatches();
       shout("finished", { threadId, title: thread(threadId)?.title || "Andy", body: thread(threadId)?.preview || "Andy is done." });
       release(threadId); remember();
       break;
@@ -561,7 +571,7 @@ export async function command(text, to = store.selected) {
     if (value.message) putMessage(target, value.message);
     if (value.run) { putRun(value.run); if (isActive(value.run)) follow(value.run); }
     if (value.action === "open_desktop") shout("open-pane", "screen");
-    if (value.action === "reload_messages") { store.messages.set(target, []); loadMessages(target); }
+    if (value.action === "reload_messages") { whole.delete(target); store.messages.set(target, []); loadMessages(target); }
   } catch (error) { fail(error); }
 }
 
@@ -657,6 +667,36 @@ export async function loadBoard() {
 export const boardThread = (id) => api("GET", `/board/threads/${id}`);
 export async function startShared(body) { const made = await api("POST", "/board/threads", { body }); loadBoard(); return made; }
 
+// Side threads and what Andy still watches ----------------------------------------------------------------
+
+export const sideThread = (card) => store.threads.find((t) => t.card === card && !t.archived) ?? null;
+export async function startSideThread(card, { title, goal, effort, named }) {
+  const value = await api("POST", `/threads/${store.selected}/cards`, { body: { card, title, goal, named, ...(effort ? { effort } : {}) } });
+  if (value.thread) putThread(value.thread);
+  if (value.run) { putRun(value.run); if (isActive(value.run)) follow(value.run); }
+}
+const going = (watch) => watch.state !== "done" && watch.state !== "replaced";
+/** What the work in a thread is still waiting for. */
+export const unfinished = (id) => store.watches.filter((w) => w.threadId === id && going(w)).sort((a, b) => new Date(b.startedAt) - new Date(a.startedAt))[0] ?? null;
+export const watchesFor = (id) => store.watches.filter((w) => (w.threadId === id || w.parentThreadId === id) && going(w));
+export async function loadWatches() {
+  if (!store.can.watches) return;
+  try {
+    const items = (await api("GET", "/watches")).items ?? [];
+    if (JSON.stringify(items) !== JSON.stringify(store.watches)) { store.watches = items; tell("watches"); }
+  } catch { /* The next look brings them. */ }
+}
+/** Puts one finished line away. The thread and the work behind it carry on, and trouble brings the line back. */
+export function putAway(message) {
+  keep("putAway", [...(store.kept.putAway ?? []).filter((id) => id !== message), message].slice(-300));
+  tell("watches");
+}
+export const isAway = (message) => {
+  if (!store.kept.putAway?.includes(message.id)) return false;
+  const report = reportIn(message);
+  return Boolean(report) && unfinished(report.thread)?.state !== "trouble";
+};
+
 const clearing = new Set();
 export async function loadAlerts() {
   if (store.me?.alerts?.enabled === false || !store.can.alerts) return;
@@ -681,8 +721,10 @@ export async function loadWidgets() {
     // A move that is not saved yet wins over the server's older order.
     if (ordering) return;
     for (const widget of items) if (store.widgets.find((w) => w.id === widget.id)?.updatedAt !== widget.updatedAt) store.refreshing.delete(widget.id);
+    const same = store.widgetsLoaded && JSON.stringify(items) === JSON.stringify(store.widgets);
     store.widgets = items;
     store.widgetsLoaded = true;
+    if (same) return;
     tell("widgets");
     remember();
   } catch (error) { if (!store.widgetsLoaded) fail(error); }

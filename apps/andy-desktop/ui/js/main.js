@@ -28,7 +28,7 @@ root.classList.toggle("on-glass", Boolean(boot.glass));
 applyLook();
 applyZoom();
 
-const veil = new Light("veil", { scale: 0.34, fps: 30, className: "veil" });
+const veil = new Light("veil", { scale: 0.34, fps: 20, className: "veil" });
 const page = h("div.page"), stage = h("main.stage", null, page), pane = workPane();
 const mac = boot.platform === "macos";
 const controls = !mac && h("div.window-controls", null, [["minimize", "minus", "Minimize"], ["maximize", "stop", "Maximize"], ["close", "x", "Close"]].map(([what, sign, label]) => h("button", { "data-what": what, "aria-label": label, title: label, onclick: () => call("window_do", { what }) }, icon(sign, what === "maximize" ? 11 : 15, what === "maximize" ? 2 : 1.6))));
@@ -64,7 +64,7 @@ function plate() {
   const share = item && store.can.people && canShare(item), who = share ? (item.people ?? []).map((p) => p.id + p.name).join() : null;
   shareButton.hidden = !share;
   if (share && shareButton.dataset.who !== who) { shareButton.dataset.who = who; shareButton.replaceChildren(...[faces(item.id), icon("user-plus", 16), !who && "Share"].filter(Boolean)); }
-  if (!item) return;
+  if (!item) { orb.set({ alive: false, working: false }); return; }
   say(title, item.title || "New conversation");
   swap(status, run ? (run.status === "waiting" ? waitingWords() : doing(run)) : item.local ? `${modelName(item.local.model)}, on this computer` : guestIn(item) ? `${item.from ? `Shared by ${item.from}, ` : ""}${roleName(item.yourRole).toLowerCase()}` : item.model ? modelName(item.model) : "Ready");
   status.classList.toggle("on", Boolean(run) && run.status !== "waiting");
