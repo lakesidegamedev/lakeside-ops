@@ -48,9 +48,9 @@ await check("a 5K ultrawide window keeps the Workboard and the dashboard beside 
   assert.equal(await parts(), "");
   await p.keyboard.press("Control+l");
   await p.setViewportSize({ width: 1280, height: 820 });
-  await pause(500);
+  // A slow machine can take longer than a fixed pause to lay a 5K window out small again.
+  await p.waitForFunction(() => getComputedStyle(document.documentElement).fontSize === "16px", null, { timeout: 10000 });
   assert.equal(await parts(), "");
-  assert.equal(await p.evaluate(() => getComputedStyle(document.documentElement).fontSize), "16px");
 });
 await check("the background is solid while the window fills the screen", {}, async (p) => {
   await p.evaluate(() => { andy.store.boot.glass = true; hear({ type: "window", full: false, max: false }); });
