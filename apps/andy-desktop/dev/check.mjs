@@ -405,6 +405,12 @@ await check("a sound for done, for needing you and for failing, and none for wha
 });
 await check("threads of the main chat sit under it until they are closed", { side: true }, async (p, fake) => {
   const order = () => p.evaluate(() => [...document.querySelectorAll(".side .main-tile, .side .thread")].slice(0, 3).map((n) => [n.dataset.id, Boolean(n.closest(".linked"))].join()));
+  // Finished ones are one line until it is opened.
+  assert.deepEqual((await order()).slice(0, 2), ["thr_main,false", "thr_going,true"]);
+  assert.equal(await p.locator('.side [data-id="thr_done"]').count(), 0);
+  assert.equal(await p.textContent(".main-tile small"), "2 need you, 2 working, 1 waiting on results");
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-folded.png") });
+  await p.click('.side [data-go="Finished"]');
   assert.deepEqual(await order(), ["thr_main,false", "thr_going,true", "thr_done,true"]);
   assert.equal(await p.locator('.side [data-id="thr_done"]').count(), 1);
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-linked.png") });
@@ -415,10 +421,17 @@ await check("threads of the main chat sit under it until they are closed", { sid
   await p.waitForFunction(() => !document.querySelector('.side [data-id="thr_done"]'));
   await p.waitForFunction(() => document.querySelector(".toast")?.textContent.includes("Archived") ?? true);
   assert.equal(fake.seen.filter((s) => s.method === "PATCH" && s.path.endsWith("/threads/thr_done")).length, 1);
+  // The whole group folds under the main chat, and a job that was put away still opens.
+  await p.click('.side [aria-label="Hide the jobs"]');
+  assert.equal(await p.locator(".side .linked").count(), 0);
+  await p.click('.side [aria-label="Show the jobs"]');
+  assert.equal(await p.locator('.side .linked [data-id="thr_going"]').count(), 1);
+  await p.evaluate(() => window.andy.openThread("thr_done"));
+  await p.waitForFunction(() => window.andy.store.selected === "thr_done");
 });
 
 await check("the main chat carries his desk, and a question is answered from there", { side: true }, async (p, fake) => {
-  assert.equal(await p.locator('.side-mine .main-tile').innerText().then((t) => t.replaceAll("\n", " | ")), "Main | 2 need you, 3 working");
+  assert.equal(await p.locator('.side-mine .main-tile').innerText().then((t) => t.replaceAll("\n", " | ")), "Main | 2 need you, 2 working, 1 waiting on results");
   await open(p, "thr_main");
   await p.waitForSelector(".desk");
   assert.ok((await p.locator(".desk-line").innerText()).startsWith("Two things need you, three are working, one finished since"));

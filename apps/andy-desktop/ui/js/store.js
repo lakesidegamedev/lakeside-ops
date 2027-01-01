@@ -322,8 +322,14 @@ export async function loadMessages(id) {
 
 export function goHome(compose = false) { store.selected = null; store.page = "home"; tell("page"); if (compose) shout("compose"); }
 export function goTo(page) { store.selected = null; store.page = page; tell("page"); if (page === "dashboard") loadWidgets(); if (page === "board") loadBoard(); }
+/** A finished job that was put away opens like any other. */
+async function fetchThread(id) {
+  if (!id) return;
+  try { putThread(await api("GET", "/threads/" + id)); } catch (error) { return void fail(error); }
+  if (thread(id)) openThread(id);
+}
 export function openThread(id) {
-  if (!thread(id)) return;
+  if (!thread(id)) return void fetchThread(id);
   store.selected = id;
   store.page = "chat";
   tell("page");

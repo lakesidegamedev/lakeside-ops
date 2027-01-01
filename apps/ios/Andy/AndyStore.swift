@@ -753,8 +753,22 @@ final class AndyStore: ObservableObject {
         }
     }
 
+    /// A finished job that was put away opens like any other.
+    private func fetchThread(_ id: String, reaching messageID: String?) {
+        guard let client, !fixtureMode, !Self.isLocal(id) else { return }
+        Task { [weak self] in
+            guard let value = try? await client.thread(id), let self, let thread = AndyWire.thread(value) else {
+                self?.showToast("That chat could not be opened")
+                return
+            }
+            self.opened.insert(thread.id)
+            self.upsertThread(thread)
+            self.openThread(id, reaching: messageID)
+        }
+    }
+
     func openThread(_ id: String, reaching messageID: String? = nil, fromRail: Bool = false) {
-        guard threads.contains(where: { $0.id == id }) else { return }
+        guard threads.contains(where: { $0.id == id }) else { return fetchThread(id, reaching: messageID) }
         openedFromRail = fromRail
         if let id = selectedThreadID { marks.read(id) }
         marks.read(id)
@@ -2894,7 +2908,7 @@ final class AndyStore: ObservableObject {
             do {
                 let value = try await source.thread(id)
                 guard source === client, let thread = AndyWire.thread(value) else { continue }
-                if thread.archived {
+                if thread.archived, !opened.contains(id), selectedThreadID != id {
                     threads.removeAll { $0.id == id }
                 } else {
                     upsertThread(thread)

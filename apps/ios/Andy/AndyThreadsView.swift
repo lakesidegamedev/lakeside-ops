@@ -12,11 +12,14 @@ struct AndyThreadRow: Identifiable, Equatable {
     var pinned = false
     /// Work that is still going is not closed with one tap.
     var closes = false
+    /// What a job that goes on by itself is waiting for.
+    var rests: String?
 
     var id: String { thread.id }
     /// What its mark shows: the run while there is one, then how the work ended.
     var standing: AndyRunStatus? {
         if let run { return run.status }
+        if rests != nil { return .queued }
         switch thread.job {
         case "working": return .running
         case "waiting": return .waiting
@@ -29,8 +32,10 @@ struct AndyThreadRow: Identifiable, Equatable {
 /// The whole list, sorted and ready to draw.
 struct AndyThreadShelf: Equatable {
     var main: AndyThreadRow?
-    /// Threads of the main chat. They sit under it until they are closed.
+    /// Threads of the main chat that are still going or need something. They sit under it.
     var linked: [AndyThreadRow] = []
+    /// Threads of the main chat that are finished. They are one line until it is opened.
+    var ended: [AndyThreadRow] = []
     var live: [AndyThreadRow] = []
     var earlier: [AndyThreadRow] = []
     /// Only the pages this server has.
@@ -38,15 +43,19 @@ struct AndyThreadShelf: Equatable {
     /// What waits for an answer and what is going on, for the main chat's tile.
     var needs = 0
     var working = 0
+    var resting = 0
     var paged: Bool { tabs.count > 1 }
 
     @MainActor
     static func build(from store: AndyStore) -> AndyThreadShelf {
+        var rests: [String: String] = [:]
         var shelf = AndyThreadShelf(tabs: [.chats] + (store.capabilities.board ? [.board] : []) + (store.capabilities.dashboard ? [.dashboard] : []))
         if store.capabilities.desk {
             let desk = store.deskNow
             shelf.needs = desk.needs.count
-            shelf.working = desk.working.count
+            shelf.working = desk.working.filter { $0.state == .working }.count
+            shelf.resting = desk.working.count - shelf.working
+            for job in desk.working where job.state == .resting { rests[job.threadID] = job.line }
         }
         var active: [String: AndyRun] = [:]
         for run in store.runs where run.status.isActive && active[run.threadID] == nil { active[run.threadID] = run }
@@ -58,8 +67,10 @@ struct AndyThreadShelf: Equatable {
                 if shelf.main == nil { shelf.main = row }
             } else if let mainID, thread.parentThreadID == mainID, !store.pins.contains(thread.id) {
                 row.ago = AndyFormat.relative(thread.updatedAt)
-                row.closes = run == nil && store.unfinished(in: thread.id) == nil
-                shelf.linked.append(row)
+                row.rests = run == nil ? rests[thread.id] : nil
+                row.closes = run == nil && row.rests == nil && store.unfinished(in: thread.id) == nil
+                // A problem or a question is not finished, however long ago it stopped.
+                if row.closes, row.standing == nil { shelf.ended.append(row) } else { shelf.linked.append(row) }
             } else if run != nil {
                 row.desktop = store.usesDesktop(thread.id)
                 shelf.live.append(row)
@@ -71,6 +82,7 @@ struct AndyThreadShelf: Equatable {
             }
         }
         shelf.linked.sort { ($0.run == nil ? 1 : 0, $1.thread.updatedAt) < ($1.run == nil ? 1 : 0, $0.thread.updatedAt) }
+        shelf.ended.sort { $0.thread.updatedAt > $1.thread.updatedAt }
         shelf.live.sort { rank($0) < rank($1) }
         shelf.earlier.sort { $0.thread.updatedAt > $1.thread.updatedAt }
         // Pinned ones come first, in the order the pins keep.
@@ -384,6 +396,10 @@ private struct AndyChatsPage: View, Equatable {
     let watched: Bool
     let search: AndySearch
     let store: AndyStore
+    @AppStorage("andy-jobs-folded") private var folded = false
+    @State private var showsEnded = false
+
+    private var under: Int { shelf.linked.count + shelf.ended.count }
 
     static func == (left: AndyChatsPage, right: AndyChatsPage) -> Bool {
         left.shelf == right.shelf && left.query == right.query && left.watched == right.watched
@@ -401,12 +417,18 @@ private struct AndyChatsPage: View, Equatable {
             if query.isEmpty, let main = shelf.main {
                 VStack(spacing: 0) {
                     mainRow(main)
-                    ForEach(shelf.linked) { linkedRow($0) }
+                    if !folded {
+                        ForEach(shelf.linked) { linkedRow($0).transition(.opacity) }
+                        if !shelf.ended.isEmpty {
+                            endedLine
+                            if showsEnded { ForEach(shelf.ended) { linkedRow($0).transition(.opacity) } }
+                        }
+                    }
                 }
             }
             cards(matching(shelf.live))
-            list(matching(query.isEmpty ? shelf.earlier : shelf.linked + shelf.earlier))
-            if !query.isEmpty { AndySearchResults(search: search, known: (shelf.live + shelf.linked + shelf.earlier).map(\.thread)) }
+            list(matching(query.isEmpty ? shelf.earlier : shelf.linked + shelf.ended + shelf.earlier))
+            if !query.isEmpty { AndySearchResults(search: search, known: (shelf.live + shelf.linked + shelf.ended + shelf.earlier).map(\.thread)) }
             HStack(spacing: 9) {
                 Button { store.panel = .activity } label: { Label("All work", systemImage: "clock.arrow.circlepath") }
                     .accessibilityIdentifier("andy-open-activity")
@@ -422,7 +444,54 @@ private struct AndyChatsPage: View, Equatable {
         store.openThread(row.id)
     }
 
+    private func fold() {
+        AndyHaptics.light()
+        withAnimation(AndyMotion.settle) { folded.toggle() }
+    }
+
+    /// The finished ones in one line. They put themselves away later.
+    private var endedLine: some View {
+        Button {
+            AndyHaptics.light()
+            withAnimation(AndyMotion.settle) { showsEnded.toggle() }
+        } label: {
+            HStack(spacing: 11) {
+                AndyStateRing(status: nil, size: 16)
+                Text("\(shelf.ended.count) finished").font(.footnote.weight(.medium))
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).rotationEffect(.degrees(showsEnded ? 180 : 0))
+                Spacer(minLength: 8)
+                if shelf.ended.contains(where: \.fresh) { AndyNewDot() }
+            }
+            .foregroundStyle(AndyTheme.muted)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(AndyPress())
+        .padding(.leading, 18)
+        .overlay(alignment: .leading) { Rectangle().fill(AndyTheme.hairline).frame(width: 1.4) }
+        .padding(.leading, 32)
+        .padding(.trailing, 14)
+        .accessibilityValue(showsEnded ? "Shown" : "Hidden")
+        .accessibilityIdentifier("andy-finished")
+    }
+
     private func mainRow(_ row: AndyThreadRow) -> some View {
+        mainTile(row)
+            .overlay(alignment: .trailing) {
+                if under > 0 {
+                    Button { fold() } label: {
+                        Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(AndyTheme.muted)
+                            .rotationEffect(.degrees(folded ? -90 : 0))
+                            .frame(width: 52, height: 64).contentShape(Rectangle())
+                    }
+                    .buttonStyle(AndyPress())
+                    .accessibilityLabel(folded ? "Show the jobs" : "Hide the jobs")
+                    .accessibilityIdentifier("andy-jobs-fold")
+                }
+            }
+    }
+
+    private func mainTile(_ row: AndyThreadRow) -> some View {
         Button { open(row) } label: {
             HStack(spacing: 13) {
                 AndyOrb(
@@ -436,7 +505,8 @@ private struct AndyChatsPage: View, Equatable {
                 Spacer(minLength: 8)
                 if row.fresh { AndyNewDot() }
             }
-            .padding(.horizontal, 14)
+            .padding(.leading, 14)
+            .padding(.trailing, under > 0 ? 52 : 14)
             .frame(minHeight: 82)
             .contentShape(Rectangle())
             .andyCard(radius: 26)
@@ -448,7 +518,8 @@ private struct AndyChatsPage: View, Equatable {
     /// What needs an answer and how much is going on, or else what he is doing right now.
     private func standing(_ row: AndyThreadRow) -> Text {
         let needs = shelf.needs == 0 ? nil : Text("\(shelf.needs) \(shelf.needs == 1 ? "needs" : "need") you").foregroundStyle(AndyTheme.warning).fontWeight(.semibold)
-        let working = shelf.working == 0 ? nil : Text("\(shelf.working) working").foregroundStyle(AndyTheme.muted)
+        let going = [shelf.working == 0 ? nil : "\(shelf.working) working", shelf.resting == 0 ? nil : "\(shelf.resting) waiting on results"].compactMap { $0 }
+        let working = going.isEmpty ? nil : Text(going.joined(separator: ", ")).foregroundStyle(AndyTheme.muted)
         if let needs, let working { return needs + Text(", ").foregroundStyle(AndyTheme.muted) + working }
         if let one = needs ?? working { return one }
         return Text(row.run?.doing ?? (row.thread.preview.isEmpty ? "Ask anything. Long jobs get their own thread." : row.thread.preview)).foregroundStyle(AndyTheme.muted)
@@ -462,7 +533,7 @@ private struct AndyChatsPage: View, Equatable {
                     AndyStateRing(status: row.standing, size: 16)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(row.thread.title.isEmpty ? "New conversation" : row.thread.title).font(.callout.weight(.medium)).lineLimit(1)
-                        Text(row.run?.doing ?? row.thread.preview).font(.footnote).foregroundStyle(row.standing == .waiting ? AndyTheme.warning : AndyTheme.muted).lineLimit(1)
+                        Text(row.run?.doing ?? row.rests ?? row.thread.preview).font(.footnote).foregroundStyle(row.standing == .waiting ? AndyTheme.warning : AndyTheme.muted).lineLimit(1)
                     }
                     Spacer(minLength: 8)
                     if row.fresh { AndyNewDot() }
