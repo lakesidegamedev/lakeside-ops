@@ -465,6 +465,22 @@ final class AndyStoreTests: XCTestCase {
         XCTAssertEqual(links("[Ann Test](https://example.com)"), ["https://example.com"])
     }
 
+    func testTheWordsTheOwnerTypedBecomeTheLink() throws {
+        let value = try JSONValue.parse(#"{"id":"m","role":"owner","text":"","names":[{"kind":"player","id":"p1","name":"Ann Test","as":"ann"}]}"#)
+        let names = try XCTUnwrap(AndyWire.message(value)).names
+        let linked = AndyNaming.linked(AttributedString("ask ann, not Anna"), names)
+        XCTAssertEqual(linked.runs.compactMap { $0.link?.absoluteString }, ["andy-name://player/p1"])
+    }
+
+    func testWhatWasLookedAtGoesWithOneMessageAndGoesStale() {
+        let store = fixtures()
+        store.saw("name card", item: "Ann Test")
+        XCTAssertEqual(store.takeSeen(), ["screen": "name card", "item": "Ann Test"])
+        XCTAssertNil(store.takeSeen())
+        store.saw("alerts", at: Date(timeIntervalSinceNow: -600))
+        XCTAssertNil(store.takeSeen())
+    }
+
     func testPeopleAndNextStepsAreDrawnAndNotReadAloud() {
         let text = "Hi.\n```people\n[{\"who\":[\"Ann Test\"],\"detail\":\"d\",\"value\":\"98%\",\"tone\":\"warn\"}]\n```\n```next\n[\"Do it\"]\n```"
         XCTAssertEqual(AndyBlockParser.parse(text), [.paragraph("Hi."), .people([AndyPeopleRow(who: ["Ann Test"], detail: "d", value: "98%", tone: .warn)]), .next(["Do it"])])

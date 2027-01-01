@@ -17,6 +17,8 @@ struct AndyName: Identifiable, Equatable {
     let kind: Kind
     let key: String
     let name: String
+    /// The words the owner typed for it, where they differ from the name.
+    var typed: String? = nil
     var image: URL? = nil
     var url: URL? = nil
     var color: Color? = nil
@@ -67,6 +69,7 @@ extension AndyWire {
     static func name(_ value: JSONValue) -> AndyName? {
         guard let kind = AndyName.Kind(rawValue: value["kind"].string), let key = nonempty(value["id"]), let name = nonempty(value["name"]) else { return nil }
         var out = AndyName(kind: kind, key: key, name: name)
+        out.typed = nonempty(value["as"])
         out.image = web(value["image"])
         out.url = web(value["url"])
         out.color = color(value["color"])
@@ -164,9 +167,10 @@ enum AndyNaming {
     static func linked(_ value: AttributedString, _ names: [AndyName]) -> AttributedString {
         var out = value
         // Longer names first, so "Illinois Tool Works" is not cut short.
-        for name in names.sorted(by: { $0.name.count > $1.name.count }) {
+        for name in names.sorted(by: { ($0.typed ?? $0.name).count > ($1.typed ?? $1.name).count }) {
+            let words = name.typed ?? name.name
             var from = out.startIndex
-            while from < out.endIndex, let found = out[from...].range(of: name.name) {
+            while from < out.endIndex, let found = out[from...].range(of: words) {
                 from = found.upperBound
                 let before = found.lowerBound > out.startIndex ? out.characters[out.index(beforeCharacter: found.lowerBound)] : " "
                 let after = found.upperBound < out.endIndex ? out.characters[found.upperBound] : " "
@@ -174,7 +178,7 @@ enum AndyNaming {
                 let taken = out[found].runs.contains { $0.link != nil && $0.link?.scheme != "name" }
                 guard !joins(before), !joins(after), !taken else { continue }
                 // A single word is only a name where Andy says so.
-                if !name.name.contains(" "), name.kind != .country, !marked { continue }
+                if !words.contains(" "), name.typed == nil, name.kind != .country, !marked { continue }
                 out[found].link = name.link
             }
         }

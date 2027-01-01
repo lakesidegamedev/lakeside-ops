@@ -1700,6 +1700,7 @@ final class AndyStore: ObservableObject {
             }
             item.threadID = threadID
         }
+        item.context = takeSeen()
         lastError = nil
         if !voice, item.newChat == nil, outbox.holds(item.threadID) {
             // Earlier words are still waiting, and these come after them.
@@ -1740,6 +1741,24 @@ final class AndyStore: ObservableObject {
         refreshThreadSummary(item.threadID)
     }
 
+    // MARK: - What he is looking at
+
+    /// The last card or panel opened. It goes with the next message, if that comes soon.
+    private var seen: (context: [String: String], at: Date)?
+
+    func saw(_ screen: String, item: String? = nil, at: Date = Date()) {
+        var context = ["screen": screen]
+        context["item"] = item
+        seen = (context, at)
+    }
+
+    /// Used once, and dropped after three minutes.
+    func takeSeen(now: Date = Date()) -> [String: String]? {
+        defer { seen = nil }
+        guard let seen, now.timeIntervalSince(seen.at) < 180 else { return nil }
+        return seen.context
+    }
+
     // MARK: - Waiting messages
 
     private enum Delivery { case sent, waiting, unreachable, refused }
@@ -1770,7 +1789,7 @@ final class AndyStore: ObservableObject {
                 item.newChat = nil
             }
             let response = try await activeClient.sendMessage(
-                threadID: item.threadID, text: item.text, attachments: item.attachments, voice: !waits, key: item.id)
+                threadID: item.threadID, text: item.text, attachments: item.attachments, voice: !waits, context: item.context, key: item.id)
             guard activeClient === client else { return .refused }
             guard let owner = AndyWire.message(response["message"]), let run = AndyWire.run(response["run"]) else {
                 giveBack(item)

@@ -52,6 +52,7 @@ struct AndyRootView: View {
             if url.scheme == "andy-name" {
                 guard let name = store.name(at: url) else { return .discarded }
                 AndyHaptics.light()
+                store.saw("name card", item: name.name)
                 AndyPresent.card(name) { [store] question in Task { await store.send(question) } }
                 return .handled
             }
@@ -68,7 +69,8 @@ struct AndyRootView: View {
                 desktop.close()
             }
         }
-        .onChange(of: store.panel) { _, _ in
+        .onChange(of: store.panel) { _, panel in
+            if let panel, [.activity, .alerts, .review, .desktop].contains(panel) { store.saw(panel.rawValue) }
             // The next conversation is drawn first, so the panel leaves without a stutter.
             DispatchQueue.main.async { drawer.go(open: store.panel == .threads) }
         }

@@ -323,13 +323,14 @@ final class AndyAPIClient {
     }
 
     /// The key names this one message. Sending it again with the same key can never make a second one.
-    func sendMessage(threadID: String, text: String, attachments: [String] = [], voice: Bool = false, key: String) async throws -> JSONValue {
+    func sendMessage(threadID: String, text: String, attachments: [String] = [], voice: Bool = false, context: [String: String]? = nil, key: String) async throws -> JSONValue {
         guard let path = AndyAPI.messagesPath(threadID) else {
             throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid conversation.", retryable: false)
         }
         var body: [String: JSONValue] = ["text": .string(text)]
         if !attachments.isEmpty { body["attachments"] = .array(attachments.map { .object(["id": .string($0)]) }) }
         if voice { body["voice"] = .bool(true) }
+        if let context { body["context"] = .object(context.mapValues { .string($0) }) }
         return try await send(
             makeRequest(
                 path: path,

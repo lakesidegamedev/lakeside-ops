@@ -619,7 +619,8 @@ struct AndyMessageRow: View, Equatable {
                     }
                 }
                 if !ownerText.isEmpty {
-                    Text(ownerText)
+                    AndyRichText(AttributedString(ownerText))
+                        .environment(\.andyNames, ownerNames)
                         .font(.body)
                         .lineSpacing(3)
                         .textSelection(.enabled)
@@ -633,6 +634,15 @@ struct AndyMessageRow: View, Equatable {
         .modifier(AndyLaunchUp(on: message.id.hasPrefix("msg_pending_") || message.id.hasPrefix("msg_first_") || message.id.hasPrefix("msg_local_"), at: message.at))
         .accessibilityElement(children: message.waiting ? .contain : .combine)
         .accessibilityLabel("You: \(ownerText)")
+    }
+
+    /// The server has already picked these out of his words, single words included.
+    private var ownerNames: [AndyName] {
+        message.names.map { name in
+            var name = name
+            name.typed = name.typed ?? name.name
+            return name
+        }
     }
 
     /// The owner's words exactly as typed, without the photo links.
