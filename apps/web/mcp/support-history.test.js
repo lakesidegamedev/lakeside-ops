@@ -171,3 +171,13 @@ test("playerHistory lists every ticket of one reporter and no conduct tickets", 
   assert.equal(await h.playerHistory(db, 999), null);
   await assert.rejects(h.playerHistory(db, 44), /no Discord account/);
 });
+
+test("a search asks the embedder for a query, not a stored passage", async () => {
+  const sent = [];
+  const digest = { _id: 7, title: "Seat empty", embedding: [1, 0], embedModel: "m", text: "seat" };
+  const col = { find: () => ({ toArray: async () => [digest] }) };
+  const fetchImpl = async (url, o) => { sent.push(JSON.parse(o.body)); return { ok: true, json: async () => ({ model: "m", embeddings: [[1, 0]] }) }; };
+  const out = await h.searchHistory({ collection: () => col }, { query: "why is the seat empty", mode: "meaning", cfg: { ...cfg, embedUrl: "http://embedder.test" }, fetchImpl });
+  assert.equal(sent[0].input_type, "query");
+  assert.equal(out.results[0].similarity, 1);
+});
