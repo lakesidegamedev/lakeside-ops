@@ -423,6 +423,8 @@ private struct AndyChoiceCard: View {
     @State private var selections: [String: Set<String>] = [:]
     @Environment(\.andyAnswer) private var answer
     @EnvironmentObject private var store: AndyStore
+    /// An answered card is one line until it is opened.
+    @State private var opened = false
 
     private var answeredCount: Int {
         choice.items.filter { !(selections[$0.id]?.isEmpty ?? true) }.count
@@ -433,6 +435,32 @@ private struct AndyChoiceCard: View {
     }
 
     var body: some View {
+        if onChoose == nil, answer != nil, !opened { settled } else { card }
+    }
+
+    /// What was asked and what was said, out of the way of what comes next.
+    private var settled: some View {
+        let picked = answer.map(choice.pickedByItem) ?? [:]
+        let said = choice.items.flatMap { picked[$0.id] ?? [] }.joined(separator: ", ")
+        return Button { withAnimation(AndyMotion.quick) { opened = true } } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                Image(systemName: "checkmark.circle.fill").font(.footnote).foregroundStyle(AndyTheme.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(inline(choice.isMultiPart && !choice.title.isEmpty ? choice.title : choice.headline))
+                        .font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(2).multilineTextAlignment(.leading)
+                    if !said.isEmpty { Text(said).font(.callout.weight(.semibold)).foregroundStyle(AndyTheme.text).lineLimit(2).multilineTextAlignment(.leading) }
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 34)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(AndyPress())
+        .accessibilityHint("Shows all the answers")
+        .accessibilityIdentifier("andy-choice-settled")
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 14) {
             if choice.isMultiPart {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
