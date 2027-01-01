@@ -239,12 +239,13 @@ async function storeEvents(db, events, source) {
   return { inserted };
 }
 
-async function embed(texts, cfg, fetchImpl = globalThis.fetch) {
+// role: "passage" for stored tickets, "query" for a search. The model places the two differently.
+async function embed(texts, cfg, fetchImpl = globalThis.fetch, role = "passage") {
   if (!cfg.embedUrl || !texts.length) return null;
   const res = await fetchImpl(cfg.embedUrl, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ ...(cfg.embedModel ? { model: cfg.embedModel } : {}), input: texts }),
+    body: JSON.stringify({ ...(cfg.embedModel ? { model: cfg.embedModel } : {}), input: texts, input_type: role }),
     signal: AbortSignal.timeout(60000),
   });
   if (!res.ok) throw new Error(`embedder answered ${res.status}`);
@@ -502,7 +503,7 @@ async function searchHistory(db, { query, mode = "both", limit = 10, cfg = confi
     if (!cfg.embedUrl) notes.push("search by meaning is not configured; words only");
     else {
       try {
-        const q = await embed([String(query)], cfg, fetchImpl);
+        const q = await embed([String(query)], cfg, fetchImpl, "query");
         const docs = await col.find({ ...base, embedModel: q.model }, { projection: { _id: 1, embedding: 1 } }).toArray();
         meaning = docs.map((d) => ({ _id: d._id, sim: cosine(q.vectors[0], d.embedding || []) })).sort((a, b) => b.sim - a.sim).slice(0, pool);
         if (!docs.length) notes.push("no ticket has a meaning index for the current embedder yet; words only");
