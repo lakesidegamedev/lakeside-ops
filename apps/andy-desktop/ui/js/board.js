@@ -1,6 +1,6 @@
 // The Workboard: every decision in one place, where each one was shown, who
 // decided it, and the threads shared with other people.
-import { approvalCard, presented } from "./approval.js";
+import { approvalCard, isQuestion, presented } from "./approval.js";
 import { arrange, h, say } from "./dom.js";
 import { icon } from "./icons.js";
 import { fadeIn } from "./motion.js";
@@ -118,13 +118,13 @@ export function board() {
     return keepRow(item.id, JSON.stringify(item), () => {
       const look = presented(item);
       const card = item.canDecide ? approvalCard(item) : h("div.card.approval", null, h("div.foot.warn.medium", null, look.kind), h("h3", null, look.headline), item.summary && h("p.sub.muted", null, item.summary), h("p.foot.muted", null, "Waiting for the owner."));
-      card.append(places(item), talk(item));
+      if (!item.id.startsWith("ask_")) card.append(places(item), talk(item));
       return card;
     });
   }
   function settled(item) {
     return keepRow(item.id, JSON.stringify(item), () => {
-      const by = item.decidedBy, word = item.status === "approved" ? "Approved" : "Rejected";
+      const by = item.decidedBy, word = item.answer ? `\u201c${item.answer}\u201d` : isQuestion(item) ? "Answered" : item.status === "approved" ? "Approved" : "Rejected";
       return h("div.card.decided", null, h("span", { "data-status": item.status }, icon(item.status === "approved" ? "check" : "x", 15, 2.4)),
         h("div.grow", null, h("b.clip", null, presented(item).headline), h("div.foot.muted.row", null, by ? face(by, 18) : null, h("span", null, `${word}${by ? " by " + (by.person === store.board.me ? "you" : by.name) + (by.where === "discord" ? " on Discord" : " in the app") : ""}, `, ticker(() => ago(item.decidedAt)))), places(item)));
     });

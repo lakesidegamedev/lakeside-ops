@@ -8,8 +8,8 @@ import { copy, pill, plainIcon, sheet, toggle } from "./parts.js";
 import { Reply } from "./reply.js";
 import { StepList, Working } from "./steps.js";
 import { speak } from "./voice.js";
-import { children, draft, fork, isActive, readOnly, messagesOf, on, openThread, isAway, runBy, runOf, send, store, thread } from "./store.js";
-import { minutes, parse, reportIn, stepRows, webLink } from "./text.js";
+import { answerCard, children, draft, fork, isActive, readOnly, messagesOf, on, openThread, isAway, runBy, runOf, send, store, thread } from "./store.js";
+import { askerOf, minutes, parse, reportIn, stepRows, webLink } from "./text.js";
 import { Desk } from "./desk.js";
 import { watchLines } from "./threads.js";
 
@@ -55,7 +55,7 @@ class Row {
     this.built = true;
     const time = timeMark(message, before);
     if (message.role === "owner") return void this.node.replaceChildren(...[time, ownerRow(message)].filter(Boolean));
-    const options = { names: message.names ?? [], choose: latest && !readOnly(thread(store.selected)) ? (words) => send(words) : null, answer };
+    const options = { names: message.names ?? [], choose: askerOf(message) ? (words) => answerCard(message, askerOf(message), words) : latest && !readOnly(thread(store.selected)) ? (words) => send(words) : null, answer };
     if (this.reply) this.reply.update(message, options); else this.reply = new Reply(message, options);
     const parts = [time];
     if (run && stepRows(run.progress ?? []).length) parts.push(this.summary(run));

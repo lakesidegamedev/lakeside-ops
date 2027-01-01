@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { answersFor, chosenOf, closed, deskWords, doing, figure, headline, inline, parse, plain, Reader, reportIn, stepParts, stepRows, yesNo } from "../../ui/js/text.js";
+import { answersFor, askerOf, chosenOf, closed, deskWords, doing, figure, headline, inline, parse, plain, Reader, reportIn, stepParts, stepRows, yesNo } from "../../ui/js/text.js";
 import { brand, counted, favourites, modelName } from "../../ui/js/models.js";
 
 const types = (source, streaming) => parse(source, streaming).map((b) => b.type);
@@ -118,4 +118,11 @@ test("the desk is one sentence with the most pressing part first", () => {
 test("a side thread says why, and whether he starts it himself", () => {
   const [card] = parse('```thread\n{"title":"Bank lending","goal":"Find out why.","why":"Loans fell by half.","start":true}\n```');
   assert.deepEqual([card.why, card.start, card.effort], ["Loans fell by half.", true, null]);
+});
+
+test("a question in the main chat knows who asked", () => {
+  const report = "```report\n" + JSON.stringify({ thread: "thr_1", title: "Fix", state: "waiting", line: "Needs you" }) + "\n```", ask = '\n\n```ask\n{"question":"Ship it?","options":["Yes","No"]}\n```';
+  assert.equal(askerOf({ text: report + ask }), "thr_1");
+  assert.equal(askerOf({ text: report }), null);
+  assert.equal(askerOf({ text: "Words" + ask }), null);
 });

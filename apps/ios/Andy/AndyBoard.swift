@@ -29,6 +29,8 @@ struct AndyBoard: Equatable {
 
         var id: String { approval.id }
         var open: Bool { approval.status == .pending }
+        /// From one of the reader's own chats, so it cannot be shared.
+        var own: Bool { id.hasPrefix("ask_") }
     }
 
     struct Shared: Equatable, Identifiable {
@@ -76,7 +78,7 @@ struct AndyBoard: Equatable {
 
     /// "Approved by Morgan on Discord"
     func outcome(_ item: Decision) -> String {
-        let word = item.approval.status == .approved ? "Approved" : "Rejected"
+        let word = !item.approval.answer.isEmpty ? "\u{201C}\(item.approval.answer)\u{201D}" : item.approval.question ? "Answered" : item.approval.status == .approved ? "Approved" : "Rejected"
         guard let by = item.by else { return word }
         return "\(word) by \(by.id == me ? "you" : by.name) \(item.onDiscord ? "on Discord" : "in the app")"
     }
@@ -239,11 +241,13 @@ struct AndyBoardPage: View, Equatable {
                 ForEach(open) { item in
                     VStack(alignment: .leading, spacing: 9) {
                         if item.mine { AndyApprovalCard(approval: item.approval).environmentObject(store) } else { watched(item, board) }
-                        HStack(spacing: 9) {
-                            if board.owner { Button("Who can see it") { opened = .share(item) }.accessibilityIdentifier("andy-board-share") }
-                            Button("Talk about it") { opened = .new(item) }.accessibilityIdentifier("andy-board-talk")
+                        if !item.own {
+                            HStack(spacing: 9) {
+                                if board.owner { Button("Who can see it") { opened = .share(item) }.accessibilityIdentifier("andy-board-share") }
+                                Button("Talk about it") { opened = .new(item) }.accessibilityIdentifier("andy-board-talk")
+                            }
+                            .buttonStyle(AndyPill(solid: false))
                         }
-                        .buttonStyle(AndyPill(solid: false))
                     }
                 }
                 HStack {

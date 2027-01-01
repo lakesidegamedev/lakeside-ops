@@ -724,6 +724,10 @@ struct AndyMessageRow: View, Equatable {
     }
 
     private var choose: ((String) -> Void)? {
+        // A question from a side thread is answered there, however far up it stands. The server takes the card away once it is.
+        if let asker = AndyThreadReport.asker(message.text) {
+            return { [store] answer in Task { await store.answer(message: message, askedIn: asker, with: answer) } }
+        }
         guard latest else { return nil }
         return { [store] answer in Task { await store.send(answer) } }
     }

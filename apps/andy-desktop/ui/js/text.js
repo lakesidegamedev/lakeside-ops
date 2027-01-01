@@ -61,6 +61,13 @@ export function reportIn(message) {
   return blocks.length === 1 && blocks[0].type === "report" ? blocks[0] : null;
 }
 
+/** The side thread behind a question that stands in the main chat. */
+export function askerOf(message) {
+  if (!message?.text?.startsWith("```report\n")) return null;
+  const blocks = parse(message.text);
+  return blocks[0]?.type === "report" && blocks[0].waits && blocks.some((b) => b.type === "ask") ? blocks[0].thread : null;
+}
+
 function native(language, body) {
   let value;
   try { value = JSON.parse(body); } catch { return null; }

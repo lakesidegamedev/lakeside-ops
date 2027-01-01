@@ -769,6 +769,15 @@ export async function answerThere(need, words) {
   // By now his own list knows. If it did not arrive, the question comes back.
   setTimeout(() => { answered.delete(need.id); loadDesk(); }, 4000);
 }
+const answeredCards = new Set();
+/** Answers a side thread's question from its card in the main chat. The same as answering it there or from the list. */
+export async function answerCard(message, threadId, words) {
+  if (answeredCards.has(message.id)) return;
+  answeredCards.add(message.id);
+  // If it did not arrive, the card still stands and can be used again.
+  setTimeout(() => answeredCards.delete(message.id), 20_000);
+  await answerThere(store.desk.needs.find((n) => n.kind !== "approval" && n.threadId === threadId) ?? { id: threadId, threadId }, words);
+}
 /** Takes a question off the list without an answer. It stays in its own conversation. */
 export async function closeNeed(need) {
   store.desk = { ...store.desk, needs: store.desk.needs.filter((n) => n.id !== need.id) };
