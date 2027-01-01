@@ -33,6 +33,8 @@ struct AndyCapabilities: Equatable {
     var threadOrder = false
     /// The main chat knows everything he works on and what waits for an answer.
     var desk = false
+    /// The server can reach this phone while the app is closed.
+    var push = false
 
     static let everything = AndyCapabilities(speech: true, fullAccess: true, attachments: true, steer: true, dashboard: true, playerMessages: true, watches: true, search: true, board: true, commands: true, models: true, desktop: true, goals: true, fork: true)
 }

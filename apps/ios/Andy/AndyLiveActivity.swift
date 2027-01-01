@@ -2,17 +2,22 @@ import ActivityKit
 import SwiftUI
 import UIKit
 
-/// Keeps the Lock Screen in step with Andy's work. The server cannot send Apple
-/// pushes for this app, so it is only current while the app runs. A card that
-/// can no longer be kept current is taken away, and is back when the app is.
+/// Keeps the Lock Screen in step with Andy's work. The app does it while it
+/// runs, and the server after that. A card the server does not know can no
+/// longer be kept current, so it is taken away, and is back when the app is.
 @MainActor
 final class AndyJobs {
     static let shared = AndyJobs()
     private static let believed: TimeInterval = 75
+    /// The server confirms a card well within this time.
+    private static let believedFromServer: TimeInterval = 600
     private var shown: [String: AndyJobState] = [:]
     private var busy = false
     private var again = false
     private var trail: Task<Void, Never>?
+    /// Runs whose card the server keeps current.
+    private var kept: Set<String> = []
+    private var tokens: [String: Task<Void, Never>] = [:]
     private var hold = UIBackgroundTaskIdentifier.invalid
 
     private var live: [Activity<AndyJobAttributes>] {
@@ -51,16 +56,19 @@ final class AndyJobs {
         )
         for activity in current where !cards.contains(where: { $0.runID == activity.attributes.runID }) {
             await activity.end(nil, dismissalPolicy: .immediate)
-            shown[activity.attributes.runID] = nil
+            forget(activity.attributes.runID)
         }
         for card in cards {
             if let activity = current.first(where: { $0.attributes.runID == card.runID }) {
+                if !card.over { handOver(activity, kind: card.state.effectiveKind, store: store) }
                 await refresh(activity, card, store: store, now: now)
             } else if !card.over, UIApplication.shared.applicationState != .background, ActivityAuthorizationInfo().areActivitiesEnabled {
                 let attributes = AndyJobAttributes(runID: card.runID, threadID: card.threadID, startedAt: card.startedAt.timeIntervalSince1970)
                 // It can be refused, for example when too many are showing. The work itself does not depend on it.
-                if (try? Activity<AndyJobAttributes>.request(attributes: attributes, content: content(card.state, now: now), pushType: nil)) != nil {
+                if let made = try? Activity<AndyJobAttributes>.request(
+                    attributes: attributes, content: content(card.state, runID: card.runID, now: now), pushType: store.capabilities.push ? .token : nil) {
                     shown[card.runID] = card.state
+                    handOver(made, kind: card.state.effectiveKind, store: store)
                 }
             }
         }
@@ -71,24 +79,49 @@ final class AndyJobs {
             // Whoever is looking at the answer needs no card about it.
             let watching = UIApplication.shared.applicationState == .active && store.selectedThreadID == card.threadID && store.panel == nil
             await activity.end(ActivityContent(state: card.state, staleDate: nil), dismissalPolicy: watching || AndyJobPlan.goesOn(card, runs: store.runs) ? .immediate : .after(now.addingTimeInterval(15 * 60)))
-            shown[card.runID] = nil
+            forget(card.runID)
             return
         }
         // Without a connection there is no news, and the card has to be allowed to grow old.
         guard !store.offline else { return }
         if let last = shown[card.runID], last.looks(like: card.state), now.timeIntervalSince1970 - last.heardAt < 25 { return }
-        await activity.update(content(card.state, now: now))
+        await activity.update(content(card.state, runID: card.runID, now: now))
         shown[card.runID] = card.state
     }
 
-    private func content(_ state: AndyJobState, now: Date) -> ActivityContent<AndyJobState> {
-        ActivityContent(state: state, staleDate: now.addingTimeInterval(Self.believed), relevanceScore: state.phase == .waiting ? 100 : 50)
+    private func forget(_ runID: String) {
+        shown[runID] = nil
+        kept.remove(runID)
+        tokens.removeValue(forKey: runID)?.cancel()
+    }
+
+    /// Gives the server the address of a card. Apple may change it, so this goes on for as long as the card does.
+    private func handOver(_ activity: Activity<AndyJobAttributes>, kind: AndyJobKind, store: AndyStore) {
+        let runID = activity.attributes.runID
+        guard store.capabilities.push, tokens[runID] == nil else { return }
+        tokens[runID] = Task { [weak self, weak store] in
+            for await data in activity.pushTokenUpdates {
+                let token = AndyPush.hex(data)
+                for wait in [0, 2, 8] where !Task.isCancelled {
+                    if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                    guard let store, !Task.isCancelled else { return }
+                    if await store.keepCard(runID: runID, token: token, kind: kind.rawValue) {
+                        self?.kept.insert(runID)
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    private func content(_ state: AndyJobState, runID: String, now: Date) -> ActivityContent<AndyJobState> {
+        ActivityContent(state: state, staleDate: now.addingTimeInterval(kept.contains(runID) ? Self.believedFromServer : Self.believed), relevanceScore: state.phase == .waiting ? 100 : 50)
     }
 
     func endAll() async {
         trail?.cancel()
         for activity in Activity<AndyJobAttributes>.activities { await activity.end(nil, dismissalPolicy: .immediate) }
-        shown = [:]
+        for runID in Set(shown.keys).union(tokens.keys) { forget(runID) }
     }
 
     /// The phone allows the app a short while after it is left. That is enough to show how many jobs end.
@@ -120,11 +153,11 @@ final class AndyJobs {
         }
     }
 
-    /// Takes away the cards of work that goes on. What ended stays for a while, because that is still true.
+    /// Takes away the cards of work that goes on and that the server does not keep. What ended stays for a while, because that is still true.
     private func leave() async {
-        for activity in live {
+        for activity in live where !kept.contains(activity.attributes.runID) {
             await activity.end(nil, dismissalPolicy: .immediate)
-            shown[activity.attributes.runID] = nil
+            forget(activity.attributes.runID)
         }
     }
 }

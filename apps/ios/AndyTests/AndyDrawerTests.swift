@@ -47,6 +47,10 @@ final class AndyDrawerTests: XCTestCase {
         XCTAssertTrue(AndyThreadShelf.build(from: store).linked.isEmpty)
     }
 
+    func testAPushTokenIsWrittenTheWayAppleReadsIt() {
+        XCTAssertEqual(AndyPush.hex(Data([0, 10, 255])), "000aff")
+    }
+
     func testFinishedJobsFoldIntoOneLineAndOpenOnesStay() {
         let store = AndyStore(fixtures: true)
         var main = AndyThread(id: "thr_home", title: "Main chat", preview: "", updatedAt: Date())

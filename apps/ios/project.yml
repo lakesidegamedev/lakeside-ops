@@ -102,6 +102,7 @@ targets:
             CFBundleURLSchemes: [andy]
         UIBackgroundModes: [audio]
         NSSupportsLiveActivities: true
+        NSSupportsLiveActivitiesFrequentUpdates: true
         NSMicrophoneUsageDescription: Talk with Andy out loud.
         NSSpeechRecognitionUsageDescription: Turn what you say into messages for Andy. This runs on your phone when it can; otherwise Apple processes the audio.
         NSCameraUsageDescription: Show Andy something with your camera.

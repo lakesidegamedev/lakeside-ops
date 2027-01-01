@@ -47,7 +47,7 @@ def api(path, body=None):
 
 
 def ensure_push(bundle):
-    """Ops pushes Keir replies and decisions. Automatic signing only adds
+    """Both apps send notifications. Automatic signing only adds
     aps-environment when the App ID has the capability. Idempotent."""
     record = api("bundleIds?" + urllib.parse.urlencode({"filter[identifier]": bundle}))["data"]
     record = [x for x in record if x["attributes"]["identifier"] == bundle][0]["id"]
@@ -72,7 +72,7 @@ def prepare():
         identifiers = api("bundleIds?" + urllib.parse.urlencode({"filter[identifier]": bundle}))["data"]
         if not identifiers:
             api("bundleIds", {"data": {"type": "bundleIds", "attributes": {"identifier": bundle, "name": name, "platform": "IOS"}}})
-        if scheme == "LakesideOps": ensure_push(bundle)
+        ensure_push(bundle)
         apps = api("apps?" + urllib.parse.urlencode({"filter[bundleId]": bundle}))["data"]
         status.append({"scheme": scheme, "name": name, "bundleId": bundle, "appId": apps[0]["id"] if apps else None,
             "status": "ready-to-build" if apps else "needs-app-record"})

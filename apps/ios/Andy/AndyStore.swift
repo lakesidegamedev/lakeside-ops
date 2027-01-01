@@ -636,6 +636,23 @@ final class AndyStore: ObservableObject {
     }
     #endif
 
+    // MARK: - Push
+
+    func registerPhone(token: String) async -> Bool {
+        guard capabilities.push, let client else { return false }
+        return (try? await client.registerPhone(token: token)) != nil
+    }
+
+    func forgetPhone() async {
+        guard capabilities.push, let client else { return }
+        try? await client.forgetPhone()
+    }
+
+    func keepCard(runID: String, token: String, kind: String) async -> Bool {
+        guard capabilities.push, let client else { return false }
+        return (try? await client.keepCard(runID: runID, token: token, kind: kind)) != nil
+    }
+
     func disconnect() async {
         if !fixtureMode, let client {
             _ = try? await client.revoke()

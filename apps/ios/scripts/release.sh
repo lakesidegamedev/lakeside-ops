@@ -50,9 +50,11 @@ for scheme in "${schemes[@]}"; do
 import os, plistlib
 from pathlib import Path
 group = os.environ['APPLE_DEVELOPMENT_TEAM'] + '.net.lakesidegames.andy.shared'
-Path('build/andy.entitlements').write_bytes(plistlib.dumps({'keychain-access-groups': [group]}))
+Path('build/andy-widgets.entitlements').write_bytes(plistlib.dumps({'keychain-access-groups': [group]}))
+# Only the app itself is sent notifications.
+Path('build/andy.entitlements').write_bytes(plistlib.dumps({'keychain-access-groups': [group], 'aps-environment': 'production'}))
 PY
-    codesign --force --sign - --entitlements build/andy.entitlements --generate-entitlement-der "$app/PlugIns/AndyWidgets.appex"
+    codesign --force --sign - --entitlements build/andy-widgets.entitlements --generate-entitlement-der "$app/PlugIns/AndyWidgets.appex"
     codesign --force --sign - --entitlements build/andy.entitlements --generate-entitlement-der "$app"
   fi
   app_id=$(python3 -c 'import json,sys; print(next(x["appId"] or "" for x in json.load(open("build/release-status.json")) if x["scheme"] == sys.argv[1]))' "$scheme")
@@ -72,7 +74,7 @@ PY
     python3 scripts/private-apple-command.py xcodebuild -exportArchive -archivePath "build/$scheme.xcarchive" \
       -exportOptionsPlist "build/$scheme-$destination.plist" -exportPath "build/$scheme-$destination" "${auth[@]}"
     if [ "$destination" = export ]; then
-      # Signing must keep production push for Lakeside Ops, and the shared
+      # Signing must keep production push for both apps, and the shared
       # keychain group for Andy and his widget.
       ipa=$(find "build/$scheme-export" -name '*.ipa' -print -quit)
       rm -rf build/ipa-check && mkdir -p build/ipa-check && unzip -q "$ipa" -d build/ipa-check
@@ -88,6 +90,9 @@ PY
             *) echo "::error::$(basename "$bundle") lost the shared keychain group" >&2; exit 1 ;;
           esac
         done
+        signed=$(codesign -d --entitlements - --xml build/ipa-check/Payload/Andy.app 2>/dev/null | plutil -extract aps-environment raw -o - - 2>/dev/null || true)
+        if [ "$signed" != production ]; then echo "::error::exported $scheme is missing aps-environment" >&2; exit 1; fi
+        echo "$scheme exported aps-environment: $signed"
       fi
       rm -rf build/ipa-check "build/$scheme-export"
     fi
