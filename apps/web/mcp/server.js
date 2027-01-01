@@ -31,6 +31,7 @@ const { createCompanyStore, registerCompanyTools } = require("./company-tools");
 const { createTrackerStore, registerTrackerTools } = require("./tracker-tools");
 const { registerSupportEvidenceTools } = require("./support-evidence");
 const { registerBoxProjectsTool } = require("./box-projects");
+const { createCodeFiles } = require("./code-files");
 const { summarizeEntry } = require("../ollama-summarize");
 const fs = require("fs");
 const path = require("path");
@@ -61,6 +62,8 @@ function indexFor(source) {
   const devReady = wantDev && require("fs").existsSync(ASK_RAG_DB_DEV);
   return { game: devReady ? DEV_INDEX : null, source: devReady ? "dev" : "prod", fallback: wantDev && !devReady };
 }
+// Exact lookups and file reads come from the game's own files at the branch tip.
+const codeFiles = createCodeFiles({ log: (m) => console.error(m) });
 let _askRetrieve = null;
 function askRetrieve() {
   if (_askRetrieve) return _askRetrieve;
@@ -106,6 +109,7 @@ console.error(`[kanban] ticket status from ${kanbanTicketDb.source || `nowhere (
 const kanbanSourceReaders = require("../kanban-sources").createSourceReaders();
 
 async function main() {
+  codeFiles.refresh();
   const db = await store.getDb(MONGODB_URI);
   await store.ensureIndexes(db);
   await tokens.ensureIndexes(db);
@@ -344,40 +348,37 @@ async function main() {
 
     server.tool(
       "code_exact",
-      "Exact-match lookup in the Ask code index for literal symbols, phrases, and paths named in the question (constants, function names, file names). Cheaper and stricter than code_search; use it when you already know the identifier.",
+      "Exact lookup of names, quoted phrases, on-screen text and file paths in A House Divided, searched in every text file of the game (code, messages/, scripts/, CSS, docs) at the tip of the branch. Case is ignored when the exact case is absent. Each term says found true or false; with complete:true, found:false means the text is not in the game at that revision. Cheaper and stricter than code_search; use it when you already know the words.",
       {
-        question: z.string().describe("Text containing the identifiers, phrases, or paths to match literally"),
+        question: z.string().describe("Names, file paths, or text in quotes. Without any of those the whole question is matched as one phrase"),
         limit: z.number().int().min(1).max(20).optional().default(3),
         maxChars: z.number().int().min(2000).max(60000).optional().default(10000),
         source: z.enum(["dev", "prod"]).optional().default("dev").describe("dev (development branch, default) or prod (main)"),
       },
       async ({ question, limit, maxChars, source }) => {
         if (!canReadAny()) return errorResult("token has no read scope");
-        let r;
-        try { r = askRetrieve(); } catch (e) { return errorResult(`code index unavailable: ${e.message}`); }
-        const idx = indexFor(source);
-        const out = r.searchExact(question, { limit, maxChars, game: idx.game });
-        if (!out) return jsonResult({ index: idx.source, count: 0, files: [], context: "" });
-        return jsonResult({ index: idx.source, ...(idx.fallback ? { note: "dev index not built yet; served from the prod index" } : {}), count: out.count, files: out.files, context: out.context });
+        const out = await codeFiles.exact(question, { source, limit, maxChars });
+        if (!out) return errorResult("the game's files are not available right now; retry in a minute, or use code_search. This is not evidence that the text is missing.");
+        return jsonResult({ index: source, ...out });
       }
     );
 
     server.tool(
       "code_read",
-      "Read one indexed source file from the Ask code index by repository path (the `path` a code_search hit reports), reassembled from its chunks in order. Use after code_search to see the whole file rather than the retrieved slice. Code files only; secrets and key material are never indexed.",
+      "Read one file of A House Divided by repository path (the `path` a code_search or code_exact hit reports; a unique file name also works), from the tip of the branch. Long files come in pages: pass startLine to continue.",
       {
-        path: z.string().describe("Repository-relative path, e.g. src/lib/turn/billLifecycle/configs/us.ts"),
+        path: z.string().describe("Repository-relative path, e.g. src/lib/legislature/billVotingWindow.ts"),
         maxChars: z.number().int().min(2000).max(120000).optional().default(16000),
+        startLine: z.number().int().min(1).optional().default(1).describe("First line to return"),
         source: z.enum(["dev", "prod"]).optional().default("dev").describe("dev (development branch, default) or prod (main)"),
       },
-      async ({ path: filePath, maxChars, source }) => {
+      async ({ path: filePath, maxChars, startLine, source }) => {
         if (!canReadAny()) return errorResult("token has no read scope");
-        let r;
-        try { r = askRetrieve(); } catch (e) { return errorResult(`code index unavailable: ${e.message}`); }
-        const idx = indexFor(source);
-        const out = r.readIndexedFile(filePath, { maxChars, game: idx.game });
-        if (!out) return errorResult(`not in the ${idx.source} index: ${filePath}`);
-        return jsonResult({ index: idx.source, ...(idx.fallback ? { note: "dev index not built yet; served from the prod index" } : {}), path: filePath, count: out.count, files: out.files, context: out.context });
+        const out = await codeFiles.read(filePath, { source, maxChars, startLine });
+        if (!out) return errorResult("the game's files are not available right now; retry in a minute");
+        if (out.several) return errorResult(`several files match ${filePath}: ${out.several.join(", ")}`);
+        if (out.missing) return errorResult(out.binary ? `${filePath} is not a text file` : `no file ${filePath} on ${source === "prod" ? "main" : "development"} at ${out.revision}`);
+        return jsonResult({ index: source, count: 1, files: [out.path], ...out });
       }
     );
 
