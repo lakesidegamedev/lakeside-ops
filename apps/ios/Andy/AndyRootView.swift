@@ -90,7 +90,7 @@ struct AndyRootView: View {
         ZStack {
             if let thread = store.currentThread {
                 AndyChatView(thread: thread).id(store.viewID(thread.id))
-                    .transition(.andyOpen(from: drawer.bloom.anchor(in: drawer.size.height)))
+                    .transition(store.openedFromRail ? .opacity : .andyOpen(from: drawer.bloom.anchor(in: drawer.size.height)))
             } else {
                 AndyHomeView().transition(.andyOpen(from: .center))
             }

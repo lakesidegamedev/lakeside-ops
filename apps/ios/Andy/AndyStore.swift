@@ -708,8 +708,9 @@ final class AndyStore: ObservableObject {
         }
     }
 
-    func openThread(_ id: String, reaching messageID: String? = nil) {
+    func openThread(_ id: String, reaching messageID: String? = nil, fromRail: Bool = false) {
         guard threads.contains(where: { $0.id == id }) else { return }
+        openedFromRail = fromRail
         if let id = selectedThreadID { marks.read(id) }
         marks.read(id)
         fresh = false
@@ -1632,6 +1633,9 @@ final class AndyStore: ObservableObject {
 
     /// Not published: it is worked out while the row is drawn.
     private var railOrder: [String] = []
+    var railWidths: [String: CGFloat] = [:]
+    /// A chat picked from the row fades in, so the row does not zoom with it.
+    private(set) var openedFromRail = false
 
     func viewID(_ threadID: String) -> String { viewIDs[threadID] ?? threadID }
 

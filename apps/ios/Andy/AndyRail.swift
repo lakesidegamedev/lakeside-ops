@@ -44,8 +44,15 @@ struct AndyRail: View {
     @State private var widths: [String: CGFloat] = [:]
     @State private var width: CGFloat = 0
     @State private var opening: Task<Void, Never>?
+    @State private var moving = false
 
     private static let gap: CGFloat = 7
+
+    /// Starts on the open chat, so a rebuilt row does not jump to find it.
+    init(current: String) {
+        self.current = current
+        _middle = State(initialValue: current)
+    }
 
     var body: some View {
         let chats = store.railThreads(current: current)
@@ -61,8 +68,16 @@ struct AndyRail: View {
             .scrollPosition(id: $middle, anchor: .center)
             .scrollTargetBehavior(AndyRailStop(middles: middles(chats)))
             .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { width = $0 }
-            .onAppear { middle = current }
+            .onAppear {
+                // Each conversation draws its own row, so sizes are kept between them.
+                widths = store.railWidths
+                middle = current
+            }
             .onChange(of: middle) { old, now in passed(from: old, to: now) }
+            .modifier(AndyRailMoving { now in
+                moving = now
+                if now { opening?.cancel() } else { settle(on: middle) }
+            })
             .onDisappear { opening?.cancel() }
             .accessibilityIdentifier("andy-rail")
         }
@@ -86,10 +101,18 @@ struct AndyRail: View {
         opening?.cancel()
         guard let now, old != nil, now != current else { return }
         AndyHaptics.tick()
+        if !moving { settle(on: now) }
+    }
+
+    /// Opening a chat redraws the screen, which would drop a finger still on the
+    /// row, so it waits until the row is at rest.
+    private func settle(on now: String?) {
+        opening?.cancel()
+        guard let now, now != current else { return }
         opening = Task { [store] in
             try? await Task.sleep(for: .milliseconds(140))
             guard !Task.isCancelled else { return }
-            store.openThread(now)
+            store.openThread(now, fromRail: true)
         }
     }
 
@@ -99,7 +122,7 @@ struct AndyRail: View {
         return Button {
             AndyHaptics.light()
             opening?.cancel()
-            store.openThread(item.id)
+            store.openThread(item.id, fromRail: true)
         } label: {
             HStack(spacing: 7) {
                 Circle().fill(state == .waiting ? AndyTheme.warning : state != nil ? AndyTheme.accent : AndyTheme.border).frame(width: 7, height: 7)
@@ -119,9 +142,26 @@ struct AndyRail: View {
             }
         }
         .buttonStyle(AndyPress(depth: 0.95))
-        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { widths[item.id] = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: {
+            widths[item.id] = $0
+            store.railWidths[item.id] = $0
+        }
         .id(item.id)
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityIdentifier("andy-rail-\(item.id)")
+    }
+}
+
+/// Says when the row is being dragged or is still gliding. Older phones cannot
+/// tell, and keep the short pause alone.
+private struct AndyRailMoving: ViewModifier {
+    let changed: (Bool) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollPhaseChange { _, phase in changed(phase != .idle) }
+        } else {
+            content
+        }
     }
 }
