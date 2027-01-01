@@ -38,7 +38,7 @@ function needRow(need, leave) {
       : [pill("Answer", () => openThread(need.threadId))];
   const means = (need.choices ?? []).filter((c) => c.detail).map((c) => h("p.foot.muted", null, h("b", null, c.label + ": "), c.detail));
   return h("div.desk-need", { "data-id": need.id }, h("span.side-mark", null, stateRing("waiting", 15)),
-    h("div.grow", null, h("button.desk-name", { onclick: () => review(need) }, need.title), h("p", null, need.text), approval?.summary && h("p.foot.muted", null, approval.summary), means, h("div.row", null, answers), wrong),
+    h("div.grow", null, h("button.desk-name", { onclick: () => review(need) }, need.title), h("p", null, need.text), need.about && h("p.foot.muted", null, need.about), approval?.summary && h("p.foot.muted", null, approval.summary), means, h("div.row", null, answers), wrong),
     need.asked && plainIcon("x", "Take this off the list", () => closeNeed(need), 14));
 }
 

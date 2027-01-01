@@ -14,6 +14,8 @@ struct AndyDesk: Equatable {
         var means: [String: String] = [:]
         /// Names the question as it stands, so one asked later is not taken for it.
         var asked = ""
+        /// What he has to know before answering, in plain words.
+        var about = ""
 
         var yesNo: Bool { options.map { $0.lowercased() } == ["yes", "no"] }
     }
@@ -59,7 +61,7 @@ extension AndyDesk {
         needs = value["needs"].array.compactMap { item in
             guard let id = nonempty(item["id"]), let threadID = nonempty(item["threadId"]), let title = nonempty(item["title"]) else { return nil }
             return Need(id: id, threadID: threadID, title: title, text: item["text"].string, approval: item["kind"].string == "approval", options: item["options"].array.map(\.string).filter { !$0.isEmpty },
-                        means: item["choices"].array.reduce(into: [:]) { if let words = nonempty($1["detail"]) { $0[$1["label"].string] = words } }, asked: item["asked"].string)
+                        means: item["choices"].array.reduce(into: [:]) { if let words = nonempty($1["detail"]) { $0[$1["label"].string] = words } }, asked: item["asked"].string, about: item["about"].string)
         }
         working = value["working"].array.compactMap(Job.init)
         finished = value["finished"].array.compactMap(Job.init)
@@ -71,7 +73,8 @@ extension AndyDesk {
         AndyDesk(
             needs: [Need(id: "thr_brief", threadID: "thr_brief", title: "Old household money", text: "Convert the old currency one for one, or at the rate from the day it changed?", options: ["One for one", "That day's rate", "Show me both"]),
                     Need(id: "thr_pages", threadID: "thr_pages", title: "Party page speed", text: "Merge the faster party page?", options: ["Yes", "No"],
-                         means: ["Yes": "It goes into the next game update.", "No": "The draft stays open."], asked: "msg_pages")],
+                         means: ["Yes": "It goes into the next game update.", "No": "The draft stays open."], asked: "msg_pages",
+                         about: "Party pages take about four seconds to open today. I would pick Yes: it is tested and easy to undo.")],
             working: [
                 Job(threadID: "thr_turn", title: "Turn health check", line: "Checking the worker log", done: 3, total: 5, startedAt: now.addingTimeInterval(-720), state: .working),
                 Job(threadID: "thr_worker_sub", title: "Treasury step review", line: "Waiting for the checks", state: .resting)
@@ -267,6 +270,9 @@ struct AndyDeskLine: View {
                     }
                 }
                 Text(need.text).font(.subheadline).foregroundStyle(AndyTheme.text.opacity(0.86)).fixedSize(horizontal: false, vertical: true)
+                if !need.about.isEmpty {
+                    Text(need.about).font(.footnote).foregroundStyle(AndyTheme.muted).fixedSize(horizontal: false, vertical: true)
+                }
                 if let words = approval?.summary, !words.isEmpty {
                     Text(words).font(.footnote).foregroundStyle(AndyTheme.muted).fixedSize(horizontal: false, vertical: true)
                 }

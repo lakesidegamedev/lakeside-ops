@@ -209,8 +209,7 @@ struct AndyThreadLive: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(thread.title).font(.callout.weight(.semibold)).lineLimit(1)
                     Text(run?.approval.flatMap { $0.status == .pending ? $0.smart.headline : nil } ?? run?.doing ?? thread.preview)
-                        .font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(2).multilineTextAlignment(.leading)
-                        .contentTransition(.opacity)
+                        .font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(run?.status == .waiting ? 2 : 1).multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 8)
                 if run?.status == .waiting {
@@ -227,7 +226,6 @@ struct AndyThreadLive: View {
             .frame(maxWidth: .infinity, minHeight: 62)
             .contentShape(Rectangle())
             .andyCard(radius: 22)
-            .animation(AndyMotion.settle, value: run?.doing)
         }
         .buttonStyle(AndyPress(depth: 0.98, opens: true))
         .accessibilityIdentifier("andy-side-\(thread.id)")
@@ -244,6 +242,9 @@ struct AndyThreadReportCard: View {
     /// What his work in that thread is still waiting for.
     private var pending: AndyWatch? { store.unfinished(in: report.thread) }
 
+    /// He asked something, and it has not been answered since.
+    private var waits: Bool { report.waits && store.threads.first { $0.id == report.thread }?.job == "waiting" }
+
     var body: some View {
         let pending = self.pending
         Button {
@@ -254,8 +255,10 @@ struct AndyThreadReportCard: View {
                 Group {
                     if let pending {
                         AndyStateRing(status: pending.state == .trouble ? .failed : pending.state == .ready ? .waiting : .running, size: 14)
-                    } else if report.waits {
+                    } else if waits {
                         AndyStateRing(status: .waiting, size: 14)
+                    } else if report.waits {
+                        Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 13)).foregroundStyle(AndyTheme.muted)
                     } else {
                         Image(systemName: report.worked ? "checkmark" : "exclamationmark.triangle")
                             .font(.system(size: 13, weight: .semibold))

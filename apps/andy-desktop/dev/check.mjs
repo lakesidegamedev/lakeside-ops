@@ -23,9 +23,10 @@ const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 // PART=2/3 runs every third check, starting at the second, so the parts can run side by side.
 const [part, parts] = (process.env.PART ?? "1/1").split("/").map(Number);
 let failed = 0, turn = 0;
-const mine = () => turn++ % parts === part - 1;
+// ONLY=words runs the checks with those words in their name.
+const mine = (name) => (process.env.ONLY ? name.includes(process.env.ONLY) : turn++ % parts === part - 1);
 async function check(name, options, act) {
-  if (!mine()) return;
+  if (!mine(name)) return;
   const fake = sample(options), url = await fake.start(), page = await browser.newPage({ viewport: { width: 1280, height: 820 } }), errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
@@ -469,7 +470,7 @@ await check("a conversation can be told to get moving from its menu", { side: tr
 
 // What it costs -----------------------------------------------------------------------------------
 async function cost(name, options, before, during, ms) {
-  if (!mine()) return;
+  if (!mine(name)) return;
   const fake = sample(options), url = await fake.start(), page = await browser.newPage({ viewport: { width: 1280, height: 820 } }), tools = await page.context().newCDPSession(page);
   await page.goto(url);
   await page.waitForSelector(".composer");
@@ -487,6 +488,19 @@ async function cost(name, options, before, during, ms) {
 }
 await cost("at rest, nothing running", {}, async (p) => { await p.evaluate(() => { window.andy.store.runs.length = 0; window.andy.goTo("dashboard"); }); await pause(24_000); }, async () => {}, 5000);
 await cost("writing a long reply in a 300 message chat", { long: 300 }, async (p) => { await open(p, "thr_long"); await pause(1500); await ask(p, "Tell me the long version"); await p.waitForSelector(".working"); await pause(7500); }, async () => {}, 6000);
+await cost("six agents at work, twenty steps a second", { long: 300 }, async (p) => {
+  await open(p, "thr_long");
+  await p.evaluate(() => {
+    const { store } = window.andy, at = new Date().toISOString();
+    for (let i = 0; i < 6; i++) {
+      store.threads.push({ id: "thr_b" + i, title: "Busy job " + i, preview: "", updatedAt: at, parentThreadId: "thr_main" });
+      store.runs.push({ id: "run_b" + i, threadId: "thr_b" + i, status: "running", title: "Busy", startedAt: at, updatedAt: at, progress: [] });
+    }
+    let n = 0;
+    window.busy = setInterval(() => { const i = n++ % 6; window.hear({ type: "run-event", runId: "run_b" + i, name: "run.progress", data: { step: { id: "s" + n, label: "Reading file " + n, state: "running" } } }); }, 50);
+  });
+  await pause(1500);
+}, async () => {}, 6000);
 await cost("scrolling 300 messages", { long: 300 }, async (p) => { await open(p, "thr_long"); await pause(1800); await p.mouse.move(800, 400); }, async (p) => { for (let i = 0; i < 60; i++) { await p.mouse.wheel(0, -400); await pause(16); } }, 300);
 await browser.close();
 rmSync(HEARD, { force: true });

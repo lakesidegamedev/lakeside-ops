@@ -43,6 +43,18 @@ export function tell(...topics) {
   }
   for (const topic of topics) due.add(topic);
 }
+/** Steps of working agents. With several at once they come many times a second, so they are drawn together: soon in the chat on screen, about once a second everywhere else. */
+const NEAR = 150, FAR = 900, STEPS = new Set(["run.progress", "run.update", "run.note"]);
+let steps = null, stepsAt = 0;
+export function tellSteps(threadId) {
+  const at = Math.max(Date.now(), stepsAt + (threadId === store.selected ? NEAR : FAR));
+  steps ??= { topics: new Set(["runs"]), due: Infinity };
+  steps.topics.add("thread:" + threadId);
+  if (steps.due <= at) return;
+  clearTimeout(steps.timer);
+  steps.due = at;
+  steps.timer = setTimeout(() => { const now = steps.topics; steps = null; stepsAt = Date.now(); tell(...now); }, at - Date.now());
+}
 /** Something that happened once, with its details. */
 export const shout = (topic, detail) => { for (const heard of [...(ears.get(topic) ?? [])]) heard(detail); };
 
@@ -467,7 +479,7 @@ function onEvent(id, name, data) {
     default: return;
   }
   run.updatedAt = at;
-  tell("runs", topic);
+  if (STEPS.has(name)) tellSteps(threadId); else tell("runs", topic);
 }
 
 // Sending ---------------------------------------------------------------------------------------------
@@ -915,7 +927,7 @@ function onLocal(news) {
       run.note = null;
       return putMessage(news.chat, { id: `msg_local_${Date.now()}_${++serial}`, role: "andy", text: news.text, createdAt: now(), status: "streaming", runId: run.id });
     case "session": { const item = thread(news.chat); item.local = { ...item.local, session: news.session }; return saveLocal(); }
-    case "thinking": if (run.note !== "Thinking it over…") { run.note = "Thinking it over…"; tell("runs", topic); } return;
+    case "thinking": if (run.note !== "Thinking it over…") { run.note = "Thinking it over…"; tellSteps(news.chat); } return;
     case "update":
       if (live) { run.progress.push({ id: `said_${++serial}`, kind: "update", label: live.text, names: [] }); dropMessage(news.chat, live.id); }
       return tell("runs", topic);
@@ -923,7 +935,7 @@ function onLocal(news) {
       const at = run.progress.findIndex((s) => s.id === news.id), step = { id: news.id, label: news.label, state: news.state };
       if (at < 0) run.progress.push(step); else run.progress[at] = step;
       run.note = null;
-      return tell("runs", topic);
+      return tellSteps(news.chat);
     }
     case "ask":
       run.status = "waiting";
