@@ -76,7 +76,7 @@ impl Client {
     fn request(&self, method: Method, base: &str, path: &str, token: Option<&str>) -> RequestBuilder {
         let request = self.http.lock().unwrap().request(method, format!("{base}{path}"))
             .header("User-Agent", format!("Andy (desktop {})", self.version))
-            .header("X-Andy-Draws", "people,next,updates,message,thread,watch");
+            .header("X-Andy-Draws", "people,next,next_do,updates,message,thread,watch");
         match token { Some(token) => request.bearer_auth(token), None => request }
     }
     async fn send(&self, method: Method, path: &str, body: Body, accept: &str, patience: u64, key: Option<&str>) -> Result<reqwest::Response> {

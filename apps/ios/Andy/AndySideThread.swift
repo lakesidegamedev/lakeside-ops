@@ -8,12 +8,18 @@ struct AndyThreadOffer: Equatable {
     let effort: AndyEffort?
     /// Its place among the offers in the same reply.
     var index = 0
+    /// One short line on why it is worth doing.
+    let why: String
+    /// He starts this one himself.
+    let start: Bool
 
     init?(_ value: JSONValue) {
         guard let title = nonempty(value["title"]), let goal = nonempty(value["goal"]) else { return nil }
         self.title = title
         self.goal = goal
         effort = AndyEffort(rawValue: value["effort"].string)
+        why = value["why"].string
+        start = value["start"].bool
     }
 
     /// Gives every offer in a reply its number.

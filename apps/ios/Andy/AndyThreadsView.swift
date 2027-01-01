@@ -35,11 +35,19 @@ struct AndyThreadShelf: Equatable {
     var earlier: [AndyThreadRow] = []
     /// Only the pages this server has.
     var tabs: [AndyThreadsTab] = [.chats]
+    /// What waits for an answer and what is going on, for the main chat's tile.
+    var needs = 0
+    var working = 0
     var paged: Bool { tabs.count > 1 }
 
     @MainActor
     static func build(from store: AndyStore) -> AndyThreadShelf {
         var shelf = AndyThreadShelf(tabs: [.chats] + (store.capabilities.board ? [.board] : []) + (store.capabilities.dashboard ? [.dashboard] : []))
+        if store.capabilities.desk {
+            let desk = store.deskNow
+            shelf.needs = desk.needs.count
+            shelf.working = desk.working.count
+        }
         var active: [String: AndyRun] = [:]
         for run in store.runs where run.status.isActive && active[run.threadID] == nil { active[run.threadID] = run }
         let mainID = store.mainThread?.id
@@ -417,22 +425,33 @@ private struct AndyChatsPage: View, Equatable {
     private func mainRow(_ row: AndyThreadRow) -> some View {
         Button { open(row) } label: {
             HStack(spacing: 13) {
-                AndyOrb(size: 38, energy: row.run == nil || row.run?.status == .waiting ? 0.05 : 0.45, warm: row.run?.status == .waiting ? 0.5 : 0, storm: row.run?.storm ?? 0)
+                AndyOrb(
+                    size: 46, energy: row.run != nil && row.run?.status != .waiting ? 0.45 : shelf.working > 0 ? 0.25 : 0.05,
+                    warm: row.run?.status == .waiting || shelf.needs > 0 ? 0.5 : 0, storm: row.run?.storm ?? 0
+                )
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(row.thread.title).font(.headline)
-                    Text(row.run?.doing ?? (row.thread.preview.isEmpty ? "Ask anything. Long jobs get their own thread." : row.thread.preview))
-                        .font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1)
+                    Text(row.thread.title).font(.title3.weight(.semibold))
+                    standing(row).font(.footnote).lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 if row.fresh { AndyNewDot() }
             }
             .padding(.horizontal, 14)
-            .frame(minHeight: 70)
+            .frame(minHeight: 82)
             .contentShape(Rectangle())
             .andyCard(radius: 26)
         }
         .buttonStyle(AndyPress(depth: 0.98, opens: true))
         .accessibilityIdentifier("andy-main-chat")
+    }
+
+    /// What needs an answer and how much is going on, or else what he is doing right now.
+    private func standing(_ row: AndyThreadRow) -> Text {
+        let needs = shelf.needs == 0 ? nil : Text("\(shelf.needs) \(shelf.needs == 1 ? "needs" : "need") you").foregroundStyle(AndyTheme.warning).fontWeight(.semibold)
+        let working = shelf.working == 0 ? nil : Text("\(shelf.working) working").foregroundStyle(AndyTheme.muted)
+        if let needs, let working { return needs + Text(", ").foregroundStyle(AndyTheme.muted) + working }
+        if let one = needs ?? working { return one }
+        return Text(row.run?.doing ?? (row.thread.preview.isEmpty ? "Ask anything. Long jobs get their own thread." : row.thread.preview)).foregroundStyle(AndyTheme.muted)
     }
 
     /// One thread of the main chat, joined to it by a thin line.

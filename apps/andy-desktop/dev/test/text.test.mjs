@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chosenOf, closed, doing, figure, headline, inline, parse, plain, Reader, reportIn, stepParts, stepRows } from "../../ui/js/text.js";
+import { chosenOf, closed, deskWords, doing, figure, headline, inline, parse, plain, Reader, reportIn, stepParts, stepRows } from "../../ui/js/text.js";
 import { brand, counted, favourites, modelName } from "../../ui/js/models.js";
 
 const types = (source, streaming) => parse(source, streaming).map((b) => b.type);
@@ -86,4 +86,24 @@ test("thread offers and finished threads are read, and a cut off link leaves no 
   assert.deepEqual([line.worked, line.line], [false, "See this and that"]);
   assert.equal(reportIn({ text: '```report\n{"thread":"thr_1","title":"Banks","state":"waiting","line":"Needs you"}\n```' }).waits, true);
   assert.equal(reportIn({ text: "Words" }), null);
+});
+
+test("follow-ups can be words or a job", () => {
+  const [next] = parse('```next\n["Check others",{"do":"review","label":"Review the fix","say":"Review PR 12."},{"do":"watch","label":"Watch it"},{"do":"fix"}]\n```');
+  assert.deepEqual(next.steps, [{ label: "Check others", say: "Check others", do: "" }, { label: "Review the fix", say: "Review PR 12.", do: "review" }, { label: "Watch it", say: "Watch it", do: "watch" }]);
+});
+
+test("the desk is one sentence with the most pressing part first", () => {
+  const at = new Date(2027, 0, 1, 20, 0), since = new Date(2027, 0, 1, 18, 10).toISOString();
+  const [loud, quiet] = deskWords({ needs: 1, working: 3, finished: 2, since }, at);
+  assert.equal(loud, "One thing needs you");
+  assert.ok(quiet.startsWith(", three are working, two finished since "), quiet);
+  assert.deepEqual(deskWords({ needs: 0, working: 1, finished: 0, since }, at), ["One is working", ""]);
+  assert.equal(deskWords({ needs: 2, working: 0, finished: 0, since }, at)[0], "Two things need you");
+  assert.deepEqual(deskWords({ needs: 0, working: 0, finished: 0, since: null }, at), ["", ""]);
+});
+
+test("a side thread says why, and whether he starts it himself", () => {
+  const [card] = parse('```thread\n{"title":"Bank lending","goal":"Find out why.","why":"Loans fell by half.","start":true}\n```');
+  assert.deepEqual([card.why, card.start, card.effort], ["Loans fell by half.", true, null]);
 });
