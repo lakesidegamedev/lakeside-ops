@@ -582,6 +582,9 @@ export async function stop(id) {
   try { const next = await api("POST", `/runs/${id}/stop`); if (next?.id) putRun(next); } catch (error) { fail(error); check(id); }
 }
 
+/** Older servers have no nudge, and a chat on this computer has no one to nudge. */
+export const canNudge = (item) => !item.local && !guestIn(item) && store.commands.some((one) => one.name === "nudge");
+
 export async function command(text, to = store.selected) {
   try {
     let id = to;

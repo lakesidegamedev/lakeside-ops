@@ -71,6 +71,9 @@ struct AndyThreadChoices: View {
                 Button("Move down", systemImage: "arrow.down") { store.movePin(thread.id, by: 1) }
             }
         }
+        if store.canNudge(thread) {
+            Button("Get this moving", systemImage: "hand.tap") { Task { await store.nudge(thread.id) } }
+        }
         Button("Rename", systemImage: "pencil") { store.renaming = thread }
     }
 }

@@ -19,7 +19,7 @@ import { rail } from "./rail.js";
 import { sidebar } from "./side.js";
 import { talk } from "./talk.js";
 import { startReading } from "./voice.js";
-import { archive, begin, fork, goHome, goTo, guestIn, load, moving, on, openThread, onPlan, refresh, runOf, setLocal, shout, startChat, stop, store, tell, thread, toast, waitingCount, waitingWords, watchShared } from "./store.js";
+import { archive, begin, canNudge, command, fork, goHome, goTo, guestIn, load, moving, on, openThread, onPlan, refresh, runOf, setLocal, shout, startChat, stop, store, tell, thread, toast, waitingCount, waitingWords, watchShared } from "./store.js";
 import { doing, storm } from "./text.js";
 import { dashboard } from "./widgets.js";
 import { workPane } from "./work.js";
@@ -55,7 +55,7 @@ function threadActions() {
   if (!item) return;
   const local = item.local;
   if (guestIn(item)) return peopleSheet(item.id);
-  menu([(local || store.can.models) && ["Model", modelSheet], ["Rename", () => renameSheet(item.id)], store.can.people && canShare(item) && ["People", () => peopleSheet(item.id)], null,
+  menu([(local || store.can.models) && ["Model", modelSheet], ["Rename", () => renameSheet(item.id)], canNudge(item) && ["Get this moving", () => command("/nudge", item.id)], store.can.people && canShare(item) && ["People", () => peopleSheet(item.id)], null,
     !local && store.can.fork && ["New linked thread", () => linkedSheet(item.id)], !local && store.can.fork && ["Branch with history", () => fork(item.id, item.title + " branch")], local && ["Studio tools", () => localToolsSheet(item.id, setLocal)],
     !local && store.can.desktop && ["Show his screen", () => pane.show("screen")], (local || store.can.fork || store.can.desktop) && null, ["Archive", () => archive(item.id), { off: Boolean(runOf(item.id)) }]]);
 }

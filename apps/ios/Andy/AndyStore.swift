@@ -1470,6 +1470,29 @@ final class AndyStore: ObservableObject {
         }
     }
 
+    /// Older servers have no nudge, and a chat on this phone has no one to nudge.
+    func canNudge(_ thread: AndyThread) -> Bool {
+        !Self.isLocal(thread.id) && commands.contains { $0.name == "nudge" }
+    }
+
+    /// Picks stalled work up again, or asks Andy where he stands while he works. In the main chat it covers every thread.
+    func nudge(_ threadID: String) async {
+        guard let client else { return }
+        do {
+            let value = try await client.executeCommand(threadID: threadID, input: "/nudge")
+            showToast(nonempty(value["summary"]) ?? "Andy is on it")
+            if let thread = AndyWire.thread(value["thread"]) { upsertThread(thread) }
+            if let message = AndyWire.message(value["message"]) { upsertMessage(message, threadID: threadID) }
+            if let run = AndyWire.run(value["run"]) {
+                upsertRun(run)
+                refreshThreadSummary(run.threadID)
+                if run.status.isActive && runTasks[run.id] == nil { followLiveRun(runID: run.id, threadID: run.threadID) }
+            }
+        } catch {
+            failLive(error)
+        }
+    }
+
     private func runLiveCommand(_ raw: String) async {
         guard let activeClient = client else { return }
         if let selectedThreadID, Self.isLocal(selectedThreadID) {
