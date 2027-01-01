@@ -70,6 +70,25 @@ jobs:
             apps/andy-desktop/target/release/bundle/nsis/*.exe
             apps/andy-desktop/target/release/bundle/dmg/*.dmg
           if-no-files-found: error
+      - name: An update goes in while he is open in the tray
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem target/release/bundle/nsis/*.exe)[0].FullName
+          function Install { $p = Start-Process $setup -ArgumentList '/S' -PassThru; if (-not $p.WaitForExit(120000)) { "The installer did not finish"; exit 1 }; if ($p.ExitCode -ne 0) { "The installer ended with $($p.ExitCode)"; exit 1 } }
+          Install
+          $exe = "$env:LOCALAPPDATA\Andy\andy-desktop.exe"
+          if (-not (Test-Path $exe)) { "Not installed where it should be"; exit 1 }
+          $first = Start-Process $exe -PassThru
+          Start-Sleep 10
+          $first.Refresh(); $null = $first.CloseMainWindow(); Start-Sleep 3; $first.Refresh()
+          if ($first.HasExited) { "Closing the window ended him, so this proves nothing"; exit 1 }
+          Install
+          Start-Sleep 6
+          $now = @(Get-Process andy-desktop -ErrorAction SilentlyContinue)
+          "Before: $($first.Id). After: $($now.Id -join ', ')"
+          if ($now.Count -ne 1 -or $now[0].Id -eq $first.Id) { "He was not replaced and reopened"; exit 1 }
+          $now | Stop-Process -Force
       - name: The app opens, stays open and fills the screen
         if: runner.os == 'Windows'
         shell: pwsh

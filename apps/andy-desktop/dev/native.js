@@ -35,6 +35,8 @@ const SERVERS = [{ key: "engine", name: "Game engine", about: "Turns, health and
 let way = params.get("tools") ?? "none", port = null, frame = null, lent = true;
 const local = [{ id: "ollama", name: "Ollama", online: true, base: "http://127.0.0.1:11434", keyed: false, models: [{ id: "llama-5-8b", away: false }, { id: "qwen3.5-coder:14b", away: false }] }];
 
+/** A fifth of a second of silence, long enough to be played. */
+const QUIET = (() => { const sound = new Uint8Array(44 + 3200), view = new DataView(sound.buffer), put = (at, words) => { for (let i = 0; i < words.length; i++) sound[at + i] = words.charCodeAt(i); }; put(0, "RIFF"); view.setUint32(4, 36 + 3200, true); put(8, "WAVEfmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, 8000, true); view.setUint32(28, 16000, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true); put(36, "data"); view.setUint32(40, 3200, true); return sound; })();
 const DOES = {
   boot: () => ({ platform: params.get("platform") ?? "windows", glass: false, version: "0.1.0", paired, server: location.origin, device: "Sample computer", sample: "harness", kept, name: "Sample computer" }),
   ready: () => { window.ready = performance.now(); },
@@ -42,7 +44,8 @@ const DOES = {
   sign_out: () => { paired = false; hear({ type: "signed-out" }); },
   api: ({ method, path, body, query, key }) => ask(method, path, body, query, key),
   upload: () => ({ id: "med_1" }),
-  speech: () => { throw { message: "No sound in the harness." }; },
+  speech: ({ text }) => { (window.aloud ??= []).push(text); return QUIET; },
+  transcribe: () => ({ text: (window.willHear ?? []).shift() ?? "" }),
   follow: ({ id }) => void follow(id),
   decide: async ({ id, choice }) => ask("POST", `/app/v1/approvals/${id}/respond`, { choice, expectedRevision: "1" }),
   keep: ({ name, value }) => { kept[name] = value; },

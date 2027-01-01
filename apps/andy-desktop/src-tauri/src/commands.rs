@@ -11,7 +11,7 @@ use tauri_plugin_opener::OpenerExt;
 type Handler = dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync;
 
 /// Choices the page may keep between visits. Never keys, never addresses.
-const KEPT: &[&str] = &["look", "tone", "voice", "speed", "modelUse", "cache", "sidebar", "pane", "zoom", "previewUrl", "sentNotes", "putAway"];
+const KEPT: &[&str] = &["look", "tone", "voice", "speed", "modelUse", "cache", "sidebar", "pane", "zoom", "previewUrl", "sentNotes", "putAway", "speakReplies", "sounds"];
 
 #[tauri::command]
 fn boot(state: State<'_, App>) -> Value {
@@ -49,6 +49,11 @@ async fn upload(state: State<'_, App>, request: Request<'_>) -> Result<Value> {
 }
 #[tauri::command]
 async fn speech(state: State<'_, App>, text: String, voice: String, speed: f64) -> Result<Response> { state.client.speech(&text, &voice, speed).await.map(Response::new) }
+#[tauri::command]
+async fn transcribe(state: State<'_, App>, request: Request<'_>) -> Result<Value> {
+    let InvokeBody::Raw(bytes) = request.body() else { return Err(Error::refused("There was nothing to hear.")) };
+    state.client.transcribe(bytes.clone()).await
+}
 #[tauri::command]
 async fn follow(state: State<'_, App>, id: String) -> Result<()> { state.client.follow(&id); Ok(()) }
 #[tauri::command]
@@ -118,6 +123,7 @@ fn window_do(app: AppHandle, window: Window, what: String) {
             done
         }
         "close" => window.close(),
+        "quit" => { app.exit(0); Ok(()) }
         "quick" => { shell::quick(&app); Ok(()) }
         _ => Ok(()),
     };
@@ -240,7 +246,7 @@ fn quick_hide(window: Window) { let _ = window.hide(); }
 
 pub fn all() -> Box<Handler> {
     Box::new(tauri::generate_handler![
-        boot, ready, listen, pair, sign_out, api, upload, speech, follow, unfollow, decide, keep, set_look, open_link, context_menu, notify,
+        boot, ready, listen, pair, sign_out, api, upload, speech, transcribe, follow, unfollow, decide, keep, set_look, open_link, context_menu, notify,
         attention, window_do, folders, folder_open, folder_close, entries, read_file, write_file, find_files, ports, view_open, view_place,
         view_do, local_models, provider_save, provider_remove, ollama_set, local_chat, local_stop, local_answer, chats_load, chats_save,
         tools_state, tools_connect, tools_disconnect, tools_list, relay_do, work_state, work_set, quick_send, quick_hide,

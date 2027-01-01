@@ -17,4 +17,5 @@ await build({
   define: { HARNESS: String(harness) },
   alias: harness ? { "#native": path.join(root, "dev/native.js") } : { "#native": path.join(root, "ui/js/native.js") }
 });
+await cp(path.join(root, "ui/js/ear.js"), path.join(out, "ear.js"));
 for (const name of ["index.html", "quick.html", "logos"]) await cp(path.join(root, "ui", name), path.join(out, name), { recursive: true });

@@ -32,6 +32,10 @@
 .photos { position: relative; display: flex; gap: 9px; padding: 12px 12px 0; } .photo { position: relative; width: 66px; height: 66px; } .photo img { width: 100%; height: 100%; object-fit: cover; border-radius: 16px; } .again { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(0 0 0 / 45%); color: #fff; border-radius: 16px; } .drop { position: absolute; top: -5px; right: -5px; width: 20px; height: 20px; border-radius: 50%; background: var(--primary); color: var(--on-primary); display: grid; place-items: center; }
 .notice, .queued { display: flex; align-items: center; gap: 10px; padding: 9px 10px 9px 16px; min-height: 42px; border-radius: 21px; font-size: .88rem; } .notice.bad { color: var(--danger); }
 
+.mic { width: 40px; height: 40px; border-radius: 50%; color: var(--muted); flex: none; } .mic:hover { background: var(--hover); color: var(--text); }
+.talk { display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 12px; border-radius: 27px; min-height: 54px; background: var(--glass-solid); } .talk b, .talk small { display: block; } .talk .grow { min-width: 0; } .talk > .bare { width: 38px; height: 38px; border-radius: 50%; } .talk > .bare:hover { background: var(--hover); } .talk [aria-pressed="true"] { color: var(--warning); }
+.stage > .talk { position: absolute; z-index: 5; left: 50%; translate: -50% 0; bottom: 22px; width: min(520px, 100% - 40px); }
+
 .effort { position: relative; isolation: isolate; height: 32px; padding: 0 14px; border-radius: 16px; font-size: .84rem; font-weight: 600; color: var(--tint, var(--muted)); transition: color .4s; }
 .effort::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--raised); border: 1px solid color-mix(in srgb, var(--tint) 45%, transparent); transition: border-color .6s, background .4s; } .effort[data-level="auto"]::before { border-color: var(--border); }
 .effort-face { position: relative; display: flex; align-items: center; justify-content: center; gap: 7px; height: 100%; }

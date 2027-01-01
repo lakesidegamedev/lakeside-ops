@@ -8,6 +8,8 @@ import { animate, fadeIn, leave, spring } from "./motion.js";
 import { modelName } from "./models.js";
 import { modelMark, pill, plainIcon, spinner, toggle } from "./parts.js";
 import { modelSheet } from "./picker.js";
+import { talk } from "./talk.js";
+import { setReading } from "./voice.js";
 import { askedBy, chosenEffort, chosenModel, clearError, command, deciding, draft, fullAccess, guestIn, isOwner, level, on, queue, readOnly, runOf, send, setDraft, setFullAccess, shout, steer, stop, store, thread, unqueue } from "./store.js";
 
 const KINDS = ["image/png", "image/jpeg", "image/webp"];
@@ -31,13 +33,14 @@ export class Composer {
     this.trail = h("div.trail");
     this.strip = h("div.photos");
     this.effort = new EffortPill(effortSheet);
+    this.mic = h("button.bare.mic", { "aria-label": "Talk to Andy", title: "Talk to Andy", onclick: () => talk.start() }, icon("mic", 18));
     this.field = h("div.field.glass", null, this.strip, h("div.field-row", null, this.plus, this.box, this.trail));
     this.above = h("div.above");
     this.reading = h("div.reading.foot.muted", { hidden: true }, icon("eye", 15), "You can read this chat. Ask whoever shared it if you want to write.");
     this.node = h("div.composer", null, this.above, this.reading, this.field);
     this.picker = h("input", { type: "file", accept: KINDS.join(","), multiple: true, hidden: true, onchange: () => { this.take([...this.picker.files]); this.picker.value = ""; } });
     this.node.append(this.picker);
-    this.offs = [on("draft", () => this.read()), on("notice", () => this.notices()), on("queue", () => this.queued()), on("runs", () => this.draw()), on("choice", () => this.draw()), on("compose", () => this.focus()), on("me", () => this.draw()), on("threads", () => this.draw())];
+    this.offs = [on("draft", () => this.read()), on("notice", () => this.notices()), on("queue", () => this.queued()), on("runs", () => this.draw()), on("choice", () => this.draw()), on("compose", () => this.focus()), on("me", () => this.draw()), on("threads", () => this.draw()), on("talk", () => this.talking())];
     this.field.addEventListener("dragover", (event) => { event.preventDefault(); this.field.classList.add("dropping"); });
     this.field.addEventListener("dragleave", () => this.field.classList.remove("dropping"));
     this.field.addEventListener("drop", (event) => { event.preventDefault(); this.field.classList.remove("dropping"); this.take([...event.dataTransfer.files]); });
@@ -46,6 +49,7 @@ export class Composer {
     this.pictures();
     this.notices();
     this.queued();
+    this.talking();
     this.draw();
   }
 
@@ -56,6 +60,9 @@ export class Composer {
   get busy() { return Boolean(this.run) && this.run.status !== "waiting"; }
   focus() { requestAnimationFrame(() => { this.box.focus(); this.box.setSelectionRange(this.box.value.length, this.box.value.length); }); }
   rename(id) { this.id = id; this.draw(); }
+
+  /** The bar of a spoken conversation sits on whichever box is on screen. */
+  talking() { if (talk.on) this.above.append(talk.bar()); else this.above.querySelector(".talk")?.remove(); this.draw(); }
 
   read() { const words = draft(this.id); if (this.box.value !== words) { this.box.value = words; this.grow(); this.slash(); this.draw(); } }
   typed() { setDraft(this.id, this.box.value, false); this.grow(); this.slash(); this.draw(); shout("typing", this.id); }
@@ -97,14 +104,16 @@ export class Composer {
     this.box.placeholder = theirs ? `Andy is answering ${theirs}` : busy ? (store.can.steer && !local ? "Steer Andy" : "What next?") : waiting ? (isOwner() ? "Reply, or decide above" : "Waiting for approval") : local ? `Ask ${modelName(local.model)}` : "Ask Andy";
     const shape = local ? "local" : "andy";
     if (empty && !waiting && !local) this.effort.update({ fixed: chosenEffort(), chosen: run?.route?.level ?? null, deciding: run ? deciding(run) : false, working: busy });
-    const is = [shape, empty, busy, waiting, run?.status === "stopping", store.can.steer, local?.model, theirs, guestIn(thread(this.id)), this.photos.some((p) => !p.media && !p.failed)].join();
+    const is = [shape, empty, busy, waiting, run?.status === "stopping", store.can.steer, local?.model, theirs, guestIn(thread(this.id)), talk.on, talk.can, this.photos.some((p) => !p.media && !p.failed)].join();
     if (is === this.is) return;
     this.is = is;
     const circle = (name, label, act, quiet) => h(`button.send${quiet ? ".quiet" : ""}`, { onclick: act, "aria-label": label, title: label }, icon(name, quiet ? 16 : 19, 2.2));
     const parts = [];
+    const mic = talk.can && !talk.on && !local && this.mic;
     if (run) {
       if (empty) {
         if (busy && !local) parts.push(this.effort.node);
+        if (mic) parts.push(mic);
         if (theirs) { this.trail.replaceChildren(...parts); return; }
         const button = circle("stop", "Stop", () => stop(this.run?.id), true);
         button.disabled = run.status === "stopping";
@@ -115,16 +124,16 @@ export class Composer {
         if (canSteer) parts.push(circle("list-plus", "Send when he is done", () => this.submit(true), true));
         parts.push(circle(canSteer ? "bolt" : "list-plus", canSteer ? "Steer now" : "Send when done", () => this.submit(!canSteer)));
       }
-    } else if (empty) parts.push(local ? h("button.effort.model", { onclick: modelSheet, title: "Change model" }, h("span.effort-face", null, modelMark(local.model, 14), h("span.word", null, modelName(local.model)))) : this.effort.node);
+    } else if (empty) parts.push(local ? h("button.effort.model", { onclick: modelSheet, title: "Change model" }, h("span.effort-face", null, modelMark(local.model, 14), h("span.word", null, modelName(local.model)))) : this.effort.node, ...(mic ? [mic] : []));
     else {
       const button = circle("up", "Send", () => this.submit());
       button.disabled = this.photos.some((p) => !p.media && !p.failed);
       parts.push(button);
     }
-    const before = this.trail.firstChild;
+    const before = this.trail.lastChild;
     this.trail.replaceChildren(...parts);
     const last = parts.at(-1);
-    if (before && last !== this.effort.node && last !== before) animate(last, [{ transform: "scale(.6)", opacity: 0 }, { transform: "none", opacity: 1 }], spring(0.35, 0.35));
+    if (before && last !== this.effort.node && last !== this.mic && last !== before) animate(last, [{ transform: "scale(.6)", opacity: 0 }, { transform: "none", opacity: 1 }], spring(0.35, 0.35));
   }
 
   // Pictures ------------------------------------------------------------------------
@@ -223,7 +232,8 @@ export class Composer {
     else {
       body.push(h("div.tiles", null, store.can.attachments && !busy && tile("image", "Picture", () => this.picker.click()), tile("code", "Code", () => shout("open-pane", "code")), tile("globe", "Localhost", () => shout("open-pane", "preview")), store.can.desktop && tile("monitor", "His screen", () => shout("open-pane", "screen")), store.can.goals && tile("target", "Goal", () => { setDraft(this.id, "/goal "); this.focus(); })),
         h("div.belt-rows", null, store.can.models && jump("cpu", "Model", h("span.foot.muted.clip", null, model ? modelName(model) : "Automatic"), modelSheet), !guestIn(thread(this.id)) && jump("gauge", "Effort", h("span.foot", { "data-level": effort?.id ?? "auto" }, effort?.name ?? "Auto"), effortSheet),
-          store.can.fullAccess && h("div.belt-row", null, icon("bolt", 18), h("span.grow", null, h("b", null, "Full access"), h("small.muted", null, "Andy acts without stopping to ask")), toggle(fullAccess(), setFullAccess, "Full access"))),
+          store.can.fullAccess && h("div.belt-row", null, icon("bolt", 18), h("span.grow", null, h("b", null, "Full access"), h("small.muted", null, "Andy acts without stopping to ask")), toggle(fullAccess(), setFullAccess, "Full access")),
+          store.can.speech && h("div.belt-row", null, icon("volume", 18), h("span.grow", null, h("b", null, "Read replies aloud"), h("small.muted", null, "Each new reply is spoken as he writes it")), toggle(Boolean(store.kept.speakReplies), setReading, "Read replies aloud"))),
         store.can.commands && h("div.chips", null, [["ticket", "Tickets", "/tickets"], ["shippingbox", "Deploy", "/deploy"], ["arrow.clockwise", "Retry", "/retry"], ["arrow.triangle.branch", "Fork", "/fork"]].map(([sign, name, words]) => h("button.chip", { disabled: (busy && words !== "/fork") || (!this.id && ["/fork", "/retry"].includes(words)), onclick: () => { this.belt(false); command(words, this.id); } }, appleIcon(sign, 14), name)), h("button.chip", { onclick: () => { this.belt(false); setDraft(this.id, "/"); this.focus(); } }, icon("terminal", 14), "All")));
     }
     this.tools = h("div.belt.glass", null, body);

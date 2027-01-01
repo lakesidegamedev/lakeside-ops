@@ -298,8 +298,8 @@ export function plain(source) {
 }
 
 /** What is read aloud: charts, figures, tables and code stay on screen. */
-export function spoken(source) {
-  return parse(source).map((block) => {
+export function spoken(source, streaming = false) {
+  return parse(source, streaming).map((block) => {
     if (block.type === "ask") return `${block.question} ${block.options.slice(0, -1).join(", ")} or ${block.options.at(-1)}?`;
     return ["paragraph", "heading", "item", "quote"].includes(block.type) ? bare(block.text) : "";
   }).filter(Boolean).join("\n");

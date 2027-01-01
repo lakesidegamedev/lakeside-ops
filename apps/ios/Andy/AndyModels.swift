@@ -186,6 +186,8 @@ struct AndyThread: Identifiable, Equatable {
     var main = false
     /// The offer this side thread was started from.
     var card: String? = nil
+    /// How the work in a side thread stands: working, waiting, done or failed.
+    var job: String? = nil
     /// Its place among the pinned chats.
     var pinned: Int? = nil
 }

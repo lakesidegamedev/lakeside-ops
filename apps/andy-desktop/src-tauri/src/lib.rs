@@ -8,7 +8,7 @@ mod views;
 use andy_core::{client::Client, files::Folders, providers::Providers, relay::Relay, settings::Settings, tools::Tools, vault::Vault, worker::Worker, Emit};
 use serde_json::Value;
 use std::{sync::{Arc, Mutex}, time::{Duration, Instant, SystemTime}};
-use tauri::{ipc::Channel, Manager, RunEvent, WindowEvent};
+use tauri::{ipc::Channel, webview::{PermissionKind, PermissionResponse}, Manager, RunEvent, WindowEvent};
 
 pub struct App {
     pub client: Arc<Client>,
@@ -39,6 +39,11 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        // Only Andy's own page may hear the microphone. A page in the localhost view asks the way it would in a browser.
+        .on_permission_request(|webview, kind| match kind {
+            PermissionKind::Microphone if webview.label() == "main" => PermissionResponse::Allow,
+            _ => PermissionResponse::Default,
+        })
         .invoke_handler(commands::all())
         .setup(move |app| {
             let home = match &sample { Some(_) => std::env::temp_dir().join(format!("andy-sample-{}", std::process::id())), None => app.path().app_data_dir()? };
@@ -73,6 +78,7 @@ pub fn run() {
             WindowEvent::CloseRequested { api, .. } if window.label() == "main" && window.app_handle().tray_by_id("andy").is_some() => {
                 api.prevent_close();
                 let _ = window.hide();
+                shell::still_here(window.app_handle());
             }
             WindowEvent::Resized(_) if window.label() == "main" => shell::say_window(window),
             WindowEvent::Focused(false) if window.label() == "quick" => { let _ = window.hide(); }

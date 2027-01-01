@@ -173,6 +173,11 @@ impl Client {
         let response = self.send(Method::POST, "/app/v1/voice/speech", Body::Json(json!({"text": text, "voice": voice, "speed": speed})), "audio/mpeg", 25, None).await?;
         response.bytes().await.map(|b| b.to_vec()).map_err(|_| Error::network())
     }
+    /// What was said, for a spoken conversation. The sound is 16 kHz, one channel, 16 bit.
+    pub async fn transcribe(self: &Arc<Self>, sound: Vec<u8>) -> Result<Value> {
+        if sound.len() < 3200 || sound.len() > 1_920_000 || sound.len() % 2 != 0 { return Err(Error::refused("That was too short or too long to hear.")); }
+        self.json(Method::POST, "/app/v1/voice/listen", Body::Bytes(sound, "audio/pcm".into()), 30).await
+    }
     /// What the build queue is told about this computer, and what it answers.
     pub async fn lend(&self, tail: &str, body: Value) -> Result<Value> {
         let response = self.send(Method::POST, &format!("/app/v1/pc{tail}"), Body::Json(body), "application/json", 30, None).await?;

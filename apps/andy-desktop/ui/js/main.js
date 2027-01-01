@@ -4,6 +4,7 @@ import { h, say } from "./dom.js";
 import { icon } from "./icons.js";
 import { board } from "./board.js";
 import { Chat, linkedSheet } from "./chat.js";
+import { chime } from "./chimes.js";
 import { home } from "./home.js";
 import { Light } from "./light.js";
 import { fadeIn, leave, swap } from "./motion.js";
@@ -16,6 +17,8 @@ import { renameSheet } from "./rename.js";
 import { applyLook, applyZoom, connectScreen, localToolsSheet, settingsSheet } from "./sheets.js";
 import { rail } from "./rail.js";
 import { sidebar } from "./side.js";
+import { talk } from "./talk.js";
+import { startReading } from "./voice.js";
 import { archive, begin, fork, goHome, goTo, guestIn, load, moving, on, openThread, refresh, runOf, setLocal, shout, startChat, stop, store, tell, thread, toast, waitingCount, waitingWords, watchShared } from "./store.js";
 import { doing, storm } from "./text.js";
 import { dashboard } from "./widgets.js";
@@ -81,6 +84,7 @@ function show() {
   if (next === key) return;
   key = next;
   const old = shown;
+  requestAnimationFrame(seat);
   if (store.page === "chat" && thread(store.selected)) shown = new Chat(store.selected);
   else if (store.page === "dashboard") { const grid = dashboard(); shown = { node: h("div.dashboard", null, grid.node), end: grid.end }; }
   else if (store.page === "board") shown = board();
@@ -108,8 +112,16 @@ on("board", attention);
 on("threads", plate);
 on("page", show);
 on("toast", showToast);
-on("needs-you", ({ title, body }) => call("notify", { title, body }).catch(() => {}));
-on("finished", ({ title, body }) => call("notify", { title, body }).catch(() => {}));
+const inView = (id) => document.hasFocus() && store.page === "chat" && store.selected === id;
+on("needs-you", ({ title, body }) => { chime("needs"); call("notify", { title, body }).catch(() => {}); });
+on("finished", ({ title, body, threadId, outcome }) => {
+  // An answer or a question arriving right in front of you needs no bell. Trouble does.
+  if (outcome === "failed" || !inView(threadId)) chime(outcome);
+  call("notify", { title: outcome === "needs" ? `${title} needs you` : title, body }).catch(() => {});
+});
+// The bar of a spoken conversation stays in reach where there is no box to type in.
+const seat = () => { if (talk.on && !["chat", "home"].includes(store.page)) stage.append(talk.bar()); };
+on("talk", seat);
 on("open-pane", (tab) => pane.show(tab));
 on("local-tools", (id) => localToolsSheet(id, setLocal));
 on("signed-out", () => location.reload());
@@ -119,13 +131,13 @@ on("quick", ({ text }) => { startChat(""); goHome(); import("./store.js").then((
 onSheets(() => requestAnimationFrame(() => pane.place()));
 
 const ACTS = {
-  new: () => goHome(true), palette, dashboard: () => goTo("dashboard"), settings: () => settingsSheet(), code: () => pane.toggle("code"), preview: () => pane.toggle("preview"),
+  new: () => goHome(true), palette, talk: () => { if (!talk.on && !["chat", "home"].includes(store.page)) goHome(); talk.toggle(); }, dashboard: () => goTo("dashboard"), settings: () => settingsSheet(), code: () => pane.toggle("code"), preview: () => pane.toggle("preview"),
   folder: () => { pane.show("code"); shout("open-folder"); }, sidebar: () => flipSide(), stop: () => { const run = runOf(store.selected); if (run) stop(run.id); }
 };
 on("menu", ({ id }) => { if (!picked(id) && ACTS[id] && store.boot.paired) { if (topSheet() && id !== "palette") closeSheets(); ACTS[id](); } });
 
 // The menu bar on a Mac already owns most of these keys.
-const KEYS = mac ? { b: "sidebar", ".": "stop" } : { n: "new", k: "palette", d: "dashboard", e: "code", l: "preview", o: "folder", ",": "settings", b: "sidebar", ".": "stop" };
+const KEYS = mac ? { b: "sidebar", ".": "stop", j: "talk" } : { j: "talk", n: "new", k: "palette", d: "dashboard", e: "code", l: "preview", o: "folder", ",": "settings", b: "sidebar", ".": "stop" };
 addEventListener("keydown", (event) => {
   // The web view has a fullscreen of its own that leaves the window behind.
   if (event.key === "F11") { event.preventDefault(); if (!event.repeat) call("window_do", { what: "fullscreen" }).catch(() => {}); return; }
@@ -151,6 +163,7 @@ function open() {
   stage.replaceChildren(page, strip);
   if (store.kept.sidebar === false) root.classList.add("no-side");
   show();
+  startReading();
   breathe();
   tell("notice");
   load();

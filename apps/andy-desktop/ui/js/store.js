@@ -2,7 +2,7 @@
 // told once per change, however many things moved at the same moment.
 import { call, listen } from "#native";
 import { counted, modelName } from "./models.js";
-import { plain, reportIn } from "./text.js";
+import { parse, plain, reportIn } from "./text.js";
 
 const ACTIVE = new Set(["queued", "running", "waiting", "stopping"]);
 export const isActive = (run) => ACTIVE.has(run?.status);
@@ -186,9 +186,11 @@ async function overview(quiet = false) {
     // A move still on its way to the server is newer than this list.
     if (pinning) for (const one of fresh) one.pinned = thread(one.id)?.pinned ?? null;
     // One opened from a link or an older page stays until it is left.
+    const before = new Map(store.threads.map((t) => [t.id, t.job]));
     const open = current();
     if (open && !open.local && !fresh.some((t) => t.id === open.id) && !mine.includes(open)) fresh.push(open);
     store.threads = [...mine, ...fresh].sort(byNewest);
+    jobsMoved(before, fresh);
     takeRuns(runs.items ?? []);
     joinShared();
     tell("threads", "runs");
@@ -249,6 +251,7 @@ function takeRuns(items) {
     if (known && known.updatedAt === run.updatedAt && known.status === run.status) continue;
     putRun(run);
     changed = true;
+    if (known && isActive(known)) over(run);
   }
   for (const run of store.runs) if (isActive(run) && !run.local) follow(run);
   for (const id of [...store.queued.keys()]) release(id);
@@ -336,7 +339,7 @@ async function check(id) {
   try {
     const value = await api("GET", "/runs/" + id);
     putRun(value);
-    if (run) { await loadMessages(run.threadId); summarise(run.threadId); release(run.threadId); }
+    if (run) { await loadMessages(run.threadId); summarise(run.threadId); release(run.threadId); if (isActive(run)) over(value); }
   } catch (error) { if (error?.status === 404 && run) { run.status = "failed"; putRun(run); } }
 }
 
@@ -362,6 +365,28 @@ function hear(news) {
     case "window": return shout("window", news);
     case "local": return onLocal(news);
     default: return shout(news.type, news);
+  }
+}
+
+/** Whether the newest words in a chat are a question with answers to pick from. */
+const asksNow = (id) => { const last = messagesOf(id).findLast((m) => m.role !== "owner" && m.text); return Boolean(last) && parse(last.text).some((b) => b.type === "ask"); };
+/** Says once that a run ended, whether that was heard live or found out later. */
+const told = new Set();
+function over(run) {
+  if (told.has(run.id) || !["done", "failed"].includes(run.status)) return;
+  told.add(run.id);
+  const item = thread(run.threadId), title = item?.title || "Andy";
+  // A thread of its own work is over when the work is, and the server knows that a moment later.
+  if (item?.job && run.status === "done") return void setTimeout(() => overview(true).catch(() => {}), 1500);
+  if (run.status === "failed") return shout("finished", { threadId: run.threadId, outcome: "failed", title, body: run.error?.message || "Andy could not finish this." });
+  shout("finished", { threadId: run.threadId, outcome: asksNow(run.threadId) ? "needs" : "done", title, body: item?.preview || "Andy is done." });
+}
+/** Work in a thread of its own that changed since the last look. */
+const JOBS = { done: ["done", "Andy is done."], failed: ["failed", "Andy could not finish this."], waiting: ["needs", "Andy needs your answer."] };
+function jobsMoved(before, fresh) {
+  for (const item of fresh) {
+    const was = before.get(item.id);
+    if (was && item.job && was !== item.job && JOBS[item.job]) shout("finished", { threadId: item.id, outcome: JOBS[item.job][0], title: item.title || "Andy", body: item.preview || JOBS[item.job][1] });
   }
 }
 
@@ -414,7 +439,7 @@ function onEvent(id, name, data) {
     case "approval.requested":
       run.approval = data.approval;
       run.status = "waiting";
-      shout("needs-you", { title: thread(threadId)?.title || "Andy", body: data.approval?.title || "Andy needs your answer." });
+      shout("needs-you", { threadId, title: thread(threadId)?.title || "Andy", body: data.approval?.title || "Andy needs your answer." });
       break;
     case "approval.resolved":
       if (run.approval?.id !== data.approvalId) return;
@@ -426,12 +451,12 @@ function onEvent(id, name, data) {
       if (data.messageId) run.resultMessageId = data.messageId;
       if (store.can.dashboard) loadWidgets();
       loadWatches();
-      shout("finished", { threadId, title: thread(threadId)?.title || "Andy", body: thread(threadId)?.preview || "Andy is done." });
+      over(run);
       release(threadId); remember();
       break;
     case "run.failed":
       run.status = "failed"; run.error = data.error ?? { message: "Andy could not finish this." }; done();
-      shout("finished", { threadId, title: thread(threadId)?.title || "Andy", body: run.error.message || "Andy could not finish this." });
+      over(run);
       release(threadId);
       break;
     case "run.cancelled": run.status = "cancelled"; done(); handBack(threadId); break;
@@ -444,7 +469,7 @@ function onEvent(id, name, data) {
 
 // Sending ---------------------------------------------------------------------------------------------
 
-export async function send(words, { attachments = [], to = store.selected } = {}) {
+export async function send(words, { attachments = [], to = store.selected, voice = false } = {}) {
   const text = words.trim();
   if (!text && !attachments.length) return;
   if (thread(to)?.local) return sendLocal(thread(to), text);
@@ -485,7 +510,7 @@ export async function send(words, { attachments = [], to = store.selected } = {}
     putThread({ ...item, preview: text.slice(0, 120), updatedAt: now() });
   }
   try {
-    const answer = await api("POST", `/threads/${id}/messages`, { body: { text, attachments: attachments.map((a) => ({ id: a })) } });
+    const answer = await api("POST", `/threads/${id}/messages`, { body: { text, attachments: attachments.map((a) => ({ id: a })), ...(voice ? { voice: true } : {}) } });
     if (!answer.message || !answer.run) throw { message: "Andy returned an unexpected response." };
     const list = messagesOf(id).slice(), at = list.findIndex((m) => m.id === owner.id);
     // The same row stays on screen; it only learns its real name.

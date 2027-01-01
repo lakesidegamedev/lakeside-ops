@@ -10,13 +10,27 @@ struct AndyThreadRow: Identifiable, Equatable {
     var parent: String? = nil
     var ago = ""
     var pinned = false
+    /// Work that is still going is not closed with one tap.
+    var closes = false
 
     var id: String { thread.id }
+    /// What its mark shows: the run while there is one, then how the work ended.
+    var standing: AndyRunStatus? {
+        if let run { return run.status }
+        switch thread.job {
+        case "working": return .running
+        case "waiting": return .waiting
+        case "failed": return .failed
+        default: return nil
+        }
+    }
 }
 
 /// The whole list, sorted and ready to draw.
 struct AndyThreadShelf: Equatable {
     var main: AndyThreadRow?
+    /// Threads of the main chat. They sit under it until they are closed.
+    var linked: [AndyThreadRow] = []
     var live: [AndyThreadRow] = []
     var earlier: [AndyThreadRow] = []
     /// Only the pages this server has.
@@ -28,11 +42,16 @@ struct AndyThreadShelf: Equatable {
         var shelf = AndyThreadShelf(tabs: [.chats] + (store.capabilities.board ? [.board] : []) + (store.capabilities.dashboard ? [.dashboard] : []))
         var active: [String: AndyRun] = [:]
         for run in store.runs where run.status.isActive && active[run.threadID] == nil { active[run.threadID] = run }
+        let mainID = store.mainThread?.id
         for thread in store.threads where !thread.archived {
             let run = active[thread.id]
             var row = AndyThreadRow(thread: thread, run: run, fresh: store.isNew(thread))
             if thread.main {
                 if shelf.main == nil { shelf.main = row }
+            } else if let mainID, thread.parentThreadID == mainID, !store.pins.contains(thread.id) {
+                row.ago = AndyFormat.relative(thread.updatedAt)
+                row.closes = run == nil && store.unfinished(in: thread.id) == nil
+                shelf.linked.append(row)
             } else if run != nil {
                 row.desktop = store.usesDesktop(thread.id)
                 shelf.live.append(row)
@@ -43,6 +62,7 @@ struct AndyThreadShelf: Equatable {
                 shelf.earlier.append(row)
             }
         }
+        shelf.linked.sort { ($0.run == nil ? 1 : 0, $1.thread.updatedAt) < ($1.run == nil ? 1 : 0, $0.thread.updatedAt) }
         shelf.live.sort { rank($0) < rank($1) }
         shelf.earlier.sort { $0.thread.updatedAt > $1.thread.updatedAt }
         // Pinned ones come first, in the order the pins keep.
@@ -370,10 +390,15 @@ private struct AndyChatsPage: View, Equatable {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            if query.isEmpty, let main = shelf.main { mainRow(main) }
+            if query.isEmpty, let main = shelf.main {
+                VStack(spacing: 0) {
+                    mainRow(main)
+                    ForEach(shelf.linked) { linkedRow($0) }
+                }
+            }
             cards(matching(shelf.live))
-            list(matching(shelf.earlier))
-            if !query.isEmpty { AndySearchResults(search: search, known: (shelf.live + shelf.earlier).map(\.thread)) }
+            list(matching(query.isEmpty ? shelf.earlier : shelf.linked + shelf.earlier))
+            if !query.isEmpty { AndySearchResults(search: search, known: (shelf.live + shelf.linked + shelf.earlier).map(\.thread)) }
             HStack(spacing: 9) {
                 Button { store.panel = .activity } label: { Label("All work", systemImage: "clock.arrow.circlepath") }
                     .accessibilityIdentifier("andy-open-activity")
@@ -408,6 +433,50 @@ private struct AndyChatsPage: View, Equatable {
         }
         .buttonStyle(AndyPress(depth: 0.98, opens: true))
         .accessibilityIdentifier("andy-main-chat")
+    }
+
+    /// One thread of the main chat, joined to it by a thin line.
+    private func linkedRow(_ row: AndyThreadRow) -> some View {
+        HStack(spacing: 0) {
+            Button { open(row) } label: {
+                HStack(spacing: 11) {
+                    AndyStateRing(status: row.standing, size: 16)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.thread.title.isEmpty ? "New conversation" : row.thread.title).font(.callout.weight(.medium)).lineLimit(1)
+                        Text(row.run?.doing ?? row.thread.preview).font(.footnote).foregroundStyle(row.standing == .waiting ? AndyTheme.warning : AndyTheme.muted).lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    if row.fresh { AndyNewDot() }
+                    if let run = row.run, run.status != .waiting {
+                        AndyElapsed(since: run.startedAt).font(.caption).foregroundStyle(AndyTheme.muted)
+                    } else {
+                        Text(row.ago).font(.caption).foregroundStyle(AndyTheme.muted)
+                    }
+                }
+                .padding(.vertical, 9)
+                .frame(minHeight: 50)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(AndyPress(depth: 0.98, opens: true))
+            .contextMenu { menu(row) }
+            .accessibilityIdentifier("andy-thread-\(row.id)")
+            if row.closes {
+                Button {
+                    AndyHaptics.light()
+                    Task { await store.archiveThread(row.id) }
+                } label: {
+                    Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(AndyTheme.muted)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(AndyPress())
+                .accessibilityLabel("Close \(row.thread.title)")
+                .accessibilityIdentifier("andy-close-\(row.id)")
+            }
+        }
+        .padding(.leading, 18)
+        .overlay(alignment: .leading) { Rectangle().fill(AndyTheme.hairline).frame(width: 1.4) }
+        .padding(.leading, 32)
+        .padding(.trailing, row.closes ? 0 : 14)
     }
 
     @ViewBuilder private func cards(_ shown: [AndyThreadRow]) -> some View {

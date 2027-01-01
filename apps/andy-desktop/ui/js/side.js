@@ -3,12 +3,12 @@
 import { arrange, h, say } from "./dom.js";
 import { icon } from "./icons.js";
 import { fadeIn, swap } from "./motion.js";
-import { elapsed, menu, stateRing, ticker } from "./parts.js";
+import { elapsed, menu, plainIcon, stateRing, ticker } from "./parts.js";
 import { activitySheet, settingsSheet } from "./sheets.js";
 import { renameSheet } from "./rename.js";
 import { linkedSheet } from "./chat.js";
 import { canShare, peopleSheet } from "./people.js";
-import { archive, fork, goHome, goTo, guest, guestIn, isActive, on, openThread, pin, pins, runOf, store, thread, waitingCount, waitingWords } from "./store.js";
+import { archive, children, fork, goHome, goTo, guest, guestIn, isActive, on, openThread, pin, pins, runOf, store, thread, unfinished, waitingCount, waitingWords } from "./store.js";
 import { ago, doing } from "./text.js";
 import { modelMark } from "./parts.js";
 
@@ -30,6 +30,8 @@ export function threadMenu(id) {
   ]);
 }
 
+const MARKS = { done: () => icon("check", 13, 2.4), failed: () => icon("warning", 13, 2), waiting: () => stateRing("waiting", 14), working: () => stateRing("queued", 14) };
+
 export function sidebar(openPalette) {
   const list = h("nav.threads", { "aria-label": "Conversations" }), rows = new Map(), heads = new Map();
   const count = h("span.count.number"), needed = h("span.count.number.needs");
@@ -44,7 +46,7 @@ export function sidebar(openPalette) {
   const head = (title) => { if (!heads.has(title)) heads.set(title, h("h4.side-head", null, title)); return heads.get(title); };
   function row(item) {
     let known = rows.get(item.id);
-    const run = runOf(item.id), waiting = run?.status === "waiting", is = `${run?.status}|${run?.id}|${Boolean(item.local)}|${item.shared}`;
+    const run = runOf(item.id), waiting = run?.status === "waiting", is = `${run?.status}|${run?.id}|${Boolean(item.local)}|${item.shared}|${item.job}`;
     if (!known) {
       const title = h("b.clip"), under = h("small.clip.muted"), sign = h("span.side-sign"), when = h("span.tiny.muted");
       const button = h("button.thread", { "data-id": item.id, onclick: () => openThread(known.id), oncontextmenu: (event) => { event.preventDefault(); threadMenu(known.id); } }, sign, h("span.grow", null, title, under), when);
@@ -56,9 +58,10 @@ export function sidebar(openPalette) {
     known.at = item.updatedAt;
     if (known.is !== is) {
       known.is = is;
-      known.sign.replaceChildren(run ? stateRing(run.status, 14) : item.local ? modelMark(item.local.model, 14) : item.shared ? icon("users", 14) : "");
+      known.sign.replaceChildren(run ? stateRing(run.status, 14) : MARKS[item.job] ? MARKS[item.job]() : item.local ? modelMark(item.local.model, 14) : item.shared ? icon("users", 14) : "");
       known.sign.title = item.from ? `Shared by ${item.from}` : item.shared ? "Shared" : "";
-      known.sign.hidden = !run && !item.local && !item.shared;
+      known.sign.hidden = !run && !item.local && !item.shared && !MARKS[item.job];
+      known.sign.dataset.job = item.job ?? "";
       known.when.replaceChildren(run ? elapsed(run.startedAt) : ticker(() => ago(known.at)));
       known.node.classList.toggle("live", Boolean(run));
       known.node.classList.toggle("needs", waiting);
@@ -69,6 +72,15 @@ export function sidebar(openPalette) {
     known.under.hidden = !run && !item.preview;
     known.node.setAttribute("aria-current", String(store.selected === item.id));
     return known.node;
+  }
+  /** A thread that belongs to the main chat sits under it until it is closed. */
+  function linked(item) {
+    const node = row(item), known = rows.get(item.id);
+    if (!known.shell) known.shell = h("div.linked", null, (known.close = plainIcon("x", "Close this thread", () => archive(known.id), 13)));
+    if (node.parentNode !== known.shell) known.shell.prepend(node);
+    // Work that is still going is not closed by a slip of the mouse.
+    known.close.hidden = Boolean(runOf(item.id) || unfinished(item.id));
+    return known.shell;
   }
   let drawn = false, held = null;
   // A pinned row can be dragged to another place among the pinned ones.
@@ -93,13 +105,14 @@ export function sidebar(openPalette) {
     });
   }
   function draw() {
-    const all = store.threads.filter((t) => !t.archived), live = all.filter((t) => runOf(t.id)), kept = store.can.threadOrder ? pins().filter((t) => !runOf(t.id)) : [], rest = all.filter((t) => !runOf(t.id) && !kept.includes(t));
+    const every = store.threads.filter((t) => !t.archived), main = every.find((t) => t.main), pinned = store.can.threadOrder ? pins().map((t) => t.id) : [];
+    const under = main ? children(main.id).filter((t) => !pinned.includes(t.id)).sort((a, b) => Boolean(runOf(b.id)) - Boolean(runOf(a.id))) : [], all = every.filter((t) => t !== main && !under.includes(t)), live = all.filter((t) => runOf(t.id)), kept = store.can.threadOrder ? pins().filter((t) => !runOf(t.id)) : [], rest = all.filter((t) => !runOf(t.id) && !kept.includes(t));
     const day = new Date().setHours(0, 0, 0, 0), today = rest.filter((t) => new Date(t.updatedAt) >= day), older = rest.filter((t) => new Date(t.updatedAt) < day);
-    const wanted = [];
+    const wanted = main ? [row(main), ...under.map(linked)] : [];
     for (const [title, items] of [["Now", live], ["Pinned", kept], ["Today", today], ["Earlier", older]]) if (items.length) wanted.push(head(title), ...items.map(row));
     arrange(list, wanted);
     for (const [id, known] of rows) known.node.draggable = kept.some((t) => t.id === id);
-    for (const id of rows.keys()) if (!all.some((t) => t.id === id)) rows.delete(id);
+    for (const id of rows.keys()) if (!every.some((t) => t.id === id)) rows.delete(id);
     const busy = store.runs.filter(isActive).length, needs = waitingCount() || (store.board?.threads ?? []).filter((t) => t.unread).length;
     say(count, busy ? String(busy) : "");
     say(needed, needs ? String(needs) : "");
@@ -108,7 +121,7 @@ export function sidebar(openPalette) {
     for (const link of node.querySelectorAll(".side-links .side-row")) link.setAttribute("aria-current", String(store.page === ({ Dashboard: "dashboard", Workboard: "board" }[link.dataset.go] ?? "home")));
     drawn = true;
   }
-  for (const topic of ["threads", "runs", "page", "board", "me"]) on(topic, draw);
+  for (const topic of ["threads", "runs", "page", "board", "me", "watches"]) on(topic, draw);
   // The same row keeps its place when the server gives the conversation its name.
   on("renamed", ({ from, to }) => { const known = rows.get(from); if (known) { rows.delete(from); known.id = to; known.node.dataset.id = to; rows.set(to, known); } });
   draw();
