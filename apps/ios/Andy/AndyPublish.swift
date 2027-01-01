@@ -30,6 +30,20 @@ struct AndyChanged<Value: Equatable> {
     }
 }
 
+/// How often the steps of working agents may draw the screens again, all agents together.
+struct AndyStepsPace {
+    /// In the conversation on screen, and for everything else.
+    static let near: TimeInterval = 0.35
+    static let far: TimeInterval = 1
+    private var last = Date.distantPast
+
+    mutating func said(at now: Date) { last = now }
+
+    func wait(open: Bool, now: Date) -> TimeInterval {
+        max(0, (open ? Self.near : Self.far) - now.timeIntervalSince(last))
+    }
+}
+
 /// How long to wait before looking for news again. Every quiet look doubles the
 /// wait, up to a limit, and any news brings it straight back.
 struct AndyPollPace {

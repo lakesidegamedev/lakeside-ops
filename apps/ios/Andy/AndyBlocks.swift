@@ -237,6 +237,11 @@ struct AndyChoiceOption: Equatable, Hashable {
     let label: String
     let detail: String
 
+    init(label: String, detail: String) {
+        self.label = label
+        self.detail = detail
+    }
+
     init?(_ value: JSONValue) {
         switch value {
         case .string(let text):
@@ -266,7 +271,10 @@ struct AndyChoiceItem: Equatable, Identifiable {
 
     init?(_ value: JSONValue, fallbackID: String = "q1") {
         let question = value["question"].string.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsed = value["options"].array.compactMap(AndyChoiceOption.init)
+        let lines = value["details"].array.map(\.string)
+        let parsed = value["options"].array.enumerated().compactMap { at, one in
+            AndyChoiceOption(one).map { $0.detail.isEmpty && at < lines.count ? AndyChoiceOption(label: $0.label, detail: lines[at]) : $0 }
+        }
         let labels = parsed.map(\.label)
         guard !question.isEmpty, parsed.count >= 2, parsed.count <= 6, Set(labels).count == labels.count else { return nil }
         let rawID = value["id"].string.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -300,6 +308,8 @@ struct AndyChoice: Equatable {
     let items: [AndyChoiceItem]
 
     var isMultiPart: Bool { items.count > 1 }
+    /// Yes or no, so what is left to offer is a question back.
+    var yesNo: Bool { options.map { $0.lowercased() } == ["yes", "no"] }
     var headline: String { title.isEmpty ? (items.first?.question ?? "") : title }
     /// Legacy single-question accessors kept for existing callers.
     var question: String { items.first?.question ?? "" }

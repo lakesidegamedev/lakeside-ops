@@ -57,6 +57,47 @@ final class AndyPerformanceTests: XCTestCase {
         XCTAssertEqual(written()?.text, "Turns are quicker.")
     }
 
+    /// Six agents at work for a few seconds. Each of these events used to draw every screen again, several times over.
+    func testManyAgentsAtWorkDrawTheScreensOnlyNowAndThen() throws {
+        let store = store()
+        let now = Date()
+        store.runs = (0..<6).map {
+            AndyRun(id: "run_\($0)", threadID: "thr_\($0)", threadTitle: "Job \($0)", status: .running, title: "Job", startedAt: now, updatedAt: now, progress: [])
+        }
+        var announced = 0
+        store.objectWillChange.sink { announced += 1 }.store(in: &watchers)
+        for step in 0..<40 {
+            for agent in 0..<6 {
+                let id = JSONValue.string("step_\(step)")
+                for state in ["running", "done"] {
+                    store.receive("run.progress", ["step": .object(["id": id, "label": .string("Reading file \(step)"), "state": .string(state)])], runID: "run_\(agent)", threadID: "thr_\(agent)")
+                }
+                store.receive("run.note", ["note": .string("Part \(step)")], runID: "run_\(agent)", threadID: "thr_\(agent)")
+            }
+        }
+        // 720 events, which arrive here within a blink.
+        XCTAssertLessThan(announced, 12)
+        // Nothing is lost while it waits.
+        XCTAssertEqual(store.runs.first { $0.id == "run_3" }?.progress.count, 40)
+        XCTAssertEqual(store.runs.first { $0.id == "run_3" }?.note, "Part 39")
+        store.deliverSteps()
+
+        announced = 0
+        store.receive("run.completed", [:], runID: "run_3", threadID: "thr_3")
+        XCTAssertGreaterThan(announced, 0)
+        XCTAssertEqual(store.runs.first { $0.id == "run_3" }?.status, .done)
+    }
+
+    func testTheOpenConversationIsShownSoonerThanTheRest() {
+        var pace = AndyStepsPace()
+        let now = Date()
+        XCTAssertEqual(pace.wait(open: false, now: now), 0)
+        pace.said(at: now)
+        XCTAssertEqual(pace.wait(open: true, now: now), AndyStepsPace.near)
+        XCTAssertEqual(pace.wait(open: false, now: now), AndyStepsPace.far)
+        XCTAssertEqual(pace.wait(open: false, now: now.addingTimeInterval(2)), 0)
+    }
+
     func testQuietLooksGetRarerAndNewsBringsThemBack() {
         var pace = AndyPollPace()
         XCTAssertEqual(pace.wait, AndyPollPace.quick)

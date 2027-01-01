@@ -422,6 +422,7 @@ private struct AndyChoiceCard: View {
     let onChoose: ((String) -> Void)?
     @State private var selections: [String: Set<String>] = [:]
     @Environment(\.andyAnswer) private var answer
+    @EnvironmentObject private var store: AndyStore
 
     private var answeredCount: Int {
         choice.items.filter { !(selections[$0.id]?.isEmpty ?? true) }.count
@@ -471,6 +472,14 @@ private struct AndyChoiceCard: View {
                     .disabled(!allAnswered)
                     .animation(AndyMotion.quick, value: answeredCount)
                 }
+                Button(choice.yesNo ? "Ask a question" : "Say something else") {
+                    AndyHaptics.light()
+                    store.focusComposerToken += 1
+                }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(AndyTheme.muted)
+                .buttonStyle(AndyPress())
+                .accessibilityIdentifier("andy-choice-own")
             } else {
                 answeredRecap
             }

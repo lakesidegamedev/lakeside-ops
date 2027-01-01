@@ -23,9 +23,10 @@ const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 // PART=2/3 runs every third check, starting at the second, so the parts can run side by side.
 const [part, parts] = (process.env.PART ?? "1/1").split("/").map(Number);
 let failed = 0, turn = 0;
-const mine = () => turn++ % parts === part - 1;
+// ONLY=words runs the checks with those words in their name.
+const mine = (name) => (process.env.ONLY ? name.includes(process.env.ONLY) : turn++ % parts === part - 1);
 async function check(name, options, act) {
-  if (!mine()) return;
+  if (!mine(name)) return;
   const fake = sample(options), url = await fake.start(), page = await browser.newPage({ viewport: { width: 1280, height: 820 } }), errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
@@ -417,10 +418,10 @@ await check("threads of the main chat sit under it until they are closed", { sid
 });
 
 await check("the main chat carries his desk, and a question is answered from there", { side: true }, async (p, fake) => {
-  assert.equal(await p.locator('.side-mine .main-tile').innerText().then((t) => t.replaceAll("\n", " | ")), "Main | 1 needs you, 3 working");
+  assert.equal(await p.locator('.side-mine .main-tile').innerText().then((t) => t.replaceAll("\n", " | ")), "Main | 2 need you, 3 working");
   await open(p, "thr_main");
   await p.waitForSelector(".desk");
-  assert.ok((await p.locator(".desk-line").innerText()).startsWith("One thing needs you, three are working, one finished since"));
+  assert.ok((await p.locator(".desk-line").innerText()).startsWith("Two things need you, three are working, one finished since"));
   assert.equal(await p.locator(".desk-body").isVisible(), false);
   // Folded, it covers nothing of the newest words.
   const clear = await p.evaluate(() => document.querySelector(".desk").getBoundingClientRect().bottom < [...document.querySelectorAll(".chat:not(.going) .composer")].at(-1).getBoundingClientRect().top);
@@ -429,6 +430,15 @@ await check("the main chat carries his desk, and a question is answered from the
   await p.waitForSelector(".desk-need");
   assert.equal(await p.locator(".desk-job").count(), 4);
   assert.equal(await p.locator(".desk .pips").first().getAttribute("aria-label"), "3 of 5 steps done");
+  assert.deepEqual(await p.locator('.desk-need[data-id="thr_ring"] .pill').allInnerTexts(), ["Yes", "No", "Ask a question"]);
+  assert.ok((await p.locator('.desk-need[data-id="thr_ring"]').innerText()).includes("It goes into the next game update."));
+  assert.equal(await p.locator('.desk-need[data-id="thr_brief"] .pill').last().innerText(), "Something else");
+  // The night shift is one switch at the foot of the list.
+  await p.click('.desk-night .toggle');
+  await p.waitForFunction(() => document.querySelector(".desk-line").textContent.includes("night shift on"));
+  assert.equal(await p.locator('.desk-night .toggle').getAttribute("aria-checked"), "true");
+  await p.click('.desk-need[data-id="thr_ring"] [aria-label="Take this off the list"]');
+  await p.waitForFunction(() => document.querySelectorAll(".desk-need").length === 1);
   await p.click(".desk-need .pill >> nth=1");
   await p.waitForFunction(() => !document.querySelector(".desk-need"));
   await pause(400);
@@ -460,7 +470,7 @@ await check("a conversation can be told to get moving from its menu", { side: tr
 
 // What it costs -----------------------------------------------------------------------------------
 async function cost(name, options, before, during, ms) {
-  if (!mine()) return;
+  if (!mine(name)) return;
   const fake = sample(options), url = await fake.start(), page = await browser.newPage({ viewport: { width: 1280, height: 820 } }), tools = await page.context().newCDPSession(page);
   await page.goto(url);
   await page.waitForSelector(".composer");
@@ -478,6 +488,19 @@ async function cost(name, options, before, during, ms) {
 }
 await cost("at rest, nothing running", {}, async (p) => { await p.evaluate(() => { window.andy.store.runs.length = 0; window.andy.goTo("dashboard"); }); await pause(24_000); }, async () => {}, 5000);
 await cost("writing a long reply in a 300 message chat", { long: 300 }, async (p) => { await open(p, "thr_long"); await pause(1500); await ask(p, "Tell me the long version"); await p.waitForSelector(".working"); await pause(7500); }, async () => {}, 6000);
+await cost("six agents at work, twenty steps a second", { long: 300 }, async (p) => {
+  await open(p, "thr_long");
+  await p.evaluate(() => {
+    const { store } = window.andy, at = new Date().toISOString();
+    for (let i = 0; i < 6; i++) {
+      store.threads.push({ id: "thr_b" + i, title: "Busy job " + i, preview: "", updatedAt: at, parentThreadId: "thr_main" });
+      store.runs.push({ id: "run_b" + i, threadId: "thr_b" + i, status: "running", title: "Busy", startedAt: at, updatedAt: at, progress: [] });
+    }
+    let n = 0;
+    window.busy = setInterval(() => { const i = n++ % 6; window.hear({ type: "run-event", runId: "run_b" + i, name: "run.progress", data: { step: { id: "s" + n, label: "Reading file " + n, state: "running" } } }); }, 50);
+  });
+  await pause(1500);
+}, async () => {}, 6000);
 await cost("scrolling 300 messages", { long: 300 }, async (p) => { await open(p, "thr_long"); await pause(1800); await p.mouse.move(800, 400); }, async (p) => { for (let i = 0; i < 60; i++) { await p.mouse.wheel(0, -400); await pause(16); } }, 300);
 await browser.close();
 rmSync(HEARD, { force: true });

@@ -102,11 +102,13 @@ function proposal(offer, card, answer) {
 /** One line for a finished thread. It shows a tick only once nothing is left to land. */
 export function reportLine(report, message) {
   const hide = () => putAway(message);
-  return living(["watches"], () => JSON.stringify(unfinished(report.thread) ?? null), () => {
-    const left = unfinished(report.thread);
+  // He asked something there, and it has not been answered since.
+  const waits = () => report.waits && thread(report.thread)?.job === "waiting";
+  return living(["watches", "threads"], () => JSON.stringify([unfinished(report.thread) ?? null, waits()]), () => {
+    const left = unfinished(report.thread), asks = waits();
     return h("div.report-line", { oncontextmenu: (event) => { event.preventDefault(); menu([["Open", () => openThread(report.thread)], ["Put away", hide]]); } },
       h("button.report-open", { onclick: () => openThread(report.thread) },
-        h("span.side-mark", { "data-tone": left || report.waits ? null : report.worked ? "good" : "warn" }, left ? stateRing(RINGS[left.state] ?? "running", 14) : report.waits ? stateRing("waiting", 14) : icon(report.worked ? "check" : "warning", 14, 2.4)),
+        h("span.side-mark", { "data-tone": left || report.waits ? null : report.worked ? "good" : "warn" }, left ? stateRing(RINGS[left.state] ?? "running", 14) : asks ? stateRing("waiting", 14) : report.waits ? icon("chat", 14) : icon(report.worked ? "check" : "warning", 14, 2.4)),
         h("span.grow", null, h("b.clip", null, report.title), h("small.clip.muted", null, left?.title ?? report.line)), thread(report.thread) && icon("chevron-right", 13)),
       plainIcon("x", "Put away", hide, 13));
   });

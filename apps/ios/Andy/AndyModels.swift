@@ -523,13 +523,20 @@ struct AndyRun: Identifiable, Equatable {
     /// One plain sentence on what Andy is doing right now, renewed as he works.
     var note: String? = nil
 
-    /// What to show while he works.
+    mutating func end(_ how: AndyRunStatus, at now: Date) {
+        status = how
+        endedAt = now
+        updatedAt = now
+        if approval?.status == .pending { approval?.status = .withdrawn }
+    }
+
     /// How wild his orb is: full while he thinks, mild while a tool runs, calm otherwise.
     var storm: Double {
         guard status == .queued || status == .running else { return 0 }
         return progress.contains { $0.state == .running && !AndyStepWords.isFiller($0.label) } ? 0.3 : 1
     }
 
+    /// What to show while he works.
     var doing: String {
         if status == .stopping { return "Stopping…" }
         return note ?? progress.last { $0.state == .running && !AndyStepWords.isFiller($0.label) }.map { $0.label + "…" } ?? "Reading your message…"

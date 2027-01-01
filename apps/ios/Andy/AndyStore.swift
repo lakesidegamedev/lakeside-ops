@@ -23,10 +23,54 @@ final class AndyStore: ObservableObject {
     private var liveTexts: [String: AndyLiveText] = [:]
     /// Says that words arrived, for the listeners that are not a row.
     let streamed = PassthroughSubject<Void, Never>()
-    @AndyChanged var runs: [AndyRun] = [] {
-        didSet {
+    /// Announced like the rest, except for the steps of a run that is going: with several agents at work those come many
+    /// times a second, and each one would draw every screen again. They are shown together, a few times a second at most.
+    var runs: [AndyRun] {
+        get { heldRuns }
+        set {
+            guard newValue != heldRuns else { return }
+            say()
+            heldRuns = newValue
             lookAtHidden()
             lookAtNeeds()
+        }
+    }
+    private var heldRuns: [AndyRun] = []
+    private var stepsPace = AndyStepsPace()
+    private var stepsTask: Task<Void, Never>?
+    private var stepsDue = Date.distantFuture
+
+    /// Whatever is announced takes the steps that were waiting along.
+    private func say() {
+        stepsTask?.cancel()
+        stepsTask = nil
+        stepsPace.said(at: Date())
+        objectWillChange.send()
+    }
+
+    /// One change to one run. Only a new state or approval is announced at once.
+    private func change(_ runID: String, _ body: (inout AndyRun) -> Void) {
+        guard let index = heldRuns.firstIndex(where: { $0.id == runID }) else { return }
+        var run = heldRuns[index]
+        body(&run)
+        let old = heldRuns[index]
+        guard run != old else { return }
+        if run.status != old.status || run.approval != old.approval || run.route != old.route {
+            var next = heldRuns
+            next[index] = run
+            runs = next
+            return
+        }
+        heldRuns[index] = run
+        let wait = stepsPace.wait(open: run.threadID == selectedThreadID, now: Date()), due = Date().addingTimeInterval(wait)
+        guard wait > 0 else { return say() }
+        if stepsTask != nil, stepsDue <= due { return }
+        stepsTask?.cancel()
+        stepsDue = due
+        stepsTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled else { return }
+            self?.say()
         }
     }
     /// What waits for the owner, steadied so the number does not flicker.
@@ -2273,6 +2317,39 @@ final class AndyStore: ObservableObject {
         }
     }
 
+    /// A yes or no to a step that waits, given from the list.
+    func settle(_ approval: AndyApproval, _ choice: AndyApprovalChoice) async {
+        if await respond(approvalID: approval.id, choiceID: choice.id) {
+            AndyHaptics.success()
+            await refreshDesk()
+        } else { showToast(lastError ?? "Could not save that. Try again.") }
+    }
+
+    /// Opens the place where something was asked, ready for a question about it.
+    func askAbout(_ need: AndyDesk.Need) {
+        let there = need.threadID != Self.studioApprovals && threads.contains { $0.id == need.threadID }
+        guard let id = there ? need.threadID : mainThread?.id else { return }
+        if need.approval, drafts[id].isEmpty { drafts[id] = "About \"\(need.text)\": " }
+        if selectedThreadID != id { openThread(id) }
+        focusComposerToken += 1
+    }
+
+    /// Takes a question off the list without an answer. It stays in its own conversation.
+    func close(_ need: AndyDesk.Need) async {
+        desk.needs.removeAll { $0.id == need.id }
+        guard !fixtureMode, let client else { return }
+        do { try await client.changeDesk(["close": .string(need.threadID), "asked": .string(need.asked)]) } catch { showToast("That did not reach Andy") }
+        await refreshDesk()
+    }
+
+    /// Lets him work through the night, or stops it.
+    func setNight(_ on: Bool) async {
+        desk.night = on
+        guard !fixtureMode, let client else { return }
+        do { try await client.changeDesk(["night": .bool(on)]) } catch { showToast("That did not reach Andy") }
+        await refreshDesk()
+    }
+
     /// A suggestion that is not wanted now. He does not make it again.
     func notNow(_ card: String) async {
         desk.later.insert(card)
@@ -2310,13 +2387,11 @@ final class AndyStore: ObservableObject {
             }
             next.sort { $0.updatedAt > $1.updatedAt }
             // Nothing new means nothing to redraw.
-            if next != runs { runs = next }
+            runs = next
             for run in next where run.status.isActive && runTasks[run.id] == nil && !run.id.hasPrefix("run_pending_") && follows.allows(run.id) {
                 followLiveRun(runID: run.id, threadID: run.threadID)
             }
-            for thread in threads {
-                refreshThreadSummary(thread.id)
-            }
+            refreshThreadSummaries()
             for threadID in queued.keys { releaseQueued(threadID: threadID) }
             flushOutbox()
         } catch {
@@ -2775,9 +2850,7 @@ final class AndyStore: ObservableObject {
             if let current = selectedThreadID, !threads.contains(where: { $0.id == current }) {
                 selectedThreadID = nil
             }
-            for thread in threads {
-                refreshThreadSummary(thread.id)
-            }
+            refreshThreadSummaries()
             copyRecent()
         } catch {
             lostTouch(error)
@@ -2882,12 +2955,7 @@ final class AndyStore: ObservableObject {
     }
 
     private func upsertRun(_ run: AndyRun) {
-        if let index = runs.firstIndex(where: { $0.id == run.id }) {
-            runs[index] = run
-        } else {
-            runs.insert(run, at: 0)
-        }
-        runs.sort { $0.updatedAt > $1.updatedAt }
+        runs = ([run] + runs.filter { $0.id != run.id }).sorted { $0.updatedAt > $1.updatedAt }
     }
 
     private func isTerminal(runID: String) -> Bool {
@@ -3054,6 +3122,10 @@ final class AndyStore: ObservableObject {
         applyLiveEvent(AndyServerEvent(name: name, data: .object(data)), runID: runID, threadID: threadID)
     }
 
+    func deliverSteps() {
+        if stepsTask != nil { say() }
+    }
+
     func deliverWords() {
         flushTask?.cancel()
         flushTask = nil
@@ -3067,10 +3139,10 @@ final class AndyStore: ObservableObject {
         switch event.name {
         case "run.started":
             choosing.remove(runID)
-            if let index = runs.firstIndex(where: { $0.id == runID }) {
-                if runs[index].status == .queued { runs[index].status = .running }
-                if let route = AndyWire.route(data["route"]) { runs[index].route = route }
-                runs[index].updatedAt = eventAt
+            change(runID) { run in
+                if run.status == .queued { run.status = .running }
+                if let route = AndyWire.route(data["route"]) { run.route = route }
+                run.updatedAt = eventAt
             }
             refreshThreadSummary(threadID)
         case "message.started":
@@ -3102,63 +3174,63 @@ final class AndyStore: ObservableObject {
             }
             streamingMessageIDs[runID] = nil
         case "run.progress":
-            guard let step = AndyWire.step(data["step"]),
-                  let index = runs.firstIndex(where: { $0.id == runID }) else { break }
-            runs[index].progress.removeAll { $0.id.hasPrefix("step_opt_") }
-            if let stepIndex = runs[index].progress.firstIndex(where: { $0.id == step.id }) {
-                runs[index].progress[stepIndex] = step
-            } else {
-                runs[index].progress.append(step)
-                runs[index].progress = Array(runs[index].progress.suffix(80))
+            guard let step = AndyWire.step(data["step"]) else { break }
+            change(runID) { run in
+                run.progress.removeAll { $0.id.hasPrefix("step_opt_") }
+                if let index = run.progress.lastIndex(where: { $0.id == step.id }) {
+                    run.progress[index] = step
+                } else {
+                    run.progress = (run.progress + [step]).suffix(80)
+                }
+                run.updatedAt = eventAt
             }
-            runs[index].updatedAt = eventAt
         case "run.update":
             // He has gone back to work, so what he just wrote moves up between his steps.
-            guard let step = AndyWire.step(data["step"]), let index = runs.firstIndex(where: { $0.id == runID }) else { break }
+            guard let step = AndyWire.step(data["step"]), runs.contains(where: { $0.id == runID }) else { break }
             if let messageID = nonempty(data["messageId"]) ?? streamingMessageIDs[runID] {
                 pendingDeltas[messageID] = nil
                 messages[threadID]?.removeAll { $0.id == messageID }
                 streamingMessageIDs[runID] = nil
             }
-            if !runs[index].progress.contains(where: { $0.id == step.id }) {
-                runs[index].progress.removeAll { $0.id.hasPrefix("step_opt_") }
-                runs[index].progress.append(step)
+            change(runID) { run in
+                guard !run.progress.contains(where: { $0.id == step.id }) else { return }
+                run.progress.removeAll { $0.id.hasPrefix("step_opt_") }
+                run.progress.append(step)
             }
         case "run.note":
-            guard let note = nonempty(data["note"]), let index = runs.firstIndex(where: { $0.id == runID }) else { break }
-            runs[index].note = note
+            guard let note = nonempty(data["note"]) else { break }
+            change(runID) { $0.note = note }
         case "approval.requested":
-            guard let approval = AndyWire.approval(data["approval"]),
-                  let index = runs.firstIndex(where: { $0.id == runID }) else { break }
-            runs[index].approval = approval
-            runs[index].status = .waiting
-            runs[index].updatedAt = eventAt
+            guard let approval = AndyWire.approval(data["approval"]), runs.contains(where: { $0.id == runID }) else { break }
+            change(runID) { run in
+                run.approval = approval
+                run.status = .waiting
+                run.updatedAt = eventAt
+            }
             touchThread(threadID, at: eventAt)
             refreshThreadSummary(threadID)
         case "approval.resolved":
             guard let approvalID = nonempty(data["approvalId"]),
-                  let index = runs.firstIndex(where: { $0.id == runID }),
-                  var approval = runs[index].approval,
+                  var approval = runs.first(where: { $0.id == runID })?.approval,
                   approval.id == approvalID else { break }
             let status = AndyApprovalStatus(rawValue: data["status"].string) ?? .withdrawn
             if approval.status == .pending && status != .pending {
                 approval.revision += 1
             }
             approval.status = status
-            runs[index].approval = approval
-            if runs[index].status == .waiting && (status == .approved || status == .rejected) {
-                runs[index].status = .running
+            change(runID) { run in
+                run.approval = approval
+                if run.status == .waiting && (status == .approved || status == .rejected) { run.status = .running }
+                run.updatedAt = eventAt
             }
-            runs[index].updatedAt = eventAt
             refreshThreadSummary(threadID)
         case "run.completed":
-            guard let index = runs.firstIndex(where: { $0.id == runID }) else { break }
-            runs[index].status = .done
-            runs[index].endedAt = eventAt
-            runs[index].updatedAt = eventAt
-            runs[index].errorMessage = nil
-            if let messageID = nonempty(data["messageId"]) { runs[index].resultMessageID = messageID }
-            if runs[index].approval?.status == .pending { runs[index].approval?.status = .withdrawn }
+            guard runs.contains(where: { $0.id == runID }) else { break }
+            change(runID) { run in
+                run.end(.done, at: eventAt)
+                run.errorMessage = nil
+                if let messageID = nonempty(data["messageId"]) { run.resultMessageID = messageID }
+            }
             touchThread(threadID, at: eventAt)
             refreshThreadSummary(threadID)
             releaseQueued(threadID: threadID)
@@ -3169,21 +3241,17 @@ final class AndyStore: ObservableObject {
             }
             if capabilities.dashboard { Task { [weak self] in await self?.loadWidgets() } }
         case "run.failed":
-            guard let index = runs.firstIndex(where: { $0.id == runID }) else { break }
-            runs[index].status = .failed
-            runs[index].endedAt = eventAt
-            runs[index].updatedAt = eventAt
-            runs[index].errorMessage = nonempty(data["error"]["message"]) ?? "Andy could not finish this run."
-            if runs[index].approval?.status == .pending { runs[index].approval?.status = .withdrawn }
+            guard runs.contains(where: { $0.id == runID }) else { break }
+            change(runID) { run in
+                run.end(.failed, at: eventAt)
+                run.errorMessage = nonempty(data["error"]["message"]) ?? "Andy could not finish this run."
+            }
             touchThread(threadID, at: eventAt)
             refreshThreadSummary(threadID)
             releaseQueued(threadID: threadID)
         case "run.cancelled":
-            guard let index = runs.firstIndex(where: { $0.id == runID }) else { break }
-            runs[index].status = .cancelled
-            runs[index].endedAt = eventAt
-            runs[index].updatedAt = eventAt
-            if runs[index].approval?.status == .pending { runs[index].approval?.status = .withdrawn }
+            guard runs.contains(where: { $0.id == runID }) else { break }
+            change(runID) { $0.end(.cancelled, at: eventAt) }
             touchThread(threadID, at: eventAt)
             refreshThreadSummary(threadID)
             returnQueued(threadID: threadID)
@@ -3204,8 +3272,17 @@ final class AndyStore: ObservableObject {
     }
 
     private func refreshThreadSummary(_ threadID: String) {
-        guard let threadIndex = threads.firstIndex(where: { $0.id == threadID }) else { return }
-        var thread = threads[threadIndex]
+        guard let index = threads.firstIndex(where: { $0.id == threadID }) else { return }
+        let thread = summed(threads[index])
+        if thread != threads[index] { threads[index] = thread }
+    }
+
+    /// All of them in one change, so the screens are drawn again once and not once for each thread.
+    private func refreshThreadSummaries() { threads = threads.map(summed) }
+
+    private func summed(_ thread: AndyThread) -> AndyThread {
+        var thread = thread
+        let threadID = thread.id
         thread.pendingApprovalCount = runs.filter {
             $0.threadID == threadID && $0.approval?.status == .pending
         }.count
@@ -3213,7 +3290,7 @@ final class AndyStore: ObservableObject {
         if let latest = messages[threadID]?.last(where: { $0.role == .andy && !$0.text.isEmpty }) {
             thread.preview = AndyText.plain(latest.text)
         }
-        if thread != threads[threadIndex] { threads[threadIndex] = thread }
+        return thread
     }
 
     private static let offerFixture = """

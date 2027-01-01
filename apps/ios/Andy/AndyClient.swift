@@ -358,7 +358,10 @@ final class AndyAPIClient {
 
     /// Either that what finished was read, or that a suggestion is not wanted now.
     func tellDesk(later card: String? = nil) async throws {
-        let body: [String: JSONValue] = card.map { ["later": .string($0)] } ?? ["seen": .bool(true)]
+        try await changeDesk(card.map { ["later": .string($0)] } ?? ["seen": .bool(true)])
+    }
+
+    func changeDesk(_ body: [String: JSONValue]) async throws {
         _ = try await send(makeRequest(path: "/app/v1/desk", method: "POST", body: body))
     }
 

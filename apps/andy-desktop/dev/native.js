@@ -4,7 +4,7 @@ const params = new URLSearchParams(location.search), TOKEN = "sample-token-for-t
 const kept = { look: params.get("look") ?? "dark", ...JSON.parse(params.get("kept") ?? "{}") };
 let hear = () => {}, paired = params.get("paired") !== "0";
 const following = new Map();
-const headers = (more) => ({ authorization: "Bearer " + TOKEN, "x-andy-draws": "people,next,updates,message,thread,watch", ...more });
+const headers = (more) => ({ authorization: "Bearer " + TOKEN, "x-andy-draws": "people,next,next_do,updates,message,thread,watch,ask_multi", ...more });
 async function ask(method, path, body, query, key) {
   const tail = new URLSearchParams(Object.entries(query ?? {}).filter(([, v]) => v != null));
   const answer = await fetch(path + (tail.size ? "?" + tail : ""), { method, headers: headers({ ...(body ? { "content-type": "application/json" } : {}), ...(key ? { "idempotency-key": key } : {}) }), body: body ? JSON.stringify(body) : undefined });
