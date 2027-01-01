@@ -412,6 +412,13 @@ await check("threads of the main chat sit under it until they are closed", { sid
   assert.equal(fake.seen.filter((s) => s.method === "PATCH" && s.path.endsWith("/threads/thr_done")).length, 1);
 });
 
+await check("a conversation can be told to get moving from its menu", { side: true }, async (p, fake) => {
+  await p.click('.side [data-id="thr_going"]', { button: "right" });
+  await p.evaluate(() => window.hear({ type: "menu", id: window.lastMenu.find((m) => m.title === "Get this moving").id }));
+  await p.waitForFunction(() => document.querySelector(".toast")?.textContent.includes("where he stands"));
+  assert.equal(fake.seen.filter((s) => s.method === "POST" && s.path.endsWith("/threads/thr_going/commands")).length, 1);
+});
+
 // What it costs -----------------------------------------------------------------------------------
 async function cost(name, options, before, during, ms) {
   if (!mine()) return;

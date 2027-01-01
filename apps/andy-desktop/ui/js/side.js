@@ -8,7 +8,7 @@ import { activitySheet, settingsSheet } from "./sheets.js";
 import { renameSheet } from "./rename.js";
 import { linkedSheet } from "./chat.js";
 import { canShare, peopleSheet } from "./people.js";
-import { archive, children, fork, goHome, goTo, guest, guestIn, isActive, on, openThread, pin, pins, runOf, store, thread, unfinished, waitingCount, waitingWords } from "./store.js";
+import { archive, canNudge, children, command, fork, goHome, goTo, guest, guestIn, isActive, on, openThread, pin, pins, runOf, store, thread, unfinished, waitingCount, waitingWords } from "./store.js";
 import { ago, doing } from "./text.js";
 import { modelMark } from "./parts.js";
 
@@ -24,7 +24,7 @@ export function threadMenu(id) {
   const item = thread(id);
   if (!item) return;
   menu([
-    ["Open", () => openThread(id)], !guestIn(item) && ["Rename", () => renameSheet(id)], ...pinChoices(item), store.can.people && canShare(item) && ["People", () => peopleSheet(id)],
+    ["Open", () => openThread(id)], !guestIn(item) && ["Rename", () => renameSheet(id)], ...pinChoices(item), canNudge(item) && ["Get this moving", () => command("/nudge", id)], store.can.people && canShare(item) && ["People", () => peopleSheet(id)],
     ...(!item.local && store.can.fork && !guestIn(item) ? [null, ["New linked thread", () => linkedSheet(id)], ["Branch with history", () => fork(id, item.title + " branch")]] : []),
     ...(guestIn(item) ? [] : [null, ["Archive", () => archive(id), { off: Boolean(runOf(id)) }]])
   ]);
