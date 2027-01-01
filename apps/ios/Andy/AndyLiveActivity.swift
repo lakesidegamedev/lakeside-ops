@@ -3,8 +3,8 @@ import SwiftUI
 import UIKit
 
 /// Keeps the Lock Screen in step with Andy's work. The server cannot send Apple
-/// pushes for this app, so it is only current while the app runs; each update
-/// says until when it can be believed, and after that the card says it is old.
+/// pushes for this app, so it is only current while the app runs. A card that
+/// can no longer be kept current is taken away, and is back when the app is.
 @MainActor
 final class AndyJobs {
     static let shared = AndyJobs()
@@ -70,7 +70,7 @@ final class AndyJobs {
         if card.over {
             // Whoever is looking at the answer needs no card about it.
             let watching = UIApplication.shared.applicationState == .active && store.selectedThreadID == card.threadID && store.panel == nil
-            await activity.end(ActivityContent(state: card.state, staleDate: nil), dismissalPolicy: watching ? .immediate : .after(now.addingTimeInterval(15 * 60)))
+            await activity.end(ActivityContent(state: card.state, staleDate: nil), dismissalPolicy: watching || AndyJobPlan.goesOn(card, runs: store.runs) ? .immediate : .after(now.addingTimeInterval(15 * 60)))
             shown[card.runID] = nil
             return
         }
@@ -99,6 +99,7 @@ final class AndyJobs {
         hold = UIApplication.shared.beginBackgroundTask {
             Task { @MainActor in
                 AndyJobs.shared.trail?.cancel()
+                await AndyJobs.shared.leave()
                 AndyJobs.shared.release()
             }
         }
@@ -110,10 +111,20 @@ final class AndyJobs {
                 guard let self, !self.showing.isEmpty else { return }
                 var heard = !store.isAway
                 for runID in self.showing where await store.peek(runID: runID) { heard = true }
-                // No news leaves the card to grow old on its own.
+                // Without news the card is not touched. It goes away with the rest below.
                 if heard, !Task.isCancelled { await self.sync(store) }
                 try? await Task.sleep(for: .seconds(4))
             }
+            // Nobody is left to change what it says, so an old line is not left standing there.
+            if !Task.isCancelled, UIApplication.shared.applicationState != .active { await self?.leave() }
+        }
+    }
+
+    /// Takes away the cards of work that goes on. What ended stays for a while, because that is still true.
+    private func leave() async {
+        for activity in live {
+            await activity.end(nil, dismissalPolicy: .immediate)
+            shown[activity.attributes.runID] = nil
         }
     }
 }
