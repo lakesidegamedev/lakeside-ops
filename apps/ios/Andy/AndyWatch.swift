@@ -171,11 +171,15 @@ extension AndyWatch {
 struct AndyWatches: View {
     let thread: AndyThread
     let shelf: AndyWatch.Shelf?
+    /// While he works, his own line says what is going on. Only what has to be decided stays next to it.
+    var quiet = false
 
     var body: some View {
         if let shelf {
             ForEach(shelf.deciding) { AndyWatchCard(watch: $0, away: $0.threadID != thread.id) }
-            if shelf.rest.count > 1 {
+            if quiet {
+                EmptyView()
+            } else if shelf.rest.count > 1 {
                 AndyWatchGroup(watches: shelf.rest, thread: thread.id)
             } else {
                 ForEach(shelf.rest) { AndyWatchCard(watch: $0, away: $0.threadID != thread.id) }

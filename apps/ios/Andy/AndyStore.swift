@@ -2165,10 +2165,17 @@ final class AndyStore: ObservableObject {
         }
     }
 
-    func askAndy(prompt: String) {
+    /// Something from anywhere in the studio is asked in the main chat, not in the middle of whatever happens to be open.
+    func askAndy(inMain: Bool = false, prompt: String) {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         panel = nil
+        if inMain, let main = mainThread {
+            if selectedThreadID != main.id { openThread(main.id) }
+            draft = prompt
+            focusComposerToken += 1
+            return
+        }
         let busy = currentRun != nil || activeRun(in: selectedThreadID ?? "") != nil
         if busy { selectedThreadID = nil }
         draft = trimmed
