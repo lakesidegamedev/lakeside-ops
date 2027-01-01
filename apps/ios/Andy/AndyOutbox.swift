@@ -21,6 +21,8 @@ struct AndyOutgoing: Codable, Equatable, Identifiable {
     var newChat: NewChat?
     /// The work in progress it was meant to guide. It becomes an ordinary message once that work is over.
     var steers: String?
+    /// What the owner had just been looking at, sent along so Andy knows what is meant.
+    var context: [String: String]?
 
     var messageID: String { "msg_pending_" + id }
     var runID: String { "run_pending_" + id }
