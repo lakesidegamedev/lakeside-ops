@@ -90,9 +90,22 @@ function native(language, body) {
     return id && title ? { type: "report", thread: id, title, line: unlinked(text(value.line)), worked: value.state !== "failed", waits: value.state === "waiting" } : null;
   }
   if (language === "widget") return text(value?.id) ? { type: "widget", id: text(value.id) } : null;
-  const options = list(value?.options).map(text).filter(Boolean), question = text(value?.question);
-  return question && options.length >= 2 && options.length <= 6 && new Set(options).size === options.length ? { type: "ask", question, options, multi: value.multi === true } : null;
+  const items = list(value?.questions).map(asked);
+  if (items.length > 1) return items.length <= 6 && items.every(Boolean) ? { type: "ask", question: text(value.title) || "A few quick choices", options: [], details: [], multi: false, items } : null;
+  const one = items.length ? items[0] : asked(value);
+  return one && { type: "ask", ...one };
 }
+
+/** One question with two to six answers. Each answer may say in a line what it means. */
+function asked(value) {
+  const lines = list(value?.details), rows = list(value?.options).map((one, i) => ({ label: text(one?.label ?? one), detail: text(one?.detail) || text(lines[i]) })).filter((row) => row.label);
+  const options = rows.map((row) => row.label), question = text(value?.question);
+  return question && options.length >= 2 && options.length <= 6 && new Set(options).size === options.length ? { question, detail: text(value.detail), options, details: rows.map((row) => row.detail), multi: value.multi === true } : null;
+}
+/** Yes and no, so what is left to offer is a question back. */
+export const yesNo = (options) => options.length === 2 && options[0].toLowerCase() === "yes" && options[1].toLowerCase() === "no";
+/** What is sent for several questions at once, one line for each. */
+export const answersFor = (items, picked) => items.map((item, i) => `${i + 1}. ${item.question}: ${item.options.filter((o) => picked[i].has(o)).join(", ")}`).join("\n");
 
 // Lines ----------------------------------------------------------------------------
 
@@ -302,6 +315,7 @@ export function plain(source) {
 /** What is read aloud: charts, figures, tables and code stay on screen. */
 export function spoken(source, streaming = false) {
   return parse(source, streaming).map((block) => {
+    if (block.type === "ask" && block.items) return [block.question, ...block.items.map((one) => one.question)].join(" ");
     if (block.type === "ask") return `${block.question} ${block.options.slice(0, -1).join(", ")} or ${block.options.at(-1)}?`;
     return ["paragraph", "heading", "item", "quote"].includes(block.type) ? bare(block.text) : "";
   }).filter(Boolean).join("\n");
@@ -367,11 +381,12 @@ export function doing(run, writing = false) {
 
 const COUNTS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"], spelled = (n) => COUNTS[n] ?? String(n);
 /** The desk in one sentence. The part that matters most comes first and is the loud one. */
-export function deskWords({ needs, working, finished, since }, now = new Date()) {
+export function deskWords({ needs, working, finished, since, night = false }, now = new Date()) {
   const at = since && new Date(since), today = at && at.toDateString() === now.toDateString();
   const when = at ? " since " + at.toLocaleString([], { ...(today ? {} : { weekday: "short" }), hour: "numeric", minute: "2-digit" }) : "";
   const parts = [needs && `${spelled(needs)} ${needs === 1 ? "thing needs" : "things need"} you`, working && `${spelled(working)} ${working === 1 ? "is" : "are"} working`, finished && `${spelled(finished)} finished${when}`].filter(Boolean);
-  if (!parts.length) return ["", ""];
+  if (!parts.length) parts.push("nothing needs you");
+  if (night) parts.push("night shift on");
   return [parts[0][0].toUpperCase() + parts[0].slice(1), parts.slice(1).map((part) => ", " + part).join("")];
 }
 

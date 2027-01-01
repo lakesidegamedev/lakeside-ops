@@ -2273,6 +2273,39 @@ final class AndyStore: ObservableObject {
         }
     }
 
+    /// A yes or no to a step that waits, given from the list.
+    func settle(_ approval: AndyApproval, _ choice: AndyApprovalChoice) async {
+        if await respond(approvalID: approval.id, choiceID: choice.id) {
+            AndyHaptics.success()
+            await refreshDesk()
+        } else { showToast(lastError ?? "Could not save that. Try again.") }
+    }
+
+    /// Opens the place where something was asked, ready for a question about it.
+    func askAbout(_ need: AndyDesk.Need) {
+        let there = need.threadID != Self.studioApprovals && threads.contains { $0.id == need.threadID }
+        guard let id = there ? need.threadID : mainThread?.id else { return }
+        if need.approval, drafts[id].isEmpty { drafts[id] = "About \"\(need.text)\": " }
+        if selectedThreadID != id { openThread(id) }
+        focusComposerToken += 1
+    }
+
+    /// Takes a question off the list without an answer. It stays in its own conversation.
+    func close(_ need: AndyDesk.Need) async {
+        desk.needs.removeAll { $0.id == need.id }
+        guard !fixtureMode, let client else { return }
+        do { try await client.changeDesk(["close": .string(need.threadID), "asked": .string(need.asked)]) } catch { showToast("That did not reach Andy") }
+        await refreshDesk()
+    }
+
+    /// Lets him work through the night, or stops it.
+    func setNight(_ on: Bool) async {
+        desk.night = on
+        guard !fixtureMode, let client else { return }
+        do { try await client.changeDesk(["night": .bool(on)]) } catch { showToast("That did not reach Andy") }
+        await refreshDesk()
+    }
+
     /// A suggestion that is not wanted now. He does not make it again.
     func notNow(_ card: String) async {
         desk.later.insert(card)

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chosenOf, closed, deskWords, doing, figure, headline, inline, parse, plain, Reader, reportIn, stepParts, stepRows } from "../../ui/js/text.js";
+import { answersFor, chosenOf, closed, deskWords, doing, figure, headline, inline, parse, plain, Reader, reportIn, stepParts, stepRows, yesNo } from "../../ui/js/text.js";
 import { brand, counted, favourites, modelName } from "../../ui/js/models.js";
 
 const types = (source, streaming) => parse(source, streaming).map((b) => b.type);
@@ -65,6 +65,17 @@ test("figures, names and headlines", () => {
   assert.deepEqual(favourites(use, [{ id: "a", models: ["x", "y"] }]), ["a/y", "a/x"]);
 });
 
+test("a question can say what each answer means, and several can come at once", () => {
+  const ask = (value) => parse("```ask\n" + JSON.stringify(value) + "\n```")[0];
+  const one = ask({ question: "Merge it?", options: ["Yes", "No"], details: ["It goes in.", "It stays."] });
+  assert.deepEqual([one.options, one.details, yesNo(one.options)], [["Yes", "No"], ["It goes in.", "It stays."], true]);
+  assert.deepEqual(ask({ question: "Merge it?", options: [{ label: "Yes", detail: "It goes in." }, "Later"] }).details, ["It goes in.", ""]);
+  const two = ask({ title: "Two things", questions: [{ question: "First?", options: ["A", "B"] }, { question: "Second?", options: ["C", "D"] }] });
+  assert.deepEqual([two.question, two.items.length], ["Two things", 2]);
+  assert.equal(answersFor(two.items, [new Set(["B"]), new Set(["C"])]), "1. First?: B\n2. Second?: C");
+  assert.equal(ask({ title: "Broken", questions: [{ question: "First?", options: ["A", "B"] }, { question: "Second?", options: ["C"] }] }).type, "code");
+});
+
 test("an answer lights the options it names", () => {
   const one = { options: ["Ship it", "Wait"], multi: false }, many = { options: ["A, with a comma", "B", "C"], multi: true };
   assert.deepEqual(chosenOf(one, " Ship it "), ["Ship it"]);
@@ -100,7 +111,8 @@ test("the desk is one sentence with the most pressing part first", () => {
   assert.ok(quiet.startsWith(", three are working, two finished since "), quiet);
   assert.deepEqual(deskWords({ needs: 0, working: 1, finished: 0, since }, at), ["One is working", ""]);
   assert.equal(deskWords({ needs: 2, working: 0, finished: 0, since }, at)[0], "Two things need you");
-  assert.deepEqual(deskWords({ needs: 0, working: 0, finished: 0, since: null }, at), ["", ""]);
+  assert.deepEqual(deskWords({ needs: 0, working: 0, finished: 0, since: null }, at), ["Nothing needs you", ""]);
+  assert.deepEqual(deskWords({ needs: 1, working: 0, finished: 0, since: null, night: true }, at), ["One thing needs you", ", night shift on"]);
 });
 
 test("a side thread says why, and whether he starts it himself", () => {

@@ -6,10 +6,10 @@ import { chartCard, statsCard } from "./charts.js";
 import { calm, onFrame } from "./motion.js";
 import { face, discordBadge, isPerson, peopleCard, rich } from "./names.js";
 import { copy, openLink, pill, sheet, spinner } from "./parts.js";
-import { chosenOf, closed, inline, isDigit, pace, parse, Reader } from "./text.js";
+import { answersFor, chosenOf, closed, inline, isDigit, pace, parse, Reader, yesNo } from "./text.js";
 import { inMain, reportLine, splitCard, threadCard } from "./threads.js";
 import { inlineWidget } from "./widgets.js";
-import { keep, messagePlayer, store } from "./store.js";
+import { keep, messagePlayer, shout, store } from "./store.js";
 
 const PENDING = { chart: "Drawing a chart", stats: "Adding the figures", ask: "One question", widget: "Placing the widget", people: "Looking up the names", next: "Lining up what is next", table: "Laying out a table", message: "Writing the message", thread: "Setting up a thread", report: "One moment", image: "Loading an image" };
 
@@ -42,26 +42,37 @@ function lightbox(url, alt) {
 }
 
 /** A choice Andy needs. Pressing answers it; typing something else always works. */
-function choice(item, choose, answer) {
-  const card = h("div.card.choice", null, h("div.strong", null, rich(item.question)));
+function choice(ask, choose, answer) {
+  const items = ask.items ?? [ask], several = items.length > 1, said = (answer ?? "").split("\n");
+  const card = h("div.card.choice", null, several && h("div.strong", null, rich(ask.question)));
   if (!choose) {
-    const chosen = answer == null ? [] : chosenOf(item, answer);
-    for (const option of item.options) { const mine = chosen.includes(option); card.append(h("div.answered", { "data-mine": String(mine) }, icon(mine ? "circle-check" : "circle", 16, 2), h("span.grow", null, option))); }
-    if (answer != null && !chosen.length) card.append(h("p.foot.muted", null, "You answered in your own words."));
+    let any = false;
+    items.forEach((item, i) => {
+      const start = `${i + 1}. ${item.question}: `, mine = several ? said.find((line) => line.startsWith(start))?.slice(start.length) : answer, chosen = mine == null ? [] : chosenOf(several ? { ...item, multi: true } : item, mine);
+      any ||= chosen.length > 0;
+      card.append(h("div.strong", null, rich(item.question)), ...item.options.map((option) => { const is = chosen.includes(option); return h("div.answered", { "data-mine": String(is) }, icon(is ? "circle-check" : "circle", 16, 2), h("span.grow", null, option)); }));
+    });
+    if (answer != null && !any) card.append(h("p.foot.muted", null, "You answered in your own words."));
     return card;
   }
-  const picked = new Set();
-  const send = pill("Send", () => choose(item.options.filter((o) => picked.has(o)).join(", ")), { wide: true, disabled: true });
-  for (const option of item.options) {
-    const button = h("button.option", { onclick: () => {
-      if (!item.multi) return choose(option);
-      if (picked.has(option)) picked.delete(option); else picked.add(option);
-      button.setAttribute("aria-pressed", String(picked.has(option)));
-      send.disabled = !picked.size;
-    }, "aria-pressed": item.multi ? "false" : null }, h("span.grow", null, option), item.multi && h("i.tick", null, icon("check", 12, 3)));
-    card.append(button);
-  }
-  if (item.multi) card.append(send);
+  const picked = items.map(() => new Set()), ready = () => picked.every((set) => set.size);
+  const send = pill("Send", () => choose(several ? answersFor(items, picked) : ask.options.filter((o) => picked[0].has(o)).join(", ")), { wide: true, disabled: true });
+  items.forEach((item, i) => {
+    const ticks = several || item.multi, buttons = [];
+    card.append(h("div.asked", null, h("div.strong", null, rich(item.question)), item.detail && h("p.foot.muted", null, rich(item.detail))));
+    item.options.forEach((option, at) => {
+      const button = h("button.option", { onclick: () => {
+        if (!ticks) return choose(option);
+        if (picked[i].has(option)) picked[i].delete(option); else { if (!item.multi) picked[i].clear(); picked[i].add(option); }
+        buttons.forEach((one, n) => one.setAttribute("aria-pressed", String(picked[i].has(item.options[n]))));
+        send.disabled = !ready();
+      }, "aria-pressed": ticks ? "false" : null }, h("span.grow", null, option, item.details?.[at] && h("small.muted", null, item.details[at])), ticks && h("i.tick", null, icon("check", 12, 3)));
+      buttons.push(button);
+      card.append(button);
+    });
+  });
+  if (several || ask.multi) card.append(send);
+  card.append(h("button.link.foot.own-words", { onclick: () => shout("compose") }, yesNo(ask.options) ? "Ask a question" : "Say something else"));
   return card;
 }
 

@@ -757,6 +757,28 @@ export async function answerThere(need, words) {
   // By now his own list knows. If it did not arrive, the question comes back.
   setTimeout(() => { answered.delete(need.id); loadDesk(); }, 4000);
 }
+/** Takes a question off the list without an answer. It stays in its own conversation. */
+export async function closeNeed(need) {
+  store.desk = { ...store.desk, needs: store.desk.needs.filter((n) => n.id !== need.id) };
+  tell("desk");
+  try { await api("POST", "/desk", { body: { close: need.threadId, asked: need.asked } }); } catch (error) { fail(error); }
+  loadDesk();
+}
+/** Lets him work through the night, or stops it. */
+export async function setNight(on) {
+  store.desk = { ...store.desk, night: { ...store.desk.night, on } };
+  tell("desk");
+  try { await api("POST", "/desk", { body: { night: on } }); } catch (error) { fail(error); }
+  loadDesk();
+}
+/** Opens the place where something was asked, ready for a question about it. */
+export function askAbout(need) {
+  const open = need.threadId !== STUDIO && thread(need.threadId);
+  if (open) openThread(need.threadId);
+  const id = open ? need.threadId : store.threads.find((t) => t.main)?.id;
+  if (need.kind === "approval" && id && !draft(id)) setDraft(id, `About "${need.text}": `);
+  shout("compose");
+}
 /** A suggestion that is not wanted now. He does not make it again. */
 export async function notNow(card) {
   store.desk = { ...store.desk, later: [...store.desk.later, card] };

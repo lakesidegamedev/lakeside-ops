@@ -417,10 +417,10 @@ await check("threads of the main chat sit under it until they are closed", { sid
 });
 
 await check("the main chat carries his desk, and a question is answered from there", { side: true }, async (p, fake) => {
-  assert.equal(await p.locator('.side-mine .main-tile').innerText().then((t) => t.replaceAll("\n", " | ")), "Main | 1 needs you, 3 working");
+  assert.equal(await p.locator('.side-mine .main-tile').innerText().then((t) => t.replaceAll("\n", " | ")), "Main | 2 need you, 3 working");
   await open(p, "thr_main");
   await p.waitForSelector(".desk");
-  assert.ok((await p.locator(".desk-line").innerText()).startsWith("One thing needs you, three are working, one finished since"));
+  assert.ok((await p.locator(".desk-line").innerText()).startsWith("Two things need you, three are working, one finished since"));
   assert.equal(await p.locator(".desk-body").isVisible(), false);
   // Folded, it covers nothing of the newest words.
   const clear = await p.evaluate(() => document.querySelector(".desk").getBoundingClientRect().bottom < [...document.querySelectorAll(".chat:not(.going) .composer")].at(-1).getBoundingClientRect().top);
@@ -429,6 +429,15 @@ await check("the main chat carries his desk, and a question is answered from the
   await p.waitForSelector(".desk-need");
   assert.equal(await p.locator(".desk-job").count(), 4);
   assert.equal(await p.locator(".desk .pips").first().getAttribute("aria-label"), "3 of 5 steps done");
+  assert.deepEqual(await p.locator('.desk-need[data-id="thr_ring"] .pill').allInnerTexts(), ["Yes", "No", "Ask a question"]);
+  assert.ok((await p.locator('.desk-need[data-id="thr_ring"]').innerText()).includes("It goes into the next game update."));
+  assert.equal(await p.locator('.desk-need[data-id="thr_brief"] .pill').last().innerText(), "Something else");
+  // The night shift is one switch at the foot of the list.
+  await p.click('.desk-night .toggle');
+  await p.waitForFunction(() => document.querySelector(".desk-line").textContent.includes("night shift on"));
+  assert.equal(await p.locator('.desk-night .toggle').getAttribute("aria-checked"), "true");
+  await p.click('.desk-need[data-id="thr_ring"] [aria-label="Take this off the list"]');
+  await p.waitForFunction(() => document.querySelectorAll(".desk-need").length === 1);
   await p.click(".desk-need .pill >> nth=1");
   await p.waitForFunction(() => !document.querySelector(".desk-need"));
   await pause(400);
