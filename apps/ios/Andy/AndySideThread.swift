@@ -36,6 +36,12 @@ struct AndyThreadOffer: Equatable {
 
 /// How a side thread ended, shown in the main chat.
 struct AndyThreadReport: Equatable {
+    /// The side thread behind a question that stands in the main chat.
+    static func asker(_ text: String) -> String? {
+        guard text.hasPrefix("```report\n"), text.contains("```ask\n"), case .report(let report)? = AndyBlockParser.parse(text).first, report.waits else { return nil }
+        return report.thread
+    }
+
     let thread: String
     let title: String
     let line: String

@@ -9,6 +9,23 @@ final class AndyReportTests: XCTestCase {
         XCTAssertEqual(AndyThreadReport.plain("Array [1] stays"), "Array [1] stays")
     }
 
+    func testAQuestionInTheMainChatKnowsWhoAsked() {
+        let report = "```report\n{\"thread\":\"thr_1\",\"title\":\"Fix\",\"state\":\"waiting\",\"line\":\"Needs you\"}\n```"
+        let ask = "\n\n```ask\n{\"question\":\"Ship it?\",\"options\":[\"Yes\",\"No\"]}\n```"
+        XCTAssertEqual(AndyThreadReport.asker(report + ask), "thr_1")
+        XCTAssertNil(AndyThreadReport.asker(report))
+        XCTAssertNil(AndyThreadReport.asker("Words" + ask))
+    }
+
+    func testAQuestionIsNotAnApproval() throws {
+        func read(_ choices: String) throws -> AndyApproval {
+            try XCTUnwrap(AndyWire.approval(JSONValue.parse(#"{"id":"a","runId":"r","threadId":"t","title":"Ticket #85: May a parent list it?","status":"pending","choices":\#(choices)}"#)))
+        }
+        let question = try read(#"[{"id":"o0","label":"Allow it","style":"neutral"},{"id":"o1","label":"Leave it","style":"destructive"}]"#)
+        XCTAssertEqual(question.smart.kindLabel, "Question")
+        XCTAssertFalse(try read(#"[{"id":"approve","label":"Approve","style":"primary"},{"id":"reject","label":"Reject","style":"destructive"}]"#).question)
+    }
+
     func testAReportThatWasPutAwayLeavesNoGap() {
         let text = "```report\n{\"thread\":\"thr_1\",\"title\":\"Fix\",\"state\":\"done\",\"line\":\"Done.\"}\n```"
         XCTAssertEqual(AndyThreadReport.alone(in: text)?.thread, "thr_1")

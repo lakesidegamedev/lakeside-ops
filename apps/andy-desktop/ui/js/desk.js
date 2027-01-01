@@ -5,6 +5,7 @@ import { icon } from "./icons.js";
 import { animate, spring } from "./motion.js";
 import { elapsed, pill, plainIcon, stateRing, toggle } from "./parts.js";
 import { answerThere, api, askAbout, closeNeed, decide, loadDesk, on, openThread, runOf, setNight, store, STUDIO, thread } from "./store.js";
+import { isQuestion } from "./approval.js";
 import { reviewSheet } from "./sheets.js";
 import { deskWords, doing, yesNo } from "./text.js";
 
@@ -33,7 +34,8 @@ function needRow(need, leave) {
     busy = false;
   };
   const yes = approval?.choices?.find((c) => c.style === "primary"), no = approval?.choices?.find((c) => c.style === "destructive");
-  const answers = need.kind === "approval" ? (yes && no ? [pill("Yes", () => settle(yes)), pill("No", () => settle(no), { quiet: true }), ask("Ask a question")] : [pill("Review", () => review(need))])
+  const answers = approval && isQuestion(approval) ? [...approval.choices.map((c, i) => pill(c.label, () => settle(c), { quiet: i > 0 })), ask("Ask a question")]
+    : need.kind === "approval" ? (yes && no ? [pill("Yes", () => settle(yes)), pill("No", () => settle(no), { quiet: true }), ask("Ask a question")] : [pill("Review", () => review(need))])
     : need.options.length ? [...need.options.map((option, i) => pill(option, () => answerThere(need, option), { quiet: i > 0 })), ask(yesNo(need.options) ? "Ask a question" : "Something else")]
       : [pill("Answer", () => openThread(need.threadId))];
   const means = (need.choices ?? []).filter((c) => c.detail).map((c) => h("p.foot.muted", null, h("b", null, c.label + ": "), c.detail));

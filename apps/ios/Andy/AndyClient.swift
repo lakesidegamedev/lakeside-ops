@@ -733,7 +733,9 @@ enum AndyWire {
             choices: choices,
             status: AndyApprovalStatus(rawValue: value["status"].string) ?? .pending,
             createdAt: date(value["createdAt"]) ?? Date(),
-            expiresAt: date(value["expiresAt"])
+            expiresAt: date(value["expiresAt"]),
+            question: value["kind"].string == "question" || !choices.isEmpty && !choices.contains { $0.id == "approve" },
+            answer: value["answer"].string
         )
     }
 

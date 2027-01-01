@@ -2,7 +2,7 @@
 import { h } from "./dom.js";
 import { icon } from "./icons.js";
 import { openLink, pill, spinner } from "./parts.js";
-import { askAndy, decide } from "./store.js";
+import { askAndy, decide, openThread } from "./store.js";
 import { isDigit, webLink } from "./text.js";
 
 const KINDS = [
@@ -13,7 +13,11 @@ const KINDS = [
   [["deploy", "restart", "rollback", "worker", "service"], "Deployment", "Approve deploy", "Runs only this exact deployment step. Health checks continue afterwards."]
 ];
 
+/** A question with answers of its own, as opposed to one step that is allowed or not. */
+export const isQuestion = (item) => item.kind === "question" || Boolean(item.choices?.length) && !item.localCall && !item.choices.some((c) => c.id === "approve");
+
 export function presented(approval) {
+  if (isQuestion(approval)) return { kind: "Question", action: "Yes", headline: (approval.title ?? "").trim(), safety: "Andy carries out the answer you pick. Anything live still asks for its own approval." };
   const title = (approval.title ?? "").trim(), all = [title, approval.summary, approval.target?.label].join(" ").toLowerCase();
   const found = approval.localCall ? null : KINDS.find(([signs]) => signs.some((s) => all.includes(s)));
   const [, kind, action, safety] = found ?? [null, approval.localCall ? (approval.own ? "On this computer" : "Studio tool") : "Approval", "Approve", approval.own ? "Runs this once, on this computer, with exactly these details." : approval.localCall ? "Runs this one tool, once, with exactly these details." : "Approves only the exact action Andy already offered. It cannot start a new action."];
@@ -60,6 +64,7 @@ export function approvalCard(approval) {
     draw();
   }
   draw();
+  if (!choices.length && isQuestion(approval)) buttons.replaceChildren(pill("Open the chat", () => openThread(approval.threadId), { wide: true }));
   buttons.classList.toggle("tall", choices.length > 2);
   const url = target(approval.target?.label);
   more.append(approval.target?.label ? (url ? h("button.link", { onclick: () => openLink(url) }, approval.target.label) : h("span", null, approval.target.label)) : "", approval.detail ? h("pre", null, approval.detail) : "", h("span.muted", null, look.safety),

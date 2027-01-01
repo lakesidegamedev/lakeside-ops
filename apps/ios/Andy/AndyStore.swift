@@ -84,6 +84,7 @@ final class AndyStore: ObservableObject {
     @AndyChanged private(set) var desk = AndyDesk()
     /// Questions just answered from the main chat, until his own list knows.
     private var answered: Set<String> = []
+    private var answeredCards: Set<String> = []
     /// Cards the owner put away.
     @AndyChanged private(set) var hidden = AndyHiddenCards() {
         didSet { if hidden != oldValue, !fixtureMode { hidden.save() } }
@@ -2314,6 +2315,24 @@ final class AndyStore: ObservableObject {
             try? await Task.sleep(for: .seconds(4))
             self?.answered.remove(need.id)
             await self?.refreshDesk()
+        }
+    }
+
+    /// Answers a side thread's question from its card in the main chat. The same as answering it there or from the list.
+    func answer(message: AndyMessage, askedIn thread: String, with words: String) async {
+        // Answered once already, and the card has not gone yet.
+        guard !answeredCards.contains(message.id) else { return }
+        answeredCards.insert(message.id)
+        showToast("Sent to that thread")
+        if let need = desk.needs.first(where: { !$0.approval && $0.threadID == thread }) {
+            await answer(need, with: words)
+        } else if !fixtureMode {
+            await sendLive(words, to: thread)
+        }
+        Task { [weak self] in
+            // If it did not arrive, the card still stands and can be used again.
+            try? await Task.sleep(for: .seconds(20))
+            self?.answeredCards.remove(message.id)
         }
     }
 

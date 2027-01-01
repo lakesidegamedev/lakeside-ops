@@ -33,6 +33,14 @@ struct AndyApprovalCard: View {
             }
             if expired {
                 Text("This expired. Ask Andy to prepare it again.").font(.footnote).foregroundStyle(AndyTheme.danger)
+            } else if approval.question, choices.isEmpty {
+                Button("Open the chat") {
+                    AndyHaptics.light()
+                    store.panel = nil
+                    store.openThread(approval.threadID)
+                }
+                .buttonStyle(AndyPill(wide: true))
+                .accessibilityIdentifier("andy-approval-open")
             } else {
                 let layout = choices.count <= 2 ? AnyLayout(HStackLayout(spacing: 9)) : AnyLayout(VStackLayout(spacing: 9))
                 layout {

@@ -366,6 +366,10 @@ struct AndyApproval: Identifiable, Equatable {
     var status: AndyApprovalStatus
     var createdAt: Date
     var expiresAt: Date?
+    /// A question with answers of its own, as opposed to one step that is allowed or not.
+    var question = false
+    /// The answer that was given, in words.
+    var answer = ""
 
     var targetURL: URL? {
         guard let raw = targetLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
@@ -380,6 +384,12 @@ struct AndyApproval: Identifiable, Equatable {
     }
 
     var smart: AndyApprovalPresentation {
+        if question {
+            return AndyApprovalPresentation(
+                kindLabel: "Question", icon: "questionmark", headline: title.trimmingCharacters(in: .whitespacesAndNewlines), primaryActionLabel: "Yes",
+                safetyLine: "Andy carries out the answer you pick. Anything live still asks for its own approval."
+            )
+        }
         let haystack = [title, summary, targetLabel ?? ""].joined(separator: " ").lowercased()
         let kindLabel: String
         let icon: String

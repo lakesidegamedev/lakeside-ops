@@ -206,7 +206,10 @@ impl Client {
     pub async fn pending_approval(self: &Arc<Self>, id: &str) -> Result<Value> {
         if !plain_id(id) { return Err(Error::refused("Invalid approval.")); }
         let value = self.json(Method::GET, "/app/v1/runs?status=active&limit=50", Body::None, 30).await?;
-        value["items"].as_array().into_iter().flatten().map(|run| &run["approval"])
+        if let Some(found) = value["items"].as_array().into_iter().flatten().map(|run| &run["approval"]).find(|a| a["id"] == id && a["status"] == "pending") { return Ok(found.clone()); }
+        // A question from a chat has no step behind it. It only stands on the Workboard.
+        let board = self.json(Method::GET, "/app/v1/board", Body::None, 30).await?;
+        board["decisions"].as_array().into_iter().flatten()
             .find(|a| a["id"] == id && a["status"] == "pending").cloned()
             .ok_or_else(|| Error::new(409, "approval_not_pending", "This is already settled."))
     }

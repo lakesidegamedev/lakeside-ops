@@ -280,9 +280,15 @@ struct AndyDeskLine: View {
                     (Text(option + ": ").fontWeight(.semibold) + Text(need.means[option] ?? "")).font(.footnote).foregroundStyle(AndyTheme.muted).fixedSize(horizontal: false, vertical: true)
                 }
                 AndyWrap {
-                    if let approval, let yes = approval.choices.first(where: { $0.style == .primary }), let no = approval.choices.first(where: { $0.style == .destructive }) {
+                    if let approval, !approval.question, let yes = approval.choices.first(where: { $0.style == .primary }), let no = approval.choices.first(where: { $0.style == .destructive }) {
                         Button("Yes") { settle(approval, yes) }.buttonStyle(AndyPill()).disabled(settling != nil).accessibilityIdentifier("andy-desk-yes-\(need.id)")
                         Button("No") { settle(approval, no) }.buttonStyle(AndyPill(solid: false)).disabled(settling != nil).accessibilityIdentifier("andy-desk-no-\(need.id)")
+                        askButton("Ask a question", need)
+                    } else if let approval, approval.question {
+                        ForEach(approval.choices) { choice in
+                            Button(choice.label) { settle(approval, choice) }.buttonStyle(AndyPill(solid: choice.id == approval.choices.first?.id)).disabled(settling != nil)
+                                .accessibilityIdentifier("andy-desk-choice-\(choice.id)")
+                        }
                         askButton("Ask a question", need)
                     } else if need.approval || need.options.isEmpty {
                         Button(need.approval ? "Review" : "Answer") { go(need) }
