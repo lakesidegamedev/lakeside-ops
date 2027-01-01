@@ -163,6 +163,8 @@ await check("steps stay on screen the whole time he works", {}, async (p) => {
   assert.equal(order.startsWith("step step said"), true, order);
   await p.waitForSelector(".follow", { timeout: 20_000 });
   assert.deepEqual(await p.evaluate(() => window.lost), []);
+  assert.equal(await p.locator('.follow[data-do="audit"] svg').count(), 1);
+  assert.equal(await p.locator(".follow:not([data-do]) svg").count(), 0);
   assert.equal(await gap(p) < 4, true);
   await p.click(".summary");
   assert.equal(await p.locator(".finished-steps .step").count(), 4);

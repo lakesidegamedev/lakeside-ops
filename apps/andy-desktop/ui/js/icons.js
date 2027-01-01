@@ -4,7 +4,7 @@ import {
   Check, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleCheck, CircleHelp, CircleStop, Clock, CloudOff, Code, Coins, Copy, Cpu, CreditCard, Database,
   Ellipsis, Eye, FileText, Flag, Flame, Folder, FolderOpen, Gauge, GitBranch, Globe, HardDrive, Hammer, Hand, History, House, Image, Info, Key, LayoutDashboard, List,
   ListChecks, ListPlus, Lock, Map as MapIcon, Maximize2, Menu, MessageCircle, Mic, MicOff, Minus, Monitor, Moon, OctagonAlert, Package, PanelLeft, PanelRight, Pause, Pencil,
-  Play, Plug, Plus, Redo2, RefreshCw, Save, Search, Send, Server, Settings, Shield, ShieldCheck, Sparkle, Sparkles, Square, SquarePen, Sun, Target, Terminal,
+  Play, Plug, Rocket, FlaskConical, MessageSquarePlus, Plus, Redo2, RefreshCw, Save, Search, Send, Server, Settings, Shield, ShieldCheck, Sparkle, Sparkles, Square, SquarePen, Sun, Target, Terminal,
   Ticket, Trash2, TriangleAlert, Undo2, User, UserPlus, Users, Volume2, WandSparkles, Wrench, X, Zap
 } from "lucide";
 import { svg } from "./dom.js";
@@ -17,6 +17,7 @@ const SET = {
   expand: Maximize2, menu: Menu, chat: MessageCircle, mic: Mic, "mic-off": MicOff, minus: Minus, monitor: Monitor, moon: Moon, octagon: OctagonAlert, sidebar: PanelLeft,
   pane: PanelRight, pencil: Pencil, play: Play, plug: Plug, plus: Plus, redo: Redo2, refresh: RefreshCw, save: Save, search: Search, send: Send,
   board: Users, users: Users, "user-plus": UserPlus, eye: Eye, settings: Settings, sparkle: Sparkle, stop: Square, compose: SquarePen, sun: Sun, target: Target, terminal: Terminal, trash: Trash2, warning: TriangleAlert,
+  rocket: Rocket, flask: FlaskConical, "chat-plus": MessageSquarePlus, shield: ShieldCheck,
   undo: Undo2, volume: Volume2, wand: WandSparkles, wrench: Wrench, x: X, bolt: Zap, chart: ChartLine, info: Info, history: History, text: AlignLeft
 };
 

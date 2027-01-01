@@ -27,7 +27,7 @@ const BRIEF = ["Turns are quicker than last week, and one release needs you.",
   "The overnight backup check passed.", fence("ask", { question: "Which one first?", options: ["Review the release", "Go through tickets"], multi: false })].join("\n\n");
 const RING = ["**One pair needs a look: Morgan Testwell and Riley Sampleton share a device.** They are both in the United States and own shares in Example Tool Works.",
   fence("people", [{ who: ["Morgan Testwell", "Riley Sampleton"], detail: "Same device and browser. Six logins within 15 minutes.", value: "99.7%", tone: "bad" }, { who: ["Jordan Placeholder"], detail: "Matched to a banned account.", value: "98%", tone: "warn" }]),
-  fence("next", ["Pull their login history", "Check the banned account"])].join("\n\n");
+  fence("next", ["Pull their login history", { do: "audit", label: "Look for more pairs", say: "Go through every account made this week and look for more pairs on one device." }, { do: "watch", label: "Watch the pair for a week" }])].join("\n\n");
 const DELETE = ["**Riley can delete the account now.** The button was failing because an old sale was still open, and that sale has closed.",
   fence("message", { to: "Riley Sampleton", reason: "Could not delete the account. It works now.", text: "Hi Riley, it's the studio. Deleting your account failed the other day because of a fault on our side. It's fixed, so you can go ahead whenever you like. Sorry for the trouble." }),
   fence("next", ["Check nobody else is stuck", "Watch for it for a week"])].join("\n\n");

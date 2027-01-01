@@ -6,6 +6,8 @@ const UNITS = new Set(["$", "€", "£", "¥"]);
 export const isDigit = (c) => c >= "0" && c <= "9";
 const text = (value) => (typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : "");
 const list = (value) => (Array.isArray(value) ? value : []);
+/** One follow-up: what the button says, what is sent when it is pressed, and the kind of job behind it, if any. */
+const nextStep = (value) => { const label = text(value?.label ?? value); return label ? { label, say: text(value?.say) || label, do: text(value?.do) } : null; };
 const number = (value) => (typeof value === "number" && Number.isFinite(value) ? value : null);
 
 export function webLink(value) {
@@ -72,7 +74,7 @@ function native(language, body) {
     return rows.length ? { type: "people", rows } : null;
   }
   if (language === "next") {
-    const steps = list(value).map(text).filter(Boolean).slice(0, 3);
+    const steps = list(value).map(nextStep).filter(Boolean).slice(0, 4);
     return steps.length ? { type: "next", steps } : null;
   }
   if (language === "message") {

@@ -97,6 +97,9 @@ class Row {
 
 function branch() { const item = thread(store.selected); if (item) fork(item.id, item.title + " branch"); }
 
+// The picture on a follow-up that does a job.
+const NEXT = { review: "eye", audit: "shield", live: "rocket", fix: "wrench", test: "flask", watch: "clock", thread: "chat-plus", undo: "undo" };
+
 /** What could come next. Shown for a while, then out of the way, and back on scroll. */
 class FollowUps {
   constructor(id) { this.id = id; this.node = h("div.follow-ups"); }
@@ -111,7 +114,7 @@ class FollowUps {
     clearTimeout(this.timer);
     if (!this.steps?.length || draft(this.id)) return this.hide();
     if (!this.node.childElementCount) this.steps.forEach((step, i) => {
-      const button = h("button.follow.glass", { onclick: () => { this.steps = []; this.hide(); send(step); } }, step);
+      const button = h("button.follow.glass", { title: step.say === step.label ? null : step.say, "data-do": step.do || null, onclick: () => { this.steps = []; this.hide(); send(step.say); } }, NEXT[step.do] && icon(NEXT[step.do], 15, 2), h("span", null, step.label));
       this.node.append(button);
       animate(button, [{ transform: "scale(.86)", opacity: 0 }, { transform: "none", opacity: 1 }], { ...spring(0.45, 0.28), delay: i * 70 });
     });

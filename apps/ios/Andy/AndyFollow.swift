@@ -2,12 +2,44 @@ import CryptoKit
 import LakesideCore
 import SwiftUI
 
+/// One follow-up: what the button says, what is sent when it is tapped, and the kind of job behind it, if any.
+struct AndyNext: Hashable, Sendable {
+    let label: String
+    let say: String
+    let job: String
+
+    init(_ label: String, say: String? = nil, job: String = "") {
+        self.label = label
+        self.say = say ?? label
+        self.job = job
+    }
+
+    init?(_ value: JSONValue) {
+        guard let label = nonempty(value) ?? nonempty(value["label"]) else { return nil }
+        self.init(label, say: nonempty(value["say"]), job: value["do"].string)
+    }
+
+    var symbol: String? {
+        switch job {
+        case "review": "eye"
+        case "audit": "checkmark.shield"
+        case "live": "paperplane"
+        case "fix": "wrench.adjustable"
+        case "test": "gamecontroller"
+        case "watch": "clock"
+        case "thread": "plus.bubble"
+        case "undo": "arrow.uturn.backward"
+        default: nil
+        }
+    }
+}
+
 /// What could come next after a reply. Shown for a while, then out of the way,
 /// and back again when the owner scrolls at the end of the chat.
 @MainActor
 final class AndyFollowUpState: ObservableObject {
     static let stay: Duration = .seconds(15)
-    @Published private(set) var steps: [String] = []
+    @Published private(set) var steps: [AndyNext] = []
     @Published private(set) var visible = false
     private var source: String?
     private var timer: Task<Void, Never>?
@@ -40,7 +72,7 @@ final class AndyFollowUpState: ObservableObject {
         steps = []
     }
 
-    nonisolated static func steps(in text: String) -> [String] {
+    nonisolated static func steps(in text: String) -> [AndyNext] {
         for case .next(let steps) in AndyBlockParser.parse(text).reversed() { return steps }
         return []
     }
@@ -63,10 +95,10 @@ struct AndyFollowUps: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(Array(state.steps.enumerated()), id: \.element) { index, step in
-                            AndyFollowUpButton(text: step, delay: reduceMotion || AndyMotion.frozen ? 0 : Double(index) * 0.05) {
+                            AndyFollowUpButton(step: step, delay: reduceMotion || AndyMotion.frozen ? 0 : Double(index) * 0.05) {
                                 AndyHaptics.light()
                                 state.used()
-                                onChoose(step)
+                                onChoose(step.say)
                             }
                         }
                     }
@@ -85,17 +117,20 @@ struct AndyFollowUps: View {
 }
 
 private struct AndyFollowUpButton: View {
-    let text: String
+    let step: AndyNext
     let delay: Double
     let action: () -> Void
     @State private var landed = false
 
     var body: some View {
         Button(action: action) {
-            Text(text)
-                .font(.subheadline.weight(.medium))
+            HStack(spacing: 7) {
+                if let symbol = step.symbol {
+                    Image(systemName: symbol).font(.footnote.weight(.semibold)).accessibilityHidden(true)
+                }
+                Text(step.label).font(.subheadline.weight(.medium)).lineLimit(1)
+            }
                 .foregroundStyle(AndyTheme.text)
-                .lineLimit(1)
                 .padding(.horizontal, 16)
                 .frame(height: 42)
                 .contentShape(Capsule())

@@ -87,3 +87,8 @@ test("thread offers and finished threads are read, and a cut off link leaves no 
   assert.equal(reportIn({ text: '```report\n{"thread":"thr_1","title":"Banks","state":"waiting","line":"Needs you"}\n```' }).waits, true);
   assert.equal(reportIn({ text: "Words" }), null);
 });
+
+test("follow-ups can be words or a job", () => {
+  const [next] = parse('```next\n["Check others",{"do":"review","label":"Review the fix","say":"Review PR 12."},{"do":"watch","label":"Watch it"},{"do":"fix"}]\n```');
+  assert.deepEqual(next.steps, [{ label: "Check others", say: "Check others", do: "" }, { label: "Review the fix", say: "Review PR 12.", do: "review" }, { label: "Watch it", say: "Watch it", do: "watch" }]);
+});
