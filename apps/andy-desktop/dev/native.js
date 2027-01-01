@@ -35,6 +35,8 @@ const SERVERS = [{ key: "engine", name: "Game engine", about: "Turns, health and
 let way = params.get("tools") ?? "none", port = null, frame = null, lent = true;
 const local = [{ id: "ollama", name: "Ollama", online: true, base: "http://127.0.0.1:11434", keyed: false, models: [{ id: "llama-5-8b", away: false }, { id: "qwen3.5-coder:14b", away: false }] }];
 
+const plans = [{ id: "plan:claude", name: "Claude", state: "ready", plan: "Max", models: [{ id: "opus", name: "Opus 5.6" }, { id: "sonnet", name: "Sonnet 5.6" }] }, { id: "plan:chatgpt", name: "ChatGPT", state: "out", plan: null, models: [] }, { id: "plan:gemini", name: "Gemini", state: "missing", plan: null, models: [] }, { id: "plan:opencode", name: "OpenCode", state: "ready", plan: null, models: [{ id: "opencode/hy4-flash-free", name: "opencode/Hy4 Flash" }] }];
+
 /** A fifth of a second of silence, long enough to be played. */
 const QUIET = (() => { const sound = new Uint8Array(44 + 3200), view = new DataView(sound.buffer), put = (at, words) => { for (let i = 0; i < words.length; i++) sound[at + i] = words.charCodeAt(i); }; put(0, "RIFF"); view.setUint32(4, 36 + 3200, true); put(8, "WAVEfmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, 8000, true); view.setUint32(28, 16000, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true); put(36, "data"); view.setUint32(40, 3200, true); return sound; })();
 const DOES = {
@@ -61,7 +63,10 @@ const DOES = {
   view_open: ({ view, url }) => { frame ??= document.createElement("iframe"); frame.src = view === "screen" ? "/desktop/live" : "about:blank"; frame.style.cssText = "position:fixed;border:0;background:#fff"; document.body.append(frame); return url; },
   view_place: ({ at }) => { if (!frame) return; frame.hidden = !at; if (at) Object.assign(frame.style, { left: at[0] + "px", top: at[1] + "px", width: at[2] + "px", height: at[3] + "px" }); },
   local_models: () => local,
-  local_chat: async ({ ask: { chat } }) => { for (const word of "I run on this computer, so nothing you write here leaves it.".split(" ")) { await new Promise((r) => setTimeout(r, 60)); hear({ type: "local", chat, kind: "delta", text: word + " " }); } hear({ type: "local", chat, kind: "done" }); },
+  local_chat: async ({ ask }) => { const { chat } = ask; window.lastAsk = ask; if (ask.provider.startsWith("plan:")) { hear({ type: "local", chat, kind: "session", session: "s1" }); hear({ type: "local", chat, kind: "ask", call: "c1", own: true, tool: "Run a command", arguments: { command: "npm test" } }); return; } for (const word of "I run on this computer, so nothing you write here leaves it.".split(" ")) { await new Promise((r) => setTimeout(r, 60)); hear({ type: "local", chat, kind: "delta", text: word + " " }); } hear({ type: "local", chat, kind: "done" }); },
+  plans_state: () => plans,
+  plan_set_up: ({ id, what }) => { window.setUp = [id, what]; const plan = plans.find((p) => p.id === id); if (what === "install") plan.state = "out"; else Object.assign(plan, { state: "ready", models: [{ id: "gemini-4-neon-high", name: "Gemini Neon (High)" }] }); },
+  local_answer: (said) => { window.said = said; },
   chats_load: () => [],
   provider_save: () => ({ lasting: true }),
   tools_state: () => ({ way, servers: way === "none" ? [] : SERVERS, relay: { port } }),

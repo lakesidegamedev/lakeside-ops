@@ -16,7 +16,7 @@ const KINDS = [
 export function presented(approval) {
   const title = (approval.title ?? "").trim(), all = [title, approval.summary, approval.target?.label].join(" ").toLowerCase();
   const found = approval.localCall ? null : KINDS.find(([signs]) => signs.some((s) => all.includes(s)));
-  const [, kind, action, safety] = found ?? [null, approval.localCall ? "Studio tool" : "Approval", "Approve", approval.localCall ? "Runs this one tool, once, with exactly these details." : "Approves only the exact action Andy already offered. It cannot start a new action."];
+  const [, kind, action, safety] = found ?? [null, approval.localCall ? (approval.own ? "On this computer" : "Studio tool") : "Approval", "Approve", approval.own ? "Runs this once, on this computer, with exactly these details." : approval.localCall ? "Runs this one tool, once, with exactly these details." : "Approves only the exact action Andy already offered. It cannot start a new action."];
   const unnamed = !title || title.toLowerCase() === "approval needed";
   return { kind, safety, action: kind === "Release" && all.includes("merge") ? "Approve merge" : action, headline: unnamed ? (kind === "Approval" ? "Confirm this action" : `Approve this ${kind.toLowerCase()}?`) : title };
 }

@@ -11,7 +11,7 @@ import { StepList } from "./steps.js";
 import { TONE_LIST, applyTone } from "./tones.js";
 import { chime, soundsOn } from "./chimes.js";
 import { VOICES, chosenVoice, setReading } from "./voice.js";
-import { askAndy, dismiss, isActive, isOwner, keep, loadAlerts, on, openThread, refresh, runBy, stop, store, STUDIO, thread } from "./store.js";
+import { newLocal, askAndy, dismiss, isActive, isOwner, keep, loadAlerts, on, openThread, refresh, runBy, stop, store, STUDIO, thread } from "./store.js";
 import { ago, webLink } from "./text.js";
 
 const ALERTS = { sentry: "Sentry", deploy: "Deployment", console: "Deployment", turn: "Turn health", promote: "Release", quota: "Quota", ollama: "Quota", incident: "Production" };
@@ -112,16 +112,17 @@ export function settingsSheet(at) {
     speed.onchange = () => keep("speed", Number(speed.value));
     say();
     const zoom = segments([["0.9", "Small"], ["1", "Normal"], ["1.12", "Large"]], String(store.kept.zoom ?? 1), (next) => { keep("zoom", Number(next)); applyZoom(); });
-    const local = h("div.providers"), tools = h("div.tools-setting");
+    const local = h("div.providers"), plans = h("div.providers"), tools = h("div.tools-setting");
     body.append(
       section("Look", h("div.fact.tall", null, segments([["system", "System"], ["light", "Light"], ["dark", "Dark"]], store.kept.look ?? "dark", setLook)), h("div.fact", null, h("span", null, "Colour"), tones()), h("div.fact", null, h("span", null, "Text size"), h("div.half", null, zoom))),
       store.can.speech && section("Voice", h("div.fact", null, h("span", null, "Andy's voice"), h("div.half", null, h("select.pick", { "aria-label": "Andy's voice", onchange: (e) => keep("voice", e.target.value) }, VOICES.map(([id, name]) => h("option", { value: id, selected: id === chosenVoice() }, name))))), h("div.fact", null, h("span", null, "Speed"), h("div.half.row", null, speed, shown)), h("div.fact", null, h("span", null, "Read replies aloud"), toggle(Boolean(store.kept.speakReplies), setReading, "Read replies aloud"))),
       section("Sounds", h("div.fact", null, h("span.grow", null, h("b", null, "Sounds"), h("small.muted", null, "When he is done, needs you, or could not finish")), toggle(soundsOn(), (now) => { keep("sounds", now); if (now) chime("done"); }, "Sounds"))),
-      h("section.setting", { id: "local" }, h("h4.group", null, "Models without Andy"), local),
+      h("section.setting", { id: "local" }, h("h4.group", null, "Your models"), plans, local),
       h("section.setting", { id: "tools" }, h("h4.group", null, "Studio tools"), tools),
       lendingSection(),
       section("Connection", line("Server", boot.server ? new URL(boot.server).host : "Not connected"), line("This device", me?.device?.name ?? boot.device ?? boot.name), line("Quick question", boot.platform === "macos" ? "Cmd Shift Space" : "Ctrl Shift Space"), line("Version", boot.version)),
       boot.paired && pill("Sign out of this device", async () => { if (await ask("Sign out of this device?", "You will need a new pairing code to connect again.", "Sign out", { danger: true })) { close(); call("sign_out"); } }, { quiet: true, wide: true, danger: true }));
+    ownPlans(plans, close);
     localProviders(local);
     studioTools(tools);
     if (at) requestAnimationFrame(() => body.querySelector("#" + at)?.scrollIntoView({ block: "start" }));
@@ -143,6 +144,35 @@ function lendingSection() {
 export function applyZoom() { document.documentElement.style.fontSize = 16 * (store.kept.zoom ?? 1) * Math.min(1.5, Math.max(1, Math.min(innerHeight / 1300, innerWidth / 1900))) + "px"; }
 addEventListener("resize", applyZoom);
 
+const GOOGLE = { terms: "https://ai.google.dev/gemini-api/terms#unpaid-services", offer: "https://blog.google/innovation-and-ai/technology/developers-tools/google-ai-ultra-eligible-coding-agents/", over: new Date("2027-01-10T08:00:00Z") };
+/** The owner's own Claude, ChatGPT, Gemini and OpenCode, each through its maker's own program. */
+async function ownPlans(holder, close) {
+  let looking = 0, opened = null;
+  const wrong = h("p.foot.danger");
+  const words = (p) => opened?.id === p.id && p.state !== "ready" ? "Finish in the window that opened" : p.state === "missing" ? "Not installed" : p.state === "out" ? "Not signed in" : [p.plan && `${p.plan} plan`, `${p.models.length} ${p.models.length === 1 ? "model" : "models"} ready`].filter(Boolean).join(", ");
+  const go = async (p, what) => {
+    wrong.textContent = "";
+    try { await call("plan_set_up", { id: p.id, what }); opened = { id: p.id, until: Date.now() + 600_000 }; look(); } catch (error) { wrong.textContent = error?.message ?? "The terminal did not open."; }
+  };
+  const draw = (all) => holder.replaceChildren(h("div.card.facts", null, all.map((p) => h("div.fact", { "data-plan": p.id }, h("i.dot", { "data-severity": p.state === "ready" ? "good" : "off" }), h("span.grow", null, h("b", null, p.name), h("small.muted", null, words(p))),
+    p.state === "missing" ? h("button.link.foot", { onclick: () => go(p, "install") }, "Install") : p.state === "out" ? h("button.link.foot", { onclick: () => go(p, "signin") }, "Sign in") : [p.id === "plan:opencode" && h("button.link.foot.muted", { onclick: () => go(p, "signin") }, "Add a sign-in"), h("button.link.foot", { onclick: () => { close(); newLocal(p.id, p.models[0].id, p.models[0].name); } }, "New chat")]))),
+    wrong, h("p.foot.muted.hint", null, "Runs on this computer, on your own plan, with your studio tools. Pick one under Model. You sign in with the maker, and Andy never sees it."),
+    new Date() < GOOGLE.over && h("p.foot.muted.hint", null, "Google AI Ultra also works inside OpenCode until January 9. Google may use what you send that way to improve its products, and people may read it, so keep private data out. See ", h("button.link", { onclick: () => openLink(GOOGLE.terms) }, "Google's terms"), " and ", h("button.link", { onclick: () => openLink(GOOGLE.offer) }, "the offer")) || "");
+  async function look() {
+    const mine = ++looking;
+    const all = await call("plans_state").catch(() => []) ?? [];
+    if (mine !== looking) return;
+    draw(all);
+    // A sign-in happens in another window, so keep looking until it shows or the owner walks away.
+    if (opened && (Date.now() > opened.until || all.find((p) => p.id === opened.id)?.state === "ready")) { opened = null; draw(all); }
+    if (opened) setTimeout(() => { if (mine === looking && holder.isConnected) look(); }, 4000);
+  }
+  holder.append(h("div.card.facts", null, h("div.fact.waiting.foot.muted", null, spinner(13), "Looking")));
+  look();
+}
+
+/** Where a key from each service goes, so nobody has to look up an address. */
+const KEYED = [["Claude", "https://api.anthropic.com/v1"], ["OpenAI", "https://api.openai.com/v1"], ["Gemini", "https://generativelanguage.googleapis.com/v1beta/openai"], ["OpenCode", "https://opencode.ai/zen/v1"], ["OpenRouter", "https://openrouter.ai/api/v1"]];
 /** Ollama on this computer, and any service that speaks the OpenAI format. */
 async function localProviders(holder) {
   let editing = null;
@@ -151,15 +181,16 @@ async function localProviders(holder) {
   function form(provider, found) {
     const [a, name] = field("Name", { value: provider?.name ?? "", placeholder: "My provider" }), [b, base] = field("Address", { value: provider?.base ?? "", placeholder: "https://api.example.com/v1", spellcheck: "false" }), [c, key] = field("Key", { type: "password", placeholder: provider?.keyed ? "Saved. Type to replace it." : "Optional", autocomplete: "off" });
     const wrong = h("p.foot.danger");
-    return h("div.form", null, a, b, c, wrong, h("div.row", null, pill("Save", async () => {
+    const quick = !provider && h("div.chips", null, KEYED.map(([title, address]) => h("button.chip", { onclick: () => { name.value = title; base.value = address; key.focus(); } }, title)));
+    return h("div.form", null, quick, a, b, c, wrong, h("div.row", null, pill("Save", async () => {
       try { const { lasting } = await call("provider_save", { id: provider?.id ?? null, name: name.value, base: base.value, key: key.value || null }); key.value = ""; editing = null; if (!lasting) wrong.textContent = "The key works until you close Andy. This computer's key store did not answer."; load(); }
       catch (error) { wrong.textContent = error?.message ?? "That was not saved."; }
     }), pill("Cancel", () => { editing = null; draw(found); }, { quiet: true })));
   }
   function draw(found) {
-    holder.replaceChildren(h("div.card.facts", null, found.map((p) => editing === p.id ? form(p, found) : h("div.fact", null, h("i.dot", { "data-severity": p.online ? "good" : "off" }), h("span.grow", null, h("b", null, p.name), h("small.muted", null, p.online ? `${p.models.length} ${p.models.length === 1 ? "model" : "models"} ready` : p.id === "ollama" ? "Not running on this computer" : "Not answering")),
+    holder.replaceChildren(h("div.card.facts", null, found.map((p) => editing === p.id ? form(p, found) : h("div.fact", null, h("i.dot", { "data-severity": p.online ? "good" : "off" }), h("span.grow", null, h("b", null, p.name), h("small.muted", null, p.online ? `${p.models.length} ${p.models.length === 1 ? "model" : "models"} ready` : p.id === "ollama" ? "Not running on this computer" : p.refused ? "That key was not accepted" : "Not answering")),
       p.id !== "ollama" && [h("button.link.foot.muted", { onclick: () => { editing = p.id; draw(found); } }, "Edit"), h("button.link.foot.muted", { onclick: async () => { await call("provider_remove", { id: p.id }); load(); } }, "Remove")])),
-      editing === "new" ? form(null, found) : h("button.fact.add", { onclick: () => { editing = "new"; draw(found); holder.querySelector("input")?.focus(); } }, icon("plus", 16), "Add a provider")), h("p.foot.muted.hint", null, "These chats stay on this computer and go straight to the model. Keys are kept in the system key store."));
+      editing === "new" ? form(null, found) : h("button.fact.add", { onclick: () => { editing = "new"; draw(found); holder.querySelector("input")?.focus(); } }, icon("plus", 16), "Add an API key")), h("p.foot.muted.hint", null, "These chats are kept on this computer and go straight to the model, not through Andy. Keys are kept in the system key store."));
   }
   holder.append(h("div.card.facts", null, h("div.fact.waiting.foot.muted", null, spinner(13), "Looking")));
   load();
@@ -187,8 +218,9 @@ async function studioTools(holder) {
 /** Which studio tools a local model may use in this chat. */
 export function localToolsSheet(id, setLocal) {
   sheet("Studio tools", async (body, close) => {
-    const state = await call("tools_state").catch(() => null), on = new Set(thread(id)?.local?.servers ?? []);
+    const state = await call("tools_state").catch(() => null), kept = thread(id)?.local?.servers, on = new Set(kept ?? []);
     if (!state || state.way === "none") return void body.append(h("p.sub.muted", null, "Connect the studio tools first."), pill("Open settings", () => { close(); settingsSheet("tools"); }));
+    if (kept === null) for (const server of state.servers) on.add(server.key);
     body.append(h("div.card.facts", null, state.servers.map((s) => h("div.fact", null, h("span.grow", null, h("b", null, s.name), h("small.muted", null, s.about)), toggle(on.has(s.key), (yes) => { if (yes) on.add(s.key); else on.delete(s.key); setLocal(id, { servers: [...on] }); }, s.name)))), h("p.foot.muted.hint", null, "Tools that only look things up run by themselves. Anything that can change something asks you first."));
   }, { className: "small" });
 }

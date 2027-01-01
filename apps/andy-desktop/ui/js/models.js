@@ -29,6 +29,9 @@ export function modelName(raw) {
   return words.join(" ");
 }
 
+/** What a chat on this computer runs on, by the name its own service gives it. */
+export const localName = (local) => local.name || modelName(local.model);
+
 /** Older use fades, so the list follows what gets reached for now. */
 export function counted(scores, model) {
   const next = {};
@@ -45,5 +48,5 @@ export function favourites(scores, providers, most = 4) {
 export function matching(needle, providers) {
   const wanted = needle.trim().toLowerCase();
   if (!wanted) return providers;
-  return providers.map((p) => p.name.toLowerCase().includes(wanted) ? p : { ...p, models: p.models.filter((m) => m.toLowerCase().includes(wanted) || modelName(m).toLowerCase().includes(wanted)) }).filter((p) => p.models.length);
+  return providers.map((p) => p.name.toLowerCase().includes(wanted) ? p : { ...p, models: p.models.filter((m) => m.toLowerCase().includes(wanted) || (p.names?.[m] ?? modelName(m)).toLowerCase().includes(wanted)) }).filter((p) => p.models.length);
 }

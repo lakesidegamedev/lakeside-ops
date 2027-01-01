@@ -4,7 +4,7 @@ const COMMANDS: &[&str] = &[
     "boot", "ready", "listen", "pair", "sign_out", "api", "upload", "speech", "transcribe", "follow", "unfollow", "decide", "keep", "set_look",
     "open_link", "context_menu", "notify", "attention", "window_do", "folders", "folder_open", "folder_close", "entries", "read_file",
     "write_file", "find_files", "ports", "view_open", "view_place", "view_do", "local_models", "provider_save", "provider_remove",
-    "ollama_set", "local_chat", "local_stop", "local_answer", "chats_load", "chats_save", "tools_state", "tools_connect",
+    "ollama_set", "local_chat", "local_stop", "local_answer", "plans_state", "plan_set_up", "chats_load", "chats_save", "tools_state", "tools_connect",
     "tools_disconnect", "tools_list", "relay_do", "work_state", "work_set", "quick_send", "quick_hide",
 ];
 

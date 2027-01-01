@@ -5,7 +5,7 @@ import { clamp, h, style } from "./dom.js";
 import { appleIcon, icon } from "./icons.js";
 import { EffortPill, effortSheet } from "./effort.js";
 import { animate, fadeIn, leave, spring } from "./motion.js";
-import { modelName } from "./models.js";
+import { localName, modelName } from "./models.js";
 import { modelMark, pill, plainIcon, spinner, toggle } from "./parts.js";
 import { modelSheet } from "./picker.js";
 import { talk } from "./talk.js";
@@ -101,7 +101,7 @@ export class Composer {
     const run = this.run, words = this.box.value.trim(), empty = !words && !this.photos.length, busy = this.busy, waiting = run?.status === "waiting", local = this.local, theirs = this.theirs, look = readOnly(thread(this.id));
     this.reading.hidden = !look;
     this.field.hidden = look;
-    this.box.placeholder = theirs ? `Andy is answering ${theirs}` : busy ? (store.can.steer && !local ? "Steer Andy" : "What next?") : waiting ? (isOwner() ? "Reply, or decide above" : "Waiting for approval") : local ? `Ask ${modelName(local.model)}` : "Ask Andy";
+    this.box.placeholder = theirs ? `Andy is answering ${theirs}` : busy ? (store.can.steer && !local ? "Steer Andy" : "What next?") : waiting ? (isOwner() ? "Reply, or decide above" : "Waiting for approval") : local ? `Ask ${localName(local)}` : "Ask Andy";
     const shape = local ? "local" : "andy";
     if (empty && !waiting && !local) this.effort.update({ fixed: chosenEffort(), chosen: run?.route?.level ?? null, deciding: run ? deciding(run) : false, working: busy });
     const is = [shape, empty, busy, waiting, run?.status === "stopping", store.can.steer, local?.model, theirs, guestIn(thread(this.id)), talk.on, talk.can, this.photos.some((p) => !p.media && !p.failed)].join();
@@ -124,7 +124,7 @@ export class Composer {
         if (canSteer) parts.push(circle("list-plus", "Send when he is done", () => this.submit(true), true));
         parts.push(circle(canSteer ? "bolt" : "list-plus", canSteer ? "Steer now" : "Send when done", () => this.submit(!canSteer)));
       }
-    } else if (empty) parts.push(local ? h("button.effort.model", { onclick: modelSheet, title: "Change model" }, h("span.effort-face", null, modelMark(local.model, 14), h("span.word", null, modelName(local.model)))) : this.effort.node, ...(mic ? [mic] : []));
+    } else if (empty) parts.push(local ? h("button.effort.model", { onclick: modelSheet, title: "Change model" }, h("span.effort-face", null, modelMark(local.model, 14), h("span.word", null, localName(local)))) : this.effort.node, ...(mic ? [mic] : []));
     else {
       const button = circle("up", "Send", () => this.submit());
       button.disabled = this.photos.some((p) => !p.media && !p.failed);
@@ -228,7 +228,7 @@ export class Composer {
     const tile = (name, title, act) => h("button.tile", { onclick: () => { this.belt(false); act(); } }, icon(name, 21, 1.6), title);
     const jump = (name, title, value, act) => h("button.belt-row", { onclick: () => { this.belt(false); act(); } }, icon(name, 18), h("b.grow", null, title), value, icon("chevron-right", 13));
     const effort = level(chosenEffort()), model = chosenModel(), busy = this.busy, body = [];
-    if (this.local) body.push(h("div.belt-rows", null, jump("cpu", "Model", h("span.foot.muted.clip", null, modelName(this.local.model)), modelSheet), jump("plug", "Studio tools", h("span.foot.muted", null, this.local.servers?.length ? `${this.local.servers.length} on` : "Off"), () => shout("local-tools", this.id))));
+    if (this.local) body.push(h("div.belt-rows", null, jump("cpu", "Model", h("span.foot.muted.clip", null, localName(this.local)), modelSheet), jump("plug", "Studio tools", h("span.foot.muted", null, this.local.servers === null ? "All on" : this.local.servers?.length ? `${this.local.servers.length} on` : "Off"), () => shout("local-tools", this.id))));
     else {
       body.push(h("div.tiles", null, store.can.attachments && !busy && tile("image", "Picture", () => this.picker.click()), tile("code", "Code", () => shout("open-pane", "code")), tile("globe", "Localhost", () => shout("open-pane", "preview")), store.can.desktop && tile("monitor", "His screen", () => shout("open-pane", "screen")), store.can.goals && tile("target", "Goal", () => { setDraft(this.id, "/goal "); this.focus(); })),
         h("div.belt-rows", null, store.can.models && jump("cpu", "Model", h("span.foot.muted.clip", null, model ? modelName(model) : "Automatic"), modelSheet), !guestIn(thread(this.id)) && jump("gauge", "Effort", h("span.foot", { "data-level": effort?.id ?? "auto" }, effort?.name ?? "Auto"), effortSheet),

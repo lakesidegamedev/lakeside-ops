@@ -53,6 +53,47 @@ await check("lending the computer has one switch, and is not offered to anybody 
   assert.equal(await row.isVisible(), false);
 });
 
+await check("your own plans: set one up, chat on it, and say yes to what it does here", {}, async (p) => {
+  await p.keyboard.press("Control+,");
+  const row = (id) => p.locator(`[data-plan="plan:${id}"]`);
+  await row("claude").waitFor();
+  assert.match(await row("claude").innerText(), /Max plan, 2 models ready/);
+  await row("gemini").scrollIntoViewIfNeeded();
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-plans.png") });
+  await row("gemini").getByRole("button", { name: "Install" }).click();
+  await row("gemini").getByRole("button", { name: "Sign in" }).click();
+  await p.waitForFunction(() => document.querySelector('[data-plan="plan:gemini"]').innerText.includes("1 model ready"));
+  assert.deepEqual(await p.evaluate(() => window.setUp), ["plan:gemini", "signin"]);
+  await p.click(".providers .fact.add");
+  await p.locator(".providers .chip", { hasText: "OpenAI" }).click();
+  assert.equal(await p.locator(".providers input").nth(1).inputValue(), "https://api.openai.com/v1");
+  await p.keyboard.press("Escape");
+  await p.keyboard.press("Control+k");
+  await p.keyboard.type("Model");
+  await p.keyboard.press("Enter");
+  await p.locator(".choice-rows h4", { hasText: "Your plan" }).first().waitFor();
+  const pick = p.locator(".choice-row", { hasText: "Opus 5.6" }).last();
+  await pick.scrollIntoViewIfNeeded();
+  await pause(300);
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-pick.png") });
+  await pick.click();
+  // The page before it leaves first, and has a message box of its own.
+  await p.waitForFunction(() => document.querySelectorAll(".composer").length === 1 && document.body.innerText.includes("on your own plan"));
+  await ask(p, "Run the tests");
+  const card = p.locator(".approval", { hasText: "On this computer" });
+  await card.waitFor();
+  assert.match(await card.innerText(), /Run a command\?[^]*npm test/);
+  const sent = await p.evaluate(() => window.lastAsk);
+  assert.deepEqual([sent.provider, sent.model, sent.servers], ["plan:claude", "opus", null]);
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-yes.png") });
+  await p.click('.approval [data-choice="approve"]');
+  await p.evaluate(({ chat }) => { for (const more of [{ kind: "delta", text: "All 12 pass." }, { kind: "done" }]) window.hear({ type: "local", chat, ...more }); }, sent);
+  assert.deepEqual(await p.evaluate(() => window.said), { call: "c1", yes: true });
+  await ask(p, "Again");
+  await p.waitForFunction(() => window.lastAsk.messages.length === 3);
+  assert.equal(await p.evaluate(() => window.lastAsk.session), "s1", "it picks up where it left off");
+});
+
 await check("a 5K ultrawide window keeps the Workboard and the dashboard beside the chat", {}, async (p) => {
   await p.setViewportSize({ width: 5120, height: 2160 });
   await pause(700);

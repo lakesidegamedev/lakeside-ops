@@ -5,7 +5,7 @@ mod load;
 mod shell;
 mod views;
 
-use andy_core::{client::Client, files::Folders, providers::Providers, relay::Relay, settings::Settings, tools::Tools, vault::Vault, worker::Worker, Emit};
+use andy_core::{client::Client, files::Folders, plans::Plans, providers::Providers, relay::Relay, settings::Settings, tools::Tools, vault::Vault, worker::Worker, Emit};
 use serde_json::Value;
 use std::{sync::{Arc, Mutex}, time::{Duration, Instant, SystemTime}};
 use tauri::{ipc::Channel, webview::{PermissionKind, PermissionResponse}, Manager, RunEvent, WindowEvent};
@@ -17,6 +17,7 @@ pub struct App {
     pub tools: Arc<Tools>,
     pub relay: Arc<Relay>,
     pub providers: Arc<Providers>,
+    pub plans: Arc<Plans>,
     pub views: views::Views,
     pub worker: Arc<Worker>,
     pub news: Arc<Mutex<Option<Channel<Value>>>>,
@@ -64,7 +65,9 @@ pub fn run() {
             let worker = Worker::new(client.clone(), settings.clone(), emit.clone(), load::probe(work.clone()), work, name, 1.0);
             // Only a Windows computer is lent. A Mac is somebody's laptop, and the queue already has Linux.
             if cfg!(windows) && sample.is_none() { tauri::async_runtime::spawn(worker.clone().run()); }
+            let plans = Plans::new(tools.clone(), relay.clone(), emit.clone(), home.join("plans"));
             app.manage(App {
+                plans,
                 folders: Folders::new(settings.clone()), providers: Providers::new(tools.clone(), emit), views: views::Views::default(),
                 client: client.clone(), settings, tools, relay, worker, news, started, sample,
             });

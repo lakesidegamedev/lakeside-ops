@@ -1,7 +1,7 @@
 // Kanban cards follow their support tickets: live status on cards, the
 // reconcile pass, and "assigned" meaning a live session.
 // Run: node --test kanban-tickets.test.js
-const { describe, it, beforeEach } = require("node:test");
+const { describe, it, beforeEach, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -11,6 +11,8 @@ const { createTicketStatusReader, runTicketReconcile, decorateItem, createReconc
 const { registerKanbanTools } = require("./mcp/kanban-tools");
 
 const HOUR = 3_600_000;
+// Dates show their year once the year has turned, so these run in the year they describe.
+mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-17T12:00:00Z") });
 let clock;
 let k;
 let tickets;
