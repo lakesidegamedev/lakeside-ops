@@ -346,6 +346,34 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons["andy-rail-thr_main"].waitForExistence(timeout: 5))
     }
 
+    func testTheMainChatCarriesHisDesk() {
+        let app = fixtureApp(extra: ["--main-chat", "--desk"])
+        app.buttons["andy-threads"].tap()
+        XCTAssertTrue(app.buttons["andy-main-chat"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["andy-main-chat"].label.contains("working"))
+        attach("main-tile", app: app)
+        app.buttons["andy-main-chat"].tap()
+        let desk = app.buttons["andy-desk"]
+        XCTAssertTrue(desk.waitForExistence(timeout: 5))
+        attach("desk-folded", app: app)
+        desk.tap()
+        let answer = app.buttons["andy-desk-answer-1"]
+        XCTAssertTrue(answer.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["andy-desk-job-thr_turn"].exists)
+        attach("desk-open", app: app)
+        answer.tap()
+        XCTAssertTrue(answer.waitForNonExistence(timeout: 5))
+        // What he offers is a row that can wait.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.86)).tap()
+        XCTAssertTrue(app.buttons["andy-desk-job-thr_turn"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["andy-offer-later"].waitForExistence(timeout: 5))
+        app.buttons["andy-offer-later"].tap()
+        XCTAssertTrue(app.buttons["andy-offer-later"].waitForNonExistence(timeout: 5))
+        app.buttons["andy-offer-start"].tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "andy-side-")).firstMatch.waitForExistence(timeout: 5))
+        attach("desk-started", app: app)
+    }
+
     func testAWatchedFixShowsWhatHappensNext() {
         let app = fixtureApp(extra: ["--watching", "--low-plan"])
         open("thr_brief", in: app)

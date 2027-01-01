@@ -3,13 +3,14 @@
 import { arrange, h, say } from "./dom.js";
 import { icon } from "./icons.js";
 import { fadeIn, swap } from "./motion.js";
+import { Light } from "./light.js";
 import { elapsed, menu, plainIcon, stateRing, ticker } from "./parts.js";
 import { activitySheet, settingsSheet } from "./sheets.js";
 import { renameSheet } from "./rename.js";
 import { linkedSheet } from "./chat.js";
 import { canShare, peopleSheet } from "./people.js";
 import { archive, canNudge, children, command, fork, goHome, goTo, guest, guestIn, isActive, on, openThread, pin, pins, runOf, store, thread, unfinished, waitingCount, waitingWords } from "./store.js";
-import { ago, doing } from "./text.js";
+import { ago, doing, storm } from "./text.js";
 import { modelMark } from "./parts.js";
 
 function pinChoices(item) {
@@ -30,15 +31,24 @@ export function threadMenu(id) {
   ]);
 }
 
+/** How many of his threads show before the rest fold away. */
+const FEW = 5;
 const MARKS = { done: () => icon("check", 13, 2.4), failed: () => icon("warning", 13, 2), waiting: () => stateRing("waiting", 14), working: () => stateRing("queued", 14) };
 
 export function sidebar(openPalette) {
   const list = h("nav.threads", { "aria-label": "Conversations" }), rows = new Map(), heads = new Map();
   const count = h("span.count.number"), needed = h("span.count.number.needs");
+  // Andy himself comes first, with the threads that belong to him under his name.
+  const orb = new Light("orb", { className: "small-orb" }), loud = h("em"), calm = h("span"), under = h("small.clip.muted", null, loud, calm);
+  const tile = h("button.main-tile", { onclick: () => openThread(tile.dataset.id), oncontextmenu: (event) => { event.preventDefault(); threadMenu(tile.dataset.id); } }, h("span.tile-orb", null, orb.canvas), h("span.grow", null, h("b.clip", null, "Main"), under));
+  const mine = h("div.side-mine", { hidden: true });
+  let every = false;
+  const more = h("button.link.foot.muted.side-more", { onclick: () => { every = !every; draw(); } });
   const jump = (name, title, act, extra) => h("button.side-row", { onclick: act, "data-go": title }, icon(name, 17), h("span.grow", null, title), extra);
   const node = h("aside.side", null,
     h("div.side-top", { "data-tauri-drag-region": true }),
     h("button.search.side-search", { onclick: openPalette }, icon("search", 15), h("span.grow", null, "Search or go to"), h("kbd", null, store.boot.platform === "macos" ? "Cmd K" : "Ctrl K")),
+    mine,
     h("div.side-links", null, jump("compose", "New", () => goHome(true)), jump("board", "Workboard", () => goTo("board"), needed), jump("dashboard", "Dashboard", () => goTo("dashboard"))),
     list,
     h("div.side-foot", null, jump("activity", "All work", activitySheet, count), jump("settings", "Settings", () => settingsSheet())));
@@ -82,6 +92,21 @@ export function sidebar(openPalette) {
     known.close.hidden = Boolean(runOf(item.id) || unfinished(item.id));
     return known.shell;
   }
+  /** His tile says what needs you and how much is going on, or else what he is doing right now. */
+  function drawMain(main, kids) {
+    mine.hidden = !main;
+    if (!main) return arrange(mine, []);
+    const run = runOf(main.id), { needs, working } = store.desk, waiting = needs.length || (run?.status === "waiting" ? 1 : 0), parts = [working.length && `${working.length} working`].filter(Boolean);
+    tile.dataset.id = main.id;
+    tile.setAttribute("aria-current", String(store.selected === main.id));
+    say(loud, waiting ? `${waiting} ${waiting === 1 ? "needs" : "need"} you` : "");
+    say(calm, parts.length ? (waiting ? ", " : "") + parts[0] : waiting ? "" : run ? doing(run) : main.preview || "Ready");
+    const going = Boolean(run) && run.status !== "waiting";
+    orb.set({ storm: going ? storm(run) : 0, energy: going ? 0.85 : working.length ? 0.35 : 0.05, warm: waiting ? 0.5 : 0, alive: true, working: going });
+    const some = every || kids.length <= FEW + 1 ? kids : kids.slice(0, FEW);
+    say(more, every ? "Show fewer" : `${kids.length - FEW} more`);
+    arrange(mine, [tile, ...some.map(linked), kids.length > FEW + 1 && more].filter(Boolean));
+  }
   let drawn = false, held = null;
   // A pinned row can be dragged to another place among the pinned ones.
   function draggable(button, known) {
@@ -105,14 +130,15 @@ export function sidebar(openPalette) {
     });
   }
   function draw() {
-    const every = store.threads.filter((t) => !t.archived), main = every.find((t) => t.main), pinned = store.can.threadOrder ? pins().map((t) => t.id) : [];
-    const under = main ? children(main.id).filter((t) => !pinned.includes(t.id)).sort((a, b) => Boolean(runOf(b.id)) - Boolean(runOf(a.id))) : [], all = every.filter((t) => t !== main && !under.includes(t)), live = all.filter((t) => runOf(t.id)), kept = store.can.threadOrder ? pins().filter((t) => !runOf(t.id)) : [], rest = all.filter((t) => !runOf(t.id) && !kept.includes(t));
+    const open = store.threads.filter((t) => !t.archived), main = open.find((t) => t.main), pinned = store.can.threadOrder ? pins().map((t) => t.id) : [];
+    const under = main ? children(main.id).filter((t) => !pinned.includes(t.id)).sort((a, b) => Boolean(runOf(b.id)) - Boolean(runOf(a.id))) : [], all = open.filter((t) => t !== main && !under.includes(t)), live = all.filter((t) => runOf(t.id)), kept = store.can.threadOrder ? pins().filter((t) => !runOf(t.id)) : [], rest = all.filter((t) => !runOf(t.id) && !kept.includes(t));
     const day = new Date().setHours(0, 0, 0, 0), today = rest.filter((t) => new Date(t.updatedAt) >= day), older = rest.filter((t) => new Date(t.updatedAt) < day);
-    const wanted = main ? [row(main), ...under.map(linked)] : [];
+    const wanted = [];
+    drawMain(main, under);
     for (const [title, items] of [["Now", live], ["Pinned", kept], ["Today", today], ["Earlier", older]]) if (items.length) wanted.push(head(title), ...items.map(row));
     arrange(list, wanted);
     for (const [id, known] of rows) known.node.draggable = kept.some((t) => t.id === id);
-    for (const id of rows.keys()) if (!every.some((t) => t.id === id)) rows.delete(id);
+    for (const id of rows.keys()) if (!open.some((t) => t.id === id)) rows.delete(id);
     const busy = store.runs.filter(isActive).length, needs = waitingCount() || (store.board?.threads ?? []).filter((t) => t.unread).length;
     say(count, busy ? String(busy) : "");
     say(needed, needs ? String(needs) : "");
@@ -121,7 +147,7 @@ export function sidebar(openPalette) {
     for (const link of node.querySelectorAll(".side-links .side-row")) link.setAttribute("aria-current", String(store.page === ({ Dashboard: "dashboard", Workboard: "board" }[link.dataset.go] ?? "home")));
     drawn = true;
   }
-  for (const topic of ["threads", "runs", "page", "board", "me", "watches"]) on(topic, draw);
+  for (const topic of ["threads", "runs", "page", "board", "me", "watches", "desk"]) on(topic, draw);
   // The same row keeps its place when the server gives the conversation its name.
   on("renamed", ({ from, to }) => { const known = rows.get(from); if (known) { rows.delete(from); known.id = to; known.node.dataset.id = to; rows.set(to, known); } });
   draw();

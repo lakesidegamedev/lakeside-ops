@@ -87,7 +87,7 @@ final class AndyAPIClient {
         request.httpMethod = method
         request.setValue(accept, forHTTPHeaderField: "Accept")
         request.setValue("Andy (iOS)", forHTTPHeaderField: "User-Agent")
-        request.setValue("people,next,updates,message,thread,watch,ask_multi,gadget", forHTTPHeaderField: "X-Andy-Draws")
+        request.setValue("people,next,next_do,updates,message,thread,watch,ask_multi,gadget", forHTTPHeaderField: "X-Andy-Draws")
         if let token, !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -351,6 +351,16 @@ final class AndyAPIClient {
         try await send(makeRequest(path: "/app/v1/watches"))
     }
 
+    func desk() async throws -> JSONValue {
+        try await send(makeRequest(path: "/app/v1/desk"))
+    }
+
+    /// Either that what finished was read, or that a suggestion is not wanted now.
+    func tellDesk(later card: String? = nil) async throws {
+        let body: [String: JSONValue] = card.map { ["later": .string($0)] } ?? ["seen": .bool(true)]
+        _ = try await send(makeRequest(path: "/app/v1/desk", method: "POST", body: body))
+    }
+
     func getRun(runID: String) async throws -> JSONValue {
         guard let path = AndyAPI.runPath(runID) else {
             throw AndyAPIError(status: 400, code: "invalid_request", message: "Invalid run.", retryable: false)
@@ -545,7 +555,8 @@ enum AndyWire {
             desktop: value["desktop"].bool,
             goals: value["goals"].bool,
             fork: value["fork"].bool,
-            threadOrder: value["threadOrder"].bool
+            threadOrder: value["threadOrder"].bool,
+            desk: value["desk"].bool
         )
     }
 

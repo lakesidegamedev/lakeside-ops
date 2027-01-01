@@ -128,10 +128,11 @@ final class AndyStoreTests: XCTestCase {
         ```
 
         ```next
-        ["Check others","Watch it"]
+        ["Check others",{"do":"review","label":"Review the fix","say":"Review PR 12."},{"do":"new","label":"Watch it"},{"do":"fix"}]
         ```
         """
-        XCTAssertEqual(AndyFollowUpState.steps(in: text), ["Check others", "Watch it"])
+        XCTAssertEqual(AndyFollowUpState.steps(in: text), [AndyNext("Check others"), AndyNext("Review the fix", say: "Review PR 12.", job: "review"), AndyNext("Watch it", job: "new")])
+        XCTAssertEqual(AndyFollowUpState.steps(in: text).map(\.symbol), [nil, "eye", nil])
         guard case .message(let note) = AndyBlockParser.parse(text)[1] else { return XCTFail("No message") }
         XCTAssertEqual(note.to, "Riley Sampleton")
         XCTAssertEqual(note.key, try XCTUnwrap(AndyPlayerNote(.object(["to": .string("Riley Sampleton"), "text": .string("Hi Riley.")]))).key)
@@ -467,7 +468,7 @@ final class AndyStoreTests: XCTestCase {
 
     func testPeopleAndNextStepsAreDrawnAndNotReadAloud() {
         let text = "Hi.\n```people\n[{\"who\":[\"Ann Test\"],\"detail\":\"d\",\"value\":\"98%\",\"tone\":\"warn\"}]\n```\n```next\n[\"Do it\"]\n```"
-        XCTAssertEqual(AndyBlockParser.parse(text), [.paragraph("Hi."), .people([AndyPeopleRow(who: ["Ann Test"], detail: "d", value: "98%", tone: .warn)]), .next(["Do it"])])
+        XCTAssertEqual(AndyBlockParser.parse(text), [.paragraph("Hi."), .people([AndyPeopleRow(who: ["Ann Test"], detail: "d", value: "98%", tone: .warn)]), .next([AndyNext("Do it")])])
         XCTAssertEqual(AndyText.spoken(text, streaming: false), "Hi.")
     }
 
