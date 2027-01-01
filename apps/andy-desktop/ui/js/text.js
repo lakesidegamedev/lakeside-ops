@@ -83,7 +83,7 @@ function native(language, body) {
   }
   if (language === "thread") {
     const title = text(value?.title), goal = text(value?.goal);
-    return title && goal ? { type: "thread", title, goal, effort: EFFORTS.has(value.effort) ? value.effort : null } : null;
+    return title && goal ? { type: "thread", title, goal, why: text(value.why), start: value.start === true, effort: EFFORTS.has(value.effort) ? value.effort : null } : null;
   }
   if (language === "report") {
     const id = text(value?.thread), title = text(value?.title);
@@ -363,6 +363,16 @@ export function doing(run, writing = false) {
   const busy = run.progress.findLast((s) => s.state === "running" && s.kind !== "update" && !filler(s.label));
   if (writing && !busy) return "Writing to you…";
   return run.note || (busy ? busy.label + "…" : "Reading your message…");
+}
+
+const COUNTS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"], spelled = (n) => COUNTS[n] ?? String(n);
+/** The desk in one sentence. The part that matters most comes first and is the loud one. */
+export function deskWords({ needs, working, finished, since }, now = new Date()) {
+  const at = since && new Date(since), today = at && at.toDateString() === now.toDateString();
+  const when = at ? " since " + at.toLocaleString([], { ...(today ? {} : { weekday: "short" }), hour: "numeric", minute: "2-digit" }) : "";
+  const parts = [needs && `${spelled(needs)} ${needs === 1 ? "thing needs" : "things need"} you`, working && `${spelled(working)} ${working === 1 ? "is" : "are"} working`, finished && `${spelled(finished)} finished${when}`].filter(Boolean);
+  if (!parts.length) return ["", ""];
+  return [parts[0][0].toUpperCase() + parts[0].slice(1), parts.slice(1).map((part) => ", " + part).join("")];
 }
 
 // Times and names ---------------------------------------------------------------------------

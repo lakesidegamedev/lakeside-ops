@@ -128,8 +128,10 @@ await check("the background is solid while the window fills the screen", {}, asy
 });
 await check("side threads are cards, and a finished one is a line that can be put away", { side: true }, async (p) => {
   await open(p, "thr_main");
-  await p.waitForSelector(".offer");
+  await p.waitForSelector(".split");
   assert.equal(await p.locator(".card.code").count(), 0);
+  // Two offers side by side are one list.
+  assert.deepEqual([await p.locator(".split").count(), await p.locator(".next-job").count()], [1, 2]);
   await p.waitForSelector(".watches .report-open");
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-side.png") });
   const lines = () => p.evaluate(() => [...document.querySelectorAll(".chat:not(.going) .report-line")].map((n) => n.innerText.replaceAll("\n", " | ")));
@@ -139,10 +141,10 @@ await check("side threads are cards, and a finished one is a line that can be pu
   await p.hover(".report-line");
   await p.click('.report-line >> nth=0 >> [aria-label="Put away"]');
   await p.waitForFunction(() => document.querySelectorAll(".chat:not(.going) .report-line").length === 1);
-  await p.click(".offer .pill >> nth=0");
-  await p.waitForSelector(".side-thread");
-  assert.equal(await p.locator(".offer").count(), 0);
-  await p.click(".side-thread");
+  await p.click(".next-job .pill >> nth=0");
+  await p.waitForSelector("button.split-job");
+  assert.equal(await p.locator(".next-job").count(), 1);
+  await p.click("button.split-job");
   await p.waitForFunction(() => document.querySelector(".nameplate b").textContent === "Bank lending");
 });
 await check("opening a chat starts at the newest words", { long: 300 }, async (p) => {
@@ -401,7 +403,7 @@ await check("a sound for done, for needing you and for failing, and none for wha
   assert.equal(await rung(), "done,failed,needs");
 });
 await check("threads of the main chat sit under it until they are closed", { side: true }, async (p, fake) => {
-  const order = () => p.evaluate(() => [...document.querySelectorAll(".side .thread")].slice(0, 3).map((n) => [n.dataset.id, Boolean(n.closest(".linked"))].join()));
+  const order = () => p.evaluate(() => [...document.querySelectorAll(".side .main-tile, .side .thread")].slice(0, 3).map((n) => [n.dataset.id, Boolean(n.closest(".linked"))].join()));
   assert.deepEqual(await order(), ["thr_main,false", "thr_going,true", "thr_done,true"]);
   assert.equal(await p.locator('.side [data-id="thr_done"]').count(), 1);
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-linked.png") });
@@ -414,6 +416,41 @@ await check("threads of the main chat sit under it until they are closed", { sid
   assert.equal(fake.seen.filter((s) => s.method === "PATCH" && s.path.endsWith("/threads/thr_done")).length, 1);
 });
 
+await check("the main chat carries his desk, and a question is answered from there", { side: true }, async (p, fake) => {
+  assert.equal(await p.locator('.side-mine .main-tile').innerText().then((t) => t.replaceAll("\n", " | ")), "Main | 1 needs you, 3 working");
+  await open(p, "thr_main");
+  await p.waitForSelector(".desk");
+  assert.ok((await p.locator(".desk-line").innerText()).startsWith("One thing needs you, three are working, one finished since"));
+  assert.equal(await p.locator(".desk-body").isVisible(), false);
+  // Folded, it covers nothing of the newest words.
+  const clear = await p.evaluate(() => document.querySelector(".desk").getBoundingClientRect().bottom < [...document.querySelectorAll(".chat:not(.going) .composer")].at(-1).getBoundingClientRect().top);
+  assert.ok(clear);
+  await p.click(".desk-line");
+  await p.waitForSelector(".desk-need");
+  assert.equal(await p.locator(".desk-job").count(), 4);
+  assert.equal(await p.locator(".desk .pips").first().getAttribute("aria-label"), "3 of 5 steps done");
+  await p.click(".desk-need .pill >> nth=1");
+  await p.waitForFunction(() => !document.querySelector(".desk-need"));
+  await pause(400);
+  const sent = fake.seen.filter((s) => s.method === "POST" && s.path.endsWith("/threads/thr_brief/messages"));
+  assert.equal(sent.length, 1);
+  assert.equal(await p.locator(".nameplate b").innerText(), "Main chat");
+  // What finished was read, so it goes once the list is closed.
+  await p.keyboard.press("Escape");
+  await p.waitForFunction(() => !document.querySelector(".desk-line").textContent.includes("finished"));
+  assert.equal(await p.locator(".desk-body").isVisible(), false);
+});
+await check("an idea can wait, and then it stays turned down", { side: true }, async (p, fake) => {
+  await open(p, "thr_main");
+  await p.waitForSelector(".next-job");
+  await p.click('.next-job:has-text("Close four") .pill:has-text("Not now")');
+  await p.waitForSelector('.next-job[data-later]');
+  await p.waitForFunction(() => document.querySelectorAll(".next-job .pill").length === 3);
+  await pause(200);
+  assert.equal(fake.seen.filter((s) => s.method === "POST" && s.path.endsWith("/desk")).length, 1);
+  await p.click('.next-job:has-text("Bank lending") .idea-words');
+  assert.equal(await p.locator('.next-job:has-text("Bank lending") textarea').isVisible(), true);
+});
 await check("a conversation can be told to get moving from its menu", { side: true }, async (p, fake) => {
   await p.click('.side [data-id="thr_going"]', { button: "right" });
   await p.evaluate(() => window.hear({ type: "menu", id: window.lastMenu.find((m) => m.title === "Get this moving").id }));

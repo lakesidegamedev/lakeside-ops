@@ -1,7 +1,7 @@
 // Line icons from Lucide (ISC licence), by the names the phone app uses.
 import {
   Activity, AlignLeft, Archive, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, Bell, BookOpen, Bot, Brain, Calendar, Camera, ChartBar, ChartLine,
-  Check, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleCheck, CircleHelp, CircleStop, Clock, CloudOff, Code, Coins, Copy, Cpu, CreditCard, Database,
+  Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Circle, CircleCheck, CircleHelp, CircleStop, Clock, CloudOff, Code, Coins, Copy, Cpu, CreditCard, Database,
   Ellipsis, Eye, FileText, Flag, Flame, Folder, FolderOpen, Gauge, GitBranch, Globe, HardDrive, Hammer, Hand, History, House, Image, Info, Key, LayoutDashboard, List,
   ListChecks, ListPlus, Lock, Map as MapIcon, Maximize2, Menu, MessageCircle, Mic, MicOff, Minus, Monitor, Moon, OctagonAlert, Package, PanelLeft, PanelRight, Pause, Pencil,
   Play, Plug, Rocket, FlaskConical, MessageSquarePlus, Plus, Redo2, RefreshCw, Save, Search, Send, Server, Settings, Shield, ShieldCheck, Sparkle, Sparkles, Square, SquarePen, Sun, Target, Terminal,
@@ -11,7 +11,7 @@ import { svg } from "./dom.js";
 
 const SET = {
   activity: Activity, archive: Archive, down: ArrowDown, left: ArrowLeft, right: ArrowRight, up: ArrowUp, out: ArrowUpRight, bell: Bell, check: Check,
-  "chevron-down": ChevronDown, "chevron-left": ChevronLeft, "chevron-right": ChevronRight, circle: Circle, "circle-check": CircleCheck, "stop-circle": CircleStop,
+  "chevron-down": ChevronDown, "chevron-left": ChevronLeft, "chevron-right": ChevronRight, "chevron-up": ChevronUp, circle: Circle, "circle-check": CircleCheck, "stop-circle": CircleStop,
   clock: Clock, "cloud-off": CloudOff, code: Code, copy: Copy, cpu: Cpu, more: Ellipsis, file: FileText, flame: Flame, folder: Folder, "folder-open": FolderOpen,
   gauge: Gauge, branch: GitBranch, globe: Globe, home: House, image: Image, key: Key, dashboard: LayoutDashboard, list: List, "list-plus": ListPlus, lock: Lock,
   expand: Maximize2, menu: Menu, chat: MessageCircle, mic: Mic, "mic-off": MicOff, minus: Minus, monitor: Monitor, moon: Moon, octagon: OctagonAlert, sidebar: PanelLeft,

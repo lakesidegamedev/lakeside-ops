@@ -10,6 +10,7 @@ import { StepList, Working } from "./steps.js";
 import { speak } from "./voice.js";
 import { children, draft, fork, isActive, readOnly, messagesOf, on, openThread, isAway, runBy, runOf, send, store, thread } from "./store.js";
 import { minutes, parse, reportIn, stepRows, webLink } from "./text.js";
+import { Desk } from "./desk.js";
 import { watchLines } from "./threads.js";
 
 const NEAR = 1400;
@@ -145,15 +146,24 @@ export class Chat {
     this.scroller.addEventListener("scroll", () => this.scrolled(), { passive: true });
     this.scroller.addEventListener("wheel", (event) => { if (event.deltaY < 0) this.let(); this.next.show(); }, { passive: true });
     this.offs = this.listen();
+    this.topDesk();
     this.draw();
     requestAnimationFrame(() => { this.jump(); this.opened = true; });
     this.composer.focus();
   }
   listen() {
-    return [on("thread:" + this.id, () => this.draw()), on("words:" + this.id, () => this.flow()), on("threads", () => this.family()), on("watches", () => this.draw()), on("typing", (id) => { if (id === this.id) this.next.hide(); })];
+    return [on("thread:" + this.id, () => this.draw()), on("words:" + this.id, () => this.flow()), on("threads", () => { this.topDesk(); this.family(); }), on("desk", () => this.draw()), on("watches", () => this.draw()), on("typing", (id) => { if (id === this.id) this.next.hide(); })];
   }
   rename(id) { this.offs.forEach((off) => off()); this.id = id; this.watched = null; this.next.id = id; this.composer.rename(id); this.offs = this.listen(); this.draw(); }
   get messages() { return messagesOf(this.id).filter((m) => m.role === "owner" || (m.text && !isAway(m))); }
+
+  /** The main chat carries everything he works on along its top. */
+  topDesk() {
+    if (this.desk || !store.can.desk || !thread(this.id)?.main) return;
+    this.desk = new Desk();
+    this.node.prepend(this.desk.node);
+    this.node.classList.toggle("has-desk", this.desk.shown);
+  }
 
   /** Only the words of the newest reply changed. */
   flow() {
@@ -192,7 +202,7 @@ export class Chat {
       if (this.approval?.dataset.id !== run.approval.id) { this.approval = approvalCard(run.approval); if (this.opened) fadeIn(this.approval, 24, spring(0.5, 0.2)); }
       wanted.push(this.approval);
     } else this.approval = null;
-    this.watched ??= watchLines(this.id, () => new Set(this.messages.map((m) => reportIn(m)?.thread).filter(Boolean)));
+    this.watched ??= watchLines(this.id, () => new Set([...this.messages.map((m) => reportIn(m)?.thread), ...(this.desk ? [...store.desk.working, ...store.desk.needs].map((w) => w.threadId) : [])].filter(Boolean)));
     if (this.watched.update()) wanted.push(this.watched.node);
     const wrong = this.failure(messages, run);
     if (wrong) wanted.push(h("div.trouble", null, h("p.sub.danger", null, wrong), !thread(this.id)?.local && !readOnly(thread(this.id)) && pill("Try again", () => send(store.can.commands ? "/retry" : messages.at(-1).text), { quiet: true })));
@@ -290,6 +300,7 @@ export class Chat {
     this.watch.disconnect();
     this.sizes.disconnect();
     clearTimeout(this.next.timer);
+    this.desk?.end();
     for (const row of this.rows.values()) row.reply?.end();
     this.composer.end();
   }

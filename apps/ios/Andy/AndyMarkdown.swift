@@ -11,13 +11,18 @@ struct AndyMarkdown: View {
     var names: [AndyName] = []
     /// Set only for the latest reply, where a choice can still be answered.
     var onChoose: ((String) -> Void)? = nil
+    @Environment(\.andySplits) private var splits
 
     var body: some View {
-        let blocks = AndyBlockParser.parse(text, streaming: streaming).filter { if case .next = $0 { return false } else { return true } }
+        let blocks = AndyPart.grouped(AndyBlockParser.parse(text, streaming: streaming).filter { if case .next = $0 { return false } else { return true } }, splits: splits)
         VStack(alignment: .leading, spacing: 13) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-                AndyBlockView(block: block, soft: soft && index == blocks.count - 1, onChoose: index == blocks.count - 1 ? onChoose : nil)
-                    .equatable()
+            ForEach(Array(blocks.enumerated()), id: \.offset) { index, part in
+                if part.offers.isEmpty {
+                    AndyBlockView(block: part.block, soft: soft && index == blocks.count - 1, onChoose: index == blocks.count - 1 ? onChoose : nil)
+                        .equatable()
+                } else {
+                    AndySplitCard(offers: part.offers)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

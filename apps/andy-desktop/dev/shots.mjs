@@ -11,9 +11,9 @@ const cache = path.join(homedir(), ".cache/ms-playwright"), build = (await readd
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM ?? path.join(cache, build, "chrome-linux64/chrome"), args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 let bad = 0;
-async function shot(name, query, act = async () => {}, { width = 1280, height = 820, long = 0, as = "owner" } = {}) {
+async function shot(name, query, act = async () => {}, { width = 1280, height = 820, long = 0, as = "owner", side = false, quiet = false } = {}) {
   if (only.length && !only.some((o) => name.startsWith(o))) return;
-  const fake = sample({ long, as }), url = await fake.start(), page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1.5 });
+  const fake = sample({ long, as, side, quiet }), url = await fake.start(), page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1.5 });
   page.on("console", (m) => { if (m.type() === "error") { bad++; console.log(name, "console:", m.text()); } });
   page.on("pageerror", (e) => { bad++; console.log(name, "error:", e.message); });
   await page.goto(`${url}/?${query}`);
@@ -33,6 +33,11 @@ await shot("chat-brief-light", "look=light", thread("thr_brief"));
 await shot("chat-ring", "", thread("thr_ring"));
 await shot("chat-pages", "", async (p) => { await thread("thr_pages")(p); await p.evaluate(() => { const s = document.querySelector(".scroller"); s.dispatchEvent(new WheelEvent("wheel", { deltaY: -9 })); s.scrollTop -= 560; }); await pause(500); });
 await shot("chat-approval", "", thread("thr_release"));
+const desk = async (p) => { await thread("thr_main")(p); await p.click(".desk-line"); await pause(700); };
+await shot("main-folded", "", thread("thr_main"), { side: true, width: 1440, height: 900 });
+await shot("main-open", "", desk, { side: true, width: 1440, height: 900 });
+await shot("main-open-light", "look=light", desk, { side: true, width: 1440, height: 900 });
+await shot("main-small", "", thread("thr_main"), { side: true, width: 820, height: 700 });
 await shot("spin", "", async (p) => { await ask(p, "Any alt ring worth a look?"); await pause(950); });
 await shot("landed", "", async (p) => { await ask(p, "Any alt ring worth a look?"); await pause(2600); });
 await shot("writing", "", async (p) => { await ask(p, "Any alt ring worth a look?"); await pause(5900); });

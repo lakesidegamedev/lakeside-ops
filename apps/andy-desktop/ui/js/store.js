@@ -18,7 +18,7 @@ export const level = (id) => LEVELS.find((l) => l.id === id) ?? null;
 
 export const store = {
   boot: null, me: null, can: {}, threads: [], runs: [], messages: new Map(), drafts: new Map(), queued: new Map(),
-  watches: [], board: null, boardMissing: false, widgets: [], widgetsLoaded: false, refreshing: new Set(), alerts: [], commands: [], providers: [], levels: [],
+  watches: [], desk: { needs: [], working: [], finished: [], since: null, later: [] }, board: null, boardMissing: false, widgets: [], widgetsLoaded: false, refreshing: new Set(), alerts: [], commands: [], providers: [], levels: [],
   local: [], selected: null, page: "home", options: { model: null, effort: null, fullAccess: false },
   offline: false, returned: false, error: null, kept: {}, cache: {}, photos: new Map()
 };
@@ -171,6 +171,8 @@ export async function load() {
     store.can = me.value.capabilities ?? {};
     tell("me", "threads");
     if (!known) extras();
+    loadDesk();
+    loadWatches();
     if (store.can.dashboard) loadWidgets();
     // Someone else's computer has the Workboard and nothing else.
     if (guest()) { goTo("board"); store.offline = false; store.error = null; tell("notice"); }
@@ -197,6 +199,7 @@ async function overview(quiet = false) {
     remember();
     loadBoard();
     loadWatches();
+    loadDesk();
   } catch (error) { if (quiet) throw error; if (error?.status !== 404) fail(error); }
 }
 
@@ -263,7 +266,7 @@ export async function refresh() {
   try {
     // Someone may have shared a chat since the last look.
     if (store.can.people) await overview(true);
-    else { const runs = await api("GET", "/runs", { query: { status: "recent", limit: 50 } }); takeRuns(runs.items ?? []); loadBoard(); loadWatches(); }
+    else { const runs = await api("GET", "/runs", { query: { status: "recent", limit: 50 } }); takeRuns(runs.items ?? []); loadBoard(); loadWatches(); loadDesk(); }
   } catch { if (guest()) loadBoard(); return; }
   loadAlerts();
 }
@@ -731,6 +734,35 @@ export async function loadWatches() {
     const items = (await api("GET", "/watches")).items ?? [];
     if (JSON.stringify(items) !== JSON.stringify(store.watches)) { store.watches = items; tell("watches"); }
   } catch { /* The next look brings them. */ }
+}
+/** What needs an answer, what he works on and what finished since the last look. */
+export async function loadDesk() {
+  if (!store.can.desk) return;
+  try {
+    const desk = await api("GET", "/desk");
+    desk.needs = desk.needs.filter((need) => !answered.has(need.id));
+    if (JSON.stringify(desk) !== JSON.stringify(store.desk)) { store.desk = desk; tell("desk"); }
+  } catch { /* The next look brings it. */ }
+}
+const answered = new Set();
+/** Answers a question from another thread without leaving this one. */
+export async function answerThere(need, words) {
+  answered.add(need.id);
+  store.desk = { ...store.desk, needs: store.desk.needs.filter((n) => n.id !== need.id) };
+  tell("desk");
+  try {
+    if (!thread(need.threadId)) putThread(await api("GET", "/threads/" + need.threadId));
+    await send(words, { to: need.threadId });
+  } catch (error) { fail(error); }
+  // By now his own list knows. If it did not arrive, the question comes back.
+  setTimeout(() => { answered.delete(need.id); loadDesk(); }, 4000);
+}
+/** A suggestion that is not wanted now. He does not make it again. */
+export async function notNow(card) {
+  store.desk = { ...store.desk, later: [...store.desk.later, card] };
+  tell("desk");
+  try { await api("POST", "/desk", { body: { later: card } }); }
+  catch (error) { store.desk = { ...store.desk, later: store.desk.later.filter((one) => one !== card) }; tell("desk"); fail(error); }
 }
 /** Puts one finished line away. The thread and the work behind it carry on, and trouble brings the line back. */
 export function putAway(message) {

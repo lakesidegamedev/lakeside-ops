@@ -18,6 +18,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("GET", "/app/v1/commands"),
     ("GET", "/app/v1/models"),
     ("GET", "/app/v1/watches"),
+    ("GET", "/app/v1/desk"),
+    ("POST", "/app/v1/desk"),
     ("GET", "/app/v1/runs"),
     ("GET", "/app/v1/runs/:id"),
     ("POST", "/app/v1/runs/:id/stop"),

@@ -1,0 +1,478 @@
+import LakesideCore
+import SwiftUI
+
+/// What is on Andy's desk: what needs an answer, what he is working on and what finished since the last look.
+struct AndyDesk: Equatable {
+    struct Need: Identifiable, Equatable {
+        let id: String
+        let threadID: String
+        let title: String
+        let text: String
+        var approval = false
+        var options: [String] = []
+    }
+
+    struct Job: Identifiable, Equatable {
+        enum State: String { case working, resting, done, failed }
+
+        let threadID: String
+        let title: String
+        let line: String
+        var done = 0
+        var total = 0
+        var startedAt: Date?
+        let state: State
+
+        var id: String { threadID }
+    }
+
+    var needs: [Need] = []
+    var working: [Job] = []
+    var finished: [Job] = []
+    /// Suggestions that were turned down.
+    var later: Set<String> = []
+
+    var isEmpty: Bool { needs.isEmpty && working.isEmpty && finished.isEmpty }
+
+    /// The desk in one line. The part that matters most comes first and is the loud one.
+    var words: (loud: String, quiet: String) {
+        let parts = [
+            needs.isEmpty ? nil : "\(needs.count) \(needs.count == 1 ? "needs" : "need") you",
+            working.isEmpty ? nil : "\(working.count) working",
+            finished.isEmpty ? nil : "\(finished.count) done"
+        ].compactMap { $0 }
+        return (parts.first ?? "", parts.dropFirst().map { " · " + $0 }.joined())
+    }
+}
+
+extension AndyDesk {
+    init(_ value: JSONValue) {
+        needs = value["needs"].array.compactMap { item in
+            guard let id = nonempty(item["id"]), let threadID = nonempty(item["threadId"]), let title = nonempty(item["title"]) else { return nil }
+            return Need(id: id, threadID: threadID, title: title, text: item["text"].string, approval: item["kind"].string == "approval", options: item["options"].array.map(\.string).filter { !$0.isEmpty })
+        }
+        working = value["working"].array.compactMap(Job.init)
+        finished = value["finished"].array.compactMap(Job.init)
+        later = Set(value["later"].array.map(\.string))
+    }
+
+    static func sample(now: Date = Date()) -> AndyDesk {
+        AndyDesk(
+            needs: [Need(id: "thr_brief", threadID: "thr_brief", title: "Old household money", text: "Convert the old currency one for one, or at the rate from the day it changed?", options: ["One for one", "That day's rate", "Show me both"])],
+            working: [
+                Job(threadID: "thr_turn", title: "Turn health check", line: "Checking the worker log", done: 3, total: 5, startedAt: now.addingTimeInterval(-720), state: .working),
+                Job(threadID: "thr_worker_sub", title: "Treasury step review", line: "Waiting for the checks", state: .resting)
+            ],
+            finished: [Job(threadID: "thr_deploy", title: "Runoff pages", line: "Fixed and checked", state: .done)]
+        )
+    }
+}
+
+extension AndyDesk.Job {
+    init?(_ value: JSONValue) {
+        guard let threadID = nonempty(value["threadId"]), let title = nonempty(value["title"]) else { return nil }
+        self.threadID = threadID
+        self.title = title
+        line = value["line"].string
+        done = Int(value["done"].number ?? 0)
+        total = Int(value["total"].number ?? 0)
+        startedAt = AndyWire.date(value["startedAt"])
+        state = State(rawValue: value["state"].string) ?? .working
+    }
+}
+
+/// Puts things side by side and starts a new line when one is full.
+struct AndyWrap: Layout {
+    var gap: CGFloat = 8
+
+    private func placed(_ width: CGFloat, _ views: Subviews) -> (spots: [CGRect], height: CGFloat) {
+        var spots: [CGRect] = [], x: CGFloat = 0, y: CGFloat = 0, tall: CGFloat = 0
+        for view in views {
+            let wanted = view.sizeThatFits(.unspecified)
+            let size = wanted.width <= width ? wanted : view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            if x > 0, x + size.width > width {
+                x = 0
+                y += tall + gap
+                tall = 0
+            }
+            spots.append(CGRect(x: x, y: y, width: min(width, size.width), height: size.height))
+            x += size.width + gap
+            tall = max(tall, size.height)
+        }
+        return (spots, y + tall)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 320
+        return CGSize(width: width, height: placed(width, subviews).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, spot) in zip(subviews, placed(bounds.width, subviews).spots) {
+            view.place(at: CGPoint(x: bounds.minX + spot.minX, y: bounds.minY + spot.minY), proposal: ProposedViewSize(spot.size))
+        }
+    }
+}
+
+/// One small bar for each step of his plan. A long plan is drawn as eight.
+private struct AndyPips: View {
+    let done: Int
+    let total: Int
+
+    var body: some View {
+        let shown = min(8, total), full = total > 0 ? done * shown / total : 0
+        HStack(spacing: 3) {
+            ForEach(0..<shown, id: \.self) { step in
+                Capsule().fill(step < full ? AndyTheme.healthy : step == full ? AndyTheme.accent : AndyTheme.border).frame(width: 11, height: 4)
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("\(done) of \(total) steps done")
+    }
+}
+
+/// One line on top of the main chat. Opened, it lies over the conversation and nothing underneath moves.
+struct AndyDeskLine: View {
+    @Binding var open: Bool
+    @EnvironmentObject private var store: AndyStore
+    @State private var tall: CGFloat = 0
+
+    var body: some View {
+        let desk = store.deskNow
+        if !desk.isEmpty {
+            line(desk)
+                .andyGlass(radius: 22, interactive: true)
+                .opacity(open ? 0 : 1)
+                .accessibilityHidden(open)
+                .overlay(alignment: .top) {
+                    if open {
+                        VStack(spacing: 0) {
+                            line(desk)
+                            ScrollView {
+                                list(desk).onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { tall = $0 }
+                            }
+                            .scrollBounceBehavior(.basedOnSize)
+                            .frame(height: min(tall, 430))
+                        }
+                        .background(AndyTheme.solid.opacity(0.93), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(AndyEdge.light, lineWidth: 0.8).allowsHitTesting(false) }
+                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .shadow(color: AndyTheme.shadow, radius: 22, y: 10)
+                        .transition(.andyDrop)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("andy-desk-list")
+                    }
+                }
+                .padding(.horizontal, 14)
+                .zIndex(1)
+                .onDisappear { open = false }
+        }
+    }
+
+    private func line(_ desk: AndyDesk) -> some View {
+        let words = desk.words
+        return Button {
+            AndyHaptics.light()
+            withAnimation(AndyMotion.settle) { open.toggle() }
+        } label: {
+            HStack(spacing: 8) {
+                (Text(words.loud).fontWeight(.semibold) + Text(words.quiet).foregroundStyle(AndyTheme.muted)).lineLimit(1)
+                Spacer(minLength: 6)
+                Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(AndyTheme.muted).rotationEffect(.degrees(open ? 180 : 0))
+            }
+            .font(.subheadline)
+            .foregroundStyle(AndyTheme.text)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(AndyPress())
+        .accessibilityLabel(words.loud + words.quiet.replacingOccurrences(of: " · ", with: ", "))
+        .accessibilityValue(open ? "Open" : "Closed")
+        .accessibilityIdentifier("andy-desk")
+    }
+
+    private func list(_ desk: AndyDesk) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(desk.needs) { need($0) }
+            ForEach(desk.working) { job($0) }
+            ForEach(desk.finished) { job($0) }
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func need(_ need: AndyDesk.Need) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 11) {
+            AndyStateRing(status: .waiting, size: 15).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1.5 }
+            VStack(alignment: .leading, spacing: 4) {
+                Button { go(need) } label: { Text(need.title).font(.callout.weight(.semibold)).multilineTextAlignment(.leading) }
+                    .buttonStyle(AndyPress())
+                Text(need.text).font(.subheadline).foregroundStyle(AndyTheme.text.opacity(0.86)).fixedSize(horizontal: false, vertical: true)
+                AndyWrap {
+                    if need.approval || need.options.isEmpty {
+                        Button(need.approval ? "Review" : "Answer") { go(need) }
+                            .buttonStyle(AndyPill())
+                            .accessibilityIdentifier("andy-desk-open-\(need.id)")
+                    } else {
+                        ForEach(Array(need.options.enumerated()), id: \.offset) { index, option in
+                            Button(option) {
+                                AndyHaptics.light()
+                                Task { [store] in await store.answer(need, with: option) }
+                            }
+                            .buttonStyle(AndyPill(solid: index == 0))
+                            .accessibilityIdentifier("andy-desk-answer-\(index)")
+                        }
+                    }
+                }
+                .padding(.top, 6)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AndyTheme.warning.opacity(0.13), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+        .padding(.bottom, 3)
+    }
+
+    private func go(_ need: AndyDesk.Need) {
+        AndyHaptics.light()
+        open = false
+        if need.approval, let approval = store.needs.first(where: { $0.id == need.id }) { store.review(approval) } else { store.openThread(need.threadID) }
+    }
+
+    private func job(_ job: AndyDesk.Job) -> some View {
+        let run = store.activeRun(in: job.threadID)
+        return Button {
+            AndyHaptics.light()
+            open = false
+            store.openThread(job.threadID)
+        } label: {
+            HStack(spacing: 11) {
+                Group {
+                    switch job.state {
+                    case .working: AndyStateRing(status: .running, size: 15)
+                    case .resting: Image(systemName: "clock").font(.system(size: 13)).foregroundStyle(AndyTheme.muted)
+                    case .done: Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(AndyTheme.healthy)
+                    case .failed: Image(systemName: "exclamationmark.triangle").font(.system(size: 12, weight: .semibold)).foregroundStyle(AndyTheme.warning)
+                    }
+                }
+                .frame(width: 18)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(job.title).font(.callout.weight(.medium)).lineLimit(1)
+                    Text(job.state == .working ? run?.doing ?? job.line : job.line).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                if job.total > 0 { AndyPips(done: job.done, total: job.total) }
+                if let startedAt = job.startedAt { AndyElapsed(since: startedAt).font(.caption).foregroundStyle(AndyTheme.muted) }
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(AndyPress(opens: true))
+        .accessibilityIdentifier("andy-desk-job-\(job.threadID)")
+    }
+}
+
+// MARK: - One request in parts
+
+private struct AndySplitsKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// Jobs offered side by side are one list here.
+    var andySplits: Bool {
+        get { self[AndySplitsKey.self] }
+        set { self[AndySplitsKey.self] = newValue }
+    }
+}
+
+/// A block, or the offers that stand where it was.
+struct AndyPart: Equatable {
+    let block: AndyBlock
+    var offers: [AndyThreadOffer] = []
+
+    /// Offers with nothing between them become one part.
+    static func grouped(_ blocks: [AndyBlock], splits: Bool) -> [AndyPart] {
+        blocks.reduce(into: []) { parts, block in
+            guard splits, case .thread(let offer) = block else { return parts.append(AndyPart(block: block)) }
+            if let last = parts.indices.last, !parts[last].offers.isEmpty { parts[last].offers.append(offer) } else { parts.append(AndyPart(block: block, offers: [offer])) }
+        }
+    }
+}
+
+/// The parts of one request, or the things he would do next. Each row turns into the live thread when it starts.
+struct AndySplitCard: View {
+    let offers: [AndyThreadOffer]
+    @EnvironmentObject private var store: AndyStore
+    @Environment(\.andyMessage) private var message
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(offers.enumerated()), id: \.offset) { index, offer in
+                let card = "\(message):\(offer.index)"
+                if index > 0 { Rectangle().fill(AndyTheme.hairline).frame(height: 0.7).padding(.horizontal, 10) }
+                if let thread = store.sideThread(card) {
+                    AndySplitRow(thread: thread, why: offer.why).transition(.opacity)
+                } else {
+                    AndyIdeaRow(offer: offer, card: card, said: store.message(message)?.at).transition(.opacity)
+                }
+            }
+        }
+        .padding(5)
+        .frame(maxWidth: .infinity)
+        .andyCard(radius: 22)
+        .animation(AndyMotion.settle, value: offers.map { store.sideThread("\(message):\($0.index)")?.id })
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("andy-split")
+    }
+}
+
+private struct AndySplitRow: View {
+    let thread: AndyThread
+    let why: String
+    @EnvironmentObject private var store: AndyStore
+
+    var body: some View {
+        let run = store.activeRun(in: thread.id), ended = run == nil && ["done", "failed", "waiting"].contains(thread.job ?? "")
+        Button {
+            AndyHaptics.light()
+            store.openThread(thread.id)
+        } label: {
+            HStack(spacing: 11) {
+                Group {
+                    if let run { AndyStateRing(status: run.status, size: 15) }
+                    else if thread.job == "done" { Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(AndyTheme.healthy) }
+                    else if thread.job == "failed" { Image(systemName: "exclamationmark.triangle").font(.system(size: 12, weight: .semibold)).foregroundStyle(AndyTheme.warning) }
+                    else if thread.job == nil { Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 13)).foregroundStyle(AndyTheme.muted) }
+                    else { AndyStateRing(status: thread.job == "waiting" ? .waiting : .queued, size: 15) }
+                }
+                .frame(width: 18)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(thread.title).font(.callout.weight(.semibold)).lineLimit(1)
+                    Text(run?.approval.flatMap { $0.status == .pending ? $0.smart.headline : nil } ?? run?.doing ?? (ended || why.isEmpty ? thread.preview : why))
+                        .font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1)
+                        .contentTransition(.opacity)
+                }
+                Spacer(minLength: 8)
+                if run?.status == .waiting {
+                    Text("Review").font(.footnote.weight(.semibold)).foregroundStyle(AndyTheme.warning)
+                } else if let run {
+                    AndyElapsed(since: run.startedAt).font(.caption).foregroundStyle(AndyTheme.muted)
+                } else {
+                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(AndyTheme.muted)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 56)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(AndyPress(depth: 0.98, opens: true))
+        .accessibilityIdentifier("andy-side-\(thread.id)")
+    }
+}
+
+/// Something he would do, which waits for a yes. Tapping the words shows all of it and lets it be changed.
+private struct AndyIdeaRow: View {
+    /// How long a thread he starts himself may take to arrive.
+    private static let arrives: TimeInterval = 30
+
+    let offer: AndyThreadOffer
+    let card: String
+    let said: Date?
+    @EnvironmentObject private var store: AndyStore
+    @State private var title = ""
+    @State private var goal = ""
+    @State private var editing = false
+    @State private var starting = false
+    @State private var late = false
+    @State private var trouble: String?
+
+    private var coming: Bool { offer.start && !late && Date().timeIntervalSince(said ?? .distantPast) < Self.arrives }
+
+    var body: some View {
+        if coming {
+            HStack(spacing: 11) {
+                AndyStateRing(status: .queued, size: 15).frame(width: 18)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(offer.title).font(.callout.weight(.semibold)).lineLimit(1)
+                    Text(offer.why.isEmpty ? "Starting" : offer.why).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 56)
+            .task {
+                try? await Task.sleep(for: .seconds(Self.arrives))
+                if !Task.isCancelled { late = true }
+            }
+        } else {
+            idea
+        }
+    }
+
+    private var idea: some View {
+        let later = store.desk.later.contains(card)
+        return VStack(alignment: .leading, spacing: 11) {
+            Button { withAnimation(AndyMotion.quick) { editing.toggle() } } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title.isEmpty ? offer.title : title).font(.callout.weight(.semibold))
+                    Text(offer.why.isEmpty ? offer.goal : offer.why).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(editing ? nil : 3)
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(AndyPress())
+            .opacity(later ? 0.6 : 1)
+            .accessibilityHint("Shows what he would do")
+            .accessibilityIdentifier("andy-idea-\(offer.index)")
+            if editing {
+                TextField("Title", text: $title).font(.callout.weight(.medium)).accessibilityIdentifier("andy-offer-title")
+                TextField("What he should do", text: $goal, axis: .vertical).font(.callout).lineLimit(3...12).accessibilityIdentifier("andy-offer-goal")
+            }
+            if let trouble { Text(trouble).font(.footnote).foregroundStyle(AndyTheme.warning).fixedSize(horizontal: false, vertical: true) }
+            HStack(spacing: 9) {
+                Button(starting ? "Starting" : "Start") { start() }
+                    .buttonStyle(AndyPill(solid: !later))
+                    .disabled(starting)
+                    .accessibilityIdentifier("andy-offer-start")
+                if later {
+                    Text("Not now").font(.footnote).foregroundStyle(AndyTheme.muted)
+                } else {
+                    Button("Not now") {
+                        AndyHaptics.light()
+                        Task { [store] in await store.notNow(card) }
+                    }
+                    .buttonStyle(AndyPill(solid: false))
+                    .disabled(starting)
+                    .accessibilityIdentifier("andy-offer-later")
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear {
+            guard title.isEmpty else { return }
+            title = offer.title
+            goal = offer.goal
+        }
+    }
+
+    private func start() {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines), work = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+        AndyHaptics.light()
+        editing = false
+        starting = true
+        trouble = nil
+        Task {
+            do {
+                try await store.startSideThread(card: card, title: name.isEmpty ? offer.title : name, goal: work.isEmpty ? offer.goal : work, effort: offer.effort, named: !name.isEmpty && name != offer.title)
+            } catch {
+                trouble = (error as? AndyAPIError)?.message ?? "This did not start. Try again in a moment."
+            }
+            starting = false
+        }
+    }
+}

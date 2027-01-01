@@ -37,6 +37,9 @@ final class AndyStore: ObservableObject {
     @AndyChanged var watches: [AndyWatch] = [] {
         didSet { lookAtHidden() }
     }
+    @AndyChanged private(set) var desk = AndyDesk()
+    /// Questions just answered from the main chat, until his own list knows.
+    private var answered: Set<String> = []
     /// Cards the owner put away.
     @AndyChanged private(set) var hidden = AndyHiddenCards() {
         didSet { if hidden != oldValue, !fixtureMode { hidden.save() } }
@@ -268,6 +271,7 @@ final class AndyStore: ObservableObject {
         allowance = nil
         alerts = []
         watches = []
+        desk = AndyDesk()
         clearScreen()
         desktopSession = nil
         desktopLoading = false
@@ -614,6 +618,7 @@ final class AndyStore: ObservableObject {
         allowance = nil
         alerts = []
         watches = []
+        desk = AndyDesk()
         outbox = AndyOutbox()
         places.clear()
         heardRuns = false
@@ -908,6 +913,7 @@ final class AndyStore: ObservableObject {
                 // Andy may also have put chats away, so what is gone goes here too.
                 await self.refreshLiveOverview()
                 await self.refreshWatches()
+                await self.refreshDesk()
                 await self.refreshRuns()
                 if let main = self.mainThread, self.selectedThreadID == main.id, threadID != main.id, self.activeRun(in: main.id) == nil {
                     await self.loadMessages(main.id)
@@ -934,6 +940,7 @@ final class AndyStore: ObservableObject {
         guard !fixtureMode else { return }
         await refreshLiveOverview()
         await refreshAlerts()
+        await refreshDesk()
     }
 
     func showToast(_ message: String) {
@@ -2110,13 +2117,14 @@ final class AndyStore: ObservableObject {
         askedAt = Date()
         if boardOnly { return nil }
         if capabilities.board, polls % 3 == 0 || board == nil { await loadBoard() }
-        let alertsBefore = alerts, watchesBefore = watches, runsBefore = runs
+        let alertsBefore = alerts, watchesBefore = watches, runsBefore = runs, deskBefore = desk
         await refreshAlerts()
         await refreshWatches()
+        await refreshDesk()
         // An open stream already says how its job is going; other jobs are looked for less often then.
         if runTasks.isEmpty || polls % 3 == 0 { await refreshRuns() }
         polls += 1
-        return alerts != alertsBefore || watches != watchesBefore || runs != runsBefore
+        return alerts != alertsBefore || watches != watchesBefore || runs != runsBefore || desk != deskBefore
     }
 
     // MARK: - Cards
@@ -2206,6 +2214,61 @@ final class AndyStore: ObservableObject {
         watches = next
         if settled, let threadID = selectedThreadID, activeRun(in: threadID) == nil { await loadMessages(threadID) }
     }
+
+    // MARK: - His desk
+
+    /// The desk with the decisions this phone already knows about, so one is never missing for a few seconds.
+    var deskNow: AndyDesk {
+        var now = desk
+        let waiting = Set(needs.map(\.id))
+        now.needs.removeAll { $0.approval && !waiting.contains($0.id) }
+        let listed = Set(now.needs.map(\.id))
+        now.needs.insert(contentsOf: needs.filter { !listed.contains($0.id) }.map { approval in
+            AndyDesk.Need(id: approval.id, threadID: approval.threadID, title: threads.first { $0.id == approval.threadID }?.title ?? approval.smart.kindLabel, text: approval.smart.headline, approval: true)
+        }, at: 0)
+        return now
+    }
+
+    func refreshDesk() async {
+        guard connected, !fixtureMode, capabilities.desk, let client, let value = try? await client.desk() else { return }
+        var next = AndyDesk(value)
+        next.needs.removeAll { answered.contains($0.id) }
+        if connected, next != desk { desk = next }
+    }
+
+    /// Answers a question from another thread without leaving this one.
+    func answer(_ need: AndyDesk.Need, with words: String) async {
+        answered.insert(need.id)
+        desk.needs.removeAll { $0.id == need.id }
+        guard !fixtureMode else { return }
+        await sendLive(words, to: need.threadID)
+        // By now his own list knows. If the answer did not arrive, the question comes back.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            self?.answered.remove(need.id)
+            await self?.refreshDesk()
+        }
+    }
+
+    /// A suggestion that is not wanted now. He does not make it again.
+    func notNow(_ card: String) async {
+        desk.later.insert(card)
+        guard !fixtureMode, let client else { return }
+        do { try await client.tellDesk(later: card) } catch {
+            desk.later.remove(card)
+            showToast("That did not reach Andy")
+        }
+    }
+
+    /// What finished was read once the list had been open.
+    func sawDesk() {
+        guard !desk.finished.isEmpty else { return }
+        desk.finished = []
+        guard !fixtureMode, let client else { return }
+        Task { try? await client.tellDesk() }
+    }
+
+    func message(_ id: String) -> AndyMessage? { selectedThreadID.flatMap { messages[$0]?.last { $0.id == id } } }
 
     func refreshRuns() async {
         guard connected, !fixtureMode, let client else { return }
@@ -2637,7 +2700,8 @@ final class AndyStore: ObservableObject {
         async let list: Void = loadCommands()
         async let models: Void = loadModels()
         async let watched: Void = refreshWatches()
-        _ = await (overview, waiting, list, models, watched)
+        async let work: Void = refreshDesk()
+        _ = await (overview, waiting, list, models, watched, work)
         if let selectedThreadID {
             await loadMessages(selectedThreadID)
         }
@@ -3173,6 +3237,10 @@ final class AndyStore: ObservableObject {
         )
         let withMain = ProcessInfo.processInfo.arguments.contains("--main-chat")
         connection?.capabilities.mainChat = withMain
+        if ProcessInfo.processInfo.arguments.contains("--desk") {
+            connection?.capabilities.desk = true
+            desk = AndyDesk.sample()
+        }
         if ProcessInfo.processInfo.arguments.contains("--creator") {
             connection?.capabilities = AndyCapabilities(speech: true, attachments: true, steer: true, search: true, board: true)
         }
