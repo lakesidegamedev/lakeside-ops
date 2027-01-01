@@ -365,7 +365,8 @@ final class LaunchTests: XCTestCase {
         let night = app.switches["andy-desk-night"]
         XCTAssertTrue(night.exists)
         night.switches.firstMatch.tap()
-        XCTAssertTrue(desk.label.contains("night shift on") || app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "night shift on")).firstMatch.waitForExistence(timeout: 5))
+        let on = expectation(for: NSPredicate(format: "value == %@", "1"), evaluatedWith: night)
+        wait(for: [on], timeout: 5)
         attach("desk-night", app: app)
         app.buttons["andy-desk-close-thr_pages"].tap()
         XCTAssertTrue(app.buttons["andy-desk-ask-thr_pages"].waitForNonExistence(timeout: 5))
