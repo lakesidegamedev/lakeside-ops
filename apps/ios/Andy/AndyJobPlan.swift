@@ -41,6 +41,11 @@ enum AndyJobPlan {
         }
     }
 
+    /// He started again in the same chat, so how this one ended is not how the work stands.
+    static func goesOn(_ card: AndyJobCard, runs: [AndyRun]) -> Bool {
+        runs.contains { $0.threadID == card.threadID && $0.id != card.runID && $0.startedAt > card.startedAt }
+    }
+
     static func state(_ run: AndyRun, now: Date, title: String, reply: String?, otherActive: Int = 0) -> AndyJobState {
         let cleanedTitle = short(title, 60)
         var state = AndyJobState(
