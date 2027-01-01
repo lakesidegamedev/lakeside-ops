@@ -7,7 +7,7 @@ import { calm, onFrame } from "./motion.js";
 import { face, discordBadge, isPerson, peopleCard, rich } from "./names.js";
 import { copy, openLink, pill, sheet, spinner } from "./parts.js";
 import { chosenOf, closed, inline, isDigit, pace, parse, Reader } from "./text.js";
-import { reportLine, threadCard } from "./threads.js";
+import { inMain, reportLine, splitCard, threadCard } from "./threads.js";
 import { inlineWidget } from "./widgets.js";
 import { keep, messagePlayer, store } from "./store.js";
 
@@ -129,6 +129,7 @@ function draw(block, soft, options) {
     case "message": return playerNote(block, options.names ?? []);
     case "widget": return inlineWidget(block.id);
     case "thread": return threadCard(block, options.message, options.answer);
+    case "split": return splitCard(block.cards, options.message);
     case "report": return reportLine(block, options.message);
     case "ask": return choice(block, options.choose, options.answer);
     case "pending": return h("div.waiting.foot.muted", null, spinner(13), PENDING[block.kind] ?? "One moment");
@@ -152,6 +153,12 @@ export class Words {
     const blocks = (streaming ? this.reader.read(text, true) : parse(text)).filter((b) => b.type !== "next");
     let offers = 0;
     for (const block of blocks) if (block.type === "thread") block.index = offers++;
+    // Jobs that stand side by side are one list.
+    if (offers && inMain()) for (let at = 0; at < blocks.length; at++) {
+      let end = at;
+      while (blocks[end]?.type === "thread") end++;
+      if (end > at) blocks.splice(at, end - at, { type: "split", cards: blocks.slice(at, end) });
+    }
     const seen = new Set(), last = blocks.length - 1, named = names.map((n) => n.name).join("\n");
     const next = blocks.map((block, index) => {
       const fading = soft && index === last, chooser = index === last && block.type === "ask" ? choose : null;

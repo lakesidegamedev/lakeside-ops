@@ -31,6 +31,8 @@ struct AndyCapabilities: Equatable {
     var fork = false
     /// The server keeps which chats are on top, so every device shows the same ones.
     var threadOrder = false
+    /// The main chat knows everything he works on and what waits for an answer.
+    var desk = false
 
     static let everything = AndyCapabilities(speech: true, fullAccess: true, attachments: true, steer: true, dashboard: true, playerMessages: true, watches: true, search: true, board: true, commands: true, models: true, desktop: true, goals: true, fork: true)
 }

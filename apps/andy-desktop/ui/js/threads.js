@@ -3,7 +3,7 @@
 import { h, say } from "./dom.js";
 import { icon } from "./icons.js";
 import { elapsed, menu, pill, plainIcon, stateRing } from "./parts.js";
-import { on, openThread, putAway, runOf, send, sideThread, startSideThread, store, thread, unfinished, waitingWords, watchesFor } from "./store.js";
+import { current, messagesOf, notNow, on, openThread, putAway, runOf, send, sideThread, startSideThread, store, tell, thread, unfinished, waitingWords, watchesFor } from "./store.js";
 import { doing } from "./text.js";
 
 const DECLINE = "Do it here instead.";
@@ -29,6 +29,49 @@ export function threadCard(offer, message, answer) {
     const item = sideThread(card);
     return item ? liveCard(item) : proposal(offer, card, answer);
   });
+}
+
+/** How long a thread he starts himself may take to arrive. */
+const ARRIVES = 30_000;
+/** In the main chat a card that was not started is his own idea, and an idea can wait. */
+export const inMain = () => Boolean(current()?.main && store.can.desk);
+
+/** The parts of one request, or the things he would do next, as one list. Each row turns into the live thread when it starts. */
+export function splitCard(cards, message) {
+  const said = messagesOf(store.selected).find((m) => m.id === message), born = said ? new Date(said.createdAt).getTime() : Date.now(), kept = cards.map((offer) => ({ offer, card: `${message}:${offer.index}`, born }));
+  if (cards.some((c) => c.start) && Date.now() - born < ARRIVES) setTimeout(() => tell("desk"), ARRIVES - (Date.now() - born) + 50);
+  return h("div.card.split", null, kept.map((one) => living(["threads", "runs", "desk"], () => {
+    const item = sideThread(one.card), run = item && runOf(item.id);
+    return JSON.stringify(item ? [item.id, item.title, item.preview, item.job, run?.id, run?.status, run && doing(run)] : [store.desk.later.includes(one.card), Date.now() - one.born < ARRIVES]);
+  }, () => {
+    const item = sideThread(one.card);
+    return item ? partRow(item, one.offer) : ideaRow(one);
+  })));
+}
+
+const JOB_MARKS = { done: ["good", () => icon("check", 14, 2.4)], failed: ["warn", () => icon("warning", 14, 2.2)], waiting: [null, () => stateRing("waiting", 15)] };
+function partRow(item, offer) {
+  const run = runOf(item.id), waiting = run?.status === "waiting", [tone, mark] = (!run && JOB_MARKS[item.job]) || [null, () => (run || item.job ? stateRing(run?.status ?? "queued", 15) : icon("chat", 15))];
+  return h("button.split-job", { "data-id": item.id, onclick: () => openThread(item.id) }, h("span.side-mark", { "data-tone": tone }, mark()),
+    h("span.grow", null, h("b.clip", null, item.title), h("small.clip.muted", null, waiting ? run.approval?.title || waitingWords() : run ? doing(run) : JOB_MARKS[item.job] ? item.preview : offer.why || offer.goal)),
+    waiting ? h("span.tiny.warn", null, "Review") : run ? elapsed(run.startedAt) : icon("chevron-right", 13));
+}
+
+function ideaRow({ offer, card, born }) {
+  // One he is starting himself shows as on its way until its thread arrives.
+  if (offer.start && Date.now() - born < ARRIVES) return h("div.split-job", null, h("span.side-mark", null, stateRing("queued", 15)), h("span.grow", null, h("b.clip", null, offer.title), h("small.clip.muted", null, offer.why || "Starting")));
+  const wrong = h("p.foot.danger", { role: "alert", hidden: true }), later = store.desk.later.includes(card);
+  const title = h("input", { value: offer.title, "aria-label": "Title" }), goal = h("textarea", { value: offer.goal, rows: 5, "aria-label": "What he should do" }), form = h("div.offer-words", { hidden: true }, title, goal);
+  const start = pill("Start", async () => {
+    if (!title.value.trim() || !goal.value.trim()) return;
+    start.disabled = true;
+    say(start, "Starting");
+    wrong.hidden = true;
+    try { await startSideThread(card, { title: title.value.trim(), goal: goal.value.trim(), effort: offer.effort, named: title.value.trim() !== offer.title }); }
+    catch (error) { wrong.hidden = false; say(wrong, error?.message || "This did not start. Try again in a moment."); start.disabled = false; say(start, "Start"); }
+  }, { quiet: later });
+  const words = h("button.idea-words.grow", { "aria-expanded": "false", title: "See and change what he would do", onclick: () => { form.hidden = !form.hidden; words.setAttribute("aria-expanded", String(!form.hidden)); } }, h("b", null, offer.title), h("small.muted", null, offer.why || offer.goal));
+  return h("div.next-job", { "data-later": later || null }, h("div.idea-head", null, words, h("div.row", null, start, later ? h("span.foot.muted", null, "Not now") : pill("Not now", () => notNow(card), { quiet: true }))), form, wrong);
 }
 
 function liveCard(item) {

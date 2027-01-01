@@ -69,7 +69,7 @@ function plate() {
   if (share && shareButton.dataset.who !== who) { shareButton.dataset.who = who; shareButton.replaceChildren(...[faces(item.id), icon("user-plus", 16), !who && "Share"].filter(Boolean)); }
   if (!item) { orb.set({ alive: false, working: false }); return; }
   say(title, item.title || "New conversation");
-  swap(status, run ? (run.status === "waiting" ? waitingWords() : doing(run)) : item.local ? `${localName(item.local)}, ${onPlan(item.local) ? "on your own plan" : "on this computer"}` : guestIn(item) ? `${item.from ? `Shared by ${item.from}, ` : ""}${roleName(item.yourRole).toLowerCase()}` : item.model ? modelName(item.model) : "Ready");
+  swap(status, run ? (run.status === "waiting" ? waitingWords() : doing(run)) : item.local ? `${localName(item.local)}, ${onPlan(item.local) ? "on your own plan" : "on this computer"}` : guestIn(item) ? `${item.from ? `Shared by ${item.from}, ` : ""}${roleName(item.yourRole).toLowerCase()}` : item.main && store.desk.working.length ? `${store.desk.working.length} working` : item.model ? modelName(item.model) : "Ready");
   status.classList.toggle("on", Boolean(run) && run.status !== "waiting");
   orb.set({ storm: storm(run), energy: run ? (run.status === "waiting" ? 0.35 : 0.85) : 0.05, warm: run?.status === "waiting" ? 1 : 0, alive: true, working: Boolean(run) && run.status !== "waiting" });
 }
@@ -110,6 +110,7 @@ function attention() {
 on("runs", attention);
 on("board", attention);
 on("threads", plate);
+on("desk", plate);
 on("page", show);
 on("toast", showToast);
 const inView = (id) => document.hasFocus() && store.page === "chat" && store.selected === id;

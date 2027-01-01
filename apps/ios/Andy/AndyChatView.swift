@@ -13,6 +13,7 @@ struct AndyChatView: View {
     @StateObject private var followUps = AndyFollowUpState()
     @State private var showNewThread = false
     @State private var showModels = false
+    @State private var deskOpen = false
     @Environment(\.andyDrawer) private var drawer
 
     private var run: AndyRun? { store.activeRun(in: thread.id) }
@@ -91,6 +92,11 @@ struct AndyChatView: View {
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
             .mask { AndyEdgeFade() }
+            .environment(\.andySplits, hasDesk)
+            .overlay {
+                // A tap anywhere else puts the list away.
+                if deskOpen { Color.black.opacity(0.22).ignoresSafeArea().onTapGesture { withAnimation(AndyMotion.settle) { deskOpen = false } }.transition(.opacity).accessibilityHidden(true) }
+            }
             .safeAreaInset(edge: .top, spacing: 0) {
                 header.onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY.rounded() } action: { store.places.viewTop = $0 }
             }
@@ -152,13 +158,16 @@ struct AndyChatView: View {
             }
         }
         .onChange(of: next, initial: true) { _, next in followUps.offer(next) }
+        .onChange(of: deskOpen) { was, now in if was, !now { store.sawDesk() } }
         .sheet(isPresented: $showModels) { AndyModelPicker().environmentObject(store) }
         .sheet(isPresented: $showNewThread) { AndyNewThreadSheet(parent: thread) }
     }
 
     private func shelves(_ messages: [AndyMessage]) -> [String: AndyWatch.Shelf] {
         guard !store.watches.isEmpty else { return [:] }
-        let placed = AndyWatch.placed(store.watches, thread: thread.id, main: thread.main, messages: messages)
+        // Work with a row on his desk is not listed a second time.
+        let onDesk = hasDesk ? Set(store.desk.working.map(\.threadID)) : []
+        let placed = AndyWatch.placed(store.watches.filter { !onDesk.contains($0.threadID) }, thread: thread.id, main: thread.main, messages: messages)
         let deciding = Set(store.watches.filter { store.approval(for: $0) != nil }.map(\.id))
         return AndyWatch.shelves(placed, deciding: deciding) { store.hides($0) }
     }
@@ -341,7 +350,7 @@ struct AndyChatView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             Text(thread.title.isEmpty ? "New conversation" : thread.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                             HStack(spacing: 4) {
-                                if let brand = speaker?.brand { AndyBrandMark(brand: brand, size: 11) }
+                                if run != nil || busy == 0, let brand = speaker?.brand { AndyBrandMark(brand: brand, size: 11) }
                                 AndyShimmerText(text: status, active: run != nil && run?.status != .waiting).font(.caption2).lineLimit(1)
                                     .accessibilityIdentifier("andy-connection-mode")
                             }
@@ -360,13 +369,17 @@ struct AndyChatView: View {
                 AndyRoundButton(symbol: "square.and.pencil", label: "New side chat", identifier: "andy-new-chat") { store.createThread() }
             }
             .padding(.horizontal, 16)
-            waiting
+            if !hasDesk { waiting }
             AndyRail(current: thread.id)
             if let goal = thread.goal, goal.status == .active || goal.status == .paused { AndyGoalBanner(goal: goal).padding(.horizontal, 14) }
+            if hasDesk { AndyDeskLine(open: $deskOpen) }
         }
         .padding(.top, 2)
         .padding(.bottom, 6)
     }
+
+    /// The main chat carries everything he works on along its top.
+    private var hasDesk: Bool { thread.main && store.capabilities.desk }
 
     /// Who is on this conversation now, or answered it last.
     private var speaker: AndyMaker? {
@@ -374,11 +387,12 @@ struct AndyChatView: View {
         return AndyMaker(model: run?.route?.model ?? thread.model ?? latest?.route?.model, provider: thread.provider, place: latest?.route?.place)
     }
 
+    private var busy: Int { hasDesk ? store.desk.working.count : 0 }
     private var modelName: String { speaker?.name ?? "Automatic" }
 
     private var status: String {
         guard let run else {
-            return modelName
+            return busy > 0 ? "\(busy) working" : modelName
         }
         switch run.status {
         case .waiting: return "Needs your answer"

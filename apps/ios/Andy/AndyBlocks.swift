@@ -379,7 +379,7 @@ enum AndyBlock: Equatable {
     case choice(AndyChoice)
     case gadget(AndyGadget)
     case people([AndyPeopleRow])
-    case next([String])
+    case next([AndyNext])
     /// Words for a player, sent only when the owner taps.
     case message(AndyPlayerNote)
     case thread(AndyThreadOffer)
@@ -545,8 +545,8 @@ enum AndyBlockParser {
             let rows = AndyPeopleRow.rows(value)
             if !rows.isEmpty { return .people(rows) }
         case "next":
-            let steps = value.array.compactMap { nonempty($0) }
-            if !steps.isEmpty { return .next(Array(steps.prefix(3))) }
+            let steps = value.array.compactMap(AndyNext.init)
+            if !steps.isEmpty { return .next(Array(steps.prefix(4))) }
         case "message":
             if let note = AndyPlayerNote(value) { return .message(note) }
         case "thread":
