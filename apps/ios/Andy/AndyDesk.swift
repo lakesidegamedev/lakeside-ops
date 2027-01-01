@@ -136,6 +136,8 @@ struct AndyDeskLine: View {
     @Binding var open: Bool
     @EnvironmentObject private var store: AndyStore
     @State private var tall: CGFloat = 0
+    /// The list may reach down to just above the message box.
+    private static let most = UIScreen.main.bounds.height * 0.6
 
     var body: some View {
         let desk = store.deskNow
@@ -152,9 +154,9 @@ struct AndyDeskLine: View {
                                 list(desk).onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { tall = $0 }
                             }
                             .scrollBounceBehavior(.basedOnSize)
-                            .frame(height: min(tall, 430))
+                            .frame(height: min(tall, AndyDeskLine.most))
                         }
-                        .background(AndyTheme.solid.opacity(0.93), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .background(AndyTheme.solid, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                         .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(AndyEdge.light, lineWidth: 0.8).allowsHitTesting(false) }
                         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                         .shadow(color: AndyTheme.shadow, radius: 22, y: 10)
