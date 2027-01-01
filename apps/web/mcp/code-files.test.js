@@ -99,6 +99,17 @@ test("option-like and hostile input stays literal", async () => {
   assert.equal((await files.read("../../etc/passwd")).missing, true);
 });
 
+test("new commits are picked up, and an answer never mixes two revisions", async () => {
+  const own = createCodeFiles({ dir: path.join(root, "moving.git"), remote: `file://${origin}`, refreshMs: 1e9 });
+  const before = await own.exact("onlyDev");
+  git("rm", "-q", "src/only-dev.ts"); put("src/newer.ts", "export const muchNewer = onlyDevMoved;\n"); git("add", "."); git("commit", "-qm", "three");
+  const [during] = await Promise.all([own.exact("onlyDev"), own.refresh()]);
+  assert.ok(during.revision === before.revision ? during.found : !during.found);
+  const after = await own.exact("onlyDev and muchNewer");
+  assert.notEqual(after.revision, before.revision);
+  assert.deepEqual(after.terms.map((t) => t.found), [false, true]);
+});
+
 test("no copy of the files is an outage, not a miss", async () => {
   const broken = createCodeFiles({ dir: path.join(root, "none.git"), remote: `file://${root}/absent` });
   assert.equal(await broken.exact("isVotingOver"), null);

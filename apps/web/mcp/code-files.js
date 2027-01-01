@@ -6,8 +6,10 @@
 // related chunks as "exact" when nothing matched. Git holds every file at one
 // revision, so "not found" here means the text is not in the game.
 //
-// The server keeps a small bare clone of the public repository with only the
-// two branch tips, and refreshes it at most every few minutes.
+// The server keeps a small clone of the public repository with only the two
+// branch tips, each unpacked next to it (<dir>-dev, <dir>-prod), and refreshes
+// them at most every few minutes. Searching unpacked files is several times
+// faster than searching the packed ones, which took 8 to 30 s on a busy host.
 
 const { execFile } = require("node:child_process");
 const fs = require("node:fs");
@@ -123,11 +125,13 @@ function createCodeFiles({
   refreshMs = 5 * 60 * 1000, grepMs = 20000, log = () => {}, now = Date.now,
 } = {}) {
   let fetchedAt = -Infinity, fetching = null, lastError = null;
-  const trees = new Map();
+  const trees = new Map(), active = new Set();
+  let swapping = null;
+  const folder = (source) => `${dir}-${source === "prod" ? "prod" : "dev"}`;
 
-  function git(args, { timeout = 15000, maxBuffer = 24 * 1024 * 1024 } = {}) {
+  function git(args, { timeout = 15000, maxBuffer = 24 * 1024 * 1024, cwd = dir } = {}) {
     return new Promise((resolve) => {
-      execFile("git", ["-C", dir, ...args], { timeout, maxBuffer, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" } },
+      execFile("git", ["-C", cwd, ...args], { timeout, maxBuffer, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" } },
         (error, stdout, stderr) => resolve({ code: error ? (typeof error.code === "number" ? error.code : -1) : 0, cut: !!error && typeof error.code !== "number", stdout: stdout || "", stderr: stderr || "" }));
     });
   }
@@ -140,6 +144,7 @@ function createCodeFiles({
         if (!fs.existsSync(`${dir}/HEAD`)) { const made = await git(["init", "-q", "--bare"]); if (made.code) throw new Error(made.stderr.trim()); }
         const got = await git(["fetch", "-q", "--depth", "1", remote, ...Object.values(BRANCH).map((b) => `+refs/heads/${b}:refs/heads/${b}`)], { timeout: 120000 });
         if (got.code) throw new Error(got.stderr.trim().slice(0, 200) || "fetch failed");
+        for (const source of Object.keys(BRANCH)) await unpack(source);
         lastError = null;
       } catch (e) { lastError = e.message; log(`[code-files] ${e.message}`); }
       fetchedAt = now(); fetching = null;
@@ -147,11 +152,37 @@ function createCodeFiles({
     return fetching;
   }
 
+  const head = async (at, ref) => { const r = await git(["rev-parse", "--verify", "-q", `${ref}^{commit}`], { cwd: at }); return r.code ? null : r.stdout.trim(); };
+
+  /** Moves one unpacked copy to its branch tip. Lookups in progress finish first, and new ones wait, so an answer never mixes two revisions. */
+  async function unpack(source) {
+    const to = folder(source), ready = fs.existsSync(`${to}/.git`), want = await head(dir, `refs/heads/${BRANCH[source]}`);
+    if (ready && await head(to, "HEAD") === want) return;
+    if (!ready) {
+      await git(["worktree", "prune"]);
+      const made = await git(["worktree", "add", "-q", "--force", "--detach", to, want], { timeout: 120000 });
+      if (made.code) { fs.rmSync(to, { recursive: true, force: true }); throw new Error(made.stderr.trim().slice(0, 200)); }
+      return;
+    }
+    const waiting = [...active];
+    swapping = (async () => { await Promise.allSettled(waiting); return git(["checkout", "-q", "--force", "--detach", want], { cwd: to, timeout: 120000 }); })();
+    const moved = await swapping;
+    swapping = null;
+    if (moved.code) { fs.rmSync(to, { recursive: true, force: true }); throw new Error(moved.stderr.trim().slice(0, 200)); }
+  }
+
+  /** Runs a lookup while the unpacked copies stay still. */
+  async function steady(work) {
+    while (swapping) await swapping;
+    const job = work();
+    active.add(job);
+    try { return await job; } finally { active.delete(job); }
+  }
+
   /** The commit to answer from, or null when there is no copy yet. Refreshes in the background, and waits only when it must. */
   async function revision(source) {
-    const branch = BRANCH[source] || BRANCH.dev;
-    const read = async () => { const r = await git(["rev-parse", "--verify", "-q", `refs/heads/${branch}^{commit}`]); return r.code ? null : r.stdout.trim(); };
-    let rev = fs.existsSync(`${dir}/HEAD`) ? await read() : null;
+    const at = folder(source), read = async () => fs.existsSync(`${at}/.git`) ? head(at, "HEAD") : null;
+    let rev = await read();
     if (now() - fetchedAt > refreshMs) { const work = refresh(); if (!rev) { await work; rev = await read(); } }
     else if (!rev && fetching) { await fetching; rev = await read(); }
     return rev;
@@ -173,24 +204,24 @@ function createCodeFiles({
   }
 
   /** One grep per term, ignoring case; exact case wins when it exists. */
-  async function grep(rev, term) {
-    const out = await git(["grep", "-n", "-I", "-i", "-F", "-z", "-e", term.text, rev, "--"], { timeout: grepMs });
+  async function grep(at, term) {
+    const out = await git(["grep", "-n", "-I", "-i", "-F", "-z", "-e", term.text, "--"], { timeout: grepMs, cwd: at });
     if (out.code > 1) return { failed: out.stderr.trim().slice(0, 200) || "search failed" };
     const rows = [];
     for (const row of out.stdout.split("\n")) {
       const a = row.indexOf("\0"), b = row.indexOf("\0", a + 1);
       if (a < 0 || b < 0) continue;
-      rows.push({ path: row.slice(rev.length + 1, a), line: Number(row.slice(a + 1, b)), text: row.slice(b + 1).trim().slice(0, 240), raw: row.slice(b + 1) });
+      rows.push({ path: row.slice(0, a), line: Number(row.slice(a + 1, b)), text: row.slice(b + 1).trim().slice(0, 240), raw: row.slice(b + 1) });
     }
     const exact = rows.filter((r) => holds(r.raw, term, true));
     return { rows: exact.length ? exact : rows.filter((r) => holds(r.raw, term, false)), exactCase: exact.length > 0, cut: out.cut };
   }
 
-  async function wrapped(rev, term) {
+  async function wrapped(at, rev, term) {
     const words = [...new Set(term.text.split(" ").map(trimEdges).filter((w) => w.length > 2))].sort((a, b) => b.length - a.length).slice(0, 4);
     if (words.length < 2) return { rows: [], cut: false };
-    const out = await git(["grep", "-l", "-I", "-i", "-F", "-z", "--all-match", ...words.flatMap((w) => ["-e", w]), rev, "--"], { timeout: grepMs });
-    const files = out.stdout.split("\0").filter(Boolean).map((f) => f.slice(rev.length + 1)), rows = [];
+    const out = await git(["grep", "-l", "-I", "-i", "-F", "-z", "--all-match", ...words.flatMap((w) => ["-e", w]), "--"], { timeout: grepMs, cwd: at });
+    const files = out.stdout.split("\0").filter(Boolean), rows = [];
     for (const f of files.slice(0, 60)) { const body = await show(rev, f), line = body ? wrappedLine(body, term.text) : 0; if (line) rows.push({ path: f, line, text: body.split("\n")[line - 1].trim().slice(0, 240), wrapped: true }); }
     return { rows, cut: out.cut || files.length > 60 };
   }
@@ -202,13 +233,18 @@ function createCodeFiles({
     return tail.length ? tail : list.filter((p) => p.toLowerCase() === low || p.toLowerCase().endsWith("/" + low));
   }
 
-  async function exact(question, { source = "dev", limit = 3, maxChars = 10000 } = {}) {
-    const rev = await revision(source);
+  async function exact(question, options = {}) {
+    if (!await revision(options.source)) return null;
+    return steady(() => lookup(question, options));
+  }
+
+  async function lookup(question, { source = "dev", limit = 3, maxChars = 10000 }) {
+    const at = folder(source), rev = await head(at, "HEAD");
     if (!rev) return null;
     const terms = parseTerms(question), results = [], files = [];
     let complete = terms.length > 0;
     const greps = [];
-    for (let i = 0; i < terms.length; i += 2) greps.push(...await Promise.all(terms.slice(i, i + 2).map((t) => grep(rev, t))));
+    for (let i = 0; i < terms.length; i += 2) greps.push(...await Promise.all(terms.slice(i, i + 2).map((t) => grep(at, t))));
     for (const [i, term] of terms.entries()) {
       const r = { term: term.text, kind: term.kind, found: false };
       if (term.kind === "path") {
@@ -218,7 +254,7 @@ function createCodeFiles({
       const g = greps[i];
       if (g.failed) { complete = false; r.problem = g.failed; }
       let rows = g.rows || [], cut = g.cut;
-      if (!rows.length && !r.found && term.kind === "phrase" && !g.failed) { const w = await wrapped(rev, term); rows = w.rows; cut = cut || w.cut; }
+      if (!rows.length && !r.found && term.kind === "phrase" && !g.failed) { const w = await wrapped(at, rev, term); rows = w.rows; cut = cut || w.cut; }
       if (cut) { complete = false; r.truncated = true; }
       if (rows.length) {
         const by = new Map();
