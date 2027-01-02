@@ -17,7 +17,7 @@ export const LEVELS = [
 export const level = (id) => LEVELS.find((l) => l.id === id) ?? null;
 
 export const store = {
-  boot: null, me: null, can: {}, threads: [], runs: [], messages: new Map(), drafts: new Map(), queued: new Map(),
+  boot: null, me: null, can: {}, threads: [], runs: [], messages: new Map(), earlier: new Map(), drafts: new Map(), queued: new Map(),
   watches: [], desk: { needs: [], working: [], finished: [], since: null, later: [] }, board: null, boardMissing: false, widgets: [], widgetsLoaded: false, refreshing: new Set(), alerts: [], commands: [], providers: [], levels: [],
   local: [], selected: null, page: "home", options: { model: null, effort: null, fullAccess: false },
   offline: false, returned: false, error: null, kept: {}, cache: {}, photos: new Map()
@@ -70,7 +70,7 @@ export function fail(error) {
   tell("notice");
 }
 export const clearError = () => { store.error = null; tell("notice"); };
-export const toast = (words) => shout("toast", words);
+export const toast = (words, action = null) => shout("toast", action ? { words, action } : words);
 
 // Finding things ------------------------------------------------------------------------
 
@@ -79,8 +79,26 @@ export const current = () => thread(store.selected);
 export const runOf = (threadId) => store.runs.find((r) => r.threadId === threadId && isActive(r)) ?? null;
 export const runBy = (id) => store.runs.find((r) => r.id === id) ?? null;
 export const messagesOf = (id) => store.messages.get(id) ?? [];
+let draftSave = 0;
+function persistDrafts() {
+  clearTimeout(draftSave);
+  draftSave = setTimeout(() => {
+    const out = {};
+    for (const [id, text] of store.drafts) {
+      if (!text || id.startsWith("thr_pending_")) continue;
+      out[id] = text.slice(0, 16_000);
+      if (Object.keys(out).length >= 40) break;
+    }
+    keep("drafts", out);
+  }, 400);
+}
 export const draft = (id) => store.drafts.get(id ?? "home") ?? "";
-export const setDraft = (id, words, loud = true) => { store.drafts.set(id ?? "home", words); if (loud) tell("draft"); };
+export const setDraft = (id, words, loud = true) => {
+  const key = id ?? "home";
+  if (words) store.drafts.set(key, words); else store.drafts.delete(key);
+  persistDrafts();
+  if (loud) tell("draft");
+};
 export const liveThreads = () => store.threads.filter((t) => !t.archived && runOf(t.id));
 export const pendingApprovals = () => store.runs.filter((r) => isActive(r) && r.approval?.status === "pending").map((r) => r.approval);
 export const moving = () => store.runs.filter((r) => ["queued", "running", "stopping"].includes(r.status)).sort((a, b) => new Date(a.startedAt) - new Date(b.startedAt));
@@ -143,6 +161,9 @@ export async function begin() {
   store.boot = boot;
   store.kept = boot.kept ?? {};
   const cache = store.kept.cache;
+  if (store.kept.drafts && typeof store.kept.drafts === "object") {
+    for (const [id, words] of Object.entries(store.kept.drafts)) if (typeof words === "string" && words) store.drafts.set(id, words);
+  }
   if (boot.paired && cache) {
     // Last time's picture, so the window opens full while the news loads.
     store.me = cache.me ?? null;
@@ -167,7 +188,7 @@ function remember() {
   caching = setTimeout(() => {
     if (!store.boot?.paired) return;
     const threads = store.threads.filter((t) => !t.local && !t.id.startsWith("thr_pending_")).slice(0, 40);
-    const messages = threads.slice(0, 6).map((t) => [t.id, messagesOf(t.id).filter((m) => m.status !== "streaming" && !m.pending).slice(-30)]).filter(([, list]) => list.length);
+    const messages = threads.slice(0, 12).map((t) => [t.id, messagesOf(t.id).filter((m) => m.status !== "streaming" && !m.pending).slice(-40)]).filter(([, list]) => list.length);
     const next = { me: store.me, threads, widgets: store.widgets, levels: store.levels, messages }, is = JSON.stringify(next);
     if (is === cached) return;
     cached = is;
@@ -177,14 +198,12 @@ function remember() {
 
 export async function load() {
   const known = Boolean(store.me), extras = () => Promise.allSettled([loadAlerts(), loadCommands(), loadModels()]);
-  const [me] = await Promise.allSettled([api("GET", "/me"), overview(), known && extras()]);
+  const [me] = await Promise.allSettled([api("GET", "/me"), overview(false, known), known && extras()]);
   if (me.status === "fulfilled") {
     store.me = me.value;
     store.can = me.value.capabilities ?? {};
     tell("me", "threads");
-    if (!known) extras();
-    loadDesk();
-    loadWatches();
+    if (!known) { extras(); loadDesk(); loadWatches(); }
     if (store.can.dashboard) loadWidgets();
     // Someone else's computer has the Workboard and nothing else.
     if (guest()) { goTo("board"); store.offline = false; store.error = null; tell("notice"); }
@@ -192,7 +211,20 @@ export async function load() {
   if (store.selected) loadMessages(store.selected);
 }
 
-async function overview(quiet = false) {
+export async function retryConnection() {
+  try {
+    await api("GET", "/me");
+    store.offline = false;
+    store.returned = true;
+    tell("notice");
+    setTimeout(() => { store.returned = false; tell("notice"); }, 2200);
+    await load();
+  } catch {
+    toast("Still offline. Will keep trying.");
+  }
+}
+
+async function overview(quiet = false, includeSide = true) {
   try {
     const [threads, runs] = await Promise.all([api("GET", "/threads", { query: { limit: 50 } }), api("GET", "/runs", { query: { status: "recent", limit: 50 } })]);
     const mine = store.threads.filter((t) => t.local || t.id.startsWith("thr_pending_"));
@@ -210,8 +242,7 @@ async function overview(quiet = false) {
     tell("threads", "runs");
     remember();
     loadBoard();
-    loadWatches();
-    loadDesk();
+    if (includeSide) { loadWatches(); loadDesk(); }
   } catch (error) { if (quiet) throw error; if (error?.status !== 404) fail(error); }
 }
 
@@ -311,11 +342,28 @@ export async function loadMessages(id) {
       if (!before || !items.length) break;
     }
     whole.add(id);
+    store.earlier.set(id, before || null);
     const mine = messagesOf(id).filter((m) => (m.status === "streaming" || m.pending) && !all.some((o) => o.id === m.id));
     store.messages.set(id, [...all, ...mine]);
     tell("thread:" + id);
     remember();
   } catch (error) { if (!messagesOf(id).length) fail(error); }
+}
+
+export async function loadEarlier(id) {
+  const before = store.earlier.get(id);
+  if (!before || thread(id)?.local) return 0;
+  try {
+    const page = await api("GET", `/threads/${id}/messages`, { query: { limit: 50, before } });
+    const items = page.items ?? [];
+    store.earlier.set(id, items.length ? page.nextCursor || null : null);
+    if (items.length) {
+      const existing = messagesOf(id), seen = new Set(existing.map((m) => m.id));
+      store.messages.set(id, [...items.filter((m) => !seen.has(m.id)), ...existing]);
+      tell("thread:" + id);
+    }
+    return items.length;
+  } catch (error) { fail(error); return 0; }
 }
 
 // Going places --------------------------------------------------------------------------------
@@ -568,7 +616,8 @@ function rename(from, made) {
   store.messages.set(made.id, messagesOf(from));
   store.messages.delete(from);
   for (const run of store.runs) if (run.threadId === from) run.threadId = made.id;
-  if (store.drafts.has(from)) { store.drafts.set(made.id, store.drafts.get(from)); store.drafts.delete(from); }
+  if (store.drafts.has(from)) { store.drafts.set(made.id, store.drafts.get(from)); store.drafts.delete(from); persistDrafts(); }
+  if (store.photos.has(from)) { store.photos.set(made.id, store.photos.get(from)); store.photos.delete(from); }
   store.threads = store.threads.filter((t) => t.id !== from);
   if (store.selected === from) store.selected = made.id;
   putThread(made);
@@ -671,9 +720,20 @@ export async function archive(id) {
   store.threads = store.threads.filter((t) => t.id !== id);
   if (store.selected === id) goHome();
   tell("threads");
-  if (item.local) { store.local = store.local.filter((c) => c.thread.id !== id); saveLocal(); return; }
-  try { await api("PATCH", "/threads/" + id, { body: { archived: true } }); toast("Archived"); }
-  catch (error) { putThread(item); fail(error); }
+  if (item.local) { store.local = store.local.filter((c) => c.thread.id !== id); saveLocal(); toast("Archived"); return; }
+  try {
+    await api("PATCH", "/threads/" + id, { body: { archived: true } });
+    toast("Archived", ["Undo", () => unarchive(item)]);
+  } catch (error) { putThread(item); fail(error); }
+}
+export async function unarchive(item) {
+  const id = typeof item === "string" ? item : item?.id;
+  if (!id) return;
+  try {
+    const restored = await api("PATCH", "/threads/" + id, { body: { archived: false } });
+    putThread(restored);
+    toast("Restored");
+  } catch (error) { fail(error); }
 }
 
 // Settings of a conversation --------------------------------------------------------------------------

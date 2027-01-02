@@ -141,3 +141,12 @@ test("a note under a question leaves it open", () => {
   assert.equal(openQuestion([asked, note, { ...asked, id: "newer" }]), "newer");
   assert.equal(openQuestion([note]), null);
 });
+
+test("cached stamp formatting stays consistent across repeated calls", () => {
+  const now = new Date(2027, 0, 1, 20, 0);
+  const first = stamp(new Date(2027, 0, 1, 19, 12), now).replaceAll("\u202f", " ");
+  const second = stamp(new Date(2027, 0, 1, 19, 12), now).replaceAll("\u202f", " ");
+  assert.equal(first, "7:12 PM");
+  assert.equal(second, first);
+  assert.equal(stamp(new Date(2026, 11, 31, 9, 5), now).replaceAll("\u202f", " "), "Yesterday 9:05 AM");
+});

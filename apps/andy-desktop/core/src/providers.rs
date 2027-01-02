@@ -27,7 +27,7 @@ struct Call { id: String, name: String, arguments: Value }
 struct Offer { server: String, tool: String, reads: bool }
 
 pub struct Providers {
-    http: reqwest::Client,
+    http: Mutex<reqwest::Client>,
     tools: Arc<Tools>,
     emit: Emit,
     running: Mutex<HashMap<String, CancellationToken>>,
@@ -45,7 +45,13 @@ fn base_url(typed: &str) -> Result<String> {
 
 impl Providers {
     pub fn new(tools: Arc<Tools>, emit: Emit) -> Arc<Self> {
-        Arc::new(Self { http: client::http(), tools, emit, running: Mutex::default(), asked: Mutex::default() })
+        Arc::new(Self { http: Mutex::new(client::http()), tools, emit, running: Mutex::default(), asked: Mutex::default() })
+    }
+    pub fn wake(&self) {
+        *self.http.lock().unwrap() = client::http();
+    }
+    fn http(&self) -> reqwest::Client {
+        self.http.lock().unwrap().clone()
     }
     fn saved(&self) -> Vec<Provider> { serde_json::from_value(self.tools.client.settings.get("providers")).unwrap_or_default() }
     fn key_name(id: &str) -> String { format!("provider:{id}") }
@@ -81,7 +87,7 @@ impl Providers {
     pub async fn models(&self) -> Value {
         let ollama = async {
             let base = self.ollama();
-            let found: Option<Value> = async { self.http.get(format!("{base}/api/tags")).timeout(Duration::from_secs(3)).send().await.ok()?.json().await.ok() }.await;
+            let found: Option<Value> = async { self.http().get(format!("{base}/api/tags")).timeout(Duration::from_secs(3)).send().await.ok()?.json().await.ok() }.await;
             let here = Url::parse(&base).is_ok_and(|url| crate::loopback::is_loopback(&url));
             let models: Vec<Value> = found.iter().flat_map(|v| v["models"].as_array().into_iter().flatten()).filter(|model| {
                 model["capabilities"].as_array().is_none_or(|can| can.iter().any(|c| c == "completion"))
@@ -90,7 +96,7 @@ impl Providers {
         };
         let others = futures_util::future::join_all(self.saved().into_iter().map(|provider| async move {
             let key = self.tools.client.vault.get(&Self::key_name(&provider.id));
-            let mut request = self.http.get(format!("{}/models", provider.base)).timeout(Duration::from_secs(8));
+            let mut request = self.http().get(format!("{}/models", provider.base)).timeout(Duration::from_secs(8));
             if let Some(key) = &key { request = request.bearer_auth(key); }
             // Claude's list of models wants the key its own way.
             if let Some(key) = key.as_ref().filter(|_| provider.base == "https://api.anthropic.com/v1") { request = request.header("x-api-key", key).header("anthropic-version", "2023-06-01"); }
@@ -153,7 +159,7 @@ impl Providers {
             let mut body = json!({"model": ask.model, "messages": messages, "stream": true});
             if !specs.is_empty() { body["tools"] = json!(specs); }
             let path = if ollama { "/api/chat" } else { "/chat/completions" };
-            let mut request = self.http.post(format!("{base}{path}")).json(&body);
+            let mut request = self.http().post(format!("{base}{path}")).json(&body);
             if let Some(key) = &key { request = request.bearer_auth(key); }
             let answer = request.send().await.map_err(|_| Error::new(0, "network", if ollama { "Ollama is not answering. Is it running?" } else { "That provider is not answering." }))?;
             if !answer.status().is_success() { return Err(trouble(answer).await); }

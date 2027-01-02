@@ -84,26 +84,42 @@ enum AndyHue: String, CaseIterable, Identifiable {
     var swatch: Color { Color(red: min(1, Double(ball.x) * 1.35), green: min(1, Double(ball.y) * 1.35), blue: min(1, Double(ball.z) * 1.35)) }
 }
 
+@MainActor
 enum AndyHaptics {
+    private static let lightGenerator = UIImpactFeedbackGenerator(style: .light)
+    private static let mediumGenerator = UIImpactFeedbackGenerator(style: .medium)
+    private static let selectionGenerator = UISelectionFeedbackGenerator()
+    private static let notificationGenerator = UINotificationFeedbackGenerator()
+
     static func light() {
         guard !AndyMotion.frozen else { return }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        lightGenerator.impactOccurred()
     }
 
     /// The faintest tap, for a reel or a card passing a slot.
     static func tick() {
         guard !AndyMotion.frozen else { return }
-        UISelectionFeedbackGenerator().selectionChanged()
+        selectionGenerator.selectionChanged()
     }
 
     static func medium() {
         guard !AndyMotion.frozen else { return }
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        mediumGenerator.impactOccurred()
     }
 
     static func success() {
         guard !AndyMotion.frozen else { return }
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        notificationGenerator.notificationOccurred(.success)
+    }
+
+    static func warning() {
+        guard !AndyMotion.frozen else { return }
+        notificationGenerator.notificationOccurred(.warning)
+    }
+
+    static func error() {
+        guard !AndyMotion.frozen else { return }
+        notificationGenerator.notificationOccurred(.error)
     }
 }
 

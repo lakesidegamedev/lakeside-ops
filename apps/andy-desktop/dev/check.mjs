@@ -500,6 +500,46 @@ await check("a conversation can be told to get moving from its menu", { side: tr
   assert.equal(fake.seen.filter((s) => s.method === "POST" && s.path.endsWith("/threads/thr_going/commands")).length, 1);
 });
 
+await check("4.5 features: usage sheet, in-thread find, draft preview, archive undo, slash escape", {}, async (p) => {
+  // Usage sheet opens via Ctrl+Shift+U and switches windows.
+  await p.keyboard.press("Control+Shift+U");
+  await p.waitForSelector('.sheet h2:has-text("Usage")');
+  await p.waitForFunction(() => document.querySelector(".sheet").innerText.includes("82.0%"));
+  const weekText = await p.locator(".sheet").innerText();
+  assert.ok(weekText.includes("42K"));
+  assert.ok(weekText.includes("Plan headroom"));
+  assert.ok(weekText.includes("Models (7 days)"));
+  await p.click('.sheet button[data-id="24h"]');
+  await p.waitForFunction(() => document.querySelector(".sheet").innerText.includes("83.1%") && document.querySelector(".sheet").innerText.includes("6,400"));
+  await p.keyboard.press("Escape");
+  await pause(200);
+  // Draft persists in sidebar preview and Escape dismisses slash menu without clearing draft.
+  await open(p, "thr_brief");
+  await p.waitForSelector('.chat:not(.going) .composer textarea');
+  await p.fill('.chat:not(.going) .composer textarea', "/dep");
+  await p.waitForSelector('.chat:not(.going) .palette .command');
+  await p.keyboard.press("Escape");
+  await pause(150);
+  assert.equal(await p.inputValue('.chat:not(.going) .composer textarea'), "/dep");
+  await p.fill('.chat:not(.going) .composer textarea', "Remember this draft");
+  await open(p, "thr_pages");
+  await p.waitForSelector('.chat:not(.going) .composer textarea');
+  await p.waitForFunction(() => document.querySelector('.side [data-id="thr_brief"]').innerText.includes("Draft: Remember this draft"));
+  // In-thread find highlights matching message and closes on Escape.
+  await p.keyboard.press("Control+f");
+  await p.waitForSelector(".find-bar:not([hidden])");
+  await p.fill(".find-bar input", "party page");
+  await p.waitForSelector(".find-hit");
+  await p.keyboard.press("Escape");
+  assert.equal(await p.locator(".find-bar").isVisible(), false);
+  // Archiving a chat offers Undo in the toast and restores it.
+  await p.click('.side [data-id="thr_pages"]', { button: "right" });
+  await p.evaluate(() => window.hear({ type: "menu", id: window.lastMenu.find((m) => m.title === "Archive").id }));
+  await p.waitForSelector('.toast-act:has-text("Undo")');
+  await p.click(".toast-act");
+  await p.waitForSelector('.side [data-id="thr_pages"]');
+});
+
 // What it costs -----------------------------------------------------------------------------------
 async function cost(name, options, before, during, ms) {
   if (!mine(name)) return;

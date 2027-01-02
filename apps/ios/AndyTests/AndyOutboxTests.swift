@@ -176,6 +176,7 @@ final class AndyOfflineTests: XCTestCase {
         await store.send("Check the harbor")
         await eventually("waiting") { store.currentMessages.contains { $0.waiting } }
         XCTAssertEqual(store.outbox.items.count, 1)
+        AndyOutboxFile.settle()
         XCTAssertEqual(AndyOutboxFile(url: folder.appendingPathComponent("outbox.json")).load(), store.outbox)
 
         back = true
@@ -214,6 +215,7 @@ final class AndyOfflineTests: XCTestCase {
         await first.send("Check the harbor")
         await eventually("waiting") { first.currentMessages.contains { $0.waiting } }
         let key = AndyStand.posts("/app/v1/threads").first?.key
+        AndyOutboxFile.settle()
 
         AndyStand.use { asked in
             if asked.method == "POST", asked.path == "/app/v1/threads" { return .answer(201, self.thread("thr_1", "Check the harbor")) }
@@ -228,6 +230,7 @@ final class AndyOfflineTests: XCTestCase {
         XCTAssertEqual(AndyStand.posts("/app/v1/threads").first?.key, key)
         XCTAssertEqual(AndyStand.posts("/app/v1/threads/thr_1/messages").count, 1)
         XCTAssertEqual(second.threads.map(\.id), ["thr_1"])
+        AndyOutboxFile.settle()
         XCTAssertTrue(AndyOutboxFile(url: folder.appendingPathComponent("outbox.json")).load().isEmpty)
     }
 

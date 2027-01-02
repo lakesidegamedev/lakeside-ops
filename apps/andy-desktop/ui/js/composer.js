@@ -10,7 +10,7 @@ import { modelMark, pill, plainIcon, spinner, toggle } from "./parts.js";
 import { modelSheet } from "./picker.js";
 import { talk } from "./talk.js";
 import { setReading } from "./voice.js";
-import { askedBy, chosenEffort, chosenModel, clearError, command, deciding, draft, fullAccess, guestIn, isOwner, level, on, queue, readOnly, runOf, send, setDraft, setFullAccess, shout, steer, stop, store, thread, unqueue } from "./store.js";
+import { askedBy, chosenEffort, chosenModel, clearError, command, deciding, draft, fullAccess, guestIn, isOwner, level, messagesOf, on, queue, readOnly, retryConnection, runOf, send, setDraft, setFullAccess, shout, steer, stop, store, thread, toast, unqueue } from "./store.js";
 
 const KINDS = ["image/png", "image/jpeg", "image/webp"];
 let photoSerial = 0;
@@ -64,8 +64,8 @@ export class Composer {
   /** The bar of a spoken conversation sits on whichever box is on screen. */
   talking() { if (talk.on) this.above.append(talk.bar()); else this.above.querySelector(".talk")?.remove(); this.draw(); }
 
-  read() { const words = draft(this.id); if (this.box.value !== words) { this.box.value = words; this.grow(); this.slash(); this.draw(); } }
-  typed() { setDraft(this.id, this.box.value, false); this.grow(); this.slash(); this.draw(); shout("typing", this.id); }
+  read() { const words = draft(this.id); if (this.box.value !== words) { this.box.value = words; this.slashDismissed = null; this.grow(); this.slash(); this.draw(); } }
+  typed() { setDraft(this.id, this.box.value, false); this.slashDismissed = null; this.grow(); this.slash(); this.draw(); shout("typing", this.id); }
   grow() {
     this.box.style.height = "auto";
     // Seven lines, then it scrolls.
@@ -77,7 +77,15 @@ export class Composer {
   key(event) {
     if (event.isComposing) return;
     if (this.palette?.isConnected && ["ArrowDown", "ArrowUp", "Tab"].includes(event.key)) { event.preventDefault(); return this.step(event.key === "ArrowUp" ? -1 : 1, event.key === "Tab"); }
-    if (event.key === "Escape") { if (this.open) { event.preventDefault(); this.belt(false); } else if (this.palette?.isConnected) { event.preventDefault(); setDraft(this.id, ""); } return; }
+    if (event.key === "ArrowUp" && !this.box.value && this.id && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
+      const prev = messagesOf(this.id).findLast((m) => m.role === "owner" && m.text)?.text;
+      if (prev) { event.preventDefault(); setDraft(this.id, prev); this.focus(); return; }
+    }
+    if (event.key === "Escape") {
+      if (this.open) { event.preventDefault(); this.belt(false); }
+      else if (this.palette?.isConnected) { event.preventDefault(); this.slashDismissed = this.box.value; this.palette.remove(); }
+      return;
+    }
     if (event.key !== "Enter" || event.shiftKey) return;
     event.preventDefault();
     if (this.palette?.isConnected && this.pick(true)) return;
@@ -141,12 +149,15 @@ export class Composer {
   pasted(event) { const files = [...event.clipboardData.files]; if (files.length) { event.preventDefault(); this.take(files); } }
   take(files) {
     if (this.local || !store.can.attachments || this.run) return;
-    for (const file of files.filter((f) => f.type.startsWith("image/"))) {
-      if (this.photos.length >= 4) break;
+    let skipped = false;
+    for (const file of files) {
+      if (!file.type.startsWith("image/")) { skipped = true; continue; }
+      if (this.photos.length >= 4) { skipped = true; break; }
       const photo = { id: ++photoSerial, url: URL.createObjectURL(file), file };
       this.photos.push(photo);
       this.upload(photo);
     }
+    if (skipped) toast("Attach up to 4 PNG, JPEG, or WebP images.");
     this.pictures();
     this.draw();
   }
@@ -175,7 +186,7 @@ export class Composer {
     this.notice = null;
     if (old) leave(old);
     if (!words) return;
-    const node = (this.notice = h(`div.notice.glass${store.error ? ".bad" : ""}`, { role: "status" }, !store.error && (store.returned ? h("span.good", null, icon("check", 15, 2.6)) : spinner(15)), h("span.grow", null, words), store.error && plainIcon("x", "Dismiss", clearError, 14)));
+    const node = (this.notice = h(`div.notice.glass${store.error ? ".bad" : ""}`, { role: "status" }, !store.error && (store.returned ? h("span.good", null, icon("check", 15, 2.6)) : spinner(15)), h("span.grow", null, words), store.error ? plainIcon("x", "Dismiss", clearError, 14) : store.offline && pill("Retry now", () => retryConnection(), { quiet: true })));
     this.above.prepend(node);
     fadeIn(node, 16, spring(0.4, 0.22));
   }
@@ -185,7 +196,7 @@ export class Composer {
     this.waiting = words;
     this.line?.remove();
     if (!words) return;
-    this.line = h("div.queued.glass", null, icon("list-plus", 15), h("span.clip.grow", null, "Next: " + words), plainIcon("x", "Take it back", () => setDraft(this.id, unqueue(this.id)), 13));
+    this.line = h("div.queued.glass", null, icon("list-plus", 15), h("span.clip.grow", null, "Next: " + words), plainIcon("x", "Take it back", () => { const back = unqueue(this.id); if (back) setDraft(this.id, [draft(this.id), back].filter(Boolean).join("\n")); }, 13));
     this.above.append(this.line);
     fadeIn(this.line, 12);
   }
@@ -194,7 +205,7 @@ export class Composer {
 
   slash() {
     const typed = this.box.value;
-    if (!typed.startsWith("/") || typed.includes("\n") || this.local) { this.palette?.remove(); return; }
+    if (!typed.startsWith("/") || typed.includes("\n") || this.local || typed === this.slashDismissed) { this.palette?.remove(); return; }
     const space = typed.indexOf(" "), head = typed.slice(1, space < 0 ? undefined : space).toLowerCase(), rest = space < 0 ? null : typed.slice(space + 1).toLowerCase();
     const all = store.commands, found = rest != null ? all.filter((c) => c.name === head) : [...all.filter((c) => c.name.startsWith(head)), ...all.filter((c) => !c.name.startsWith(head) && c.name.includes(head))];
     this.found = found;

@@ -78,12 +78,14 @@ struct AndyChatView: View {
                             settle(proxy: proxy)
                         }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: 760, alignment: .leading)
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
+                .frame(maxWidth: .infinity, alignment: .center)
                 .coordinateSpace(.named(AndyPlaces.space))
                 .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { store.places.height = $0 }
             }
+            .refreshable { await store.loadMessages(thread.id) }
             .modifier(AndyScrollWatch(
                 touching: { now in
                     scroll.touching = now
@@ -110,13 +112,31 @@ struct AndyChatView: View {
                     HStack(spacing: 0) {
                         ZStack {
                             if !pinned {
+                                let liveStreaming = run != nil && messages.last?.status == .streaming
                                 Button {
                                     toLatest(proxy)
                                 } label: {
-                                    Image(systemName: "arrow.down").font(.system(size: 15, weight: .medium)).frame(width: 40, height: 40).andyGlass(radius: 20, interactive: true)
+                                    Group {
+                                        if liveStreaming {
+                                            HStack(spacing: 6) {
+                                                Circle().fill(AndyTheme.healthy).frame(width: 7, height: 7)
+                                                Text("Live").font(.footnote.weight(.semibold))
+                                                Image(systemName: "arrow.down").font(.system(size: 13, weight: .semibold))
+                                            }
+                                            .padding(.horizontal, 14)
+                                            .frame(minHeight: 44)
+                                            .andyGlass(radius: 22, interactive: true)
+                                        } else {
+                                            Image(systemName: "arrow.down")
+                                                .font(.system(size: 15, weight: .medium))
+                                                .frame(width: 44, height: 44)
+                                                .andyGlass(radius: 22, interactive: true)
+                                        }
+                                    }
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(AndyPress(depth: 0.93, glass: true))
-                                .accessibilityLabel("Latest")
+                                .accessibilityLabel(liveStreaming ? "Jump to live reply" : "Latest")
                                 .modifier(AndyAboveBox())
                                 .transition(.andyPop)
                             }
@@ -130,6 +150,8 @@ struct AndyChatView: View {
                     AndyComposer(drafts: store.drafts, threadID: thread.id)
                 }
                 .padding(.top, 6)
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity, alignment: .center)
                 .animation(AndyMotion.quick, value: pinned)
                 .frame(maxWidth: .infinity)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY.rounded() } action: {
@@ -667,6 +689,17 @@ struct AndyMessageRow: View, Equatable {
                         .padding(.horizontal, 16)
                         .padding(.vertical, 11)
                         .background(AndyTheme.ownerBubble, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .contextMenu {
+                            Button("Copy", systemImage: "doc.on.doc") {
+                                UIPasteboard.general.string = ownerText
+                                AndyHaptics.light()
+                            }
+                            Button("Edit in composer", systemImage: "pencil") {
+                                store.drafts[store.selectedThreadID] = ownerText
+                                store.focusComposerToken += 1
+                                AndyHaptics.light()
+                            }
+                        }
                 }
                 if message.waiting { AndyWaitingNote(message: message, store: store) }
             }
@@ -742,9 +775,13 @@ struct AndyMessageRow: View, Equatable {
         }
         .accessibilityElement(children: .contain)
         .contextMenu {
-            Button("Copy", systemImage: "doc.on.doc") { copy() }
+            Button("Copy text", systemImage: "doc.on.doc") { copyPlain() }
+            Button("Copy Markdown", systemImage: "chevron.left.forwardslash.chevron.right") { copy() }
             if message.status != .streaming, let reader { Button("Read aloud", systemImage: "speaker.wave.2") { reader.toggle(message) } }
             if message.status != .streaming { AndyShareChoices(message: message, title: store.currentThread?.title) }
+            if latest, store.capabilities.commands {
+                Button("Retry", systemImage: "arrow.clockwise") { Task { await store.send("/retry") } }
+            }
             Button("Branch from here", systemImage: "arrow.triangle.branch") { branch() }
         }
     }
@@ -807,6 +844,17 @@ struct AndyMessageRow: View, Equatable {
     private func copy() {
         // This row may be behind a reply that is still arriving.
         UIPasteboard.general.string = message.status == .streaming ? store.liveText(for: message).text : message.text
+        AndyHaptics.light()
+        copied = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.4))
+            copied = false
+        }
+    }
+
+    private func copyPlain() {
+        let source = message.status == .streaming ? store.liveText(for: message).text : message.text
+        UIPasteboard.general.string = AndyText.plain(source)
         AndyHaptics.light()
         copied = true
         Task { @MainActor in

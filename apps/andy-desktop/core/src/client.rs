@@ -265,10 +265,14 @@ impl Client {
             self.found();
             let mut body = response.bytes_stream();
             let mut parser = Parser::default();
-            let mut held: Option<Value> = None;
+            let mut held: Option<(tokio::time::Instant, Value, String)> = None;
             loop {
                 // The server says something at least every 20 seconds.
-                let patience = if held.is_some() { GATHER } else { Duration::from_secs(60) };
+                // Bound coalescing from the first buffered delta so fast bursts always flush within GATHER.
+                let patience = match &held {
+                    Some((since, _, _)) => GATHER.saturating_sub(since.elapsed()),
+                    None => Duration::from_secs(60),
+                };
                 let piece = tokio::select! {
                     piece = timeout(patience, body.next()) => piece,
                     _ = woke.changed() => { attempt = 0; break; }
@@ -290,26 +294,34 @@ impl Client {
                     }
                     let Ok(data) = serde_json::from_str::<Value>(&event.data) else { continue };
                     if event.name == "message.delta" {
-                        if let (Some(waiting), Some(more)) = (&mut held, data["delta"].as_str()) {
-                            if waiting["data"]["messageId"] == data["messageId"] {
-                                let joined = format!("{}{more}", waiting["data"]["delta"].as_str().unwrap_or_default());
-                                waiting["data"]["delta"] = json!(joined);
+                        if let (Some((_, base, buf)), Some(more)) = (&mut held, data["delta"].as_str()) {
+                            if base["data"]["messageId"] == data["messageId"] {
+                                buf.push_str(more);
                                 continue;
                             }
                         }
                         self.release(&mut held);
-                        held = Some(json!({"type": "run-event", "runId": id, "name": event.name, "data": data}));
+                        let initial = data["delta"].as_str().unwrap_or_default().to_string();
+                        held = Some((tokio::time::Instant::now(), json!({"type": "run-event", "runId": id, "name": event.name, "data": data}), initial));
                     } else {
                         self.release(&mut held);
                         (self.emit)(json!({"type": "run-event", "runId": id, "name": event.name, "data": data}));
                     }
+                }
+                if held.as_ref().is_some_and(|(since, _, _)| since.elapsed() >= GATHER) {
+                    self.release(&mut held);
                 }
             }
             self.release(&mut held);
         }
         (self.emit)(json!({"type": "run-check", "runId": id}));
     }
-    fn release(&self, held: &mut Option<Value>) { if let Some(event) = held.take() { (self.emit)(event); } }
+    fn release(&self, held: &mut Option<(tokio::time::Instant, Value, String)>) {
+        if let Some((_, mut event, buf)) = held.take() {
+            event["data"]["delta"] = Value::String(buf);
+            (self.emit)(event);
+        }
+    }
 
     // Staying in touch ----------------------------------------------------------
 
@@ -330,7 +342,8 @@ impl Client {
             let mut attempt = 0;
             loop {
                 attempt += 1;
-                me.nap(if attempt == 1 { first } else { 4.0 }).await;
+                let wait = if attempt == 1 { first } else if attempt == 2 { 2.0 } else if attempt == 3 { 4.0 } else if attempt == 4 { 8.0 } else { 15.0 };
+                me.nap(wait).await;
                 if !me.paired() { break; }
                 match me.send(Method::GET, "/app/v1/me", Body::None, "application/json", 6, None).await {
                     Ok(_) => {

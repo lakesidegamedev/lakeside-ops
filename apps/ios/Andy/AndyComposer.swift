@@ -36,7 +36,7 @@ struct AndyComposer: View {
             if let problem = store.lastError ?? voice.problem {
                 notice(problem).transition(.andyRise)
             } else if store.offline || store.returned {
-                AndyReconnecting(back: store.returned) { store.dismissOffline() }
+                AndyReconnecting(back: store.returned, retry: { store.retryConnectionNow() }) { store.dismissOffline() }
                     .transition(.andyRise)
             }
             if store.lastError == nil, voice.problem == nil, !store.offline, let line = store.planLine {
@@ -44,7 +44,7 @@ struct AndyComposer: View {
             }
             if let threadID, let next = store.queued[threadID] { queuedRow(next, threadID: threadID) }
             if store.capabilities.commands, drafts[threadID].hasPrefix("/") {
-                AndySlashPalette(query: drafts[threadID], commands: store.commands) { completed, submit in
+                AndySlashPalette(query: drafts[threadID], commands: store.commands, busy: busy) { completed, submit in
                     drafts[threadID] = completed
                     if submit { self.send() } else { typing = true }
                 }
@@ -225,7 +225,8 @@ struct AndyComposer: View {
             Text("Next: \(text)").font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1)
             Spacer(minLength: 4)
             Button {
-                drafts[threadID] = text
+                let existing = drafts[threadID]
+                drafts[threadID] = existing.isEmpty ? text : "\(existing)\n\(text)"
                 store.queued[threadID] = nil
             } label: {
                 Image(systemName: "xmark").font(.caption.weight(.medium)).foregroundStyle(AndyTheme.muted).frame(width: 34, height: 34).contentShape(Rectangle())
@@ -539,6 +540,7 @@ private struct AndyCamera: UIViewControllerRepresentable {
 /// Andy is out of reach. It says so quietly, and says when he is back.
 private struct AndyReconnecting: View {
     let back: Bool
+    let retry: () -> Void
     let hide: () -> Void
 
     var body: some View {
@@ -555,6 +557,13 @@ private struct AndyReconnecting: View {
             if back {
                 Color.clear.frame(width: 4, height: 44)
             } else {
+                Button("Retry", action: retry)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(AndyTheme.accent)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                    .buttonStyle(AndyPress())
+                    .accessibilityIdentifier("andy-offline-retry")
                 Button(action: hide) {
                     Image(systemName: "xmark").font(.caption.weight(.medium)).foregroundStyle(AndyTheme.muted).frame(width: 44, height: 44).contentShape(Rectangle())
                 }
@@ -573,8 +582,10 @@ private struct AndyReconnecting: View {
 
 /// Commands that match what has been typed after a slash.
 struct AndySlashPalette: View {
+    private static let busyAllowed: Set<String> = ["stop", "nudge", "branch", "fork"]
     let query: String
     let commands: [AndySlashCommand]
+    var busy = false
     let pick: (String, Bool) -> Void
 
     private var head: String {
@@ -596,19 +607,35 @@ struct AndySlashPalette: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(matches) { command in
+                        let dimmed = busy && !Self.busyAllowed.contains(command.name)
                         Button {
                             AndyHaptics.light()
-                            if command.argHint.isEmpty { pick("/\(command.name)", true) } else if rest == nil { pick("/\(command.name) ", false) }
+                            if command.argHint.isEmpty || (command.argHint.contains("optional") && rest == nil && head == command.name) {
+                                pick("/\(command.name)", true)
+                            } else if rest == nil {
+                                pick("/\(command.name) ", false)
+                            }
                         } label: {
                             HStack(spacing: 13) {
                                 Image(systemName: command.icon).font(.callout).foregroundStyle(AndyTheme.muted).frame(width: 24)
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(command.name.capitalized).font(.callout.weight(.medium))
+                                    HStack(spacing: 6) {
+                                        Text(command.name.capitalized).font(.callout.weight(.medium))
+                                        if !command.argHint.isEmpty {
+                                            Text(command.argHint)
+                                                .font(.caption2.weight(.medium))
+                                                .foregroundStyle(AndyTheme.muted)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(AndyTheme.raised, in: Capsule())
+                                        }
+                                    }
                                     Text(command.description).font(.caption).foregroundStyle(AndyTheme.muted).lineLimit(rest == nil ? 1 : 3)
                                 }
                                 Spacer(minLength: 0)
                             }
                             .padding(.vertical, 8)
+                            .opacity(dimmed ? 0.55 : 1)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(AndyPress())

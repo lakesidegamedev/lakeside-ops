@@ -26,9 +26,19 @@ function table({ header, rows }) {
   return h("div.card.table", null, h("div.sideways", null, h("table", null, h("thead", null, h("tr", null, header.map((t, c) => h("th", { class: numeric[c] ? "right" : null }, rich(t))))), body)), rows.length > 12 && more);
 }
 
-function code({ code: source, language }) {
-  const button = h("button.link.tiny.muted", { onclick: () => copy(words.textContent, button) }, icon("copy", 13), "Copy"), words = h("pre", null, source);
-  return h("div.card.code", null, h("div.code-head", null, h("span.tiny.muted", null, language || "Code"), button), words);
+const CODE_FOLD = 40, CODE_PREVIEW = 18;
+function code({ code: source, language }, streaming = false) {
+  const lines = source.split("\n"), count = lines.length;
+  const foldable = !streaming && count > CODE_FOLD;
+  let wrapped = false, collapsed = foldable;
+  const words = h("pre", null, collapsed ? lines.slice(0, CODE_PREVIEW).join("\n") : source);
+  const wrap = h("button.link.tiny.muted", { "aria-pressed": "false", onclick: () => { wrapped = !wrapped; words.classList.toggle("wrap", wrapped); wrap.setAttribute("aria-pressed", String(wrapped)); wrap.textContent = wrapped ? "No wrap" : "Wrap"; } }, "Wrap");
+  const button = h("button.link.tiny.muted", { onclick: () => copy(source, button) }, icon("copy", 13), "Copy");
+  const meta = h("span.tiny.muted", null, `${language || "Code"}${count > 1 ? ` · ${count} lines` : ""}`);
+  const more = foldable ? h("button.link.foot.code-more", { onclick: () => { collapsed = !collapsed; words.textContent = collapsed ? lines.slice(0, CODE_PREVIEW).join("\n") : source; more.textContent = collapsed ? `Show all ${count} lines` : "Show fewer lines"; } }, `Show all ${count} lines`) : null;
+  const node = h("div.card.code", null, h("div.code-head", null, meta, h("span.code-tools", null, wrap, button)), words, more);
+  node.dataset.streaming = streaming ? "1" : "0";
+  return node;
 }
 
 function picture({ alt, url }) {
@@ -131,7 +141,7 @@ function draw(block, soft, options) {
     case "item": return h("div.item", { "data-depth": block.depth }, h("span.marker.number", { "aria-hidden": "true" }, block.marker), h("span.grow", null, words(block.text)));
     case "quote": return h("blockquote", null, words(block.text));
     case "divider": return h("hr");
-    case "code": return code(block);
+    case "code": return code(block, options.streaming);
     case "image": return picture(block);
     case "table": table.names = options.names; return table(block);
     case "chart": return chartCard(block);
@@ -157,6 +167,7 @@ export class Words {
     this.keys = new WeakMap();
   }
   key(block) {
+    if (block.type === "code") return `code:${block.language}:${block.code.length}:${block.code.slice(-16)}`;
     if (!this.keys.has(block)) this.keys.set(block, JSON.stringify(block));
     return this.keys.get(block);
   }
@@ -173,14 +184,15 @@ export class Words {
     const seen = new Set(), last = blocks.length - 1, named = names.map((n) => n.name).join("\n");
     const next = blocks.map((block, index) => {
       const fading = soft && index === last, chooser = index === last && block.type === "ask" ? choose : null;
-      const is = this.key(block) + fading + Boolean(chooser) + named + (block.type === "ask" || block.type === "thread" ? answer : ""), known = this.parts[index];
+      const is = this.key(block) + fading + streaming + Boolean(chooser) + named + (block.type === "ask" || block.type === "thread" ? answer : ""), known = this.parts[index];
       if (known?.is === is) return known;
       // Code that grows is added to, so a long listing is not built again for every letter.
-      if (block.type === "code" && known?.code != null && known.language === block.language && block.code.startsWith(known.code)) {
-        known.node.lastChild.append(block.code.slice(known.code.length));
+      if (streaming && block.type === "code" && known?.streaming && known?.code != null && known.language === block.language && block.code.startsWith(known.code)) {
+        const pre = known.node.querySelector("pre");
+        if (pre) pre.append(block.code.slice(known.code.length));
         return { ...known, is, code: block.code };
       }
-      return { is, code: block.type === "code" ? block.code : null, language: block.language, node: draw(block, fading, { names, seen, choose: chooser, answer, message }) };
+      return { is, streaming, code: block.type === "code" ? block.code : null, language: block.language, node: draw(block, fading, { names, seen, choose: chooser, answer, message, streaming }) };
     });
     this.parts = next;
     arrange(this.node, next.map((p) => p.node));

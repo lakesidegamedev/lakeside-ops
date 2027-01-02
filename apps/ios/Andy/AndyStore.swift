@@ -108,7 +108,7 @@ final class AndyStore: ObservableObject {
     @AndyChanged var modelProviders: [AndyModelProvider] = []
     @AndyChanged private(set) var modelUse = AndyModelUse.load()
     /// Drafts live apart from the store so typing never redraws the screen.
-    let drafts = AndyDrafts()
+    let drafts: AndyDrafts
     @AndyChanged var desktopSession: AndyDesktopSession? = nil
     @AndyChanged var desktopLoading = false
     @AndyChanged var desktopError: String? = nil
@@ -136,7 +136,7 @@ final class AndyStore: ObservableObject {
 
     /// Messages not yet with Andy. They are on disk before they are sent.
     @AndyChanged private(set) var outbox = AndyOutbox() {
-        didSet { if outbox != oldValue, !fixtureMode { outboxFile?.save(outbox) } }
+        didSet { if outbox != oldValue, !fixtureMode { outboxFile?.saveAsync(outbox) } }
     }
     @AndyChanged private(set) var pins = AndyPins()
     /// Changes to the pins still on their way to the server.
@@ -162,6 +162,7 @@ final class AndyStore: ObservableObject {
     private var restoreBegan = false
 
     private var probe: Task<Void, Never>?
+    private var catchUpTask: Task<Void, Never>?
     /// The last event seen of each answer, so a dropped stream carries on there.
     private var lastEvents: [String: String] = [:]
     private var streamRound = 0
@@ -207,6 +208,7 @@ final class AndyStore: ObservableObject {
     }
 
     init(fixtures: Bool = false) {
+        drafts = AndyDrafts(defaults: fixtures ? nil : .standard)
         outboxFile = fixtures ? nil : .standard
         if fixtures {
             loadFixtures()
@@ -224,6 +226,7 @@ final class AndyStore: ObservableObject {
     #if DEBUG
     /// A signed-in store for tests, with its own file for waiting messages.
     init(client: AndyAPIClient, outboxFile: AndyOutboxFile) {
+        drafts = AndyDrafts(defaults: nil)
         self.outboxFile = outboxFile
         self.client = client
         outbox = outboxFile.load()
@@ -296,8 +299,11 @@ final class AndyStore: ObservableObject {
         client = nil
         // After the client is gone, so an answer still on its way cannot be written down again.
         AndyCache.clear()
+        AndyFaces.shared.clear()
+        catchUpTask?.cancel()
+        catchUpTask = nil
         outbox = AndyOutbox()
-        outboxFile?.clear()
+        outboxFile?.clearAsync()
         pins = AndyPins()
         pins.save()
         places.clear()
@@ -411,6 +417,25 @@ final class AndyStore: ObservableObject {
         }
     }
 
+    @MainActor func retryConnectionNow() {
+        guard !fixtureMode, let client = self.client else { return }
+        probe?.cancel()
+        probe = nil
+        offlineHidden = false
+        probe = Task { [weak self] in
+            do {
+                _ = try await client.me(timeout: 6)
+                guard !Task.isCancelled, let self else { return }
+                self.probe = nil
+                self.backInTouch()
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.probe = nil
+                self.lostTouch(error)
+            }
+        }
+    }
+
     /// Leaving the app ends its connections. Closing them first means coming
     /// back is a fresh start instead of a row of errors.
     func stepAway() {
@@ -418,6 +443,8 @@ final class AndyStore: ObservableObject {
         away = true
         probe?.cancel()
         probe = nil
+        catchUpTask?.cancel()
+        catchUpTask = nil
         stopStreams()
     }
 
@@ -987,19 +1014,22 @@ final class AndyStore: ObservableObject {
     /// A finished job can rename its conversation, open a side thread or report to the main chat a moment later.
     private func catchUp(after threadID: String) {
         guard capabilities.mainChat, !fixtureMode else { return }
-        Task { [weak self] in
+        catchUpTask?.cancel()
+        catchUpTask = Task { [weak self] in
             for wait in [1.5, 5] {
                 try? await Task.sleep(for: .seconds(wait))
-                guard let self, self.client != nil else { return }
+                guard !Task.isCancelled, let self, self.client != nil else { return }
                 // Andy may also have put chats away, so what is gone goes here too.
-                await self.refreshLiveOverview()
-                await self.refreshWatches()
-                await self.refreshDesk()
-                await self.refreshRuns()
+                async let o: Void = self.refreshLiveOverview()
+                async let w: Void = self.refreshWatches()
+                async let d: Void = self.refreshDesk()
+                async let r: Void = self.refreshRuns()
+                _ = await (o, w, d, r)
                 if let main = self.mainThread, self.selectedThreadID == main.id, threadID != main.id, self.activeRun(in: main.id) == nil {
                     await self.loadMessages(main.id)
                 }
             }
+            if !Task.isCancelled { self?.catchUpTask = nil }
         }
     }
 
@@ -2238,11 +2268,16 @@ final class AndyStore: ObservableObject {
         if boardOnly { return nil }
         if capabilities.board, polls % 3 == 0 || board == nil { await loadBoard() }
         let alertsBefore = alerts, watchesBefore = watches, runsBefore = runs, deskBefore = desk
-        await refreshAlerts()
-        await refreshWatches()
-        await refreshDesk()
+        async let a: Void = refreshAlerts()
+        async let w: Void = refreshWatches()
+        async let d: Void = refreshDesk()
         // An open stream already says how its job is going; other jobs are looked for less often then.
-        if runTasks.isEmpty || polls % 3 == 0 { await refreshRuns() }
+        if runTasks.isEmpty || polls % 3 == 0 {
+            async let r: Void = refreshRuns()
+            _ = await (a, w, d, r)
+        } else {
+            _ = await (a, w, d)
+        }
         polls += 1
         return alerts != alertsBefore || watches != watchesBefore || runs != runsBefore || desk != deskBefore
     }
@@ -3784,15 +3819,67 @@ private struct AndyPendingDelta {
 /// Unsent text per conversation. The home screen has its own.
 @MainActor
 final class AndyDrafts: ObservableObject {
-    @Published private var values: [String: String] = [:]
+    static let storageKey = "andy-drafts-v1"
+    private static let maxEntries = 40
+    private static let maxLength = 16_000
+
+    private let defaults: UserDefaults?
+    private var saveTask: Task<Void, Never>?
+    @Published private var values: [String: String]
+
+    init(defaults: UserDefaults? = .standard) {
+        self.defaults = defaults
+        if let saved = defaults?.dictionary(forKey: Self.storageKey) as? [String: String] {
+            var loaded: [String: String] = [:]
+            for (key, value) in saved where !value.isEmpty && !key.hasPrefix("thr_pending_") {
+                loaded[key] = String(value.prefix(Self.maxLength))
+                if loaded.count >= Self.maxEntries { break }
+            }
+            self.values = loaded
+        } else {
+            self.values = [:]
+        }
+    }
 
     subscript(threadID: String?) -> String {
         get { values[threadID ?? "home"] ?? "" }
         set {
             let key = threadID ?? "home"
-            if (values[key] ?? "") != newValue { values[key] = newValue.isEmpty ? nil : newValue }
+            let trimmed = String(newValue.prefix(Self.maxLength))
+            if (values[key] ?? "") != trimmed {
+                values[key] = trimmed.isEmpty ? nil : trimmed
+                scheduleSave()
+            }
         }
     }
 
-    func clear() { values = [:] }
+    private func scheduleSave() {
+        guard defaults != nil else { return }
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            self?.flush()
+        }
+    }
+
+    func flush() {
+        guard let defaults else { return }
+        saveTask?.cancel()
+        saveTask = nil
+        var out: [String: String] = [:]
+        for (key, value) in values where !value.isEmpty && !key.hasPrefix("thr_pending_") {
+            out[key] = String(value.prefix(Self.maxLength))
+            if out.count >= Self.maxEntries { break }
+        }
+        if out.isEmpty { defaults.removeObject(forKey: Self.storageKey) }
+        else { defaults.set(out, forKey: Self.storageKey) }
+    }
+
+    func clear() {
+        saveTask?.cancel()
+        saveTask = nil
+        values = [:]
+        defaults?.removeObject(forKey: Self.storageKey)
+    }
 }

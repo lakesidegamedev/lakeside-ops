@@ -7,6 +7,8 @@ struct AndyUsageWindow: Equatable {
     let outputTokens: Int
     let cachedTokens: Int
     let cacheHitPct: Double?
+    let p50Seconds: Double?
+    let p90Seconds: Double?
     let listPriceUsd: Double
     let failedTurns: Int
 
@@ -16,6 +18,8 @@ struct AndyUsageWindow: Equatable {
         outputTokens = Int(value["outputTokens"].number ?? 0)
         cachedTokens = Int(value["cachedTokens"].number ?? 0)
         cacheHitPct = value["cacheHitPct"].number
+        p50Seconds = value["p50Seconds"].number
+        p90Seconds = value["p90Seconds"].number
         listPriceUsd = value["listPriceUsd"].number ?? 0
         failedTurns = Int(value["failedTurns"].number ?? 0)
     }
@@ -30,6 +34,7 @@ struct AndyUsageModelRow: Equatable, Identifiable {
     let turns: Int
     let listPriceUsd: Double
     let cacheHitPct: Double?
+    let p50Seconds: Double?
 
     init?(_ value: JSONValue) {
         let model = value["model"].string.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -41,6 +46,7 @@ struct AndyUsageModelRow: Equatable, Identifiable {
         self.turns = Int(value["turns"].number ?? 0)
         self.listPriceUsd = value["listPriceUsd"].number ?? 0
         self.cacheHitPct = value["cacheHitPct"].number
+        self.p50Seconds = value["p50Seconds"].number
     }
 
     var shortName: String {
@@ -79,6 +85,8 @@ struct AndyUsageQuota: Equatable, Identifiable {
 struct AndyUsageSummary: Equatable {
     let day: AndyUsageWindow
     let week: AndyUsageWindow
+    let compressionDay: Int
+    let compressionWeek: Int
     let models: [AndyUsageModelRow]
     let quotas: [AndyUsageQuota]
     let note: String
@@ -86,10 +94,17 @@ struct AndyUsageSummary: Equatable {
     init(_ value: JSONValue) {
         day = AndyUsageWindow(value["windows"]["24h"])
         week = AndyUsageWindow(value["windows"]["7d"])
+        let fallbackCompression = Int(value["everywhere"]["compressionTokens"].number ?? 0)
+        compressionDay = Int(value["everywhere"]["windows"]["24h"]["compressionTokens"].number ?? Double(fallbackCompression))
+        compressionWeek = Int(value["everywhere"]["windows"]["7d"]["compressionTokens"].number ?? Double(fallbackCompression))
         models = value["models"].array.compactMap(AndyUsageModelRow.init)
         quotas = value["quotas"].array.compactMap(AndyUsageQuota.init)
         let rawNote = value["note"].string.trimmingCharacters(in: .whitespacesAndNewlines)
         note = rawNote.isEmpty ? "Prices are public list prices, used to compare models. The studio pays flat plans." : rawNote
+    }
+
+    static func formatSeconds(_ seconds: Double) -> String {
+        seconds < 60 ? String(format: "%.1fs", seconds) : AndyFormat.minutes(seconds)
     }
 
     var modelChart: AndyChart? {
@@ -145,8 +160,10 @@ struct AndyUsageView: View {
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                         statTile("Turns", "\(window.turns)", detail: window.failedTurns > 0 ? "\(window.failedTurns) failed" : "No failures")
                         statTile("Tokens", AndyUsageSummary.compactTokens(window.totalTokens), detail: window.cacheHitPct.map { "\(Int($0.rounded()))% cached" } ?? "No cache data")
+                        statTile("Latency", window.p50Seconds.map(AndyUsageSummary.formatSeconds) ?? "None", detail: window.p90Seconds.map { "p90 \(AndyUsageSummary.formatSeconds($0))" } ?? "Median turn")
+                        statTile("Compression", AndyUsageSummary.compactTokens(range == 0 ? summary.compressionDay : summary.compressionWeek), detail: "Context compaction")
                         statTile("List weight", AndyUsageSummary.usd(window.listPriceUsd), detail: "Compare models")
-                        statTile("Active models", "\(summary.models.count)", detail: range == 0 ? "Past day" : "Past week")
+                        statTile("Active models", "\(summary.models.count)", detail: "Past week")
                     }
 
                     if !summary.quotas.isEmpty {
@@ -174,7 +191,12 @@ struct AndyUsageView: View {
                                     Spacer(minLength: 8)
                                     VStack(alignment: .trailing, spacing: 2) {
                                         Text("\(model.turns) turns").font(.callout.weight(.medium)).monospacedDigit()
-                                        Text(AndyUsageSummary.usd(model.listPriceUsd)).font(.caption).monospacedDigit().foregroundStyle(AndyTheme.muted)
+                                        let bits = [
+                                            model.cacheHitPct.map { "\(Int($0.rounded()))% cache" },
+                                            model.p50Seconds.map(AndyUsageSummary.formatSeconds),
+                                            AndyUsageSummary.usd(model.listPriceUsd)
+                                        ].compactMap { $0 }
+                                        Text(bits.joined(separator: " · ")).font(.caption).monospacedDigit().foregroundStyle(AndyTheme.muted)
                                     }
                                 }
                             }
@@ -230,6 +252,7 @@ struct AndyUsageView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .andyCard(radius: 20)
+        .accessibilityElement(children: .combine)
     }
 
     private func quotaRow(_ quota: AndyUsageQuota) -> some View {
@@ -259,6 +282,7 @@ struct AndyUsageView: View {
                     .foregroundStyle(AndyTheme.muted)
             }
         }
+        .accessibilityElement(children: .combine)
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -267,6 +291,7 @@ struct AndyUsageView: View {
                 .font(.subheadline)
                 .foregroundStyle(AndyTheme.muted)
                 .padding(.leading, 5)
+                .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 12) { content() }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)

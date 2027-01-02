@@ -11,8 +11,9 @@ import { StepList } from "./steps.js";
 import { TONE_LIST, applyTone } from "./tones.js";
 import { chime, soundsOn } from "./chimes.js";
 import { VOICES, chosenVoice, setReading } from "./voice.js";
-import { quiet, newLocal, askAndy, dismiss, isActive, isOwner, keep, loadAlerts, on, openThread, refresh, runBy, stop, store, STUDIO, thread } from "./store.js";
-import { stamp, webLink } from "./text.js";
+import { api, quiet, newLocal, askAndy, dismiss, isActive, isOwner, keep, loadAlerts, on, openThread, refresh, runBy, stop, store, STUDIO, thread } from "./store.js";
+import { modelName } from "./models.js";
+import { figure, stamp, webLink } from "./text.js";
 
 const ALERTS = { sentry: "Sentry", deploy: "Deployment", console: "Deployment", turn: "Turn health", promote: "Release", quota: "Quota", ollama: "Quota", incident: "Production" };
 const STATES = { queued: "Queued", running: "Running", waiting: "Waiting for an answer", stopping: "Stopping", done: "Done", failed: "Failed", cancelled: "Stopped" };
@@ -55,6 +56,46 @@ export function reviewSheet(id) {
     draw();
     return on("runs", draw);
   });
+}
+
+export function usageSheet() {
+  sheet("Usage", (body) => {
+    const out = h("div.stack", null, h("div.waiting.foot.muted", null, spinner(14), "Loading usage"));
+    let data = null, span = "7d";
+    const fmtSec = (v) => (typeof v === "number" && Number.isFinite(v) ? `${v.toFixed(1)} s` : "None");
+    const fmtPct = (v) => (typeof v === "number" && Number.isFinite(v) ? `${v.toFixed(1)}%` : "None");
+    const fmtTok = (v) => (typeof v === "number" && Number.isFinite(v) ? figure(v) : "0");
+    const draw = () => {
+      if (!data) return;
+      const win = data.windows?.[span] ?? {}, ev = data.everywhere ?? {};
+      const models = (data.models ?? []).slice(0, 8);
+      const quotas = data.quotas ?? [];
+      const comp = ev.windows?.[span]?.compressionTokens ?? ev.compressionTokens ?? 0;
+      const seg = segments([["24h", "24 hours"], ["7d", "7 days"]], span, (next) => { span = next; draw(); });
+      const cards = h("div.stats", null,
+        h("div.card.stat", null, h("div.foot.muted", null, "Cache hit"), h("div.stat-line.number", null, h("strong", null, fmtPct(win.cacheHitPct)))),
+        h("div.card.stat", null, h("div.foot.muted", null, "p50 / p90"), h("div.stat-line.number", null, h("strong", null, fmtSec(win.p50Seconds)), win.p90Seconds != null && h("span.muted", null, fmtSec(win.p90Seconds)))),
+        h("div.card.stat", null, h("div.foot.muted", null, "Turns"), h("div.stat-line.number", null, h("strong", null, String(win.turns ?? 0)), win.failedTurns > 0 && h("span.danger", null, `${win.failedTurns} failed`))),
+        h("div.card.stat", null, h("div.foot.muted", null, "Compression"), h("div.stat-line.number", null, h("strong", null, fmtTok(comp)))));
+      const facts = h("div.card.facts", null,
+        line("Input tokens", fmtTok(win.inputTokens ?? 0)),
+        line("Output tokens", fmtTok(win.outputTokens ?? 0)),
+        line("Cached tokens", fmtTok(win.cachedTokens ?? 0)),
+        win.listPriceUsd != null && line("List weight", `$${Number(win.listPriceUsd).toFixed(2)}`));
+      const quotaRows = quotas.length ? section("Plan headroom", ...quotas.map((q) => h("div.fact", null,
+        h("span.grow.clip", null, h("b", null, `${q.provider} · ${q.period}`)),
+        h("span.number.foot.muted", null, `${Number(q.usedPct ?? 0).toFixed(0)}% used`)))) : null;
+      const modelRows = models.length ? section("Models (7 days)", ...models.map((m) => h("div.fact", null,
+        h("span.grow.clip", null, h("b", null, modelName(m.model || "Unknown")), m.provider && h("small.muted", null, m.provider)),
+        h("span.number.foot.muted", null, `${m.turns ?? 0} turns · ${fmtPct(m.cacheHitPct)} · ${fmtSec(m.p50Seconds)}${m.listPriceUsd != null ? ` · $${Number(m.listPriceUsd).toFixed(2)}` : ""}`)))) : null;
+      const note = data.note ? h("p.foot.muted.hint", null, data.note) : null;
+      out.replaceChildren(seg, cards, facts, ...(quotaRows ? [quotaRows] : []), ...(modelRows ? [modelRows] : []), ...(note ? [note] : []));
+    };
+    body.append(out);
+    api("GET", "/usage").then((fresh) => { data = fresh; draw(); }, (error) => {
+      out.replaceChildren(h("p.sub.muted", null, error?.status === 404 ? "This server does not report usage yet." : error?.message || "Usage could not be loaded."));
+    });
+  }, { wide: true });
 }
 
 export function activitySheet() {

@@ -403,11 +403,17 @@ export function doing(run, writing = false) {
   return run.note || (busy ? busy.label + "…" : "Reading your message…");
 }
 
+const DESK_TIME_FMT = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const DESK_DAY_FMT = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+const SHORT_WEEKDAY_FMT = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+const MONTH_DAY_FMT = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const MONTH_DAY_YEAR_FMT = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
+
 const COUNTS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"], spelled = (n) => COUNTS[n] ?? String(n);
 /** The desk in one sentence. The part that matters most comes first and is the loud one. */
 export function deskWords({ needs, ready = 0, working, resting = 0, finished, since, night = false, ultra = false }, now = new Date()) {
   const at = since && new Date(since), today = at && at.toDateString() === now.toDateString();
-  const when = at ? " since " + at.toLocaleString([], { ...(today ? {} : { weekday: "short" }), hour: "numeric", minute: "2-digit" }) : "";
+  const when = at ? " since " + (today ? DESK_TIME_FMT : DESK_DAY_FMT).format(at) : "";
   const parts = [needs && `${spelled(needs)} ${needs === 1 ? "thing needs" : "things need"} you`, working && `${spelled(working)} ${working === 1 ? "is" : "are"} working`, resting && `${spelled(resting)} waiting on results`, finished && `${spelled(finished)} finished${when}`, ready && `${spelled(ready)} ready when you want ${ready === 1 ? "it" : "them"}`].filter(Boolean);
   if (!parts.length) parts.push("nothing needs you");
   if (night || ultra) parts.push(night ? "night shift on" : "ultra on");
@@ -418,13 +424,13 @@ export function deskWords({ needs, ready = 0, working, resting = 0, finished, si
 
 /** A moment on the reader's own clock, with its day as soon as that is not today. */
 export function stamp(date, now = new Date()) {
-  const at = new Date(date), noon = (day) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), 12).getTime(), days = Math.round((noon(at) - noon(new Date(now))) / 86_400_000);
-  const time = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const at = new Date(date), current = new Date(now), noon = (day) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), 12).getTime(), days = Math.round((noon(at) - noon(current)) / 86_400_000);
+  const time = DESK_TIME_FMT.format(at);
   if (!days) return time;
   if (days === -1) return "Yesterday " + time;
   if (days === 1) return "Tomorrow " + time;
-  if (days < 0 && days > -7) return at.toLocaleDateString([], { weekday: "short" }) + " " + time;
-  return at.toLocaleDateString([], { month: "short", day: "numeric", ...(at.getFullYear() === new Date(now).getFullYear() ? {} : { year: "numeric" }) }) + ", " + time;
+  if (days < 0 && days > -7) return SHORT_WEEKDAY_FMT.format(at) + " " + time;
+  return (at.getFullYear() === current.getFullYear() ? MONTH_DAY_FMT : MONTH_DAY_YEAR_FMT).format(at) + ", " + time;
 }
 
 export function minutes(seconds) {

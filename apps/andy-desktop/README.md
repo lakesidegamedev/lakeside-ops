@@ -2,6 +2,8 @@
 
 Andy in his own window on Windows and Mac. It is the iPhone app's sibling: the same light, glass, springs and layout, with a code editor, a view of sites running on this computer, studio tools and local models beside the chat.
 
+Supported platforms: Andy ships on iOS and Desktop (Windows and macOS). Android is not supported.
+
 - `core` is plain Rust: the connection to Andy, streaming, the key store, files, studio tools, local models. It builds and tests anywhere.
 - `src-tauri` is the shell: windows, tray, menus, the shortcut, and the list of what the page may ask for.
 - `ui` is the page. It never sees a token or a key, and holds no network code.
