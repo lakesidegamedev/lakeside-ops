@@ -117,6 +117,21 @@ struct AndyWidget: Identifiable, Equatable {
     var updatedAt: Date?
     var error: String?
 
+    /// Converts raw internal tool/transport errors into short plain English for cards.
+    static func plainError(_ raw: String) -> String {
+        let low = raw.lowercased()
+        if low.contains("host snapshot") || low.contains("stale or unavailable") {
+            return "Host stats unavailable right now."
+        }
+        if low.contains("transport is down") || low.contains("reconnect requested") || low.contains("connection refused") || low.contains("do not retry") {
+            return "Data source unreachable right now."
+        }
+        if low.contains("timed out") || low.contains("timeout") {
+            return "Update timed out."
+        }
+        return raw
+    }
+
     init?(_ value: JSONValue) {
         guard !value["id"].string.isEmpty else { return nil }
         id = value["id"].string
@@ -241,27 +256,51 @@ struct AndyDashboard: View, Equatable {
         if widgets.isEmpty {
             if loaded { empty } else { AndySpinner(size: 22).frame(maxWidth: .infinity).padding(.top, 90) }
         } else {
-            AndyWidgetGrid {
-                ForEach(Array(widgets.enumerated()), id: \.element.id) { index, widget in
-                    AndyWidgetCard(widget: widget, refreshing: refreshing.contains(widget.id))
-                        .equatable()
-                        .modifier(AndyArrive(index: index, visible: visible))
-                        .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 26, style: .continuous))
-                        .onTapGesture { ask(widget) }
-                        .contextMenu { menu(widget) }
-                        .onDrag {
-                            dragged = widget.id
-                            return NSItemProvider(object: widget.id as NSString)
+            let failingCount = widgets.filter { $0.error != nil }.count
+            let showBanner = failingCount >= 2
+            VStack(alignment: .leading, spacing: 12) {
+                if showBanner {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(AndyTheme.warning)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(failingCount) widgets can’t reach their data right now")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text("Showing the last saved numbers until the link is back.")
+                                .font(.caption)
+                                .foregroundStyle(AndyTheme.muted)
                         }
-                        .onDrop(of: [.plainText], delegate: AndyWidgetDrop(target: widget.id, dragged: $dragged, store: store))
-                        .layoutValue(key: AndyWidgetSpan.self, value: widget.size)
-                        .transition(.andyPop)
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier("andy-widget-\(widget.id)")
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                    .andyCard(radius: 18)
+                    .accessibilityIdentifier("andy-dashboard-outage-banner")
                 }
+                AndyWidgetGrid {
+                    ForEach(Array(widgets.enumerated()), id: \.element.id) { index, widget in
+                        AndyWidgetCard(widget: widget, refreshing: refreshing.contains(widget.id), compactError: showBanner)
+                            .equatable()
+                            .modifier(AndyArrive(index: index, visible: visible))
+                            .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 26, style: .continuous))
+                            .onTapGesture { ask(widget) }
+                            .contextMenu { menu(widget) }
+                            .onDrag {
+                                dragged = widget.id
+                                return NSItemProvider(object: widget.id as NSString)
+                            }
+                            .onDrop(of: [.plainText], delegate: AndyWidgetDrop(target: widget.id, dragged: $dragged, store: store))
+                            .layoutValue(key: AndyWidgetSpan.self, value: widget.size)
+                            .transition(.andyPop)
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("andy-widget-\(widget.id)")
+                    }
+                }
+                .animation(AndyMotion.settle, value: widgets.map { "\($0.id)\($0.size.rawValue)" })
             }
-            .animation(AndyMotion.settle, value: widgets.map { "\($0.id)\($0.size.rawValue)" })
         }
     }
 
@@ -374,11 +413,12 @@ struct AndyWidgetInline: View {
 struct AndyWidgetCard: View, Equatable {
     let widget: AndyWidget
     let refreshing: Bool
+    var compactError: Bool = false
 
     private var small: Bool { widget.size == .small }
 
     static func == (left: AndyWidgetCard, right: AndyWidgetCard) -> Bool {
-        left.widget == right.widget && left.refreshing == right.refreshing
+        left.widget == right.widget && left.refreshing == right.refreshing && left.compactError == right.compactError
     }
 
     var body: some View {
@@ -395,7 +435,7 @@ struct AndyWidgetCard: View, Equatable {
             }
             if small { Spacer(minLength: 0) }
             if let error = widget.error {
-                Label(small ? "Not updating" : error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(AndyTheme.warning).lineLimit(2)
+                Label((small || compactError) ? "Not updating" : AndyWidget.plainError(error), systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(AndyTheme.warning).lineLimit(2)
             }
         }
         .padding(small ? 14 : 16)
