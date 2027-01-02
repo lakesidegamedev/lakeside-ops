@@ -27,7 +27,14 @@ for crash in crashes:
     a = crash.get("attributes", {})
     # Comments, emails, tester IDs and device identifiers stay out of Actions logs.
     print("Crash:", a.get("createdDate"), a.get("deviceModel"), a.get("osVersion"))
-    data = apple.api(f"betaFeedbackCrashSubmissions/{crash['id']}/crashLog").get("data", {})
+    try:
+        data = apple.api(f"betaFeedbackCrashSubmissions/{crash['id']}/crashLog").get("data", {})
+    except RuntimeError as error:
+        # Apple drops crash logs after a while; the submission metadata stays.
+        if "Apple API HTTP 404" in str(error):
+            print("Crash log: no longer available")
+            continue
+        raise
     attributes = data.get("attributes", {})
     print("Crash log fields:", ", ".join(sorted(attributes)))
     text = attributes.get("logText") or attributes.get("text") or ""
