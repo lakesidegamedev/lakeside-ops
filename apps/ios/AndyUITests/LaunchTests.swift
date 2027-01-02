@@ -364,7 +364,8 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(desk.waitForExistence(timeout: 5))
         attach("desk-folded", app: app)
         desk.tap()
-        let answer = app.buttons["andy-desk-answer-1"]
+        // Something lying ready has a No of its own, so the words say which question this is.
+        let answer = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "andy-desk-answer-1", "That day's rate")).firstMatch
         XCTAssertTrue(answer.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["andy-desk-job-thr_turn"].exists)
         XCTAssertTrue(app.buttons["andy-desk-ask-thr_pages"].exists)
