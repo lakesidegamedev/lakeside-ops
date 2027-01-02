@@ -39,14 +39,21 @@ const ask = async (p, words) => { await p.fill(".composer textarea", words); awa
 const open = (p, id) => p.click(`.side [data-id="${id}"]`);
 const gap = (p) => p.evaluate(() => { const s = [...document.querySelectorAll(".scroller")].at(-1); return s.scrollHeight - s.clientHeight - s.scrollTop; });
 
-await check("lending the computer has one switch, and is not offered to anybody else", {}, async (p) => {
+await check("lending the computer can be limited and switched off, and is not offered to anybody else", {}, async (p) => {
   await p.keyboard.press("Control+,");
   const row = p.locator(".setting", { hasText: "Help with builds when idle" });
   await row.waitFor();
   assert.match(await row.innerText(), /You are using it/);
   await row.scrollIntoViewIfNeeded();
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-lend.png") });
-  await row.getByRole("switch").click();
+  assert.match(await row.innerText(), /Half the processor/);
+  await row.getByText("Light", { exact: true }).click();
+  await row.getByText("A quarter of the processor").waitFor();
+  const start = row.getByRole("switch", { name: "Open with Windows" });
+  assert.equal(await start.getAttribute("aria-checked"), "true");
+  await start.click();
+  await p.waitForFunction(() => document.querySelector('[role="switch"][aria-label="Open with Windows"]').getAttribute("aria-checked") === "false");
+  await row.getByRole("switch", { name: "Help with builds when idle" }).click();
   await p.waitForFunction(() => [...document.querySelectorAll(".setting small")].some((n) => n.textContent === "Off"));
   await p.evaluate(() => window.hear({ type: "work", offered: true, on: true, busy: true, state: "Running Typecheck" }));
   assert.match(await row.innerText(), /Running Typecheck/);

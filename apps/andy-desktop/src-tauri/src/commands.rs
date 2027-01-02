@@ -25,8 +25,7 @@ fn boot(state: State<'_, App>) -> Value {
 #[tauri::command]
 fn ready(window: Window, state: State<'_, App>) {
     if std::env::var_os("ANDY_TIMING").is_some() { eprintln!("ready after {} ms", state.started.elapsed().as_millis()); }
-    let _ = window.show();
-    let _ = window.set_focus();
+    if !shell::quiet_start() { let _ = window.show(); let _ = window.set_focus(); }
     shell::say_window(&window);
 }
 #[tauri::command]
@@ -244,7 +243,12 @@ async fn relay_do(app: AppHandle, state: State<'_, App>, what: String, server: O
 #[tauri::command]
 fn work_state(state: State<'_, App>) -> Value { state.worker.state() }
 #[tauri::command]
-fn work_set(state: State<'_, App>, on: bool) -> Value { state.worker.set(on); state.worker.state() }
+fn work_set(state: State<'_, App>, on: Option<bool>, limit: Option<String>, start: Option<bool>) -> Value {
+    if let Some(on) = on { state.worker.set(on); }
+    if let Some(limit) = limit { state.worker.allow(&limit); }
+    if let Some(start) = start { state.worker.open_at_start(start); }
+    state.worker.state()
+}
 
 // The quick question ---------------------------------------------------------------------
 
