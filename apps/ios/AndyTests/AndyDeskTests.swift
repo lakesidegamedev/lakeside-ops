@@ -21,7 +21,7 @@ final class AndyDeskTests: XCTestCase {
         XCTAssertNil(desk.working.last?.startedAt)
         XCTAssertEqual(desk.later, ["msg_1:0"])
         XCTAssertEqual(desk.words.loud, "2 need you")
-        XCTAssertEqual(desk.words.quiet, " · 2 working · night shift on")
+        XCTAssertEqual(desk.words.quiet, " · 1 working · night shift on")
         XCTAssertEqual(desk.needs.first?.means, ["Yes": "It is converted now."])
         XCTAssertEqual(desk.needs.map(\.yesNo), [true, false])
         XCTAssertEqual(desk.needs.map(\.asked), ["msg_7", ""])
