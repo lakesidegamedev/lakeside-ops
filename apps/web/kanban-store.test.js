@@ -371,7 +371,32 @@ describe("kanban MCP tools", () => {
     assert.equal(k.get(staleInbox.id).lane, "inbox");
     days(16);
     k.maintain();
-    assert.equal(k.get(staleInbox.id).lane, "done");
+    assert.equal(staleInbox.id && k.get(staleInbox.id).lane, "done");
     assert.equal(k.get(proj.id).lane, "inbox");
+  });
+
+  it("requires an owner when moving into now (auto-assigns named actor, rejects unnamed)", () => {
+    const card = k.add({ product: "ahd", title: "Unowned task waiting", lane: "inbox" }, { actor: "claude" });
+    assert.throws(
+      () => k.update(card.id, { lane: "now" }, { actor: "unnamed" }),
+      /requires assigned_to or a named actor/
+    );
+    const moved = k.update(card.id, { lane: "now" }, { actor: "codex" });
+    assert.equal(moved.lane, "now");
+    assert.equal(moved.assigned_to, "codex");
+  });
+
+  it("does not auto-flip busy now cards to monitor and surfaces stale monitors in brief", () => {
+    const busy = k.add({ product: "ahd", title: "Busy multi-day feature", start: true }, { actor: "claude" });
+    for (let i = 0; i < 32; i += 1) {
+      k.report({ id: busy.id, event: "progress", summary: `Step ${i} done`, actor: "claude" });
+    }
+    k.maintain();
+    assert.equal(k.get(busy.id).kind, "task");
+    const mon = k.add({ product: "ahd", title: "Stale watch monitor", lane: "now", kind: "monitor" }, { actor: "keir" });
+    days(7);
+    const brief = k.brief({ product: "ahd" });
+    assert.ok(brief.stale_monitors.some((m) => m.id === mon.id));
+    assert.equal(typeof brief.counts.still_owed, "number");
   });
 });

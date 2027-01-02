@@ -872,7 +872,19 @@ function openKanban(dbPath = defaultDbPath(), { now = () => new Date() } = {}) {
     }
     if (patch.needs_owner !== undefined) changes.needs_owner = patch.needs_owner ? 1 : 0;
     if (patch.assigned_to !== undefined) changes.assigned_to = normalizeActor(clean(patch.assigned_to, 120)) || clean(patch.assigned_to, 120);
-    if (changes.lane === "now" && row.lane !== "now" && row.kind !== "monitor") checkWip(changes.assigned_to || row.assigned_to, { force: patch.force, exceptId: realId });
+    // Moving a card into Now requires an owner: default to the acting agent so
+    // cards never enter Now owned by nobody and bounce back to Next unowned.
+    if (changes.lane === "now" && row.lane !== "now" && row.kind !== "monitor") {
+      const effectiveOwner = changes.assigned_to !== undefined ? changes.assigned_to : row.assigned_to;
+      if (!effectiveOwner) {
+        if (actor && actor !== "unnamed") {
+          changes.assigned_to = actor;
+        } else {
+          throw badInput("moving a card to now requires assigned_to or a named actor");
+        }
+      }
+      checkWip(changes.assigned_to || row.assigned_to, { force: patch.force, exceptId: realId });
+    }
     if (patch.evidence_url !== undefined) changes.evidence_url = checkUrl(patch.evidence_url, "evidence_url");
     if (patch.progress_summary !== undefined) { changes.progress_summary = clean(patch.progress_summary, 4000) || ""; changes.last_progress_at = iso(); }
     if (patch.product !== undefined) changes.product = resolveProduct(patch.product);
@@ -1074,6 +1086,7 @@ function openKanban(dbPath = defaultDbPath(), { now = () => new Date() } = {}) {
       counts: {
         now: count("lane = 'now'"), next: count("lane = 'next'"), blocked: count("lane = 'blocked'"),
         inbox: count("lane = 'inbox'"), backlog: count("lane = 'backlog'"), stale: count(`lane != 'done' AND ${STALE_SQL}`, stamp, stamp),
+        still_owed: count("lane != 'done' AND title LIKE 'Still owed%'"),
         shipped_3d: count("lane = 'done' AND closed_at >= ?", since3),
       },
       ...(me ? { mine: list({ assigned_to: me, product: slug || undefined, include_monitors: false, limit }).items.filter((it) => it.lane !== "done").map(line) } : {}),
@@ -1085,7 +1098,15 @@ function openKanban(dbPath = defaultDbPath(), { now = () => new Date() } = {}) {
       next: pick({ lane: "next" }),
       shipped: db.prepare(`SELECT id, title, product, evidence_url, closed_at FROM kanban_items WHERE lane = 'done' AND closed_at >= ? ${slug ? "AND product = ?" : ""} ORDER BY closed_at DESC LIMIT ?`).all(since3, ...sp, compactLimit),
       monitors: db.prepare("SELECT id, title, last_progress_at FROM kanban_items WHERE kind = 'monitor' AND lane != 'done' ORDER BY title").all()
-        .map((m) => ({ id: m.id, title: m.title, last_heartbeat: m.last_progress_at })),
+        .map((m) => ({
+          id: m.id,
+          title: m.title,
+          last_heartbeat: m.last_progress_at,
+          stale: !m.last_progress_at || (now().getTime() - Date.parse(m.last_progress_at)) > STALE_DAYS * DAY_MS,
+        })),
+      stale_monitors: db.prepare("SELECT id, title, assigned_to, last_progress_at, updated_at FROM kanban_items WHERE kind = 'monitor' AND lane != 'done' ORDER BY COALESCE(last_progress_at, updated_at) ASC").all()
+        .filter((m) => !m.last_progress_at || (now().getTime() - Date.parse(m.last_progress_at)) > STALE_DAYS * DAY_MS)
+        .map((m) => ({ id: m.id, title: m.title, owner: m.assigned_to || null, last_heartbeat: m.last_progress_at })),
       recent: db.prepare(`SELECT e.item_id, i.title, e.product, e.event_type, e.actor, e.summary, e.evidence_url, e.created_at
         FROM kanban_events e LEFT JOIN kanban_items i ON i.id = e.item_id
         WHERE e.event_type IN ('started','progress','blocked','completed','released') AND (i.kind IS NULL OR i.kind != 'monitor') ${scoped}
@@ -1104,13 +1125,9 @@ function openKanban(dbPath = defaultDbPath(), { now = () => new Date() } = {}) {
     const before = (days) => new Date(at - days * DAY_MS).toISOString();
     const out = { released: 0, inboxed: 0, expired: 0, kinds: 0, monitors: 0 };
     db.transaction(() => {
-      // Heartbeat-only cards (30+ progress events in 3 days) are monitors, not work.
-      for (const row of db.prepare(`SELECT i.id, i.product FROM kanban_items i JOIN kanban_events e ON e.item_id = i.id
-          WHERE i.lane = 'now' AND i.kind != 'monitor' AND e.event_type = 'progress' AND e.created_at >= ? GROUP BY i.id HAVING COUNT(*) >= 30`).all(before(3))) {
-        db.prepare("UPDATE kanban_items SET kind = 'monitor' WHERE id = ?").run(row.id);
-        logEvent({ item_id: row.id, product: row.product, event_type: "updated", actor: "system", summary: "kind -> monitor (heartbeat card)", created_at: stamp });
-        out.monitors += 1;
-      }
+      // Do not auto-flip active high-progress work cards to kind='monitor':
+      // doing so hides real projects from kanban_brief counts and disables
+      // auto-release. Monitors must be created explicitly with kind='monitor'.
       for (const row of db.prepare("SELECT * FROM kanban_items WHERE lane = 'now' AND kind != 'monitor' AND updated_at < ?").all(before(releaseDays))) {
         db.prepare("UPDATE kanban_items SET lane = 'next', assigned_to = NULL, updated_at = ?, stale_flagged_at = NULL WHERE id = ?").run(stamp, row.id);
         logEvent({ item_id: row.id, product: row.product, event_type: "released", actor: "system",
