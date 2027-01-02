@@ -837,11 +837,15 @@ final class AndyStore: ObservableObject {
                 return failLive(error)
             }
         }
-        if let messageID = hit.messageID {
-            places.set(hit.threadID, AndyPlace(message: messageID, anchor: 0.25, found: true))
-            focus = AndyFocus(threadID: hit.threadID, messageID: messageID, turn: (focus?.turn ?? 0) + 1)
+        openMessage(hit.messageID, in: hit.threadID)
+    }
+
+    func openMessage(_ messageID: String?, in threadID: String) {
+        if let messageID {
+            places.set(threadID, AndyPlace(message: messageID, anchor: 0.25, found: true))
+            focus = AndyFocus(threadID: threadID, messageID: messageID, turn: (focus?.turn ?? 0) + 1)
         }
-        openThread(hit.threadID, reaching: hit.messageID)
+        openThread(threadID, reaching: messageID)
     }
 
     /// Lights a message for a moment so the eye finds it.

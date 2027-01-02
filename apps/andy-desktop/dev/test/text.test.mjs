@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { answersFor, askerOf, chosenOf, closed, deskWords, stamp, doing, figure, headline, inline, parse, plain, Reader, reportIn, stepParts, stepRows, yesNo } from "../../ui/js/text.js";
+import { answersFor, askerOf, chosenOf, closed, deskWords, stamp, doing, figure, headline, inline, openQuestion, parse, plain, Reader, replyTo, reportIn, stepParts, stepRows, yesNo } from "../../ui/js/text.js";
 import { brand, counted, favourites, modelName } from "../../ui/js/models.js";
 
 const types = (source, streaming) => parse(source, streaming).map((b) => b.type);
@@ -131,4 +131,13 @@ test("a question in the main chat knows who asked", () => {
   assert.equal(askerOf({ text: report + ask }), "thr_1");
   assert.equal(askerOf({ text: report }), null);
   assert.equal(askerOf({ text: "Words" + ask }), null);
+});
+
+test("a note under a question leaves it open", () => {
+  const said = (id, role, text) => ({ id, role, text }), asked = said("ask", "andy", 'Five ideas.\n\n```ask\n{"question":"Which?","options":["One","Two"]}\n```');
+  const note = said("note", "andy", '```report\n{"thread":"thr_1","title":"Fix","state":"done","line":"Done."}\n```'), answered = [asked, note, said("owner", "owner", "One")];
+  assert.deepEqual([openQuestion([asked, note]), replyTo([asked, note], 0)], ["ask", null]);
+  assert.deepEqual([openQuestion(answered), replyTo(answered, 0)], [null, "One"]);
+  assert.equal(openQuestion([asked, note, { ...asked, id: "newer" }]), "newer");
+  assert.equal(openQuestion([note]), null);
 });

@@ -16,6 +16,12 @@ export function pips(done, total) {
   return h("span.pips", { role: "img", "aria-label": `${done} of ${total} steps done` }, Array.from({ length: shown }, (_, i) => h("i", { "data-is": i < full ? "done" : i === full ? "now" : null })));
 }
 
+/** Opens the chat at the question itself, which can stand further up than the newest words. */
+function answer(need) {
+  openThread(need.threadId);
+  if (need.asked) setTimeout(() => document.querySelector(`.chat:not(.going) [data-message="${CSS.escape(String(need.asked))}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 250);
+}
+
 function review(need) {
   const run = store.runs.find((r) => r.approval?.id === need.id);
   if (run && (need.threadId === STUDIO || !thread(need.threadId))) reviewSheet(run.id); else openThread(need.threadId);
@@ -37,7 +43,7 @@ function needRow(need, leave) {
   const answers = approval && isQuestion(approval) ? [...approval.choices.map((c, i) => pill(c.label, () => settle(c), { quiet: i > 0 })), ask("Ask a question")]
     : need.kind === "approval" ? (yes && no ? [pill("Yes", () => settle(yes)), pill("No", () => settle(no), { quiet: true }), ask("Ask a question")] : [pill("Review", () => review(need))])
     : need.options.length ? [...need.options.map((option, i) => pill(option, () => answerThere(need, option), { quiet: i > 0 })), ask(yesNo(need.options) ? "Ask a question" : "Something else")]
-      : [pill("Answer", () => openThread(need.threadId))];
+      : [pill("Answer", () => answer(need))];
   const means = (need.choices ?? []).filter((c) => c.detail).map((c) => h("p.foot.muted", null, h("b", null, c.label + ": "), c.detail));
   return h("div.desk-need", { "data-id": need.id, "data-quiet": store.desk.ultra?.on ? "" : null }, h("span.side-mark", null, stateRing("waiting", 15)),
     h("div.grow", null, h("div.desk-top", null, h("button.desk-name", { onclick: () => review(need) }, need.title), need.at && h("span.tiny.muted", null, stamp(need.at))), h("p", null, need.text), need.about && h("p.foot.muted", null, need.about), approval?.summary && h("p.foot.muted", null, approval.summary), means, h("div.row", null, answers), wrong),

@@ -28,6 +28,8 @@ struct AndyChatView: View {
         let watches = shelves(messages)
         let start = AndyWindow.start(messages.map(\.id), oldest: oldest, wanted: store.places[thread.id]?.message)
         let drawn = messages.dropFirst(start).map(\.id)
+        // Jobs report in the main chat, so a question there can have their lines under it and still be open.
+        let asking = run == nil ? (thread.main ? AndyThreadReport.open(in: messages) : messages.last?.id) : nil
         ScrollViewReader { proxy in
             ScrollView {
                 // Not a lazy stack. One of those guesses the height of what it has not drawn, and correcting the guess while
@@ -46,12 +48,12 @@ struct AndyChatView: View {
                     let asked = messages.lastIndex { $0.role == .owner || (run != nil && $0.runID != run?.id && $0.status != .streaming) } ?? -1
                     let before = Array(rows.prefix(while: { $0.offset <= asked }))
                     let after = Array(rows.dropFirst(before.count))
-                    ForEach(before, id: \.element.id) { row($0.offset, $0.element, in: messages, idle: run == nil, watches: watches) }
+                    ForEach(before, id: \.element.id) { row($0.offset, $0.element, in: messages, idle: run == nil, asking: asking, watches: watches) }
                     if let run, !AndyStepRow.rows(run.progress).isEmpty {
                         AndyLiveSteps(steps: run.progress, hidden: store.hidesSteps(of: run), hide: run.status == .waiting ? nil : { [store] in store.hideSteps(of: run) })
                             .id(run.id).transition(.opacity)
                     }
-                    ForEach(after, id: \.element.id) { row($0.offset, $0.element, in: messages, idle: run == nil, watches: watches) }
+                    ForEach(after, id: \.element.id) { row($0.offset, $0.element, in: messages, idle: run == nil, asking: asking, watches: watches) }
                     AndyWatches(thread: thread, shelf: watches[""], quiet: run != nil)
                     if store.showsDesktop(in: thread.id) { AndyDesktopInline(threadID: thread.id).padding(.horizontal, -8) }
                     if let run {
@@ -183,7 +185,7 @@ struct AndyChatView: View {
         return AndyWatch.shelves(placed, deciding: deciding) { store.hides($0) }
     }
 
-    private func row(_ index: Int, _ message: AndyMessage, in messages: [AndyMessage], idle: Bool, watches: [String: AndyWatch.Shelf]) -> some View {
+    private func row(_ index: Int, _ message: AndyMessage, in messages: [AndyMessage], idle: Bool, asking: String?, watches: [String: AndyWatch.Shelf]) -> some View {
         let finished = finishedRun(message)
         let latest = idle && message.id == messages.last?.id
         // The header names the model. An answer only does when it came from another one than the answer before it.
@@ -194,7 +196,8 @@ struct AndyChatView: View {
                 message: message,
                 run: finished,
                 latest: latest,
-                answer: message.role == .andy && index + 1 < messages.count && messages[index + 1].role == .owner ? messages[index + 1].text : nil,
+                open: latest || message.id == asking,
+                answer: AndyThreadReport.reply(to: index, in: messages),
                 maker: maker,
                 store: store
             )
@@ -625,6 +628,8 @@ struct AndyMessageRow: View, Equatable {
     let message: AndyMessage
     let run: AndyRun?
     let latest: Bool
+    /// Whether what it asks can still be answered.
+    let open: Bool
     /// What the owner said next.
     let answer: String?
     /// Who wrote it, when that is known.
@@ -636,7 +641,7 @@ struct AndyMessageRow: View, Equatable {
     @Environment(\.andyVoiceReader) private var reader
 
     static func == (left: AndyMessageRow, right: AndyMessageRow) -> Bool {
-        left.message == right.message && left.run == right.run && left.latest == right.latest && left.answer == right.answer
+        left.message == right.message && left.run == right.run && left.latest == right.latest && left.open == right.open && left.answer == right.answer
             && left.maker == right.maker
     }
 
@@ -749,7 +754,7 @@ struct AndyMessageRow: View, Equatable {
         if let asker = AndyThreadReport.asker(message.text) {
             return { [store] answer in Task { await store.answer(message: message, askedIn: asker, with: answer) } }
         }
-        guard latest else { return nil }
+        guard open else { return nil }
         return { [store] answer in Task { await store.send(answer) } }
     }
 

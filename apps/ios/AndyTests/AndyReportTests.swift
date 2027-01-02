@@ -17,6 +17,19 @@ final class AndyReportTests: XCTestCase {
         XCTAssertNil(AndyThreadReport.asker("Words" + ask))
     }
 
+    func testANoteUnderAQuestionLeavesItOpen() {
+        func said(_ id: String, _ role: AndyMessageRole, _ text: String) -> AndyMessage { AndyMessage(id: id, role: role, text: text, at: Date(), status: .final) }
+        let asked = said("ask", .andy, "Five ideas.\n\n```ask\n{\"question\":\"Which?\",\"options\":[\"One\",\"Two\"]}\n```")
+        let note = said("note", .andy, "```report\n{\"thread\":\"thr_1\",\"title\":\"Fix\",\"state\":\"done\",\"line\":\"Done.\"}\n```")
+        XCTAssertEqual(AndyThreadReport.open(in: [asked, note]), "ask")
+        XCTAssertNil(AndyThreadReport.reply(to: 0, in: [asked, note]))
+        let answered = [asked, note, said("owner", .owner, "One")]
+        XCTAssertNil(AndyThreadReport.open(in: answered))
+        XCTAssertEqual(AndyThreadReport.reply(to: 0, in: answered), "One")
+        XCTAssertEqual(AndyThreadReport.open(in: [asked, note, said("newer", .andy, asked.text)]), "newer")
+        XCTAssertNil(AndyThreadReport.open(in: [note]))
+    }
+
     func testAQuestionIsNotAnApproval() throws {
         func read(_ choices: String) throws -> AndyApproval {
             try XCTUnwrap(AndyWire.approval(JSONValue.parse(#"{"id":"a","runId":"r","threadId":"t","title":"Ticket #85: May a parent list it?","status":"pending","choices":\#(choices)}"#)))

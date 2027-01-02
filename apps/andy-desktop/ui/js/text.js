@@ -68,6 +68,23 @@ export function askerOf(message) {
   return blocks[0]?.type === "report" && blocks[0].waits && blocks.some((b) => b.type === "ask") ? blocks[0].thread : null;
 }
 
+const asks = (message) => message.role !== "owner" && message.text?.includes("```ask\n") && !message.text.includes("```report\n");
+
+/** The question the owner can still answer. Notes that arrive under it do not take it away, only the owner's own words or a newer question do. */
+export function openQuestion(messages) {
+  const last = messages.findLast((m) => m.role === "owner" || asks(m));
+  return last && last.role !== "owner" ? last.id : null;
+}
+
+/** What the owner said to a question, also when a note arrived in between. */
+export function replyTo(messages, index) {
+  if (messages[index].role === "owner") return null;
+  const next = messages[index + 1];
+  if (!next || next.role === "owner" || !asks(messages[index])) return next?.role === "owner" ? next.text : null;
+  const found = messages.slice(index + 1).find((m) => m.role === "owner" || asks(m));
+  return found?.role === "owner" ? found.text : null;
+}
+
 function native(language, body) {
   let value;
   try { value = JSON.parse(body); } catch { return null; }

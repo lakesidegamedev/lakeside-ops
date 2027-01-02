@@ -444,7 +444,10 @@ struct AndyDeskLine: View {
     private func go(_ need: AndyDesk.Need) {
         AndyHaptics.light()
         open = false
-        if need.approval, let approval = store.needs.first(where: { $0.id == need.id }) { store.review(approval) } else { store.openThread(need.threadID) }
+        if need.approval, let approval = store.needs.first(where: { $0.id == need.id }) { store.review(approval) } else {
+            // The question itself, which can stand further up than the newest words.
+            store.openMessage(need.asked.hasPrefix("msg_") ? need.asked : nil, in: need.threadID)
+        }
     }
 
     private func job(_ job: AndyDesk.Job) -> some View {
