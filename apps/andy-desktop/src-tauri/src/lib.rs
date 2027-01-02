@@ -77,10 +77,11 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| match event {
-            // Closing keeps Andy in the tray, where he can still say he needs you.
+            // Closing keeps Andy in the tray, silent, so this computer can still help with builds.
             WindowEvent::CloseRequested { api, .. } if window.label() == "main" && window.app_handle().tray_by_id("andy").is_some() => {
                 api.prevent_close();
                 let _ = window.hide();
+                shell::say_window(window);
                 shell::still_here(window.app_handle());
             }
             WindowEvent::Resized(_) if window.label() == "main" => shell::say_window(window),

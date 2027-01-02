@@ -125,7 +125,7 @@ export function speak(message) {
 
 let calling = false;
 const reader = new Follower((id, lines) => mouth.say(id, lines));
-const reading = () => Boolean(store.kept.speakReplies) && store.can.speech && !calling && !thread(store.selected)?.local;
+const reading = () => Boolean(store.kept.speakReplies) && store.can.speech && !calling && !store.closed && !thread(store.selected)?.local;
 /** A spoken conversation has the mouth to itself. */
 export function duringCall(now) { calling = now; reader.begin(store.selected); }
 function follow() {

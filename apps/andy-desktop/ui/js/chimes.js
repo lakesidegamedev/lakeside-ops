@@ -32,4 +32,4 @@ function play(kind) {
 }
 const bell = new Bell(play);
 export const soundsOn = () => store.kept.sounds !== false;
-export function chime(kind) { if (soundsOn()) bell.hear(kind); }
+export function chime(kind) { if (soundsOn() && !store.closed) bell.hear(kind); }

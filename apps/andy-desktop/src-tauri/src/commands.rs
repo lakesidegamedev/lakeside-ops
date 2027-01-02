@@ -97,7 +97,8 @@ fn open_link(app: AppHandle, url: String) -> Result<()> {
 fn context_menu(app: AppHandle, window: Window, items: Vec<Value>) -> Result<()> { shell::context_menu(&app, &window, &items).map_err(|_| Error::refused("The menu did not open.")) }
 #[tauri::command]
 fn notify(app: AppHandle, window: Window, title: String, body: String) {
-    if window.is_focused().unwrap_or(false) { return; }
+    // A closed window means no news on this screen. Somebody else may be sitting there.
+    if window.is_focused().unwrap_or(false) || !window.is_visible().unwrap_or(true) { return; }
     let _ = app.notification().builder().title(title.chars().take(80).collect::<String>()).body(body.chars().take(200).collect::<String>()).show();
 }
 /// How many things wait on the owner, on the tray and the app's icon.

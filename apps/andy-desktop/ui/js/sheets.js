@@ -118,7 +118,7 @@ export function settingsSheet(at) {
     body.append(
       section("Look", h("div.fact.tall", null, segments([["system", "System"], ["light", "Light"], ["dark", "Dark"]], store.kept.look ?? "dark", setLook)), h("div.fact", null, h("span", null, "Colour"), tones()), h("div.fact", null, h("span", null, "Text size"), h("div.half", null, zoom)), h("div.fact", null, h("span", null, "Glow with Ultra"), h("div.half", null, segments([["off", "Off"], ["soft", "Soft"], ["strong", "Strong"]], store.kept.glow ?? "soft", (next) => { store.kept.glow = next; keep("glow", next); applyGlow(); })))),
       store.can.speech && section("Voice", h("div.fact", null, h("span", null, "Andy's voice"), h("div.half", null, h("select.pick", { "aria-label": "Andy's voice", onchange: (e) => keep("voice", e.target.value) }, VOICES.map(([id, name]) => h("option", { value: id, selected: id === chosenVoice() }, name))))), h("div.fact", null, h("span", null, "Speed"), h("div.half.row", null, speed, shown)), h("div.fact", null, h("span", null, "Read replies aloud"), toggle(Boolean(store.kept.speakReplies), setReading, "Read replies aloud"))),
-      section("Sounds", h("div.fact", null, h("span.grow", null, h("b", null, "Sounds"), h("small.muted", null, "When he is done, needs you, or could not finish")), toggle(soundsOn(), (now) => { keep("sounds", now); if (now) chime("done"); }, "Sounds"))),
+      section("Sounds", h("div.fact", null, h("span.grow", null, h("b", null, "Sounds"), h("small.muted", null, "When he is done, needs you, or could not finish. Never while the window is closed.")), toggle(soundsOn(), (now) => { keep("sounds", now); if (now) chime("done"); }, "Sounds"))),
       h("section.setting", { id: "local" }, h("h4.group", null, "Your models"), plans, local),
       h("section.setting", { id: "tools" }, h("h4.group", null, "Studio tools"), tools),
       lendingSection(),
@@ -140,7 +140,7 @@ function lendingSection() {
     const set = async (change) => draw(await call("work_set", change).catch(() => null));
     row.replaceChildren(h("span.grow", null, h("b", null, "Help with builds"), h("small.muted", null, state.state)), toggle(state.on, (on) => set({ on }), "Help with builds"));
     much.replaceChildren(h("span.grow", null, h("b", null, "While you are away"), h("small.muted", null, (LENT[state.limit] ?? LENT.half) + (state.memory ? `, ${state.memory} GB of memory` : ""))), h("div.half", null, segments([["light", "Light"], ["half", "Half"], ["most", "Most"]], state.limit ?? "half", (limit) => set({ limit }))));
-    start.replaceChildren(h("span.grow", null, h("b", null, "Open with Windows"), h("small.muted", null, "Andy waits by the clock")), toggle(state.start !== false, (next) => set({ start: next }), "Open with Windows"));
+    start.replaceChildren(h("span.grow", null, h("b", null, "Open with Windows"), h("small.muted", null, "In the background, with no window")), toggle(state.start !== false, (next) => set({ start: next }), "Open with Windows"));
   };
   const heard = (event) => { if (!holder.isConnected) return removeEventListener("andy-work", heard); draw(event.detail); };
   addEventListener("andy-work", heard);

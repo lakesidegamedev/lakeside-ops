@@ -18,7 +18,7 @@ import { applyGlow, applyLook, applyZoom, connectScreen, localToolsSheet, settin
 import { rail } from "./rail.js";
 import { sidebar } from "./side.js";
 import { talk } from "./talk.js";
-import { startReading } from "./voice.js";
+import { hush, startReading } from "./voice.js";
 import { archive, begin, canNudge, command, fork, goHome, goTo, guestIn, load, moving, on, openThread, onPlan, quiet, refresh, runOf, setLocal, shout, startChat, stop, store, tell, thread, toast, waitingCount, waitingWords, watchShared } from "./store.js";
 import { doing, storm } from "./text.js";
 import { dashboard } from "./widgets.js";
@@ -130,7 +130,7 @@ on("local-setup", () => settingsSheet("local"));
 on("local-tools", (id) => localToolsSheet(id, setLocal));
 on("signed-out", () => location.reload());
 // Windows takes the glass away from a window that fills the screen, which would leave a hole where the background was.
-on("window", ({ full, max }) => { root.classList.toggle("on-glass", Boolean(store.boot.glass) && !full && !max); root.classList.toggle("full", Boolean(full)); });
+on("window", ({ full, max, closed }) => { if (closed && !store.closed) { if (talk.on) talk.end(); hush(); } store.closed = Boolean(closed); root.classList.toggle("on-glass", Boolean(store.boot.glass) && !full && !max); root.classList.toggle("full", Boolean(full)); });
 on("quick", ({ text }) => { startChat(""); goHome(); import("./store.js").then(({ send }) => send(text, { to: null })); });
 onSheets(() => requestAnimationFrame(() => pane.place()));
 

@@ -410,6 +410,12 @@ await check("a sound for done, for needing you and for failing, and none for wha
   await end("thr_release", "approval.requested", { approval: { id: "a1", title: "Merge it?", status: "pending", choices: [] } });
   await pause(500);
   assert.equal(await rung(), "done,failed,needs");
+  // A closed window is silent. Somebody else may be at the computer.
+  await p.evaluate(() => window.hear({ type: "window", full: false, max: false, closed: true }));
+  await end("thr_ring", "run.failed");
+  await pause(500);
+  assert.equal(await rung(), "done,failed,needs");
+  await p.evaluate(() => window.hear({ type: "window", full: false, max: false, closed: false }));
   await p.keyboard.press("Control+,");
   await p.locator(".fact", { hasText: "When he is done" }).getByRole("switch").click();
   await p.keyboard.press("Escape");

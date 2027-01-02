@@ -14,7 +14,7 @@ pub fn say(app: &AppHandle, news: Value) {
 
 /// Whether the window fills the screen, because the glass behind the page is gone then.
 pub fn say_window(window: &tauri::Window) {
-    say(window.app_handle(), json!({"type": "window", "full": window.is_fullscreen().unwrap_or(false), "max": window.is_maximized().unwrap_or(false)}));
+    say(window.app_handle(), json!({"type": "window", "full": window.is_fullscreen().unwrap_or(false), "max": window.is_maximized().unwrap_or(false), "closed": !window.is_visible().unwrap_or(true)}));
 }
 
 /// Windows paints its own title bar behind the page on the way back from the
@@ -74,7 +74,7 @@ pub fn open_main(app: &AppHandle) -> tauri::Result<()> {
     // Shown by the page once it has drawn, or after a moment if it never does.
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-        if !quiet_start() && !window.is_visible().unwrap_or(true) { let _ = window.show(); }
+        if !quiet_start() && !window.is_visible().unwrap_or(true) { let _ = window.show(); if let Some(shown) = window.app_handle().get_window("main") { say_window(&shown); } }
     });
     Ok(())
 }
@@ -89,6 +89,7 @@ pub fn show_main(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        say_window(&window);
     }
 }
 
@@ -98,7 +99,7 @@ pub fn still_here(app: &AppHandle) {
     if state.settings.get("toldTray") == true { return; }
     state.settings.set("toldTray", json!(true));
     let place = if cfg!(target_os = "macos") { "in the menu bar" } else { "by the clock" };
-    let _ = app.notification().builder().title("Andy is still open").body(format!("He stays {place} so he can tell you when he needs you. Right click his icon there to quit.")).show();
+    let _ = app.notification().builder().title("Andy is still open").body(format!("He stays {place} without a sound or a message until you open him again. Right click his icon there to quit.")).show();
 }
 
 pub fn quick(app: &AppHandle) {
