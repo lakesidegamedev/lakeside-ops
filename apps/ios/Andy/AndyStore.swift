@@ -3051,7 +3051,7 @@ final class AndyStore: ObservableObject {
     /// Conversations whose history was read since the app started.
     private var readBefore: Set<String> = []
 
-    private func loadMessages(_ threadID: String, reaching wanted: String? = nil) async {
+    func loadMessages(_ threadID: String, reaching wanted: String? = nil) async {
         guard let client, !fixtureMode, !Self.isLocal(threadID) else { return }
         do {
             showCopy(of: threadID)
