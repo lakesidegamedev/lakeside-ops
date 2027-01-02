@@ -130,16 +130,16 @@ export function settingsSheet(at) {
     if (at) requestAnimationFrame(() => body.querySelector("#" + at)?.scrollIntoView({ block: "start" }));
   }, { wide: true });
 }
-const LENT = { light: "A quarter of the processor, 10 GB of memory", half: "Half the processor, 16 GB of memory", most: "Three quarters of the processor, 32 GB of memory" };
+const LENT = { light: "A quarter of the processor", half: "Half the processor", most: "Three quarters of the processor" };
 /** Lets the studio run builds here while nobody is at the keyboard. Only shown where the server takes this computer. */
 function lendingSection() {
-  const row = h("div.fact"), much = h("div.fact"), start = h("div.fact"), holder = h("section.setting", { hidden: true }, h("h4.group", null, "This computer"), h("div.card.facts", null, row, much, start), h("p.foot.muted.hint", null, "Runs the studio's checks after five minutes without you. It stops for a game at once, and a minute after you come back."));
+  const row = h("div.fact"), much = h("div.fact"), start = h("div.fact"), holder = h("section.setting", { hidden: true }, h("h4.group", null, "This computer"), h("div.card.facts", null, row, much, start), h("p.foot.muted.hint", null, "Runs the studio's checks when there is room, also while you play. With you here it keeps to a quarter of the processor, and it makes way when you need more."));
   const draw = (state) => {
     holder.hidden = !state?.offered;
     if (!state?.offered) return;
     const set = async (change) => draw(await call("work_set", change).catch(() => null));
-    row.replaceChildren(h("span.grow", null, h("b", null, "Help with builds when idle"), h("small.muted", null, state.state)), toggle(state.on, (on) => set({ on }), "Help with builds when idle"));
-    much.replaceChildren(h("span.grow", null, h("b", null, "May use up to"), h("small.muted", null, LENT[state.limit] ?? LENT.half)), h("div.half", null, segments([["light", "Light"], ["half", "Half"], ["most", "Most"]], state.limit ?? "half", (limit) => set({ limit }))));
+    row.replaceChildren(h("span.grow", null, h("b", null, "Help with builds"), h("small.muted", null, state.state)), toggle(state.on, (on) => set({ on }), "Help with builds"));
+    much.replaceChildren(h("span.grow", null, h("b", null, "While you are away"), h("small.muted", null, (LENT[state.limit] ?? LENT.half) + (state.memory ? `, ${state.memory} GB of memory` : ""))), h("div.half", null, segments([["light", "Light"], ["half", "Half"], ["most", "Most"]], state.limit ?? "half", (limit) => set({ limit }))));
     start.replaceChildren(h("span.grow", null, h("b", null, "Open with Windows"), h("small.muted", null, "Andy waits by the clock")), toggle(state.start !== false, (next) => set({ start: next }), "Open with Windows"));
   };
   const heard = (event) => { if (!holder.isConnected) return removeEventListener("andy-work", heard); draw(event.detail); };

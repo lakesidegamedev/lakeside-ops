@@ -1,19 +1,32 @@
 //! What lent work may use of this computer, and whether Andy opens with Windows.
 //!
+//! Work may run while the owner is here, or playing, as long as there is room.
+//! It then keeps to a quarter of the processor, at the end a game uses least.
 //! Windows enforces the limits itself: everything a job starts sits in one job object, so a build cannot go over
 //! them however many programs it opens, and nothing of it outlives Andy.
 use serde_json::{json, Value};
 
 const GB: u64 = 1024 * 1024 * 1024;
 
-/// How much of the processor and memory lent work may have. The owner picks one of three.
+/// How much of the processor and memory lent work may have. The owner picks one of three for an empty chair.
+/// `aside` keeps it on the last cores, away from what the owner is doing.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Limits { pub cpu: f64, pub ram: u64 }
+pub struct Limits { pub cpu: f64, pub ram: u64, pub aside: bool }
 
 impl Limits {
     pub fn of(choice: &Value, ram: u64) -> Self {
         let (cpu, most, part) = match choice.as_str() { Some("light") => (0.25, 10, 0.25), Some("most") => (0.75, 32, 0.5), _ => (0.5, 16, 0.35) };
-        Self { cpu, ram: ((ram as f64 * part) as u64).min(most * GB).max(4 * GB) }
+        Self { cpu, ram: ((ram as f64 * part) as u64).min(most * GB).max(4 * GB), aside: false }
+    }
+    /// The same, for somebody who is at the keyboard or playing.
+    pub fn shared(self) -> Self { Self { cpu: self.cpu.min(0.25), aside: true, ..self } }
+    /// Which of the processor's threads it may run on, one bit each. Everything when nobody is here.
+    pub fn threads(&self, cores: usize) -> usize {
+        let cores = cores.clamp(1, usize::BITS as usize);
+        let all = usize::MAX >> (usize::BITS as usize - cores);
+        if !self.aside { return all; }
+        let mine = ((cores as f64 * self.cpu) as usize).clamp(1, cores);
+        all & !((1usize << (cores - mine)) - 1)
     }
     /// Programs that would otherwise start one helper for every core are told how many they have.
     pub fn told(&self, cores: usize) -> Vec<(&'static str, String)> {
@@ -37,7 +50,7 @@ mod system {
             JobObjects::{
                 AssignProcessToJobObject, CreateJobObjectW, JobObjectCpuRateControlInformation, JobObjectExtendedLimitInformation, SetInformationJobObject,
                 JOBOBJECT_CPU_RATE_CONTROL_INFORMATION, JOBOBJECT_CPU_RATE_CONTROL_INFORMATION_0, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_CPU_RATE_CONTROL_ENABLE,
-                JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP, JOB_OBJECT_LIMIT_JOB_MEMORY, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PRIORITY_CLASS,
+                JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP, JOB_OBJECT_LIMIT_AFFINITY, JOB_OBJECT_LIMIT_JOB_MEMORY, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PRIORITY_CLASS,
             },
             Registry::{RegDeleteKeyValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ},
             Threading::IDLE_PRIORITY_CLASS,
@@ -55,10 +68,16 @@ mod system {
 
     /// Puts a fresh process inside the limits. False when Windows would not, and then it must not run.
     pub fn hold(process: *mut c_void, limits: Limits) -> bool {
+        limit(limits) && fence().is_some_and(|fence| unsafe { AssignProcessToJobObject(fence, HANDLE(process)) }.is_ok())
+    }
+
+    /// Takes hold at once, also for what already runs.
+    pub fn limit(limits: Limits) -> bool {
         let Some(fence) = fence() else { return false };
         let mut room = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        room.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PRIORITY_CLASS;
+        room.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_AFFINITY | JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PRIORITY_CLASS;
         room.BasicLimitInformation.PriorityClass = IDLE_PRIORITY_CLASS.0;
+        room.BasicLimitInformation.Affinity = limits.threads(std::thread::available_parallelism().map_or(1, usize::from));
         room.JobMemoryLimit = limits.ram as usize;
         // In hundredths of a percent of the whole processor.
         let pace = JOBOBJECT_CPU_RATE_CONTROL_INFORMATION {
@@ -68,7 +87,6 @@ mod system {
         unsafe {
             SetInformationJobObject(fence, JobObjectExtendedLimitInformation, (&raw const room).cast(), size_of_val(&room) as u32).is_ok()
                 && SetInformationJobObject(fence, JobObjectCpuRateControlInformation, (&raw const pace).cast(), size_of_val(&pace) as u32).is_ok()
-                && AssignProcessToJobObject(fence, HANDLE(process)).is_ok()
         }
     }
 
@@ -90,6 +108,7 @@ mod system {
 
 #[cfg(not(windows))]
 mod system {
+    pub fn limit(_: super::Limits) -> bool { true }
     pub fn full_screen() -> bool { false }
     pub fn open_at_start(_: bool) {}
 }
@@ -103,8 +122,11 @@ mod tests {
     #[test]
     fn a_choice_sets_what_builds_may_have() {
         let half = Limits::of(&Value::Null, 64 * GB);
-        assert_eq!(half, Limits { cpu: 0.5, ram: 16 * GB });
-        assert_eq!(Limits::of(&json!("light"), 64 * GB), Limits { cpu: 0.25, ram: 10 * GB });
+        assert_eq!(half, Limits { cpu: 0.5, ram: 16 * GB, aside: false });
+        assert_eq!(Limits::of(&json!("light"), 64 * GB), Limits { cpu: 0.25, ram: 10 * GB, aside: false });
+        // Somebody is here: a quarter at most, on the last six of 24 threads.
+        assert_eq!((half.shared().cpu, half.shared().threads(24)), (0.25, 0xFC_0000));
+        assert_eq!((half.threads(24), half.threads(64), half.shared().threads(1)), (0xFF_FFFF, usize::MAX, 1));
         assert_eq!(Limits::of(&json!("half"), 32 * GB).ram / GB, 11);
         let told = half.told(24);
         assert!(told.contains(&("GOMAXPROCS", "12".into())) && told.contains(&("VITEST_MAX_WORKERS", "6".into())), "{told:?}");

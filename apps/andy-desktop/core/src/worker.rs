@@ -1,10 +1,10 @@
-//! Lends this computer to the studio's build queue while nobody is using it.
+//! Lends this computer to the studio's build queue while it has room to spare.
 //!
 //! The app asks its own server for work, so nothing here listens. A job is one
 //! package script or cargo command, run in a folder of its own at the lowest
 //! priority, inside fixed limits for processor and memory, and without the
-//! owner's keys in its surroundings. It stops at once for a game and soon after
-//! the owner comes back, and the queue then runs it somewhere else.
+//! owner's keys in its surroundings. With the owner here it makes do with less,
+//! and when they need the room it stops and the queue runs it somewhere else.
 use crate::{client::Client, error::{Error, Result}, machine::{self, Limits}, routes::plain_id, settings::Settings, Emit};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -12,7 +12,11 @@ use std::{collections::VecDeque, fs, path::{Path, PathBuf}, process::Stdio, sync
 use tokio::{io::AsyncReadExt, process::{Child, Command}, sync::Notify};
 
 const IDLE: u64 = 300;
-const GRACE: u64 = 60;
+/// What everything else may use before lent work makes way.
+const OTHERS: f64 = 0.55;
+/// Free memory to begin with, and the least to leave for the owner while it runs.
+const TO_START: u64 = 10;
+const TO_LEAVE: u64 = 3;
 const LOG: usize = 200 * 1024;
 const GB: u64 = 1024 * 1024 * 1024;
 const RUNNERS: &[&str] = &["npm", "npx", "pnpm", "yarn", "bun", "cargo"];
@@ -29,19 +33,24 @@ pub struct Load { pub idle: Option<u64>, pub full_screen: bool, pub cpu: f64, pu
 /// Reads the load. The window's side knows how to ask the system.
 pub type Probe = Arc<dyn Fn() -> Load + Send + Sync>;
 
-pub struct Worker { client: Arc<Client>, settings: Arc<Settings>, emit: Emit, probe: Probe, home: PathBuf, name: String, now: Mutex<Now>, changed: Notify, pace: f64 }
+pub struct Worker { client: Arc<Client>, settings: Arc<Settings>, emit: Emit, probe: Probe, home: PathBuf, name: String, now: Mutex<Now>, given: Mutex<Limits>, changed: Notify, pace: f64 }
 #[derive(Clone, Default)]
 struct Now { offered: bool, job: Option<String>, label: String, why: String, load: Load, runners: Vec<&'static str> }
 
 /// Why this is not a moment to work, in words the owner reads. None when it is.
-fn excuse(load: &Load, runners: &[&str]) -> Option<&'static str> {
+fn excuse(load: &Load, runners: &[&str], prepared: bool) -> Option<&'static str> {
     if runners.is_empty() { return Some("Needs Git and Node.js on this computer"); }
-    if load.idle.is_some_and(|s| s < IDLE) { return Some("You are using it"); }
-    if load.full_screen { return Some("A game or a film is on"); }
-    if load.cpu > 0.35 || load.gpu.is_some_and(|g| g > 0.3) { return Some("Busy with something else"); }
-    if load.ram_free < 8 * GB { return Some("Not enough free memory"); }
+    // Fetching a whole project's packages would be felt in an online game. After that only small changes come in.
+    if load.full_screen && !prepared { return Some("Setting up once your game is over"); }
+    if load.cpu > OTHERS { return Some("You need the processor"); }
+    if load.ram_free < TO_START * GB { return Some("Not enough free memory"); }
     (load.disk_free < 25 * GB).then_some("Not enough free disk space")
 }
+
+/// Somebody is at the keyboard, or plays with a controller.
+fn in_use(load: &Load) -> bool { load.full_screen || load.idle.is_some_and(|s| s < IDLE) }
+/// What the work may have at this moment.
+fn limits(choice: &Value, load: &Load) -> Limits { let most = Limits::of(choice, load.ram); if in_use(load) { most.shared() } else { most } }
 
 /// Only plain package scripts and cargo, however the server was talked into asking.
 fn checked(job: &Value) -> Result<Vec<String>> {
@@ -103,7 +112,7 @@ fn keep(log: &Mutex<VecDeque<u8>>, bytes: &[u8]) {
 
 impl Worker {
     pub fn new(client: Arc<Client>, settings: Arc<Settings>, emit: Emit, probe: Probe, home: PathBuf, name: String, pace: f64) -> Arc<Self> {
-        Arc::new(Self { client, settings, emit, probe, home, name, now: Mutex::default(), changed: Notify::new(), pace })
+        Arc::new(Self { client, settings, emit, probe, home, name, now: Mutex::default(), given: Mutex::new(Limits::of(&Value::Null, 0)), changed: Notify::new(), pace })
     }
     /// On unless the owner turned it off.
     pub fn on(&self) -> bool { self.settings.get("work") != false }
@@ -116,7 +125,7 @@ impl Worker {
     pub fn state(&self) -> Value {
         let now = self.now.lock().unwrap().clone();
         let state = if !self.on() { "Off".into() } else if now.job.is_some() { format!("Running {}", now.label) } else if now.why.is_empty() { "Ready".into() } else { now.why };
-        json!({"offered": now.offered, "on": self.on(), "busy": now.job.is_some(), "state": state, "limit": Limits::state(&self.settings.get("workLimit")), "start": self.opens()})
+        json!({"offered": now.offered, "on": self.on(), "busy": now.job.is_some(), "state": state, "limit": Limits::state(&self.settings.get("workLimit")), "memory": Limits::of(&self.settings.get("workLimit"), now.load.ram).ram / GB, "start": self.opens()})
     }
     fn tell(&self) { let mut said = self.state(); said["type"] = json!("work"); (self.emit)(said); }
     fn wait(&self, seconds: u64) -> Duration { Duration::from_secs_f64(seconds as f64 * self.pace) }
@@ -152,7 +161,8 @@ impl Worker {
             let git = found("git").is_some();
             (probe(), RUNNERS.iter().copied().filter(|name| git && found(name).is_some()).collect::<Vec<_>>())
         }).await.unwrap_or_default();
-        let why = excuse(&load, &runners).unwrap_or_default();
+        let prepared = fs::read_dir(&self.home).into_iter().flatten().flatten().any(|dir| dir.path().join(".git").join("packages").is_file());
+        let why = excuse(&load, &runners, prepared).unwrap_or_default();
         { let mut now = self.now.lock().unwrap(); now.load = load; now.why = why.into(); now.runners = runners.clone(); }
         let have: serde_json::Map<String, Value> = fs::read_dir(&self.home).into_iter().flatten().flatten()
             .filter_map(|dir| Some((dir.file_name().into_string().ok()?, json!(fs::read_to_string(dir.path().join(".git").join("lent")).ok()?.trim())))).collect();
@@ -172,7 +182,7 @@ impl Worker {
             Ok(command) => {
                 let done = self.perform(job, &command, &log);
                 tokio::pin!(done);
-                let (mut back, limit) = (None::<Instant>, Instant::now() + self.wait(job["timeout"].as_u64().unwrap_or(3600).clamp(60, 14_400) + 1200));
+                let (mut crowded, limit) = (0, Instant::now() + self.wait(job["timeout"].as_u64().unwrap_or(3600).clamp(60, 14_400) + 1200));
                 loop {
                     tokio::select! {
                         ended = &mut done => break match ended { Ok(0) => ("passed", Some(0)), Ok(code) => ("failed", Some(code)), Err(error) => { keep(&log, format!("\n{}\n", error.message).as_bytes()); ("handed_back", None) } },
@@ -180,12 +190,13 @@ impl Worker {
                         _ = tokio::time::sleep(self.wait(15)) => {
                             let gone = matches!(self.hello(Some(&id)).await, Err(error) if error.status == 404 || error.status == 401);
                             let load = self.now.lock().unwrap().load;
-                            let here = load.idle.is_some_and(|s| s < 30);
-                            // A check never touches the graphics card, so when that is busy somebody is playing.
-                            let playing = load.full_screen || load.gpu.is_some_and(|g| g > 0.3);
-                            back = if here { back.or(Some(Instant::now())) } else { None };
-                            let kept_waiting = back.is_some_and(|since| since.elapsed() > self.wait(GRACE));
-                            if gone || playing || kept_waiting || !self.on() || Instant::now() > limit { break ("handed_back", None); }
+                            // Sitting down or starting a game narrows it at once. What it was given in memory stays.
+                            let mut now = limits(&self.settings.get("workLimit"), &load);
+                            now.ram = self.given.lock().unwrap().ram;
+                            machine::limit(now);
+                            // The reading includes this work. One busy moment is nothing, two in a row is need.
+                            crowded = if load.cpu > OTHERS + now.cpu { crowded + 1 } else { 0 };
+                            if gone || crowded > 1 || load.ram_free < TO_LEAVE * GB || !self.on() || Instant::now() > limit { break ("handed_back", None); }
                         }
                         _ = self.changed.notified() => if !self.on() { break ("handed_back", None); },
                     }
@@ -205,7 +216,8 @@ impl Worker {
         let (id, sha, dir) = (job["id"].as_str().unwrap_or_default(), job["sha"].as_str().unwrap_or_default(), self.home.join(job["repo"].as_str().unwrap_or_default()));
         fs::create_dir_all(&dir).map_err(|_| failed("make a folder for it"))?;
         let load = self.now.lock().unwrap().load;
-        let limits = Limits::of(&self.settings.get("workLimit"), load.ram);
+        let limits = limits(&self.settings.get("workLimit"), &load);
+        *self.given.lock().unwrap() = limits;
         let told = limits.told(load.cores);
         let step = |name: &str, args: &[String]| step(name.to_string(), args.to_vec(), dir.clone(), log.clone(), limits, told.clone());
         let git = |args: Vec<String>| step("git", &args);
@@ -230,6 +242,7 @@ impl Worker {
             let mark: String = Sha256::digest(&lock).iter().map(|b| format!("{b:02x}")).collect();
             let noted = dir.join(".git").join("packages");
             if fs::read_to_string(&noted).unwrap_or_default() != mark || !dir.join("node_modules").is_dir() {
+                if self.now.lock().unwrap().load.full_screen { return Err(Error::refused("New packages can wait until the game is over.")); }
                 let _ = fs::remove_file(&noted);
                 if step("npm", &words(&["ci", "--no-audit", "--no-fund"])).await? != 0 { return Err(failed("install the project's packages")); }
                 let _ = fs::write(&noted, mark);
@@ -265,14 +278,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn it_works_only_when_nobody_needs_the_computer() {
+    fn it_works_while_there_is_room() {
         let calm = Load { idle: Some(600), full_screen: false, cpu: 0.05, gpu: Some(0.02), ram: 64 * GB, ram_free: 40 * GB, disk_free: 500 * GB, cores: 24 };
-        assert_eq!(excuse(&calm, &["npm"]), None);
-        assert_eq!(excuse(&Load { idle: Some(20), ..calm }, &["npm"]), Some("You are using it"));
-        assert_eq!(excuse(&Load { full_screen: true, ..calm }, &["npm"]), Some("A game or a film is on"));
-        assert_eq!(excuse(&Load { gpu: Some(0.9), ..calm }, &["npm"]), Some("Busy with something else"));
-        assert_eq!(excuse(&Load { ram_free: GB, ..calm }, &["npm"]), Some("Not enough free memory"));
-        assert!(excuse(&calm, &[]).is_some());
+        assert_eq!(excuse(&calm, &["npm"], false), None);
+        // At the keyboard or in a game is fine while there is room.
+        let playing = Load { idle: Some(2), full_screen: true, cpu: 0.4, gpu: Some(0.95), ram_free: 14 * GB, ..calm };
+        assert_eq!(excuse(&playing, &["npm"], true), None);
+        assert_eq!(limits(&Value::Null, &playing), Limits { cpu: 0.25, ram: 16 * GB, aside: true });
+        assert_eq!(limits(&Value::Null, &calm), Limits { cpu: 0.5, ram: 16 * GB, aside: false });
+        assert!(in_use(&Load { full_screen: false, ..playing }));
+        assert_eq!(excuse(&playing, &["npm"], false), Some("Setting up once your game is over"));
+        assert_eq!(excuse(&Load { cpu: 0.7, ..playing }, &["npm"], true), Some("You need the processor"));
+        assert_eq!(excuse(&Load { ram_free: GB, ..calm }, &["npm"], true), Some("Not enough free memory"));
+        assert!(excuse(&calm, &[], true).is_some());
     }
 
     #[test]

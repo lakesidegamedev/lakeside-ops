@@ -74,9 +74,9 @@ async fn a_job_runs_and_is_answered_and_stops_when_the_owner_is_back() {
     let emit: Emit = Arc::new(|_| {});
     let client = Client::new(Arc::new(Vault::memory()), settings.clone(), emit.clone(), "test");
     client.pair(&url, "ABCD-EFGH", "Test", "Test").await.unwrap();
-    let idle = Arc::new(Mutex::new(900u64));
-    let seen = idle.clone();
-    let probe: Probe = Arc::new(move || Load { idle: Some(*seen.lock().unwrap()), full_screen: false, cpu: 0.02, gpu: None, ram: 64 * GB, ram_free: 40 * GB, disk_free: 400 * GB, cores: 8 });
+    let busy = Arc::new(Mutex::new(0.02f64));
+    let seen = busy.clone();
+    let probe: Probe = Arc::new(move || Load { idle: Some(3), full_screen: false, cpu: *seen.lock().unwrap(), gpu: None, ram: 64 * GB, ram_free: 40 * GB, disk_free: 400 * GB, cores: 8 });
     let worker = Worker::new(client, settings, emit, probe, dir.path().join("work"), "Test".into(), 0.01);
     tokio::spawn(worker.clone().run());
 
@@ -95,7 +95,7 @@ async fn a_job_runs_and_is_answered_and_stops_when_the_owner_is_back() {
     until("the second answer", || answers().len() == 2).await;
     assert_eq!((answers()[1]["state"].as_str(), answers()[1]["exit"].as_i64()), (Some("failed"), Some(3)), "{}", answers()[1]);
 
-    // The owner sits down half way through a long one. It is handed back and nothing keeps running.
+    // The owner needs the processor half way through a long one. It is handed back and nothing keeps running.
     std::fs::write(project.join("package.json"), script("node -e \"require('fs').writeFileSync('started', String(process.pid)); setInterval(() => {}, 1000)\"")).unwrap();
     let (third, bundle) = pack(&project, Some(&second));
     *queue.bundle.lock().unwrap() = bundle;
@@ -104,14 +104,14 @@ async fn a_job_runs_and_is_answered_and_stops_when_the_owner_is_back() {
     until("the long one", || std::fs::read_to_string(&started).is_ok_and(|t| !t.is_empty())).await;
     assert_eq!((worker.state()["busy"].as_bool(), worker.state()["state"].as_str()), (Some(true), Some("Running Check")));
     let process = std::fs::read_to_string(&started).unwrap();
-    *idle.lock().unwrap() = 1;
+    *busy.lock().unwrap() = 0.95;
     until("handing it back", || answers().len() == 3).await;
     assert_eq!(answers()[2]["state"], "handed_back");
     if cfg!(target_os = "linux") { until("the end of its process", || !File::new("/proc").join(process.trim()).exists()).await; }
 
-    // In use, it takes nothing. Switched off, it says so once and then nothing at all.
+    // Without room it takes nothing. Switched off, it says so once and then nothing at all.
     queue.jobs.lock().unwrap().push(job("four", &third, json!(third), "check"));
-    until("saying it is in use", || queue.hellos.lock().unwrap().last().unwrap()["why"] == "You are using it").await;
+    until("saying it is in use", || queue.hellos.lock().unwrap().last().unwrap()["why"] == "You need the processor").await;
     worker.set(false);
     until("saying it is off", || queue.hellos.lock().unwrap().last().unwrap()["on"] == false).await;
     // One more may be on its way when the switch turned in the middle of asking.
