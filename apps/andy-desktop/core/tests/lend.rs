@@ -114,6 +114,8 @@ async fn a_job_runs_and_is_answered_and_stops_when_the_owner_is_back() {
     until("saying it is in use", || queue.hellos.lock().unwrap().last().unwrap()["why"] == "You are using it").await;
     worker.set(false);
     until("saying it is off", || queue.hellos.lock().unwrap().last().unwrap()["on"] == false).await;
+    // One more may be on its way when the switch turned in the middle of asking.
+    tokio::time::sleep(Duration::from_millis(300)).await;
     let count = queue.hellos.lock().unwrap().len();
     tokio::time::sleep(Duration::from_millis(900)).await;
     assert_eq!((queue.hellos.lock().unwrap().len(), answers().len()), (count, 3));
