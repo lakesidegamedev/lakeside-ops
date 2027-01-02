@@ -76,7 +76,7 @@ async fn a_job_runs_and_is_answered_and_stops_when_the_owner_is_back() {
     client.pair(&url, "ABCD-EFGH", "Test", "Test").await.unwrap();
     let idle = Arc::new(Mutex::new(900u64));
     let seen = idle.clone();
-    let probe: Probe = Arc::new(move || Load { idle: Some(*seen.lock().unwrap()), cpu: 0.02, gpu: None, ram: 64 * GB, ram_free: 40 * GB, disk_free: 400 * GB, cores: 8 });
+    let probe: Probe = Arc::new(move || Load { idle: Some(*seen.lock().unwrap()), full_screen: false, cpu: 0.02, gpu: None, ram: 64 * GB, ram_free: 40 * GB, disk_free: 400 * GB, cores: 8 });
     let worker = Worker::new(client, settings, emit, probe, dir.path().join("work"), "Test".into(), 0.01);
     tokio::spawn(worker.clone().run());
 

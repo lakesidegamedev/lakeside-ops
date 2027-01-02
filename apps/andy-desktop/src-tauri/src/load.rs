@@ -37,7 +37,7 @@ pub fn probe(home: PathBuf) -> Probe {
         let disk = disks.iter().filter(|disk| home.starts_with(disk.mount_point())).max_by_key(|disk| disk.mount_point().as_os_str().len());
         let idle = idle();
         Load {
-            idle, cpu: f64::from(system.global_cpu_usage()) / 100.0, gpu: if idle.is_some_and(|s| s > 60) { gpu() } else { None },
+            idle, full_screen: andy_core::machine::full_screen(), cpu: f64::from(system.global_cpu_usage()) / 100.0, gpu: if idle.is_some_and(|s| s > 60) { gpu() } else { None },
             ram: system.total_memory(), ram_free: system.available_memory(), disk_free: disk.map_or(0, |disk| disk.available_space()), cores: system.cpus().len(),
         }
     })

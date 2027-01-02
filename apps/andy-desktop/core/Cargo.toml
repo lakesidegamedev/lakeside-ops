@@ -1,6 +1,6 @@
 [package]
 name = "andy-core"
-version = "4.4.1"
+version = "4.4.2"
 edition = "2021"
 publish = false
 license-file = "../../../LICENSE.md"
@@ -26,6 +26,7 @@ keyring = { version = "3.6", default-features = false, features = ["apple-native
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3.6", default-features = false, features = ["linux-native"] }

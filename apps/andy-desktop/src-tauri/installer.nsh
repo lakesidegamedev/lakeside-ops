@@ -29,4 +29,6 @@ Var AndyWasOpen
 
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro CLOSE_ANDY
+  ; An update writes this again the next time it opens.
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Andy"
 !macroend
