@@ -41,9 +41,13 @@ export function sidebar(openPalette) {
   // Andy himself comes first, with the threads that belong to him under his name.
   const orb = new Light("orb", { className: "small-orb" }), loud = h("em"), calm = h("span"), under = h("small.clip.muted", null, loud, calm);
   const tile = h("button.main-tile", { onclick: () => openThread(tile.dataset.id), oncontextmenu: (event) => { event.preventDefault(); threadMenu(tile.dataset.id); } }, h("span.tile-orb", null, orb.canvas), h("span.grow", null, h("b.clip", null, "Main"), under));
+  const top = h("div.main-top", null, tile);
   const mine = h("div.side-mine", { hidden: true });
-  let every = false;
+  let every = false, folded = localStorage.getItem("andy-jobs-folded") === "1", past = false;
   const more = h("button.link.foot.muted.side-more", { onclick: () => { every = !every; draw(); } });
+  // Finished jobs are one line until it is opened. They put themselves away later.
+  const ended = h("button.link.foot.muted.side-more", { "data-go": "Finished", onclick: () => { past = !past; draw(); } });
+  const fold = h("button.bare.side-fold", { onclick: (event) => { event.stopPropagation(); folded = !folded; localStorage.setItem("andy-jobs-folded", folded ? "1" : "0"); draw(); } }, icon("chevron-down", 14, 2.2));
   const jump = (name, title, act, extra) => h("button.side-row", { onclick: act, "data-go": title }, icon(name, 17), h("span.grow", null, title), extra);
   const node = h("aside.side", null,
     h("div.side-top", { "data-tauri-drag-region": true }),
@@ -78,7 +82,8 @@ export function sidebar(openPalette) {
     }
     if (!run) say(known.when.firstChild, ago(known.at));
     say(known.title, item.title || "New conversation");
-    if (run) swap(known.under, waiting ? waitingWords() : doing(run)); else say(known.under, item.preview || "");
+    const rests = !run && store.desk.working.find((w) => w.threadId === item.id && w.state === "resting")?.line;
+    if (run) swap(known.under, waiting ? waitingWords() : doing(run)); else say(known.under, rests || item.preview || "");
     known.under.hidden = !run && !item.preview;
     known.node.setAttribute("aria-current", String(store.selected === item.id));
     return known.node;
@@ -89,23 +94,30 @@ export function sidebar(openPalette) {
     if (!known.shell) known.shell = h("div.linked", null, (known.close = plainIcon("x", "Close this thread", () => archive(known.id), 13)));
     if (node.parentNode !== known.shell) known.shell.prepend(node);
     // Work that is still going is not closed by a slip of the mouse.
-    known.close.hidden = Boolean(runOf(item.id) || unfinished(item.id));
+    known.close.hidden = Boolean(runOf(item.id) || unfinished(item.id) || store.desk.working.some((w) => w.threadId === item.id));
     return known.shell;
   }
   /** His tile says what needs you and how much is going on, or else what he is doing right now. */
   function drawMain(main, kids) {
     mine.hidden = !main;
     if (!main) return arrange(mine, []);
-    const run = runOf(main.id), { needs, working } = store.desk, waiting = needs.length || (run?.status === "waiting" ? 1 : 0), parts = [working.length && `${working.length} working`].filter(Boolean);
+    const run = runOf(main.id), { needs, working } = store.desk, waiting = needs.length || (run?.status === "waiting" ? 1 : 0), going = working.filter((w) => w.state !== "resting").length, parts = [[going && `${going} working`, working.length > going && `${working.length - going} waiting on results`].filter(Boolean).join(", ")].filter(Boolean);
     tile.dataset.id = main.id;
     tile.setAttribute("aria-current", String(store.selected === main.id));
     say(loud, waiting ? `${waiting} ${waiting === 1 ? "needs" : "need"} you` : "");
     say(calm, parts.length ? (waiting ? ", " : "") + parts[0] : waiting ? "" : run ? doing(run) : main.preview || "Ready");
-    const going = Boolean(run) && run.status !== "waiting";
-    orb.set({ storm: going ? storm(run) : 0, energy: going ? 0.85 : working.length ? 0.35 : 0.05, warm: waiting ? 0.5 : 0, alive: true, working: going });
-    const some = every || kids.length <= FEW + 1 ? kids : kids.slice(0, FEW);
-    say(more, every ? "Show fewer" : `${kids.length - FEW} more`);
-    arrange(mine, [tile, ...some.map(linked), kids.length > FEW + 1 && more].filter(Boolean));
+    const busy = Boolean(run) && run.status !== "waiting";
+    orb.set({ storm: busy ? storm(run) : 0, energy: busy ? 0.85 : going ? 0.35 : 0.05, warm: waiting ? 0.5 : 0, alive: true, working: busy });
+    // A problem, a question or something still to land is not finished.
+    const over = kids.filter((t) => !runOf(t.id) && !unfinished(t.id) && !working.some((w) => w.threadId === t.id) && !["failed", "waiting", "working"].includes(t.job)), open = kids.filter((t) => !over.includes(t));
+    const some = every || open.length <= FEW + 1 ? open : open.slice(0, FEW);
+    say(more, every ? "Show fewer" : `${open.length - FEW} more`);
+    say(ended, past ? "Hide finished" : `${over.length} finished`);
+    fold.hidden = !kids.length;
+    fold.setAttribute("aria-label", folded ? "Show the jobs" : "Hide the jobs");
+    fold.setAttribute("aria-expanded", String(!folded));
+    if (fold.parentNode !== top) top.append(fold);
+    arrange(mine, [top, ...(folded ? [] : [...some.map(linked), open.length > FEW + 1 && more, over.length && ended, ...(past ? over.map(linked) : [])])].filter(Boolean));
   }
   let drawn = false, held = null;
   // A pinned row can be dragged to another place among the pinned ones.

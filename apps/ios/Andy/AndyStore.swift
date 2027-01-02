@@ -636,6 +636,23 @@ final class AndyStore: ObservableObject {
     }
     #endif
 
+    // MARK: - Push
+
+    func registerPhone(token: String) async -> Bool {
+        guard capabilities.push, let client else { return false }
+        return (try? await client.registerPhone(token: token)) != nil
+    }
+
+    func forgetPhone() async {
+        guard capabilities.push, let client else { return }
+        try? await client.forgetPhone()
+    }
+
+    func keepCard(runID: String, token: String, kind: String) async -> Bool {
+        guard capabilities.push, let client else { return false }
+        return (try? await client.keepCard(runID: runID, token: token, kind: kind)) != nil
+    }
+
     func disconnect() async {
         if !fixtureMode, let client {
             _ = try? await client.revoke()
@@ -753,8 +770,22 @@ final class AndyStore: ObservableObject {
         }
     }
 
+    /// A finished job that was put away opens like any other.
+    private func fetchThread(_ id: String, reaching messageID: String?) {
+        guard let client, !fixtureMode, !Self.isLocal(id) else { return }
+        Task { [weak self] in
+            guard let value = try? await client.thread(id), let self, let thread = AndyWire.thread(value) else {
+                self?.showToast("That chat could not be opened")
+                return
+            }
+            self.opened.insert(thread.id)
+            self.upsertThread(thread)
+            self.openThread(id, reaching: messageID)
+        }
+    }
+
     func openThread(_ id: String, reaching messageID: String? = nil, fromRail: Bool = false) {
-        guard threads.contains(where: { $0.id == id }) else { return }
+        guard threads.contains(where: { $0.id == id }) else { return fetchThread(id, reaching: messageID) }
         openedFromRail = fromRail
         if let id = selectedThreadID { marks.read(id) }
         marks.read(id)
@@ -2165,10 +2196,17 @@ final class AndyStore: ObservableObject {
         }
     }
 
-    func askAndy(prompt: String) {
+    /// Something from anywhere in the studio is asked in the main chat, not in the middle of whatever happens to be open.
+    func askAndy(inMain: Bool = false, prompt: String) {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         panel = nil
+        if inMain, let main = mainThread {
+            if selectedThreadID != main.id { openThread(main.id) }
+            draft = prompt
+            focusComposerToken += 1
+            return
+        }
         let busy = currentRun != nil || activeRun(in: selectedThreadID ?? "") != nil
         if busy { selectedThreadID = nil }
         draft = trimmed
@@ -2887,7 +2925,7 @@ final class AndyStore: ObservableObject {
             do {
                 let value = try await source.thread(id)
                 guard source === client, let thread = AndyWire.thread(value) else { continue }
-                if thread.archived {
+                if thread.archived, !opened.contains(id), selectedThreadID != id {
                     threads.removeAll { $0.id == id }
                 } else {
                     upsertThread(thread)

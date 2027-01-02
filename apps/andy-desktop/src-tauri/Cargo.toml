@@ -1,6 +1,6 @@
 [package]
 name = "andy-desktop"
-version = "4.3.3"
+version = "4.3.6"
 edition = "2021"
 publish = false
 description = "Andy for desktop"

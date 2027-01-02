@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct AndyApp: App {
+    @UIApplicationDelegateAdaptor(AndyAppDelegate.self) private var delegate
     @StateObject private var store: AndyStore
     @AppStorage("andy-look") private var appearance = AndyAppearance.defaultValue
 
@@ -15,6 +16,7 @@ struct AndyApp: App {
         WindowGroup {
             AndyRootView()
                 .modifier(AndyJobWatch())
+                .modifier(AndyPushWatch())
                 .modifier(AndyRenaming())
                 .environmentObject(store)
                 .preferredColorScheme(colorScheme)

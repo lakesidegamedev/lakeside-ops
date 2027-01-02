@@ -12,6 +12,7 @@ struct AndyChatView: View {
     @State private var oldest: String?
     @StateObject private var followUps = AndyFollowUpState()
     @State private var showNewThread = false
+    @State private var showGoal = false
     @State private var showModels = false
     @State private var deskOpen = false
     @Environment(\.andyDrawer) private var drawer
@@ -51,7 +52,7 @@ struct AndyChatView: View {
                             .id(run.id).transition(.opacity)
                     }
                     ForEach(after, id: \.element.id) { row($0.offset, $0.element, in: messages, idle: run == nil, watches: watches) }
-                    AndyWatches(thread: thread, shelf: watches[""])
+                    AndyWatches(thread: thread, shelf: watches[""], quiet: run != nil)
                     if store.showsDesktop(in: thread.id) { AndyDesktopInline(threadID: thread.id).padding(.horizontal, -8) }
                     if let run {
                         if run.status != .waiting {
@@ -161,6 +162,16 @@ struct AndyChatView: View {
         .onChange(of: deskOpen) { was, now in if was, !now { store.sawDesk() } }
         .sheet(isPresented: $showModels) { AndyModelPicker().environmentObject(store) }
         .sheet(isPresented: $showNewThread) { AndyNewThreadSheet(parent: thread) }
+        .sheet(isPresented: $showGoal) {
+            if let goal {
+                AndyGoalBanner(goal: goal) { showGoal = false }
+                    .padding(22)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .foregroundStyle(AndyTheme.text)
+                    .presentationDetents([.medium])
+                    .presentationDragIndicator(.visible)
+            }
+        }
     }
 
     private func shelves(_ messages: [AndyMessage]) -> [String: AndyWatch.Shelf] {
@@ -189,7 +200,7 @@ struct AndyChatView: View {
             )
             .equatable()
             .modifier(AndyPlaceMark(id: message.id, places: store.places, found: store.lit == message.id))
-            AndyWatches(thread: thread, shelf: watches[message.id])
+            AndyWatches(thread: thread, shelf: watches[message.id], quiet: !idle)
         }
     }
 
@@ -331,6 +342,14 @@ struct AndyChatView: View {
                         .accessibilityIdentifier("andy-menu-model")
                         Divider()
                     }
+                    if let goal {
+                        Button { showGoal = true } label: {
+                            Label(goal.objective, systemImage: "target")
+                            Text(goal.status == .paused ? "Goal, paused" : "Goal, \(goal.turnsUsed) of \(goal.maxTurns)")
+                        }
+                        .accessibilityIdentifier("andy-menu-goal")
+                        Divider()
+                    }
                     AndyThreadChoices(thread: thread, store: store)
                     if store.capabilities.fork {
                         Button("New linked thread", systemImage: "plus.bubble") { showNewThread = true }
@@ -369,14 +388,16 @@ struct AndyChatView: View {
                 AndyRoundButton(symbol: "square.and.pencil", label: "New side chat", identifier: "andy-new-chat") { store.createThread() }
             }
             .padding(.horizontal, 16)
-            if !hasDesk { waiting }
+            // One row and no more. What needs an answer is counted on the main chat in it, and the goal is in the menu above.
+            if !hasDesk, store.mainThread == nil { waiting }
             AndyRail(current: thread.id)
-            if let goal = thread.goal, goal.status == .active || goal.status == .paused { AndyGoalBanner(goal: goal).padding(.horizontal, 14) }
             if hasDesk { AndyDeskLine(open: $deskOpen) }
         }
         .padding(.top, 2)
         .padding(.bottom, 6)
     }
+
+    private var goal: AndyGoal? { thread.goal.flatMap { $0.status == .active || $0.status == .paused ? $0 : nil } }
 
     /// The main chat carries everything he works on along its top.
     private var hasDesk: Bool { thread.main && store.capabilities.desk }
@@ -387,7 +408,7 @@ struct AndyChatView: View {
         return AndyMaker(model: run?.route?.model ?? thread.model ?? latest?.route?.model, provider: thread.provider, place: latest?.route?.place)
     }
 
-    private var busy: Int { hasDesk ? store.desk.working.count : 0 }
+    private var busy: Int { hasDesk ? store.desk.working.filter { $0.state == .working }.count : 0 }
     private var modelName: String { speaker?.name ?? "Automatic" }
 
     private var status: String {
@@ -814,45 +835,36 @@ struct AndyTimeMark: View {
 private struct AndyGoalBanner: View {
     @EnvironmentObject private var store: AndyStore
     let goal: AndyGoal
-    @State private var expanded = false
+    let done: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            Button { withAnimation(AndyMotion.quick) { expanded.toggle() } } label: {
-                HStack(spacing: 11) {
-                    ZStack {
-                        Circle().stroke(AndyTheme.border, lineWidth: 2.4)
-                        Circle().trim(from: 0, to: min(1, CGFloat(goal.turnsUsed) / CGFloat(max(1, goal.maxTurns))))
-                            .stroke(AndyTheme.accent, style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                    }
-                    .frame(width: 18, height: 18)
-                    Text(goal.objective).font(.footnote.weight(.medium)).lineLimit(expanded ? 4 : 1).multilineTextAlignment(.leading)
-                    Spacer(minLength: 6)
-                    Text(goal.status == .paused ? "Paused" : "\(goal.turnsUsed) of \(goal.maxTurns)")
-                        .font(.footnote).foregroundStyle(AndyTheme.muted).monospacedDigit()
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 11) {
+                ZStack {
+                    Circle().stroke(AndyTheme.border, lineWidth: 2.4)
+                    Circle().trim(from: 0, to: min(1, CGFloat(goal.turnsUsed) / CGFloat(max(1, goal.maxTurns))))
+                        .stroke(AndyTheme.accent, style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
                 }
-                .contentShape(Rectangle())
+                .frame(width: 18, height: 18)
+                Text(goal.objective).font(.callout.weight(.semibold)).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 6)
+                Text(goal.status == .paused ? "Paused" : "\(goal.turnsUsed) of \(goal.maxTurns)")
+                    .font(.footnote).foregroundStyle(AndyTheme.muted).monospacedDigit()
             }
-            .buttonStyle(AndyPress())
-            if expanded {
-                ForEach(goal.subgoals) { item in
-                    HStack(alignment: .firstTextBaseline, spacing: 11) {
-                        Image(systemName: item.done ? "checkmark" : "circle").font(.system(size: 10, weight: .semibold)).frame(width: 18)
-                            .foregroundStyle(item.done ? AndyTheme.healthy : AndyTheme.muted)
-                        Text(item.text).font(.footnote).foregroundStyle(item.done ? AndyTheme.muted : AndyTheme.text)
-                    }
+            ForEach(goal.subgoals) { item in
+                HStack(alignment: .firstTextBaseline, spacing: 11) {
+                    Image(systemName: item.done ? "checkmark" : "circle").font(.system(size: 10, weight: .semibold)).frame(width: 18)
+                        .foregroundStyle(item.done ? AndyTheme.healthy : AndyTheme.muted)
+                    Text(item.text).font(.footnote).foregroundStyle(item.done ? AndyTheme.muted : AndyTheme.text)
                 }
-                HStack(spacing: 8) {
-                    Button(goal.status == .paused ? "Resume" : "Pause") { Task { await store.send(goal.status == .paused ? "/goal resume" : "/goal pause") } }
-                    Button("Clear goal") { Task { await store.send("/goal clear") } }
-                }
-                .buttonStyle(AndyPill(solid: false))
             }
+            HStack(spacing: 8) {
+                Button(goal.status == .paused ? "Resume" : "Pause") { done(); Task { await store.send(goal.status == .paused ? "/goal resume" : "/goal pause") } }
+                Button("Clear goal") { done(); Task { await store.send("/goal clear") } }
+            }
+            .buttonStyle(AndyPill(solid: false))
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .andyGlass(radius: 20)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("andy-goal-banner")
     }

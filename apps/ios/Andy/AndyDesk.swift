@@ -48,7 +48,7 @@ struct AndyDesk: Equatable {
     var words: (loud: String, quiet: String) {
         let parts = [
             needs.isEmpty ? nil : "\(needs.count) \(needs.count == 1 ? "needs" : "need") you",
-            working.isEmpty ? nil : "\(working.count) working",
+            working.isEmpty ? nil : working.contains { $0.state == .working } ? "\(working.filter { $0.state == .working }.count) working" : "\(working.count) waiting on results",
             finished.isEmpty ? nil : "\(finished.count) done"
         ].compactMap { $0 }
         guard !parts.isEmpty else { return night == nil ? ("", "") : ("Nothing needs you", night == true ? " · night shift on" : "") }
@@ -505,6 +505,15 @@ private struct AndyIdeaRow: View {
                 try? await Task.sleep(for: .seconds(Self.arrives))
                 if !Task.isCancelled { late = true }
             }
+        } else if offer.start, Date().timeIntervalSince(said ?? .distantPast) > 3600 {
+            // It ran long ago and was put away since, so there is nothing to start.
+            HStack(spacing: 11) {
+                AndyStateRing(status: nil, size: 15).frame(width: 18)
+                Text(offer.title).font(.callout.weight(.medium)).foregroundStyle(AndyTheme.muted).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 44)
         } else {
             idea
         }

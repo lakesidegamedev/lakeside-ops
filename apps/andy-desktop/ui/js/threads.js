@@ -60,6 +60,8 @@ function partRow(item, offer) {
 function ideaRow({ offer, card, born }) {
   // One he is starting himself shows as on its way until its thread arrives.
   if (offer.start && Date.now() - born < ARRIVES) return h("div.split-job", null, h("span.side-mark", null, stateRing("queued", 15)), h("span.grow", null, h("b.clip", null, offer.title), h("small.clip.muted", null, offer.why || "Starting")));
+  // It ran long ago and was put away since, so there is nothing to start.
+  if (offer.start && Date.now() - born > 3_600_000) return h("div.split-job", null, h("span.side-mark", null, icon("check", 14, 2.4)), h("span.grow", null, h("b.clip.muted", null, offer.title)));
   const wrong = h("p.foot.danger", { role: "alert", hidden: true }), later = store.desk.later.includes(card);
   const title = h("input", { value: offer.title, "aria-label": "Title" }), goal = h("textarea", { value: offer.goal, rows: 5, "aria-label": "What he should do" }), form = h("div.offer-words", { hidden: true }, title, goal);
   const start = pill("Start", async () => {
@@ -109,7 +111,7 @@ export function reportLine(report, message) {
     return h("div.report-line", { oncontextmenu: (event) => { event.preventDefault(); menu([["Open", () => openThread(report.thread)], ["Put away", hide]]); } },
       h("button.report-open", { onclick: () => openThread(report.thread) },
         h("span.side-mark", { "data-tone": left || report.waits ? null : report.worked ? "good" : "warn" }, left ? stateRing(RINGS[left.state] ?? "running", 14) : asks ? stateRing("waiting", 14) : report.waits ? icon("chat", 14) : icon(report.worked ? "check" : "warning", 14, 2.4)),
-        h("span.grow", null, h("b.clip", null, report.title), h("small.clip.muted", null, left?.title ?? report.line)), thread(report.thread) && icon("chevron-right", 13)),
+        h("span.grow", null, h("b.clip", null, report.title), h("small.clip.muted", null, left?.title ?? report.line)), icon("chevron-right", 13)),
       plainIcon("x", "Put away", hide, 13));
   });
 }

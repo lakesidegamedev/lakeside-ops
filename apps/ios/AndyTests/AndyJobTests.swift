@@ -26,6 +26,14 @@ final class AndyJobTests: XCTestCase {
         XCTAssertTrue(cards([run("run_pending_a", .queued, for: 60)]).isEmpty)
     }
 
+    func testAJobThatWasPickedUpAgainIsNotCalledFailed() {
+        let card = cards([run("a", .failed, for: 60)], showing: ["a"])[0]
+        var next = AndyRun(id: "b", threadID: "thr_a", threadTitle: "Harbor", status: .running, title: "Harbor", startedAt: now, updatedAt: now, progress: [])
+        XCTAssertTrue(AndyJobPlan.goesOn(card, runs: [next]))
+        next.threadID = "thr_b"
+        XCTAssertFalse(AndyJobPlan.goesOn(card, runs: [next]))
+    }
+
     func testOnlyTwoAtOnceAndAQuestionGoesFirst() {
         let many = [run("a", .running, for: 90), run("b", .running, for: 20), run("c", .waiting, for: 300)]
         XCTAssertEqual(cards(many).map(\.runID), ["c", "b"])

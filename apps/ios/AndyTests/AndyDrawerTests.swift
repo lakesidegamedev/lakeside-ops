@@ -46,4 +46,24 @@ final class AndyDrawerTests: XCTestCase {
         await store.archiveThread("thr_kid")
         XCTAssertTrue(AndyThreadShelf.build(from: store).linked.isEmpty)
     }
+
+    func testAPushTokenIsWrittenTheWayAppleReadsIt() {
+        XCTAssertEqual(AndyPush.hex(Data([0, 10, 255])), "000aff")
+    }
+
+    func testFinishedJobsFoldIntoOneLineAndOpenOnesStay() {
+        let store = AndyStore(fixtures: true)
+        var main = AndyThread(id: "thr_home", title: "Main chat", preview: "", updatedAt: Date())
+        main.main = true
+        var done = AndyThread(id: "thr_done", title: "Runoff pages", preview: "Fixed.", updatedAt: Date(), parentThreadID: "thr_home")
+        done.job = "done"
+        var asks = AndyThread(id: "thr_asks", title: "Bank lending", preview: "", updatedAt: Date(), parentThreadID: "thr_home")
+        asks.job = "waiting"
+        store.threads = [main, done, asks]
+        let shelf = AndyThreadShelf.build(from: store)
+        XCTAssertEqual(shelf.ended.map(\.id), ["thr_done"])
+        XCTAssertEqual(shelf.linked.map(\.id), ["thr_asks"])
+        // A job that waits for its checks is not finished, and has no tick.
+        XCTAssertEqual(AndyThreadRow(thread: done, rests: "Waiting for the checks on PR #7").standing, .queued)
+    }
 }

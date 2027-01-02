@@ -27,6 +27,7 @@ enum AndyAppearance: String, CaseIterable, Identifiable {
 struct AndySettingsView: View {
     @EnvironmentObject private var store: AndyStore
     @EnvironmentObject private var reader: AndyReader
+    @ObservedObject private var push = AndyPush.shared
     @AppStorage("andy-look") private var appearance = AndyAppearance.defaultValue
     @AppStorage(AndyHue.key) private var tone = AndyHue.ice.rawValue
     @AppStorage("andy-voice") private var voice = "peter"
@@ -66,6 +67,18 @@ struct AndySettingsView: View {
                                 .accessibilityAddTraits(tone == item.rawValue ? .isSelected : [])
                                 .accessibilityIdentifier("andy-tone-\(item.rawValue)")
                             }
+                        }
+                    }
+                }
+                if store.capabilities.push {
+                    section("Notifications") {
+                        Toggle("When something needs you", isOn: Binding(get: { push.on }, set: { push.set($0) }))
+                            .tint(AndyTheme.toggle).font(.callout).accessibilityIdentifier("andy-notify")
+                        if push.on, push.refused {
+                            Button("Turned off in iPhone Settings. Open them") {
+                                if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+                            }
+                            .font(.footnote).foregroundStyle(AndyTheme.warning)
                         }
                     }
                 }

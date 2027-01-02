@@ -192,6 +192,19 @@ final class AndyAPIClient {
         try await send(makeRequest(path: "/app/v1/auth/revoke", method: "POST", idempotencyKey: UUID().uuidString))
     }
 
+    func registerPhone(token: String) async throws {
+        _ = try await send(makeRequest(path: "/app/v1/push/devices", method: "POST", body: ["token": .string(token)], idempotencyKey: UUID().uuidString))
+    }
+
+    func forgetPhone() async throws {
+        _ = try await send(makeRequest(path: "/app/v1/push/devices", method: "DELETE", idempotencyKey: UUID().uuidString))
+    }
+
+    /// The server keeps this card on the Lock Screen current until the work ends.
+    func keepCard(runID: String, token: String, kind: String) async throws {
+        _ = try await send(makeRequest(path: "/app/v1/push/cards/\(runID)", method: "PUT", body: ["token": .string(token), "kind": .string(kind)], idempotencyKey: UUID().uuidString))
+    }
+
     func threads(cursor: String? = nil, limit: Int = 30) async throws -> JSONValue {
         var query = ["archived": "false", "limit": String(limit)]
         if let cursor, !cursor.isEmpty { query["cursor"] = cursor }
@@ -560,7 +573,8 @@ enum AndyWire {
             goals: value["goals"].bool,
             fork: value["fork"].bool,
             threadOrder: value["threadOrder"].bool,
-            desk: value["desk"].bool
+            desk: value["desk"].bool,
+            push: value["push"].bool
         )
     }
 

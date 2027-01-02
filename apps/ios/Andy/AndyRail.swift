@@ -119,14 +119,17 @@ struct AndyRail: View {
     private func chip(_ item: AndyThread) -> some View {
         let on = item.id == (middle ?? current)
         let state = store.activeRun(in: item.id)?.status
+        // Everything that waits for an answer is listed in the main chat, so it carries the number.
+        let asking = item.main && !on ? store.deskNow.needs.count : 0
         return Button {
             AndyHaptics.light()
             opening?.cancel()
             store.openThread(item.id, fromRail: true)
         } label: {
             HStack(spacing: 7) {
-                Circle().fill(state == .waiting ? AndyTheme.warning : state != nil ? AndyTheme.accent : AndyTheme.border).frame(width: 7, height: 7)
+                Circle().fill(state == .waiting || asking > 0 ? AndyTheme.warning : state != nil ? AndyTheme.accent : AndyTheme.border).frame(width: 7, height: 7)
                 Text(item.title).lineLimit(1)
+                if asking > 0 { Text("\(asking)").fontWeight(.semibold).monospacedDigit().foregroundStyle(AndyTheme.warning).accessibilityLabel("\(asking) \(asking == 1 ? "needs" : "need") you") }
             }
             .font(.footnote.weight(.medium))
             .foregroundStyle(on ? AndyTheme.text : AndyTheme.muted)

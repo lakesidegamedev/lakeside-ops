@@ -102,6 +102,7 @@ targets:
             CFBundleURLSchemes: [andy]
         UIBackgroundModes: [audio]
         NSSupportsLiveActivities: true
+        NSSupportsLiveActivitiesFrequentUpdates: true
         NSMicrophoneUsageDescription: Talk with Andy out loud.
         NSSpeechRecognitionUsageDescription: Turn what you say into messages for Andy. This runs on your phone when it can; otherwise Apple processes the audio.
         NSCameraUsageDescription: Show Andy something with your camera.
@@ -109,7 +110,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(ANDY_BUNDLE_ID)"
-        MARKETING_VERSION: '4.3.3'
+        MARKETING_VERSION: '4.3.5'
         CURRENT_PROJECT_VERSION: '1'
         INFOPLIST_KEY_CFBundleDisplayName: Andy
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -126,7 +127,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(ANDY_BUNDLE_ID).widgets"
-        MARKETING_VERSION: '4.3.3'
+        MARKETING_VERSION: '4.3.5'
         CURRENT_PROJECT_VERSION: '1'
         INFOPLIST_KEY_CFBundleDisplayName: Andy
         SKIP_INSTALL: YES
