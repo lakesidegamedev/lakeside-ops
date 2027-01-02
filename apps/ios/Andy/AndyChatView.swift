@@ -30,60 +30,11 @@ struct AndyChatView: View {
         let drawn = messages.dropFirst(start).map(\.id)
         // Jobs report in the main chat, so a question there can have their lines under it and still be open.
         let asking = run == nil ? (thread.main ? AndyThreadReport.open(in: messages) : messages.last?.id) : nil
+        let lastID = messages.last?.id
+        let lastRole = messages.last?.role
         ScrollViewReader { proxy in
             ScrollView {
-                // Not a lazy stack. One of those guesses the height of what it has not drawn, and correcting the guess while
-                // the chat holds on to its end could go on for ever and freeze the app. Few enough are drawn to measure them all.
-                VStack(alignment: .leading, spacing: 20) {
-                    family
-                    if start > 0 {
-                        Button("Earlier messages") { showEarlier(messages.map(\.id), from: start, proxy: proxy) }
-                            .buttonStyle(AndyPill(solid: false))
-                            .frame(maxWidth: .infinity)
-                            .accessibilityIdentifier("andy-earlier")
-                    }
-                    // His steps sit between what was asked and what he is writing, and stay put until he is done.
-                    let rows = Array(messages.enumerated()).dropFirst(start)
-                    // A follow-up he starts by himself has no question, so it comes after everything said before it.
-                    let asked = messages.lastIndex { $0.role == .owner || (run != nil && $0.runID != run?.id && $0.status != .streaming) } ?? -1
-                    let before = Array(rows.prefix(while: { $0.offset <= asked }))
-                    let after = Array(rows.dropFirst(before.count))
-                    ForEach(before, id: \.element.id) { row($0.offset, $0.element, in: messages, idle: run == nil, asking: asking, watches: watches) }
-                    if let run, !AndyStepRow.rows(run.progress).isEmpty {
-                        AndyLiveSteps(steps: run.progress, hidden: store.hidesSteps(of: run), hide: run.status == .waiting ? nil : { [store] in store.hideSteps(of: run) })
-                            .id(run.id).transition(.opacity)
-                    }
-                    ForEach(after, id: \.element.id) { row($0.offset, $0.element, in: messages, idle: run == nil, asking: asking, watches: watches) }
-                    AndyWatches(thread: thread, shelf: watches[""], quiet: run != nil)
-                    if store.showsDesktop(in: thread.id) { AndyDesktopInline(threadID: thread.id).padding(.horizontal, -8) }
-                    if let run {
-                        if run.status != .waiting {
-                            AndyWorking(
-                                run: run,
-                                writing: messages.last.map { $0.role == .andy && $0.status == .streaming } ?? false,
-                                deciding: store.isDeciding(run),
-                                model: store.model(for: run),
-                                candidates: store.effortLevels.map(\.model),
-                                seen: pinned
-                            ).transition(.opacity)
-                        }
-                        if let approval = run.approval, approval.status == .pending {
-                            AndyApprovalCard(approval: approval).padding(.horizontal, -6)
-                        }
-                    }
-                    if let reason = failure(messages, run) { trouble(reason) }
-                    Color.clear.frame(height: 4).id("end")
-                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY.rounded() } action: {
-                            scroll.end = $0
-                            settle(proxy: proxy)
-                        }
-                }
-                .frame(maxWidth: 760, alignment: .leading)
-                .padding(.horizontal, 20)
-                .padding(.top, 8)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .coordinateSpace(.named(AndyPlaces.space))
-                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { store.places.height = $0 }
+                scrollContent(messages: messages, run: run, start: start, asking: asking, watches: watches, proxy: proxy)
             }
             .refreshable { await store.loadMessages(thread.id) }
             .modifier(AndyScrollWatch(
@@ -106,55 +57,21 @@ struct AndyChatView: View {
                 header.onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY.rounded() } action: { store.places.viewTop = $0 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 0) {
-                    // Either the way back down or what could come next, never both. The room is only taken while something is in it.
-                    // The arrow growing the bar pushes the end further away and its leaving brings the end closer, so neither undoes itself.
-                    HStack(spacing: 0) {
-                        ZStack {
-                            if !pinned {
-                                AndyLatestButton(liveStreaming: run != nil && messages.last?.status == .streaming) {
-                                    toLatest(proxy)
-                                }
-                                .modifier(AndyAboveBox())
-                                .transition(.andyPop)
-                            }
-                            AndyFollowUps(state: followUps, drafts: store.drafts, threadID: thread.id, atEnd: pinned) { [store] step in
-                                Task { await store.send(step) }
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        AndyReadStop()
-                    }
-                    AndyComposer(drafts: store.drafts, threadID: thread.id)
-                }
-                .padding(.top, 6)
-                .frame(maxWidth: 760)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .animation(AndyMotion.quick, value: pinned)
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY.rounded() } action: {
-                    scroll.box = $0
-                    settle(proxy: proxy)
-                }
+                bottomBar(messages: messages, run: run, proxy: proxy)
             }
             .onChange(of: tail(messages, run)) { _, _ in
                 if #unavailable(iOS 18.0) { proxy.scrollTo("end", anchor: .bottom) }
             }
             // New words do not redraw this view, so before iOS 18 they are watched for on their own.
-            .background {
-                if let last = messages.last, last.status == .streaming {
-                    AndyFollowWords(words: store.liveText(for: last)) {
-                        if #unavailable(iOS 18.0) { proxy.scrollTo("end", anchor: .bottom) }
-                    }
-                }
-            }
+            .background { liveWordsWatcher(messages: messages, proxy: proxy) }
             // The history arrived, or older messages were added above it.
             .onChange(of: drawn.first, initial: true) { old, first in
                 // Held by name, so a new message at the end never drops one from the top.
                 oldest = first
                 if old != first, pinned, !scroll.touching { jump(proxy) }
             }
-            .onChange(of: messages.last?.id) { old, _ in
-                guard old != nil, messages.last?.role == .owner else { return }
+            .onChange(of: lastID) { old, _ in
+                guard old != nil, lastRole == .owner else { return }
                 pinned = true
                 withAnimation(AndyMotion.settle) { proxy.scrollTo("end", anchor: .bottom) }
             }
@@ -171,6 +88,101 @@ struct AndyChatView: View {
                     .foregroundStyle(AndyTheme.text)
                     .presentationDetents([.medium])
                     .presentationDragIndicator(.visible)
+            }
+        }
+    }
+
+    private func scrollContent(messages: [AndyMessage], run: AndyRun?, start: Int, asking: String?, watches: [String: AndyWatch.Shelf], proxy: ScrollViewProxy) -> some View {
+        // Not a lazy stack. One of those guesses the height of what it has not drawn, and correcting the guess while
+        // the chat holds on to its end could go on for ever and freeze the app. Few enough are drawn to measure them all.
+        let rows = Array(messages.enumerated()).dropFirst(start)
+        // A follow-up he starts by himself has no question, so it comes after everything said before it.
+        let asked = messages.lastIndex { $0.role == .owner || (run != nil && $0.runID != run?.id && $0.status != .streaming) } ?? -1
+        let before = Array(rows.prefix(while: { $0.offset <= asked }))
+        let after = Array(rows.dropFirst(before.count))
+        return VStack(alignment: .leading, spacing: 20) {
+            family
+            if start > 0 {
+                Button("Earlier messages") { showEarlier(messages.map(\.id), from: start, proxy: proxy) }
+                    .buttonStyle(AndyPill(solid: false))
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("andy-earlier")
+            }
+            ForEach(before, id: \.element.id) { row($0.offset, $0.element, in: messages, idle: run == nil, asking: asking, watches: watches) }
+            if let run, !AndyStepRow.rows(run.progress).isEmpty {
+                AndyLiveSteps(steps: run.progress, hidden: store.hidesSteps(of: run), hide: run.status == .waiting ? nil : { [store] in store.hideSteps(of: run) })
+                    .id(run.id).transition(.opacity)
+            }
+            ForEach(after, id: \.element.id) { row($0.offset, $0.element, in: messages, idle: run == nil, asking: asking, watches: watches) }
+            AndyWatches(thread: thread, shelf: watches[""], quiet: run != nil)
+            if store.showsDesktop(in: thread.id) { AndyDesktopInline(threadID: thread.id).padding(.horizontal, -8) }
+            if let run {
+                if run.status != .waiting {
+                    AndyWorking(
+                        run: run,
+                        writing: messages.last.map { $0.role == .andy && $0.status == .streaming } ?? false,
+                        deciding: store.isDeciding(run),
+                        model: store.model(for: run),
+                        candidates: store.effortLevels.map(\.model),
+                        seen: pinned
+                    ).transition(.opacity)
+                }
+                if let approval = run.approval, approval.status == .pending {
+                    AndyApprovalCard(approval: approval).padding(.horizontal, -6)
+                }
+            }
+            if let reason = failure(messages, run) { trouble(reason) }
+            Color.clear.frame(height: 4).id("end")
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY.rounded() } action: {
+                    scroll.end = $0
+                    settle(proxy: proxy)
+                }
+        }
+        .frame(maxWidth: 760, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .coordinateSpace(.named(AndyPlaces.space))
+        .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { store.places.height = $0 }
+    }
+
+    private func bottomBar(messages: [AndyMessage], run: AndyRun?, proxy: ScrollViewProxy) -> some View {
+        VStack(spacing: 0) {
+            // Either the way back down or what could come next, never both. The room is only taken while something is in it.
+            // The arrow growing the bar pushes the end further away and its leaving brings the end closer, so neither undoes itself.
+            HStack(spacing: 0) {
+                ZStack {
+                    if !pinned {
+                        AndyLatestButton(liveStreaming: run != nil && messages.last?.status == .streaming) {
+                            toLatest(proxy)
+                        }
+                        .modifier(AndyAboveBox())
+                        .transition(.andyPop)
+                    }
+                    AndyFollowUps(state: followUps, drafts: store.drafts, threadID: thread.id, atEnd: pinned) { [store] step in
+                        Task { await store.send(step) }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                AndyReadStop()
+            }
+            AndyComposer(drafts: store.drafts, threadID: thread.id)
+        }
+        .padding(.top, 6)
+        .frame(maxWidth: 760)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .animation(AndyMotion.quick, value: pinned)
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY.rounded() } action: {
+            scroll.box = $0
+            settle(proxy: proxy)
+        }
+    }
+
+    @ViewBuilder
+    private func liveWordsWatcher(messages: [AndyMessage], proxy: ScrollViewProxy) -> some View {
+        if let last = messages.last, last.status == .streaming {
+            AndyFollowWords(words: store.liveText(for: last)) {
+                if #unavailable(iOS 18.0) { proxy.scrollTo("end", anchor: .bottom) }
             }
         }
     }
