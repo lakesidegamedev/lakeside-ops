@@ -338,6 +338,14 @@ export function openThread(id) {
   if (run && !run.local) follow(run);
 }
 export function startChat(words) { setDraft(null, words); goHome(true); }
+/** More to say about something that was decided. It goes to the job that came of it, or to the main chat. */
+export async function addNote(item) {
+  const id = item.jobThreadId ?? store.threads.find((t) => t.main)?.id, words = `About my answer to "${item.title}": `;
+  if (!id) return startChat(words);
+  await openThread(id);
+  setDraft(id, words);
+  shout("compose");
+}
 export function askAndy(words) {
   const open = current();
   if (!open || open.local || runOf(open.id)) return startChat(words);
@@ -719,7 +727,7 @@ export async function decide(approval, choice) {
 export const guest = () => Boolean(store.me) && !store.can.chat && Boolean(store.can.board);
 
 /** What waits for a decision here: the steps in chats, and whatever only the Workboard has. */
-export const waitingCount = () => new Set([...pendingApprovals().map((a) => a.id), ...(store.board?.decisions ?? []).filter((d) => d.canDecide).map((d) => d.id)]).size;
+export const waitingCount = () => quiet() ? 0 : new Set([...pendingApprovals().map((a) => a.id), ...(store.board?.decisions ?? []).filter((d) => d.canDecide).map((d) => d.id)]).size;
 export function takeBoard(value) {
   store.board = value;
   store.boardMissing = false;
@@ -758,15 +766,46 @@ export async function loadDesk() {
   if (!store.can.desk) return;
   try {
     const desk = await api("GET", "/desk");
-    desk.needs = desk.needs.filter((need) => !answered.has(need.id));
+    for (const list of ["needs", "ready"]) if (desk[list]) desk[list] = desk[list].filter((need) => !answered.has(need.id));
     if (JSON.stringify(desk) !== JSON.stringify(store.desk)) { store.desk = desk; tell("desk"); }
   } catch { /* The next look brings it. */ }
 }
 const answered = new Set();
+/** Every question that is open, whether it asks for the reader or only lies ready for them. */
+export const openNeeds = () => [...store.desk.needs, ...(store.desk.ready ?? [])];
+/** With Ultra on nothing may ask, ring or count. */
+export const quiet = () => store.desk.ultra?.on === true;
+const without = (id) => ({ ...store.desk, needs: store.desk.needs.filter((n) => n.id !== id), ready: store.desk.ready?.filter((n) => n.id !== id) });
+/** Yes to the questions that were on screen. One that came up since stays. */
+export async function yesToAll(needs) {
+  for (const need of needs) answered.add(need.id);
+  store.desk = { ...store.desk, needs: store.desk.needs.filter((n) => !answered.has(n.id)), ready: store.desk.ready?.filter((n) => !answered.has(n.id)) };
+  tell("desk");
+  try {
+    const { missed } = await api("POST", "/desk", { body: { yes: needs.map(({ id, asked }) => ({ id, asked: asked ?? "" })) } });
+    if (missed) fail({ message: `${missed} of them did not go through. ${missed === 1 ? "It is" : "They are"} still on the list.` });
+  } catch (error) { fail(error); }
+  for (const need of needs) answered.delete(need.id);
+  loadDesk();
+}
+/** Archives finished jobs. Their conversations can be brought back. */
+export async function archiveJobs(ids) {
+  store.desk = { ...store.desk, over: (store.desk.over ?? []).filter((job) => !ids.includes(job.threadId)) };
+  for (const item of store.threads) if (ids.includes(item.id)) item.archived = true;
+  tell("desk");
+  tell("threads");
+  try { await api("POST", "/desk", { body: { archive: ids } }); } catch (error) { fail(error); refresh(); }
+  loadDesk();
+}
+/** Opens a finished job to say what is not right about it. */
+export async function tellAbout(job) {
+  await openThread(job.threadId);
+  shout("compose");
+}
 /** Answers a question from another thread without leaving this one. */
 export async function answerThere(need, words) {
   answered.add(need.id);
-  store.desk = { ...store.desk, needs: store.desk.needs.filter((n) => n.id !== need.id) };
+  store.desk = without(need.id);
   tell("desk");
   try {
     if (!thread(need.threadId)) putThread(await api("GET", "/threads/" + need.threadId));
@@ -782,22 +821,28 @@ export async function answerCard(message, threadId, words) {
   answeredCards.add(message.id);
   // If it did not arrive, the card still stands and can be used again.
   setTimeout(() => answeredCards.delete(message.id), 20_000);
-  await answerThere(store.desk.needs.find((n) => n.kind !== "approval" && n.threadId === threadId) ?? { id: threadId, threadId }, words);
+  await answerThere(openNeeds().find((n) => n.kind !== "approval" && n.threadId === threadId) ?? { id: threadId, threadId }, words);
 }
 /** Takes a question off the list without an answer. It stays in its own conversation. */
 export async function closeNeed(need) {
-  store.desk = { ...store.desk, needs: store.desk.needs.filter((n) => n.id !== need.id) };
+  store.desk = without(need.id);
   tell("desk");
   try { await api("POST", "/desk", { body: { close: need.threadId, asked: need.asked } }); } catch (error) { fail(error); }
   loadDesk();
 }
-/** Lets him work through the night, or stops it. */
-export async function setNight(on) {
-  store.desk = { ...store.desk, night: { ...store.desk.night, on } };
+async function setMode(mode, on) {
+  store.desk = { ...store.desk, [mode]: { ...store.desk[mode], on } };
+  // What asked until now lies ready the moment Ultra is on, and asks again once it is off.
+  if (mode === "ultra") store.desk = { ...store.desk, needs: on ? [] : openNeeds(), ready: on ? openNeeds() : [] };
+  tell("board");
   tell("desk");
-  try { await api("POST", "/desk", { body: { night: on } }); } catch (error) { fail(error); }
+  try { await api("POST", "/desk", { body: { [mode]: on } }); } catch (error) { fail(error); }
   loadDesk();
 }
+/** Lets him work through the night, or stops it. */
+export const setNight = (on) => setMode("night", on);
+/** Lets him go ahead with everything the owner asked for, or has him ask again. */
+export const setUltra = (on) => setMode("ultra", on);
 /** Opens the place where something was asked, ready for a question about it. */
 export function askAbout(need) {
   const open = need.threadId !== STUDIO && thread(need.threadId);

@@ -413,7 +413,7 @@ struct AndyWidgetCard: View, Equatable {
     @ViewBuilder private var age: some View {
         if let at = widget.updatedAt {
             TimelineView(.everyMinute) { context in
-                Text(AndyFormat.relative(at, now: context.date)).font(.caption2).foregroundStyle(AndyTheme.muted).monospacedDigit()
+                Text(AndyFormat.stamp(at, now: context.date)).font(.caption2).foregroundStyle(AndyTheme.muted).monospacedDigit()
             }
         }
     }

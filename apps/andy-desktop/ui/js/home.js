@@ -8,8 +8,8 @@ import { Light } from "./light.js";
 import { arrive, fadeIn, swap } from "./motion.js";
 import { elapsed, pill, stateRing, ticker } from "./parts.js";
 import { alertsSheet, reviewSheet } from "./sheets.js";
-import { moving, on, openThread, pendingApprovals, store, STUDIO, thread } from "./store.js";
-import { ago, doing, headline, storm } from "./text.js";
+import { moving, on, openThread, pendingApprovals, quiet, store, STUDIO, thread } from "./store.js";
+import { stamp, doing, headline, storm } from "./text.js";
 
 export function openRun(run) { if (thread(run.threadId) && run.threadId !== STUDIO) openThread(run.threadId); else reviewSheet(run.id); }
 
@@ -30,7 +30,7 @@ export function home() {
   const line = ({ ring, title, detail, trail, act }) => h("div.card.home-row", { role: "button", tabindex: "0", onclick: act, onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) act(); } }, ring, h("div.grow", null, h("b.clip", null, title), h("small.muted.clip", null, detail)), trail);
 
   function draw() {
-    const going = moving(), waiting = pendingApprovals(), alerts = store.alerts;
+    const going = moving(), waiting = quiet() ? [] : pendingApprovals(), alerts = store.alerts;
     const [one, two] = headline({ moving: going.length, waiting: waiting.length, alerts: alerts.length });
     swap(first, one);
     swap(second, two);
@@ -44,12 +44,12 @@ export function home() {
     }
     if (alerts.length) shown.push(row("alerts", alerts.map((a) => a.id).join(), () => h("button.card.home-row.thin", { onclick: alertsSheet }, h("span", { "data-severity": alerts[0].severity }, icon("warning", 17)), h("span.grow.clip", null, alerts.length > 1 ? `${alerts.length} alerts` : alerts[0].title), icon("chevron-right", 14))));
     const last = store.threads.find((t) => !t.archived);
-    if (!shown.length && last) shown.push(row("last", last.id + last.title + last.preview, () => line({ ring: null, title: last.title || "New conversation", detail: last.preview, trail: h("small.muted", null, ticker(() => ago(last.updatedAt))), act: () => openThread(last.id) })));
+    if (!shown.length && last) shown.push(row("last", last.id + last.title + last.preview, () => line({ ring: null, title: last.title || "New conversation", detail: last.preview, trail: h("small.muted", null, ticker(() => stamp(last.updatedAt))), act: () => openThread(last.id) })));
     arrange(rows, shown);
     if (start) { shown.forEach((n, i) => arrive(n, i)); start = false; }
     for (const [id, known] of kept) if (!shown.includes(known.node)) kept.delete(id);
   }
-  const offs = [on("runs", draw), on("threads", draw), on("alerts", draw)];
+  const offs = [on("desk", draw), on("runs", draw), on("threads", draw), on("alerts", draw)];
   draw();
   composer.focus();
   return { node, orb, end() { offs.forEach((off) => off()); composer.end(); orb.end(); } };

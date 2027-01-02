@@ -66,7 +66,7 @@ struct AndyApprovalCard: View {
             HStack(spacing: 20) {
                 Button(details ? "Hide details" : "Details") { withAnimation(AndyMotion.quick) { details.toggle() } }
                     .accessibilityIdentifier("andy-approval-details")
-                Button("Ask about it") { store.askAndy(inMain: true, prompt: "About the approval \"\(smart.headline)\": ") }
+                Button(approval.question ? "Answer in your own words" : "Ask about it") { store.askAndy(inMain: true, prompt: "About the approval \"\(smart.headline)\": ") }
                     .accessibilityIdentifier("andy-approval-ask")
             }
             .font(.footnote.weight(.medium))

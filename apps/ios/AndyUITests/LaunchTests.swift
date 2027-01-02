@@ -369,11 +369,17 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons["andy-desk-job-thr_turn"].exists)
         XCTAssertTrue(app.buttons["andy-desk-ask-thr_pages"].exists)
         attach("desk-open", app: app)
+        app.buttons["andy-desk-archive-thr_ring"].tap()
+        XCTAssertTrue(app.buttons["andy-desk-archive-thr_ring"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["andy-desk-tell-thr_deploy"].exists)
         let night = app.switches["andy-desk-night"]
         XCTAssertTrue(night.exists)
         night.switches.firstMatch.tap()
         let on = expectation(for: NSPredicate(format: "value == %@", "1"), evaluatedWith: night)
         wait(for: [on], timeout: 5)
+        let ultra = app.switches["andy-desk-ultra"]
+        ultra.switches.firstMatch.tap()
+        wait(for: [expectation(for: NSPredicate(format: "value == %@", "1"), evaluatedWith: ultra)], timeout: 5)
         attach("desk-night", app: app)
         app.buttons["andy-desk-close-thr_pages"].tap()
         XCTAssertTrue(app.buttons["andy-desk-ask-thr_pages"].waitForNonExistence(timeout: 5))

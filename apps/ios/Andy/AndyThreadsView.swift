@@ -55,7 +55,7 @@ struct AndyThreadShelf: Equatable {
             shelf.needs = desk.needs.count
             shelf.working = desk.working.filter { $0.state == .working }.count
             shelf.resting = desk.working.count - shelf.working
-            for job in desk.working where job.state == .resting { rests[job.threadID] = job.line }
+            for job in desk.working where job.state == .resting { rests[job.threadID] = job.rests }
         }
         var active: [String: AndyRun] = [:]
         for run in store.runs where run.status.isActive && active[run.threadID] == nil { active[run.threadID] = run }
@@ -66,7 +66,7 @@ struct AndyThreadShelf: Equatable {
             if thread.main {
                 if shelf.main == nil { shelf.main = row }
             } else if let mainID, thread.parentThreadID == mainID, !store.pins.contains(thread.id) {
-                row.ago = AndyFormat.relative(thread.updatedAt)
+                row.ago = AndyFormat.stamp(thread.updatedAt)
                 row.rests = run == nil ? rests[thread.id] : nil
                 row.closes = run == nil && row.rests == nil && store.unfinished(in: thread.id) == nil
                 // A problem or a question is not finished, however long ago it stopped.
@@ -76,7 +76,7 @@ struct AndyThreadShelf: Equatable {
                 shelf.live.append(row)
             } else {
                 row.parent = store.parentThread(of: thread).flatMap { $0.main ? nil : $0.title }
-                row.ago = AndyFormat.relative(thread.updatedAt)
+                row.ago = AndyFormat.stamp(thread.updatedAt)
                 row.pinned = store.pins.contains(thread.id)
                 shelf.earlier.append(row)
             }
@@ -451,6 +451,25 @@ private struct AndyChatsPage: View, Equatable {
 
     /// The finished ones in one line. They put themselves away later.
     private var endedLine: some View {
+        HStack(spacing: 0) {
+            endedFold
+            Button("Archive all") {
+                AndyHaptics.light()
+                let ids = shelf.ended.map(\.id)
+                Task { [store] in await store.archiveJobs(ids) }
+            }
+            .font(.footnote.weight(.medium)).foregroundStyle(AndyTheme.accent)
+            .frame(minHeight: 44).contentShape(Rectangle())
+            .buttonStyle(AndyPress())
+            .accessibilityIdentifier("andy-archive-finished")
+        }
+        .padding(.leading, 18)
+        .overlay(alignment: .leading) { Rectangle().fill(AndyTheme.hairline).frame(width: 1.4) }
+        .padding(.leading, 32)
+        .padding(.trailing, 14)
+    }
+
+    private var endedFold: some View {
         Button {
             AndyHaptics.light()
             withAnimation(AndyMotion.settle) { showsEnded.toggle() }
@@ -467,10 +486,6 @@ private struct AndyChatsPage: View, Equatable {
             .contentShape(Rectangle())
         }
         .buttonStyle(AndyPress())
-        .padding(.leading, 18)
-        .overlay(alignment: .leading) { Rectangle().fill(AndyTheme.hairline).frame(width: 1.4) }
-        .padding(.leading, 32)
-        .padding(.trailing, 14)
         .accessibilityValue(showsEnded ? "Shown" : "Hidden")
         .accessibilityIdentifier("andy-finished")
     }

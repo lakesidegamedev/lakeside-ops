@@ -278,6 +278,9 @@ struct AndyThreadReportCard: View {
                     if !line.isEmpty { Text(line).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(pending == nil ? 2 : 1).multilineTextAlignment(.leading) }
                 }
                 Spacer(minLength: 6)
+                if let at = store.threads.first(where: { $0.id == report.thread })?.updatedAt {
+                    Text(AndyFormat.stamp(at)).font(.caption).foregroundStyle(AndyTheme.muted).fixedSize()
+                }
                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(AndyTheme.muted)
             }
             .padding(.vertical, 4)

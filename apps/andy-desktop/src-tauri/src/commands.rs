@@ -11,7 +11,7 @@ use tauri_plugin_opener::OpenerExt;
 type Handler = dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync;
 
 /// Choices the page may keep between visits. Never keys, never addresses.
-const KEPT: &[&str] = &["look", "tone", "voice", "speed", "modelUse", "cache", "sidebar", "pane", "zoom", "previewUrl", "sentNotes", "putAway", "speakReplies", "sounds"];
+const KEPT: &[&str] = &["look", "tone", "voice", "speed", "modelUse", "cache", "sidebar", "pane", "zoom", "previewUrl", "sentNotes", "putAway", "speakReplies", "sounds", "glow"];
 
 #[tauri::command]
 fn boot(state: State<'_, App>) -> Value {

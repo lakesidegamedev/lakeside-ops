@@ -2197,6 +2197,16 @@ final class AndyStore: ObservableObject {
     }
 
     /// Something from anywhere in the studio is asked in the main chat, not in the middle of whatever happens to be open.
+    /// More to say about something that was decided. It goes to the job that came of it, or to the main chat.
+    func addNote(to item: AndyBoard.Decision) {
+        let words = "About my answer to \"\(item.approval.smart.headline)\": "
+        guard let job = item.job else { return askAndy(inMain: true, prompt: words) }
+        panel = nil
+        if drafts[job].isEmpty { drafts[job] = words }
+        openThread(job)
+        focusComposerToken += 1
+    }
+
     func askAndy(inMain: Bool = false, prompt: String) {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -2329,9 +2339,12 @@ final class AndyStore: ObservableObject {
         let waiting = Set(needs.map(\.id))
         now.needs.removeAll { $0.approval && !waiting.contains($0.id) }
         let listed = Set(now.needs.map(\.id))
-        now.needs.insert(contentsOf: needs.filter { !listed.contains($0.id) }.map { approval in
-            AndyDesk.Need(id: approval.id, threadID: approval.threadID, title: threads.first { $0.id == approval.threadID }?.title ?? approval.smart.kindLabel, text: approval.smart.headline, approval: true)
-        }, at: 0)
+        now.ready.removeAll { $0.approval && !waiting.contains($0.id) }
+        let found = needs.filter { !listed.contains($0.id) && !now.ready.map(\.id).contains($0.id) }.map { approval in
+            AndyDesk.Need(id: approval.id, threadID: approval.threadID, title: threads.first { $0.id == approval.threadID }?.title ?? approval.smart.kindLabel, text: approval.smart.headline, approval: true, at: approval.createdAt)
+        }
+        // With Ultra on nothing asks, so these lie ready like the rest.
+        if now.ultra == true { now.ready = now.needs + found + now.ready; now.needs = [] } else { now.needs.insert(contentsOf: found, at: 0) }
         return now
     }
 
@@ -2339,6 +2352,7 @@ final class AndyStore: ObservableObject {
         guard connected, !fixtureMode, capabilities.desk, let client, let value = try? await client.desk() else { return }
         var next = AndyDesk(value)
         next.needs.removeAll { answered.contains($0.id) }
+        next.ready.removeAll { answered.contains($0.id) }
         if connected, next != desk { desk = next }
     }
 
@@ -2346,6 +2360,7 @@ final class AndyStore: ObservableObject {
     func answer(_ need: AndyDesk.Need, with words: String) async {
         answered.insert(need.id)
         desk.needs.removeAll { $0.id == need.id }
+        desk.ready.removeAll { $0.id == need.id }
         guard !fixtureMode else { return }
         await sendLive(words, to: need.threadID)
         // By now his own list knows. If the answer did not arrive, the question comes back.
@@ -2362,7 +2377,7 @@ final class AndyStore: ObservableObject {
         guard !answeredCards.contains(message.id) else { return }
         answeredCards.insert(message.id)
         showToast("Sent to that thread")
-        if let need = desk.needs.first(where: { !$0.approval && $0.threadID == thread }) {
+        if let need = (desk.needs + desk.ready).first(where: { !$0.approval && $0.threadID == thread }) {
             await answer(need, with: words)
         } else if !fixtureMode {
             await sendLive(words, to: thread)
@@ -2394,8 +2409,36 @@ final class AndyStore: ObservableObject {
     /// Takes a question off the list without an answer. It stays in its own conversation.
     func close(_ need: AndyDesk.Need) async {
         desk.needs.removeAll { $0.id == need.id }
+        desk.ready.removeAll { $0.id == need.id }
         guard !fixtureMode, let client else { return }
         do { try await client.changeDesk(["close": .string(need.threadID), "asked": .string(need.asked)]) } catch { showToast("That did not reach Andy") }
+        await refreshDesk()
+    }
+
+    /// Yes to the questions that were on screen. One that came up since stays.
+    func yesToAll(_ list: [AndyDesk.Need]) async {
+        let ids = Set(list.map(\.id))
+        answered.formUnion(ids)
+        desk.needs.removeAll { ids.contains($0.id) }
+        desk.ready.removeAll { ids.contains($0.id) }
+        guard !fixtureMode, let client else { return }
+        do {
+            try await client.changeDesk(["yes": .array(list.map { .object(["id": .string($0.id), "asked": .string($0.asked)]) })])
+            AndyHaptics.success()
+        } catch { showToast("That did not reach Andy") }
+        answered.subtract(ids)
+        await refreshDesk()
+    }
+
+    /// Archives finished jobs. They can be brought back.
+    func archiveJobs(_ ids: [String]) async {
+        desk.finished.removeAll { ids.contains($0.threadID) }
+        for index in threads.indices where ids.contains(threads[index].id) { threads[index].archived = true }
+        guard !fixtureMode, let client else { return }
+        do { try await client.changeDesk(["archive": .array(ids.map { .string($0) })]) } catch {
+            showToast("That did not reach Andy")
+            for index in threads.indices where ids.contains(threads[index].id) { threads[index].archived = false }
+        }
         await refreshDesk()
     }
 
@@ -2404,6 +2447,14 @@ final class AndyStore: ObservableObject {
         desk.night = on
         guard !fixtureMode, let client else { return }
         do { try await client.changeDesk(["night": .bool(on)]) } catch { showToast("That did not reach Andy") }
+        await refreshDesk()
+    }
+
+    /// Lets him go ahead with everything the owner asked for, or has him ask again.
+    func setUltra(_ on: Bool) async {
+        desk.ultra = on
+        guard !fixtureMode, let client else { return }
+        do { try await client.changeDesk(["ultra": .bool(on)]) } catch { showToast("That did not reach Andy") }
         await refreshDesk()
     }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { answersFor, askerOf, chosenOf, closed, deskWords, doing, figure, headline, inline, parse, plain, Reader, reportIn, stepParts, stepRows, yesNo } from "../../ui/js/text.js";
+import { answersFor, askerOf, chosenOf, closed, deskWords, stamp, doing, figure, headline, inline, parse, plain, Reader, reportIn, stepParts, stepRows, yesNo } from "../../ui/js/text.js";
 import { brand, counted, favourites, modelName } from "../../ui/js/models.js";
 
 const types = (source, streaming) => parse(source, streaming).map((b) => b.type);
@@ -115,6 +115,10 @@ test("the desk is one sentence with the most pressing part first", () => {
   assert.equal(deskWords({ needs: 2, working: 0, finished: 0, since }, at)[0], "Two things need you");
   assert.deepEqual(deskWords({ needs: 0, working: 0, finished: 0, since: null }, at), ["Nothing needs you", ""]);
   assert.deepEqual(deskWords({ needs: 1, working: 0, finished: 0, since: null, night: true }, at), ["One thing needs you", ", night shift on"]);
+  assert.deepEqual(deskWords({ needs: 0, working: 0, finished: 0, since: null, ultra: true }, at), ["Nothing needs you", ", ultra on"]);
+  assert.deepEqual(deskWords({ needs: 0, ready: 2, working: 1, finished: 0, since: null, ultra: true }, at), ["One is working", ", two ready when you want them, ultra on"]);
+  const on = (...day) => stamp(new Date(...day), at).replaceAll("\u202f", " ");
+  assert.deepEqual([on(2027, 0, 1, 19, 12), on(2026, 11, 31, 21, 40), on(2027, 0, 2, 1, 5), on(2026, 11, 28, 16, 5), on(2026, 10, 3, 9, 0)], ["7:12 PM", "Yesterday 9:40 PM", "Tomorrow 1:05 AM", "Mon 4:05 PM", "Nov 3, 2026, 9:00 AM"]);
 });
 
 test("a side thread says why, and whether he starts it himself", () => {

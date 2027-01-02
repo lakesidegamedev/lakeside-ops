@@ -12,7 +12,7 @@ struct AndyAlertCard: View {
                 Text(alert.kindTitle).font(.footnote.weight(.medium))
                 if let target = alert.targetLabel, !target.isEmpty { Text(target).font(.footnote).lineLimit(1) }
                 Spacer(minLength: 6)
-                Text(AndyFormat.relative(alert.updatedAt)).font(.caption)
+                Text(AndyFormat.stamp(alert.updatedAt)).font(.caption)
             }
             .foregroundStyle(AndyTheme.muted)
             VStack(alignment: .leading, spacing: 5) {

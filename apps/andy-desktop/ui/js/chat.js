@@ -9,7 +9,7 @@ import { Reply } from "./reply.js";
 import { StepList, Working } from "./steps.js";
 import { speak } from "./voice.js";
 import { answerCard, children, draft, fork, isActive, readOnly, messagesOf, on, openThread, isAway, runBy, runOf, send, store, thread } from "./store.js";
-import { askerOf, minutes, parse, reportIn, stepRows, webLink } from "./text.js";
+import { askerOf, minutes, parse, reportIn, stamp, stepRows, webLink } from "./text.js";
 import { Desk } from "./desk.js";
 import { watchLines } from "./threads.js";
 
@@ -17,8 +17,8 @@ const NEAR = 1400;
 
 function timeMark(message, before) {
   const at = new Date(message.createdAt), now = new Date(), today = at.toDateString() === now.toDateString();
-  if (before ? at - new Date(before.createdAt) <= 45 * 60_000 : today) return null;
-  return h("div.time.tiny.muted", null, today ? at.toLocaleTimeString([], { timeStyle: "short" }) : at.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }));
+  if (before && at - new Date(before.createdAt) <= 5 * 60_000) return null;
+  return h("div.time.tiny.muted", null, today ? "Today " + stamp(at) : stamp(at));
 }
 
 const isPhoto = (line) => line.startsWith("![") && line.includes("](https://");
@@ -81,7 +81,7 @@ class Row {
   actions(message, latest) {
     const button = plainIcon("copy", "Copy", () => copy(message.text, button));
     const local = thread(store.selected)?.local;
-    return h("div.actions", null, button, store.can.speech && !local && speak(message), latest && !local && store.can.fork && plainIcon("branch", "Branch from here", () => branch()));
+    return h("div.actions", null, button, store.can.speech && !local && speak(message), latest && !local && store.can.fork && plainIcon("branch", "Branch from here", () => branch()), h("span.tiny.muted.said-at", null, stamp(message.createdAt)));
   }
   /** Far off screen a row keeps its height and gives back everything inside it. */
   empty() {

@@ -14,12 +14,12 @@ import { modelSheet } from "./picker.js";
 import { palette } from "./palette.js";
 import { canShare, faces, peopleSheet, roleName } from "./people.js";
 import { renameSheet } from "./rename.js";
-import { applyLook, applyZoom, connectScreen, localToolsSheet, settingsSheet } from "./sheets.js";
+import { applyGlow, applyLook, applyZoom, connectScreen, localToolsSheet, settingsSheet } from "./sheets.js";
 import { rail } from "./rail.js";
 import { sidebar } from "./side.js";
 import { talk } from "./talk.js";
 import { startReading } from "./voice.js";
-import { archive, begin, canNudge, command, fork, goHome, goTo, guestIn, load, moving, on, openThread, onPlan, refresh, runOf, setLocal, shout, startChat, stop, store, tell, thread, toast, waitingCount, waitingWords, watchShared } from "./store.js";
+import { archive, begin, canNudge, command, fork, goHome, goTo, guestIn, load, moving, on, openThread, onPlan, quiet, refresh, runOf, setLocal, shout, startChat, stop, store, tell, thread, toast, waitingCount, waitingWords, watchShared } from "./store.js";
 import { doing, storm } from "./text.js";
 import { dashboard } from "./widgets.js";
 import { workPane } from "./work.js";
@@ -69,7 +69,7 @@ function plate() {
   if (share && shareButton.dataset.who !== who) { shareButton.dataset.who = who; shareButton.replaceChildren(...[faces(item.id), icon("user-plus", 16), !who && "Share"].filter(Boolean)); }
   if (!item) { orb.set({ alive: false, working: false }); return; }
   say(title, item.title || "New conversation");
-  swap(status, run ? (run.status === "waiting" ? waitingWords() : doing(run)) : item.local ? `${localName(item.local)}, ${onPlan(item.local) ? "on your own plan" : "on this computer"}` : guestIn(item) ? `${item.from ? `Shared by ${item.from}, ` : ""}${roleName(item.yourRole).toLowerCase()}` : item.main && store.desk.working.length ? `${store.desk.working.length} working` : item.model ? modelName(item.model) : "Ready");
+  swap(status, run ? (run.status === "waiting" ? waitingWords() : doing(run)) : item.local ? `${localName(item.local)}, ${onPlan(item.local) ? "on your own plan" : "on this computer"}` : guestIn(item) ? `${item.from ? `Shared by ${item.from}, ` : ""}${roleName(item.yourRole).toLowerCase()}` : item.main && store.desk.working.some((w) => w.state !== "resting") ? `${store.desk.working.filter((w) => w.state !== "resting").length} working` : item.model ? modelName(item.model) : "Ready");
   status.classList.toggle("on", Boolean(run) && run.status !== "waiting");
   orb.set({ storm: storm(run), energy: run ? (run.status === "waiting" ? 0.35 : 0.85) : 0.05, warm: run?.status === "waiting" ? 1 : 0, alive: true, working: Boolean(run) && run.status !== "waiting" });
 }
@@ -111,11 +111,13 @@ on("runs", attention);
 on("board", attention);
 on("threads", plate);
 on("desk", plate);
+on("desk", applyGlow);
 on("page", show);
 on("toast", showToast);
 const inView = (id) => document.hasFocus() && store.page === "chat" && store.selected === id;
-on("needs-you", ({ title, body }) => { chime("needs"); call("notify", { title, body }).catch(() => {}); });
+on("needs-you", ({ title, body }) => { if (quiet()) return; chime("needs"); call("notify", { title, body }).catch(() => {}); });
 on("finished", ({ title, body, threadId, outcome }) => {
+  if (outcome === "needs" && quiet()) return;
   // An answer or a question arriving right in front of you needs no bell. Trouble does.
   if (outcome === "failed" || !inView(threadId)) chime(outcome);
   call("notify", { title: outcome === "needs" ? `${title} needs you` : title, body }).catch(() => {});

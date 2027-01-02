@@ -9,8 +9,8 @@ import { activitySheet, settingsSheet } from "./sheets.js";
 import { renameSheet } from "./rename.js";
 import { linkedSheet } from "./chat.js";
 import { canShare, peopleSheet } from "./people.js";
-import { archive, canNudge, children, command, fork, goHome, goTo, guest, guestIn, isActive, on, openThread, pin, pins, runOf, store, thread, unfinished, waitingCount, waitingWords } from "./store.js";
-import { ago, doing, storm } from "./text.js";
+import { archive, canNudge, children, command, fork, goHome, goTo, guest, guestIn, isActive, on, openThread, pin, pins, archiveJobs, runOf, store, thread, unfinished, waitingCount, waitingWords } from "./store.js";
+import { stamp, doing, storm } from "./text.js";
 import { modelMark } from "./parts.js";
 
 function pinChoices(item) {
@@ -47,6 +47,8 @@ export function sidebar(openPalette) {
   const more = h("button.link.foot.muted.side-more", { onclick: () => { every = !every; draw(); } });
   // Finished jobs are one line until it is opened. They put themselves away later.
   const ended = h("button.link.foot.muted.side-more", { "data-go": "Finished", onclick: () => { past = !past; draw(); } });
+  // Nobody has to open them to be rid of them.
+  const away = h("button.link.foot.side-away", { onclick: () => archiveJobs((store.desk.over ?? []).map((job) => job.threadId)) }, "Archive all"), pastLine = h("div.side-past", null, ended, away);
   const fold = h("button.bare.side-fold", { onclick: (event) => { event.stopPropagation(); folded = !folded; localStorage.setItem("andy-jobs-folded", folded ? "1" : "0"); draw(); } }, icon("chevron-down", 14, 2.2));
   const jump = (name, title, act, extra) => h("button.side-row", { onclick: act, "data-go": title }, icon(name, 17), h("span.grow", null, title), extra);
   const node = h("aside.side", null,
@@ -76,14 +78,14 @@ export function sidebar(openPalette) {
       known.sign.title = item.from ? `Shared by ${item.from}` : item.shared ? "Shared" : "";
       known.sign.hidden = !run && !item.local && !item.shared && !MARKS[item.job];
       known.sign.dataset.job = item.job ?? "";
-      known.when.replaceChildren(run ? elapsed(run.startedAt) : ticker(() => ago(known.at)));
+      known.when.replaceChildren(run ? elapsed(run.startedAt) : ticker(() => stamp(known.at)));
       known.node.classList.toggle("live", Boolean(run));
       known.node.classList.toggle("needs", waiting);
     }
-    if (!run) say(known.when.firstChild, ago(known.at));
+    if (!run) say(known.when.firstChild, stamp(known.at));
     say(known.title, item.title || "New conversation");
-    const rests = !run && store.desk.working.find((w) => w.threadId === item.id && w.state === "resting")?.line;
-    if (run) swap(known.under, waiting ? waitingWords() : doing(run)); else say(known.under, rests || item.preview || "");
+    const rests = !run && store.desk.working.find((w) => w.threadId === item.id && w.state === "resting");
+    if (run) swap(known.under, waiting ? waitingWords() : doing(run)); else say(known.under, (rests && (rests.nextAt ? `${rests.waits || "Nothing for you to do"}, next look ${stamp(rests.nextAt)}` : rests.line)) || item.preview || "");
     known.under.hidden = !run && !item.preview;
     known.node.setAttribute("aria-current", String(store.selected === item.id));
     return known.node;
@@ -113,11 +115,12 @@ export function sidebar(openPalette) {
     const some = every || open.length <= FEW + 1 ? open : open.slice(0, FEW);
     say(more, every ? "Show fewer" : `${open.length - FEW} more`);
     say(ended, past ? "Hide finished" : `${over.length} finished`);
+    away.hidden = !(store.desk.over ?? []).length;
     fold.hidden = !kids.length;
     fold.setAttribute("aria-label", folded ? "Show the jobs" : "Hide the jobs");
     fold.setAttribute("aria-expanded", String(!folded));
     if (fold.parentNode !== top) top.append(fold);
-    arrange(mine, [top, ...(folded ? [] : [...some.map(linked), open.length > FEW + 1 && more, over.length && ended, ...(past ? over.map(linked) : [])])].filter(Boolean));
+    arrange(mine, [top, ...(folded ? [] : [...some.map(linked), open.length > FEW + 1 && more, over.length && pastLine, ...(past ? over.map(linked) : [])])].filter(Boolean));
   }
   let drawn = false, held = null;
   // A pinned row can be dragged to another place among the pinned ones.

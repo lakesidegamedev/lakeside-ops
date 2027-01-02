@@ -47,7 +47,7 @@ struct AndySearchResults: View {
                     Text(hit.messageID == nil ? marked(hit.threadTitle) : AttributedString(hit.threadTitle.isEmpty ? "Conversation" : hit.threadTitle))
                         .font(.callout.weight(.medium)).lineLimit(1)
                     Spacer(minLength: 8)
-                    Text(AndyFormat.relative(hit.at)).font(.caption).foregroundStyle(AndyTheme.muted)
+                    Text(AndyFormat.stamp(hit.at)).font(.caption).foregroundStyle(AndyTheme.muted)
                 }
                 if !hit.excerpt.isEmpty {
                     (Text(hit.messageID != nil && hit.role == .owner ? "You: " : "") + Text(marked(hit.excerpt)))

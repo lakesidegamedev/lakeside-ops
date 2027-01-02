@@ -768,6 +768,7 @@ struct AndyMessageRow: View, Equatable {
                 action(copied ? "checkmark" : "doc.on.doc", "Copy", "andy-copy-msg") { copy() }
                 AndyReadButton(message: message)
                 action("arrow.triangle.branch", "Branch from here", "andy-branch-msg") { branch() }
+                Text(AndyFormat.stamp(message.at)).font(.caption2).foregroundStyle(AndyTheme.muted).padding(.leading, 5).accessibilityIdentifier("andy-said-at")
             }
             if let maker {
                 Spacer(minLength: 8)
@@ -821,13 +822,12 @@ struct AndyTimeMark: View {
     }
 
     private var label: String {
-        if Calendar.current.isDateInToday(date) { return date.formatted(date: .omitted, time: .shortened) }
-        return date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute())
+        (Calendar.current.isDateInToday(date) ? "Today " : "") + AndyFormat.stamp(date)
     }
 
     static func shows(_ message: AndyMessage, after previous: AndyMessage?) -> Bool {
-        guard let previous else { return !Calendar.current.isDateInToday(message.at) }
-        return message.at.timeIntervalSince(previous.at) > 45 * 60
+        guard let previous else { return true }
+        return message.at.timeIntervalSince(previous.at) > 5 * 60
     }
 }
 

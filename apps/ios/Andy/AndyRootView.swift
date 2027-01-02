@@ -27,6 +27,7 @@ struct AndyRootView: View {
                 AndyConnectView()
             }
         }
+        .overlay { AndyUltraGlow(on: store.connected && store.desk.ultra == true).equatable() }
         .foregroundStyle(AndyTheme.text)
         .tint(AndyTheme.accent)
         .environmentObject(voice)
@@ -229,5 +230,47 @@ struct AndyRootView: View {
                 store.openThread(id, reaching: messageID)
             }
         }
+    }
+}
+
+/// How much of the glow is wanted while Ultra is on.
+enum AndyGlow: String, CaseIterable, Identifiable {
+    case off, soft, strong
+
+    static let key = "andy-ultra-glow"
+    var id: String { rawValue }
+    var title: String { self == .off ? "Off" : self == .soft ? "Soft" : "Strong" }
+    var strength: Double { self == .off ? 0 : self == .soft ? 0.5 : 1 }
+}
+
+/// Purple along the edges while Ultra is on. Plain gradients that stand still, so they cost nothing while it stays.
+private struct AndyUltraGlow: View, Equatable {
+    let on: Bool
+    @AppStorage(AndyGlow.key) private var glow = AndyGlow.soft.rawValue
+    @Environment(\.colorScheme) private var scheme
+    private static let purple = Color(red: 0.545, green: 0.36, blue: 0.965)
+
+    static func == (left: AndyUltraGlow, right: AndyUltraGlow) -> Bool { left.on == right.on }
+
+    var body: some View {
+        let strength = on ? (AndyGlow(rawValue: glow) ?? .soft).strength * (scheme == .dark ? 1 : 0.75) : 0
+        ZStack {
+            edge(.top).frame(height: 120).frame(maxHeight: .infinity, alignment: .top)
+            edge(.bottom).frame(height: 120).frame(maxHeight: .infinity, alignment: .bottom)
+            edge(.leading).frame(width: 34).frame(maxWidth: .infinity, alignment: .leading)
+            edge(.trailing).frame(width: 34).frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .opacity(strength)
+        .animation(.easeInOut(duration: 0.9), value: strength)
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func edge(_ from: UnitPoint) -> some View {
+        LinearGradient(
+            stops: [.init(color: Self.purple.opacity(0.55), location: 0), .init(color: Self.purple.opacity(0.2), location: 0.3), .init(color: Self.purple.opacity(0), location: 1)],
+            startPoint: from, endPoint: UnitPoint(x: 1 - from.x, y: 1 - from.y)
+        )
     }
 }

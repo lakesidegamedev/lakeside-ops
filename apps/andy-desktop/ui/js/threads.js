@@ -4,7 +4,7 @@ import { h, say } from "./dom.js";
 import { icon } from "./icons.js";
 import { elapsed, menu, pill, plainIcon, stateRing } from "./parts.js";
 import { current, messagesOf, notNow, on, openThread, putAway, runOf, send, sideThread, startSideThread, store, tell, thread, unfinished, waitingWords, watchesFor } from "./store.js";
-import { doing } from "./text.js";
+import { stamp, doing } from "./text.js";
 
 const DECLINE = "Do it here instead.";
 const RINGS = { trouble: "failed", ready: "waiting" };
@@ -111,7 +111,7 @@ export function reportLine(report, message) {
     return h("div.report-line", { oncontextmenu: (event) => { event.preventDefault(); menu([["Open", () => openThread(report.thread)], ["Put away", hide]]); } },
       h("button.report-open", { onclick: () => openThread(report.thread) },
         h("span.side-mark", { "data-tone": left || report.waits ? null : report.worked ? "good" : "warn" }, left ? stateRing(RINGS[left.state] ?? "running", 14) : asks ? stateRing("waiting", 14) : report.waits ? icon("chat", 14) : icon(report.worked ? "check" : "warning", 14, 2.4)),
-        h("span.grow", null, h("b.clip", null, report.title), h("small.clip.muted", null, left?.title ?? report.line)), icon("chevron-right", 13)),
+        h("span.grow", null, h("b.clip", null, report.title), h("small.clip.muted", null, left?.title ?? report.line)), thread(report.thread)?.updatedAt && h("span.tiny.muted", null, stamp(thread(report.thread).updatedAt)), icon("chevron-right", 13)),
       plainIcon("x", "Put away", hide, 13));
   });
 }
