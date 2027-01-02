@@ -255,16 +255,21 @@ private struct AndyUltraGlow: View, Equatable {
     var body: some View {
         let strength = on ? (AndyGlow(rawValue: glow) ?? .soft).strength * (scheme == .dark ? 1 : 0.75) : 0
         ZStack {
+            if strength > 0 { edges.opacity(strength).transition(.opacity) }
+        }
+        .animation(.easeInOut(duration: 0.9), value: strength)
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private var edges: some View {
+        ZStack {
             edge(.top).frame(height: 120).frame(maxHeight: .infinity, alignment: .top)
             edge(.bottom).frame(height: 120).frame(maxHeight: .infinity, alignment: .bottom)
             edge(.leading).frame(width: 34).frame(maxWidth: .infinity, alignment: .leading)
             edge(.trailing).frame(width: 34).frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .opacity(strength)
-        .animation(.easeInOut(duration: 0.9), value: strength)
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 
     private func edge(_ from: UnitPoint) -> some View {

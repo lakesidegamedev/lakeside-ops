@@ -373,7 +373,7 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons["andy-desk-archive-thr_ring"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["andy-desk-tell-thr_deploy"].exists)
         let night = app.switches["andy-desk-night"]
-        XCTAssertTrue(night.exists)
+        XCTAssertTrue(night.isHittable, "the switches stay above the message box")
         night.switches.firstMatch.tap()
         let on = expectation(for: NSPredicate(format: "value == %@", "1"), evaluatedWith: night)
         wait(for: [on], timeout: 5)

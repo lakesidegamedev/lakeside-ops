@@ -185,8 +185,8 @@ struct AndyDeskLine: View {
     @EnvironmentObject private var store: AndyStore
     @State private var tall: CGFloat = 0
     @State private var settling: String?
-    /// The list may reach down to just above the message box.
-    private static let most = UIScreen.main.bounds.height * 0.52
+    /// The list and the switches under it reach down to just above the message box, never behind it.
+    private static func most(_ desk: AndyDesk) -> CGFloat { UIScreen.main.bounds.height * (desk.ultra == nil ? 0.52 : 0.4) }
 
     var body: some View {
         let desk = store.deskNow
@@ -203,7 +203,7 @@ struct AndyDeskLine: View {
                                 list(desk).onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { tall = $0 }
                             }
                             .scrollBounceBehavior(.basedOnSize)
-                            .frame(height: min(tall, AndyDeskLine.most))
+                            .frame(height: min(tall, AndyDeskLine.most(desk)))
                             if let on = desk.night {
                                 if tall > 1 { Rectangle().fill(AndyTheme.hairline).frame(height: 0.7) }
                                 if let ultra = desk.ultra { mode(ultra, .ultra) }
@@ -325,10 +325,10 @@ struct AndyDeskLine: View {
 
         func words(_ on: Bool) -> String {
             switch (self, on) {
-            case (.ultra, true): "What you asked for goes live without asking. He settles questions himself and leaves his own ideas ready for when you want them. The Workboard lists what he let through and why."
-            case (.ultra, false): "For while you are awake. He goes ahead with what you asked for."
-            case (.night, true): "What you asked for still goes live, and so does a fix for broken turns or a critical security hole. Other fixes are ready for you in the morning."
-            case (.night, false): "For while you sleep. He fixes broken turns himself and gets other fixes ready, so one tap ships them in the morning."
+            case (.ultra, true): "Nothing asks you. The Workboard lists what went through and why."
+            case (.ultra, false): "For while you are awake. What you asked for ships without asking."
+            case (.night, true): "He fixes broken turns himself. Other fixes are ready in the morning."
+            case (.night, false): "For while you sleep. One tap ships his fixes in the morning."
             }
         }
     }
