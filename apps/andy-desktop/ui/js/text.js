@@ -388,10 +388,10 @@ export function doing(run, writing = false) {
 
 const COUNTS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"], spelled = (n) => COUNTS[n] ?? String(n);
 /** The desk in one sentence. The part that matters most comes first and is the loud one. */
-export function deskWords({ needs, working, finished, since, night = false }, now = new Date()) {
+export function deskWords({ needs, working, resting = 0, finished, since, night = false }, now = new Date()) {
   const at = since && new Date(since), today = at && at.toDateString() === now.toDateString();
   const when = at ? " since " + at.toLocaleString([], { ...(today ? {} : { weekday: "short" }), hour: "numeric", minute: "2-digit" }) : "";
-  const parts = [needs && `${spelled(needs)} ${needs === 1 ? "thing needs" : "things need"} you`, working && `${spelled(working)} ${working === 1 ? "is" : "are"} working`, finished && `${spelled(finished)} finished${when}`].filter(Boolean);
+  const parts = [needs && `${spelled(needs)} ${needs === 1 ? "thing needs" : "things need"} you`, working && `${spelled(working)} ${working === 1 ? "is" : "are"} working`, resting && `${spelled(resting)} waiting on results`, finished && `${spelled(finished)} finished${when}`].filter(Boolean);
   if (!parts.length) parts.push("nothing needs you");
   if (night) parts.push("night shift on");
   return [parts[0][0].toUpperCase() + parts[0].slice(1), parts.slice(1).map((part) => ", " + part).join("")];

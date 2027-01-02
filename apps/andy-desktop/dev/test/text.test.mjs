@@ -110,6 +110,8 @@ test("the desk is one sentence with the most pressing part first", () => {
   assert.equal(loud, "One thing needs you");
   assert.ok(quiet.startsWith(", three are working, two finished since "), quiet);
   assert.deepEqual(deskWords({ needs: 0, working: 1, finished: 0, since }, at), ["One is working", ""]);
+  assert.deepEqual(deskWords({ needs: 0, working: 1, resting: 3, finished: 0, since }, at), ["One is working", ", three waiting on results"]);
+  assert.deepEqual(deskWords({ needs: 0, working: 0, resting: 4, finished: 0, since }, at), ["Four waiting on results", ""]);
   assert.equal(deskWords({ needs: 2, working: 0, finished: 0, since }, at)[0], "Two things need you");
   assert.deepEqual(deskWords({ needs: 0, working: 0, finished: 0, since: null }, at), ["Nothing needs you", ""]);
   assert.deepEqual(deskWords({ needs: 1, working: 0, finished: 0, since: null, night: true }, at), ["One thing needs you", ", night shift on"]);

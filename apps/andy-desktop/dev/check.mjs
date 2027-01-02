@@ -434,7 +434,7 @@ await check("the main chat carries his desk, and a question is answered from the
   assert.equal(await p.locator('.side-mine .main-tile').innerText().then((t) => t.replaceAll("\n", " | ")), "Main | 2 need you, 2 working, 1 waiting on results");
   await open(p, "thr_main");
   await p.waitForSelector(".desk");
-  assert.ok((await p.locator(".desk-line").innerText()).startsWith("Two things need you, three are working, one finished since"));
+  assert.ok((await p.locator(".desk-line").innerText()).startsWith("Two things need you, two are working, one waiting on results, one finished since"));
   assert.equal(await p.locator(".desk-body").isVisible(), false);
   // Folded, it covers nothing of the newest words.
   const clear = await p.evaluate(() => document.querySelector(".desk").getBoundingClientRect().bottom < [...document.querySelectorAll(".chat:not(.going) .composer")].at(-1).getBoundingClientRect().top);

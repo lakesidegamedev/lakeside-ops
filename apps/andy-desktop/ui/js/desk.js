@@ -84,7 +84,7 @@ export class Desk {
     this.is = is;
     this.node.hidden = !this.shown;
     this.node.parentElement?.classList.toggle("has-desk", this.shown);
-    const [loud, quiet] = deskWords({ needs: needs.length, working: working.length, finished: finished.length, since, night: night?.on });
+    const [loud, quiet] = deskWords({ needs: needs.length, working: working.filter((w) => w.state !== "resting").length, resting: working.filter((w) => w.state === "resting").length, finished: finished.length, since, night: night?.on });
     this.line.replaceChildren(h("span.grow.clip", null, h("b", null, loud), quiet && h("span.muted", null, quiet)), icon(this.open ? "chevron-up" : "chevron-down", 14, 2.2));
     this.line.setAttribute("aria-expanded", String(this.open));
     this.body.hidden = !this.open;
