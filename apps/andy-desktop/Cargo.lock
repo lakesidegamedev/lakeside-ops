@@ -40,7 +40,7 @@ dependencies = [
 
 [[package]]
 name = "andy-core"
-version = "4.3.6"
+version = "4.4.2"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -57,11 +57,12 @@ dependencies = [
  "tokio-util",
  "url",
  "uuid",
+ "windows 0.62.2",
 ]
 
 [[package]]
 name = "andy-desktop"
-version = "4.3.6"
+version = "4.4.2"
 dependencies = [
  "andy-core",
  "serde",

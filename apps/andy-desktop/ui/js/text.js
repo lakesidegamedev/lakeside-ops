@@ -68,6 +68,23 @@ export function askerOf(message) {
   return blocks[0]?.type === "report" && blocks[0].waits && blocks.some((b) => b.type === "ask") ? blocks[0].thread : null;
 }
 
+const asks = (message) => message.role !== "owner" && message.text?.includes("```ask\n") && !message.text.includes("```report\n");
+
+/** The question the owner can still answer. Notes that arrive under it do not take it away, only the owner's own words or a newer question do. */
+export function openQuestion(messages) {
+  const last = messages.findLast((m) => m.role === "owner" || asks(m));
+  return last && last.role !== "owner" ? last.id : null;
+}
+
+/** What the owner said to a question, also when a note arrived in between. */
+export function replyTo(messages, index) {
+  if (messages[index].role === "owner") return null;
+  const next = messages[index + 1];
+  if (!next || next.role === "owner" || !asks(messages[index])) return next?.role === "owner" ? next.text : null;
+  const found = messages.slice(index + 1).find((m) => m.role === "owner" || asks(m));
+  return found?.role === "owner" ? found.text : null;
+}
+
 function native(language, body) {
   let value;
   try { value = JSON.parse(body); } catch { return null; }
@@ -388,23 +405,26 @@ export function doing(run, writing = false) {
 
 const COUNTS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"], spelled = (n) => COUNTS[n] ?? String(n);
 /** The desk in one sentence. The part that matters most comes first and is the loud one. */
-export function deskWords({ needs, working, resting = 0, finished, since, night = false }, now = new Date()) {
+export function deskWords({ needs, ready = 0, working, resting = 0, finished, since, night = false, ultra = false }, now = new Date()) {
   const at = since && new Date(since), today = at && at.toDateString() === now.toDateString();
   const when = at ? " since " + at.toLocaleString([], { ...(today ? {} : { weekday: "short" }), hour: "numeric", minute: "2-digit" }) : "";
-  const parts = [needs && `${spelled(needs)} ${needs === 1 ? "thing needs" : "things need"} you`, working && `${spelled(working)} ${working === 1 ? "is" : "are"} working`, resting && `${spelled(resting)} waiting on results`, finished && `${spelled(finished)} finished${when}`].filter(Boolean);
+  const parts = [needs && `${spelled(needs)} ${needs === 1 ? "thing needs" : "things need"} you`, working && `${spelled(working)} ${working === 1 ? "is" : "are"} working`, resting && `${spelled(resting)} waiting on results`, finished && `${spelled(finished)} finished${when}`, ready && `${spelled(ready)} ready when you want ${ready === 1 ? "it" : "them"}`].filter(Boolean);
   if (!parts.length) parts.push("nothing needs you");
-  if (night) parts.push("night shift on");
+  if (night || ultra) parts.push(night ? "night shift on" : "ultra on");
   return [parts[0][0].toUpperCase() + parts[0].slice(1), parts.slice(1).map((part) => ", " + part).join("")];
 }
 
 // Times and names ---------------------------------------------------------------------------
 
-export function ago(date, now = Date.now()) {
-  const seconds = Math.max(0, (now - new Date(date)) / 1000);
-  if (seconds < 45) return "now";
-  if (seconds < 3600) return `${Math.max(1, Math.floor(seconds / 60))}m ago`;
-  if (seconds < 86_400) return `${Math.floor(seconds / 3600)}h ago`;
-  return `${Math.floor(seconds / 86_400)}d ago`;
+/** A moment on the reader's own clock, with its day as soon as that is not today. */
+export function stamp(date, now = new Date()) {
+  const at = new Date(date), noon = (day) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), 12).getTime(), days = Math.round((noon(at) - noon(new Date(now))) / 86_400_000);
+  const time = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (!days) return time;
+  if (days === -1) return "Yesterday " + time;
+  if (days === 1) return "Tomorrow " + time;
+  if (days < 0 && days > -7) return at.toLocaleDateString([], { weekday: "short" }) + " " + time;
+  return at.toLocaleDateString([], { month: "short", day: "numeric", ...(at.getFullYear() === new Date(now).getFullYear() ? {} : { year: "numeric" }) }) + ", " + time;
 }
 
 export function minutes(seconds) {

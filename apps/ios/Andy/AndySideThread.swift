@@ -42,6 +42,29 @@ struct AndyThreadReport: Equatable {
         return report.thread
     }
 
+    /// The question the owner can still answer. Notes that arrive under it do not take it away, only the owner's own words or a newer question do.
+    static func open(in messages: [AndyMessage]) -> String? {
+        for message in messages.reversed() {
+            if message.role == .owner { return nil }
+            if asks(message) { return message.id }
+        }
+        return nil
+    }
+
+    /// What the owner said to a question, also when a note arrived in between.
+    static func reply(to index: Int, in messages: [AndyMessage]) -> String? {
+        guard messages.indices.contains(index), messages[index].role == .andy else { return nil }
+        let after = messages.dropFirst(index + 1)
+        guard let next = after.first else { return nil }
+        if next.role == .owner { return next.text }
+        guard asks(messages[index]) else { return nil }
+        return after.first { $0.role == .owner || asks($0) }.flatMap { $0.role == .owner ? $0.text : nil }
+    }
+
+    private static func asks(_ message: AndyMessage) -> Bool {
+        message.role == .andy && message.text.contains("```ask\n") && !message.text.contains("```report\n")
+    }
+
     let thread: String
     let title: String
     let line: String
@@ -278,6 +301,9 @@ struct AndyThreadReportCard: View {
                     if !line.isEmpty { Text(line).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(pending == nil ? 2 : 1).multilineTextAlignment(.leading) }
                 }
                 Spacer(minLength: 6)
+                if let at = store.threads.first(where: { $0.id == report.thread })?.updatedAt {
+                    Text(AndyFormat.stamp(at)).font(.caption).foregroundStyle(AndyTheme.muted).fixedSize()
+                }
                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(AndyTheme.muted)
             }
             .padding(.vertical, 4)

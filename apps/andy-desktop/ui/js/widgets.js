@@ -6,7 +6,7 @@ import { embedded } from "./charts.js";
 import { rich } from "./names.js";
 import { menu, openLink, spinner, ticker } from "./parts.js";
 import { goTo, loadWidgets, moveWidget, on, refreshWidget, removeWidget, resizeWidget, startChat, store } from "./store.js";
-import { ago, chart as readChart, isDigit, webLink } from "./text.js";
+import { stamp, chart as readChart, isDigit, webLink } from "./text.js";
 
 const ACCENTS = new Set(["mint", "amber", "coral", "violet", "blue"]);
 const SIZES = [["small", "Small"], ["medium", "Wide"], ["large", "Large"]];
@@ -67,7 +67,7 @@ function block(item, { small, tall, shared = false }) {
 export function widgetCard(widget, refreshing = false) {
   const small = widget.size === "small", tall = widget.size === "large";
   const card = h("article.card.widget", { "data-id": widget.id, "data-size": widget.size, "data-tall": tall && list(widget.blocks).some((b) => b?.type === "chart" || list(b?.items).length > 4) ? "yes" : null, "data-accent": ACCENTS.has(widget.accent) ? widget.accent : "plain" },
-    h("div.widget-head", null, h("span.widget-icon", null, appleIcon(widget.symbol, 14, 2)), h("span.clip.grow", null, widget.title), refreshing ? spinner(12) : !small && widget.updatedAt && ticker(() => ago(widget.updatedAt), "tiny")),
+    h("div.widget-head", null, h("span.widget-icon", null, appleIcon(widget.symbol, 14, 2)), h("span.clip.grow", null, widget.title), refreshing ? spinner(12) : !small && widget.updatedAt && ticker(() => stamp(widget.updatedAt), "tiny")),
     h("div.widget-body", null, list(widget.blocks).map((item) => block(item, { small, tall, shared: widget.blocks.length > 1 }))),
     widget.error && h("div.foot.warn", null, icon("warning", 13), small ? "Not updating" : widget.error), h("i.sheen", { "aria-hidden": "true" }));
   return card;

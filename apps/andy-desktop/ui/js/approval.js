@@ -72,5 +72,5 @@ export function approvalCard(approval) {
   const details = h("button.link.foot.muted", { onclick: () => { more.hidden = !more.hidden; details.textContent = more.hidden ? "Details" : "Hide details"; } }, "Details");
   return h("div.card.approval", { "data-id": approval.id }, h("div.foot.warn.medium", null, look.kind), h("h3", null, look.headline), approval.summary && h("p.sub.muted", null, approval.summary),
     expired ? h("p.foot.danger", null, "This expired. Ask Andy to prepare it again.") : buttons, wrong, more,
-    h("div.row", null, details, !approval.localCall && h("button.link.foot.muted", { onclick: () => askAndy(`About the approval "${look.headline}": `) }, "Ask about it")));
+    h("div.row", null, details, !approval.localCall && h("button.link.foot.muted", { onclick: () => askAndy(`About the approval "${look.headline}": `) }, isQuestion(approval) ? "Answer in your own words" : "Ask about it")));
 }

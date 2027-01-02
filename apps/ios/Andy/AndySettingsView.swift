@@ -30,6 +30,7 @@ struct AndySettingsView: View {
     @ObservedObject private var push = AndyPush.shared
     @AppStorage("andy-look") private var appearance = AndyAppearance.defaultValue
     @AppStorage(AndyHue.key) private var tone = AndyHue.ice.rawValue
+    @AppStorage(AndyGlow.key) private var glow = AndyGlow.soft.rawValue
     @AppStorage("andy-voice") private var voice = "peter"
     @AppStorage("andy-voice-speed") private var speed = 1.0
     @State private var confirmSignOut = false
@@ -67,6 +68,16 @@ struct AndySettingsView: View {
                                 .accessibilityAddTraits(tone == item.rawValue ? .isSelected : [])
                                 .accessibilityIdentifier("andy-tone-\(item.rawValue)")
                             }
+                        }
+                    }
+                    if store.capabilities.desk {
+                        HStack(spacing: 14) {
+                            Text("Glow with Ultra").font(.callout).fixedSize()
+                            Picker("Glow with Ultra", selection: $glow) {
+                                ForEach(AndyGlow.allCases) { Text($0.title).tag($0.rawValue) }
+                            }
+                            .pickerStyle(.segmented)
+                            .accessibilityIdentifier("andy-glow")
                         }
                     }
                 }

@@ -9,7 +9,7 @@ import { Reply } from "./reply.js";
 import { StepList, Working } from "./steps.js";
 import { speak } from "./voice.js";
 import { answerCard, children, draft, fork, isActive, readOnly, messagesOf, on, openThread, isAway, runBy, runOf, send, store, thread } from "./store.js";
-import { askerOf, minutes, parse, reportIn, stepRows, webLink } from "./text.js";
+import { askerOf, minutes, openQuestion, parse, replyTo, reportIn, stamp, stepRows, webLink } from "./text.js";
 import { Desk } from "./desk.js";
 import { watchLines } from "./threads.js";
 
@@ -17,8 +17,8 @@ const NEAR = 1400;
 
 function timeMark(message, before) {
   const at = new Date(message.createdAt), now = new Date(), today = at.toDateString() === now.toDateString();
-  if (before ? at - new Date(before.createdAt) <= 45 * 60_000 : today) return null;
-  return h("div.time.tiny.muted", null, today ? at.toLocaleTimeString([], { timeStyle: "short" }) : at.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }));
+  if (before && at - new Date(before.createdAt) <= 5 * 60_000) return null;
+  return h("div.time.tiny.muted", null, today ? "Today " + stamp(at) : stamp(at));
 }
 
 const isPhoto = (line) => line.startsWith("![") && line.includes("](https://");
@@ -37,10 +37,10 @@ class Row {
     this.id = message.id;
   }
   /** Everything this row shows. The same again means nothing to do. */
-  update(message, { before, run, latest, answer }) {
+  update(message, { before, run, latest, open = latest, answer }) {
     const settled = run && !isActive(run) ? run : null;
-    const is = [message.id, message.text.length, message.text.slice(-24), message.status, message.names?.length ?? 0, settled?.id, settled?.status, settled?.progress?.length, latest, answer, before?.createdAt].join("|");
-    this.now = { message, before, run: settled, latest, answer };
+    const is = [message.id, message.text.length, message.text.slice(-24), message.status, message.names?.length ?? 0, settled?.id, settled?.status, settled?.progress?.length, latest, open, answer, before?.createdAt].join("|");
+    this.now = { message, before, run: settled, latest, open, answer };
     this.stale = this.stale || is !== this.is;
     this.is = is;
     if (this.built && this.stale) this.build();
@@ -48,14 +48,14 @@ class Row {
   }
   words(message) { this.reply?.update(message); }
   build() {
-    const { message, before, run, latest, answer } = this.now;
+    const { message, before, run, latest, open, answer } = this.now;
     this.stale = false;
     this.node.style.height = "";
     if (!this.built) this.node.classList.remove("away");
     this.built = true;
     const time = timeMark(message, before);
     if (message.role === "owner") return void this.node.replaceChildren(...[time, ownerRow(message)].filter(Boolean));
-    const options = { names: message.names ?? [], choose: askerOf(message) ? (words) => answerCard(message, askerOf(message), words) : latest && !readOnly(thread(store.selected)) ? (words) => send(words) : null, answer };
+    const options = { names: message.names ?? [], choose: askerOf(message) ? (words) => answerCard(message, askerOf(message), words) : open && !readOnly(thread(store.selected)) ? (words) => send(words) : null, answer };
     if (this.reply) this.reply.update(message, options); else this.reply = new Reply(message, options);
     const parts = [time];
     if (run && stepRows(run.progress ?? []).length) parts.push(this.summary(run));
@@ -81,7 +81,7 @@ class Row {
   actions(message, latest) {
     const button = plainIcon("copy", "Copy", () => copy(message.text, button));
     const local = thread(store.selected)?.local;
-    return h("div.actions", null, button, store.can.speech && !local && speak(message), latest && !local && store.can.fork && plainIcon("branch", "Branch from here", () => branch()));
+    return h("div.actions", null, button, store.can.speech && !local && speak(message), latest && !local && store.can.fork && plainIcon("branch", "Branch from here", () => branch()), h("span.tiny.muted.said-at", null, stamp(message.createdAt)));
   }
   /** Far off screen a row keeps its height and gives back everything inside it. */
   empty() {
@@ -177,6 +177,8 @@ export class Chat {
     const messages = this.messages, run = runOf(this.id), begins = messages.findIndex((m) => run && m.role !== "owner" && m.runId === run.id), wanted = [];
     if (this.links) wanted.push(this.links);
     const keys = new Set();
+    // Jobs report in the main chat, so a question there can have their lines under it and still be open.
+    const asking = !run && thread(this.id)?.main ? openQuestion(messages) : null;
     messages.forEach((message, i) => {
       // He can start by himself, so his steps go with his own reply and not under the last thing you wrote.
       if (i === begins) wanted.push(this.stepsFor(run));
@@ -185,7 +187,8 @@ export class Chat {
       let row = this.rows.get(key);
       const fresh = !row;
       if (!row) { row = new Row(message); this.rows.set(key, row); this.watch.observe(row.node); }
-      row.update(message, { before: messages[i - 1], run: message.role === "owner" ? null : runBy(message.runId), latest: i === messages.length - 1 && !run, answer: message.role !== "owner" && messages[i + 1]?.role === "owner" ? messages[i + 1].text : null });
+      row.update(message, { before: messages[i - 1], run: message.role === "owner" ? null : runBy(message.runId), latest: i === messages.length - 1 && !run, open: !run && (i === messages.length - 1 || message.id === asking), answer: replyTo(messages, i) });
+      row.node.dataset.message = message.id;
       if (!row.built && (i >= messages.length - 8 || message.status === "streaming")) row.build();
       wanted.push(row.node);
       if (fresh && this.opened && message.pending) { this.pinned = true; launch(row.node.lastChild); } else if (fresh && this.opened && message.role !== "owner") fadeIn(row.node, 0, { duration: 220, easing: "ease-out" });

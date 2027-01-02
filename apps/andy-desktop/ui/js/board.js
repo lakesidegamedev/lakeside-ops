@@ -6,8 +6,8 @@ import { icon } from "./icons.js";
 import { fadeIn } from "./motion.js";
 import { ask, openLink, pill, plainIcon, sheet, shimmer, ticker } from "./parts.js";
 import { rich } from "./names.js";
-import { api, boardThread, fail, loadBoard, on, startShared, store, takeBoard } from "./store.js";
-import { ago } from "./text.js";
+import { addNote, api, boardThread, fail, loadBoard, on, startShared, store, takeBoard } from "./store.js";
+import { stamp } from "./text.js";
 
 const person = (id) => store.board?.people.find((p) => p.id === id) ?? null;
 const nameOf = (id) => (id === store.board?.me ? "You" : id === "andy" ? "Andy" : person(id)?.name ?? "Someone who left");
@@ -75,7 +75,7 @@ export function openShared(id) {
       for (const post of value.posts) {
         if (rows.has(post.id)) continue;
         const text = h("div.words"); if (post.author === "andy") text.append(rich(post.text)); else text.textContent = post.text;
-        const node = h("div.post", { "data-mine": String(post.author === store.board?.me) }, post.author === "andy" ? h("span.face.andy-face", null, icon("sparkle", 14)) : face(person(post.author), 28), h("div.grow", null, h("div.foot.muted", null, h("b", null, nameOf(post.author)), " ", ticker(() => ago(post.at))), text));
+        const node = h("div.post", { "data-mine": String(post.author === store.board?.me) }, post.author === "andy" ? h("span.face.andy-face", null, icon("sparkle", 14)) : face(person(post.author), 28), h("div.grow", null, h("div.foot.muted", null, h("b", null, nameOf(post.author)), " ", ticker(() => stamp(post.at))), text));
         rows.set(post.id, node); fresh.push(node);
       }
       posts.append(...fresh);
@@ -126,12 +126,12 @@ export function board() {
     return keepRow(item.id, JSON.stringify(item), () => {
       const by = item.decidedBy, word = item.answer ? `\u201c${item.answer}\u201d` : isQuestion(item) ? "Answered" : item.status === "approved" ? "Approved" : "Rejected";
       return h("div.card.decided", null, h("span", { "data-status": item.status }, icon(item.status === "approved" ? "check" : "x", 15, 2.4)),
-        h("div.grow", null, h("b.clip", null, presented(item).headline), h("div.foot.muted.row", null, by ? face(by, 18) : null, h("span", null, `${word}${by ? " by " + (by.person === store.board.me ? "you" : by.name) + (by.where === "discord" ? " on Discord" : " in the app") : ""}, `, ticker(() => ago(item.decidedAt)))), places(item)));
+        h("div.grow", null, h("b.clip", null, presented(item).headline), h("div.foot.muted.row", null, by ? face(by, 18) : null, h("span", null, `${word}${by ? " by " + (by.person === store.board.me ? "you" : by.name) + (by.where === "discord" ? " on Discord" : " in the app") : ""}, `, ticker(() => stamp(item.decidedAt)))), item.why && h("p.foot.muted", null, item.why, item.undo ? ` To take it back, ${item.undo[0].toLowerCase()}${item.undo.slice(1)}` : ""), places(item), owner() && h("button.link.foot.muted", { onclick: () => addNote(item) }, "Add a note")));
     });
   }
   function shared(item) {
     return keepRow(item.id, JSON.stringify(item), () => h("button.card.shared-row", { onclick: () => openShared(item.id) }, h("span.faces", null, item.members.slice(0, 5).map((m) => face(person(m), 26, nameOf(m)))),
-      h("span.grow", null, h("b.clip", null, item.title), h("small.muted.clip", null, item.working ? "Andy is answering…" : item.last ? `${nameOf(item.last.author)}: ${item.last.text}` : "No messages yet")), item.unread && h("span.new-dot", { "aria-label": "New" }), h("span.tiny.muted", null, ticker(() => ago(item.updatedAt)))));
+      h("span.grow", null, h("b.clip", null, item.title), h("small.muted.clip", null, item.working ? "Andy is answering…" : item.last ? `${nameOf(item.last.author)}: ${item.last.text}` : "No messages yet")), item.unread && h("span.new-dot", { "aria-label": "New" }), h("span.tiny.muted", null, ticker(() => stamp(item.updatedAt)))));
   }
   function draw() {
     const now = store.board;

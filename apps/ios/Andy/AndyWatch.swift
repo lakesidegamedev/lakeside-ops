@@ -196,7 +196,13 @@ struct AndyWatchGroup: View {
     @State private var expanded = false
 
     private var title: String {
-        watches.allSatisfy(\.finished) ? "\(watches.count) finished jobs" : "Watching \(watches.count) jobs"
+        Self.title(open: watches.filter { !$0.finished }.count, finished: watches.filter(\.finished).count)
+    }
+
+    /// Only what is still open counts as watched.
+    static func title(open: Int, finished: Int) -> String {
+        if open == 0 { return "\(finished) finished \(finished == 1 ? "job" : "jobs")" }
+        return "Watching \(open) \(open == 1 ? "job" : "jobs")" + (finished > 0 ? " · \(finished) finished" : "")
     }
 
     private var summary: String {

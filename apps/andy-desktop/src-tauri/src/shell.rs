@@ -1,5 +1,6 @@
 use crate::App;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{menu::{Menu, MenuBuilder, MenuItemBuilder}, tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}, window::{Color, Effect, EffectsBuilder}, AppHandle, Manager, Theme, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
@@ -73,12 +74,17 @@ pub fn open_main(app: &AppHandle) -> tauri::Result<()> {
     // Shown by the page once it has drawn, or after a moment if it never does.
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-        if !window.is_visible().unwrap_or(true) { let _ = window.show(); }
+        if !quiet_start() && !window.is_visible().unwrap_or(true) { let _ = window.show(); }
     });
     Ok(())
 }
 
+/// Windows opened Andy, not the owner. He waits by the clock until he is asked for.
+pub fn quiet_start() -> bool { !SHOWN.load(Ordering::Relaxed) && std::env::args().any(|word| word == "--quiet") }
+static SHOWN: AtomicBool = AtomicBool::new(false);
+
 pub fn show_main(app: &AppHandle) {
+    SHOWN.store(true, Ordering::Relaxed);
     if let Some(window) = app.get_window("main") {
         let _ = window.unminimize();
         let _ = window.show();

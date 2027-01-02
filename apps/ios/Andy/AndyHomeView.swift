@@ -75,7 +75,7 @@ struct AndyHomeView: View {
     }
 
     @ViewBuilder private var rows: some View {
-        let approvals = Array(store.needs.prefix(2))
+        let approvals = store.desk.ultra == true ? [] : Array(store.needs.prefix(2))
         let running = Array(moving.prefix(max(0, 3 - approvals.count - (store.alertCount > 0 ? 1 : 0))))
         VStack(spacing: 9) {
             ForEach(approvals, id: \.thing) { approval in
@@ -110,7 +110,7 @@ struct AndyHomeView: View {
             if approvals.isEmpty, moving.isEmpty, store.activeAlerts.isEmpty, let last = store.rootThreads.first {
                 row(ring: nil, title: last.title, detail: last.preview, identifier: "andy-home-last") {
                     TimelineView(.everyMinute) { context in
-                        Text(AndyFormat.relative(last.updatedAt, now: context.date)).font(.footnote).foregroundStyle(AndyTheme.muted)
+                        Text(AndyFormat.stamp(last.updatedAt, now: context.date)).font(.footnote).foregroundStyle(AndyTheme.muted)
                     }
                 } action: { store.openThread(last.id) }
             }

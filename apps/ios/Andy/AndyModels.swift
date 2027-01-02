@@ -591,12 +591,20 @@ enum AndyFormat {
         date.formatted(date: .omitted, time: .shortened)
     }
 
-    static func relative(_ date: Date, now: Date = Date()) -> String {
-        let seconds = max(0, now.timeIntervalSince(date))
-        if seconds < 45 { return "now" }
-        if seconds < 3600 { return "\(max(1, Int(seconds / 60)))m ago" }
-        if seconds < 86_400 { return "\(Int(seconds / 3600))h ago" }
-        return "\(Int(seconds / 86_400))d ago"
+    /// A moment on the reader's own clock, with its day as soon as that is not today.
+    static func stamp(_ date: Date, now: Date = Date()) -> String {
+        let calendar = Calendar.current
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
+        let clock = Self.time(date)
+        switch days {
+        case 0: return clock
+        case -1: return "Yesterday " + clock
+        case 1: return "Tomorrow " + clock
+        case -6 ... -2: return date.formatted(.dateTime.weekday(.abbreviated)) + " " + clock
+        default:
+            let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+            return date.formatted(sameYear ? .dateTime.month(.abbreviated).day() : .dateTime.month(.abbreviated).day().year()) + ", " + clock
+        }
     }
 
     static func minutes(_ interval: TimeInterval) -> String {

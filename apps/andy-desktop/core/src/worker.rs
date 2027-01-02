@@ -2,16 +2,17 @@
 //!
 //! The app asks its own server for work, so nothing here listens. A job is one
 //! package script or cargo command, run in a folder of its own at the lowest
-//! priority, without the owner's keys in its surroundings. It stops soon after
+//! priority, inside fixed limits for processor and memory, and without the
+//! owner's keys in its surroundings. It stops at once for a game and soon after
 //! the owner comes back, and the queue then runs it somewhere else.
-use crate::{client::Client, error::{Error, Result}, routes::plain_id, settings::Settings, Emit};
+use crate::{client::Client, error::{Error, Result}, machine::{self, Limits}, routes::plain_id, settings::Settings, Emit};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{collections::VecDeque, fs, path::{Path, PathBuf}, process::Stdio, sync::{Arc, Mutex}, time::{Duration, Instant}};
 use tokio::{io::AsyncReadExt, process::{Child, Command}, sync::Notify};
 
 const IDLE: u64 = 300;
-const GRACE: u64 = 180;
+const GRACE: u64 = 60;
 const LOG: usize = 200 * 1024;
 const GB: u64 = 1024 * 1024 * 1024;
 const RUNNERS: &[&str] = &["npm", "npx", "pnpm", "yarn", "bun", "cargo"];
@@ -24,7 +25,7 @@ const SURROUNDINGS: &[&str] = &[
 
 /// How busy the computer is.
 #[derive(Clone, Copy, Default, Debug)]
-pub struct Load { pub idle: Option<u64>, pub cpu: f64, pub gpu: Option<f64>, pub ram: u64, pub ram_free: u64, pub disk_free: u64, pub cores: usize }
+pub struct Load { pub idle: Option<u64>, pub full_screen: bool, pub cpu: f64, pub gpu: Option<f64>, pub ram: u64, pub ram_free: u64, pub disk_free: u64, pub cores: usize }
 /// Reads the load. The window's side knows how to ask the system.
 pub type Probe = Arc<dyn Fn() -> Load + Send + Sync>;
 
@@ -36,6 +37,7 @@ struct Now { offered: bool, job: Option<String>, label: String, why: String, loa
 fn excuse(load: &Load, runners: &[&str]) -> Option<&'static str> {
     if runners.is_empty() { return Some("Needs Git and Node.js on this computer"); }
     if load.idle.is_some_and(|s| s < IDLE) { return Some("You are using it"); }
+    if load.full_screen { return Some("A game or a film is on"); }
     if load.cpu > 0.35 || load.gpu.is_some_and(|g| g > 0.3) { return Some("Busy with something else"); }
     if load.ram_free < 8 * GB { return Some("Not enough free memory"); }
     (load.disk_free < 25 * GB).then_some("Not enough free disk space")
@@ -63,13 +65,14 @@ fn bash() -> Option<PathBuf> {
     found("git").and_then(|git| git.ancestors().map(|dir| dir.join("bin").join("bash.exe")).find(|path| path.is_file()))
 }
 
-fn quiet(name: &str, dir: &Path) -> Command {
+fn quiet(name: &str, dir: &Path, told: &[(&'static str, String)]) -> Command {
     let mut command = Command::new(program(name));
     command.current_dir(dir).env_clear().stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     for (key, value) in std::env::vars_os() {
         if key.to_str().is_some_and(|k| SURROUNDINGS.contains(&k.to_ascii_uppercase().as_str())) { command.env(key, value); }
     }
     command.envs([("CI", "1"), ("HUSKY", "0"), ("LAKESIDE_CHECK_SCHEDULER", "1"), ("GIT_TERMINAL_PROMPT", "0")]);
+    command.envs(told.iter().map(|(key, value)| (key, value)));
     if let Some(bash) = bash() { command.env("npm_config_script_shell", bash); }
     // Lowest priority and no console window. Everything a job starts inherits both.
     #[cfg(windows)]
@@ -105,10 +108,15 @@ impl Worker {
     /// On unless the owner turned it off.
     pub fn on(&self) -> bool { self.settings.get("work") != false }
     pub fn set(self: &Arc<Self>, on: bool) { self.settings.set("work", json!(on)); self.changed.notify_one(); self.tell(); }
+    /// Light, half or most. A check that is running keeps what it was given.
+    pub fn allow(&self, choice: &str) { self.settings.set("workLimit", Limits::state(&json!(choice))); self.tell(); }
+    /// Andy opens with Windows on a computer that is lent, unless the owner turned that off.
+    fn opens(&self) -> bool { self.settings.get("workStart") != false }
+    pub fn open_at_start(&self, on: bool) { self.settings.set("workStart", json!(on)); machine::open_at_start(on); self.tell(); }
     pub fn state(&self) -> Value {
         let now = self.now.lock().unwrap().clone();
         let state = if !self.on() { "Off".into() } else if now.job.is_some() { format!("Running {}", now.label) } else if now.why.is_empty() { "Ready".into() } else { now.why };
-        json!({"offered": now.offered, "on": self.on(), "busy": now.job.is_some(), "state": state})
+        json!({"offered": now.offered, "on": self.on(), "busy": now.job.is_some(), "state": state, "limit": Limits::state(&self.settings.get("workLimit")), "start": self.opens()})
     }
     fn tell(&self) { let mut said = self.state(); said["type"] = json!("work"); (self.emit)(said); }
     fn wait(&self, seconds: u64) -> Duration { Duration::from_secs_f64(seconds as f64 * self.pace) }
@@ -120,7 +128,8 @@ impl Worker {
             if self.client.paired() {
                 match self.hello(None).await {
                     Ok(answer) => {
-                        self.now.lock().unwrap().offered = true;
+                        let known = std::mem::replace(&mut self.now.lock().unwrap().offered, true);
+                        if !known && self.opens() { machine::open_at_start(true); }
                         if self.on() && self.now.lock().unwrap().why.is_empty() { pause = 15; }
                         if answer["job"].is_object() && self.on() { self.work(&answer["job"]).await; pause = 1; }
                     }
@@ -170,10 +179,13 @@ impl Worker {
                         // Dropping the work ends it, down to the last process.
                         _ = tokio::time::sleep(self.wait(15)) => {
                             let gone = matches!(self.hello(Some(&id)).await, Err(error) if error.status == 404 || error.status == 401);
-                            let here = (self.probe)().idle.is_some_and(|s| s < 30);
+                            let load = self.now.lock().unwrap().load;
+                            let here = load.idle.is_some_and(|s| s < 30);
+                            // A check never touches the graphics card, so when that is busy somebody is playing.
+                            let playing = load.full_screen || load.gpu.is_some_and(|g| g > 0.3);
                             back = if here { back.or(Some(Instant::now())) } else { None };
                             let kept_waiting = back.is_some_and(|since| since.elapsed() > self.wait(GRACE));
-                            if gone || kept_waiting || !self.on() || Instant::now() > limit { break ("handed_back", None); }
+                            if gone || playing || kept_waiting || !self.on() || Instant::now() > limit { break ("handed_back", None); }
                         }
                         _ = self.changed.notified() => if !self.on() { break ("handed_back", None); },
                     }
@@ -192,7 +204,11 @@ impl Worker {
         let failed = |what: &str| Error::refused(format!("This computer could not {what}."));
         let (id, sha, dir) = (job["id"].as_str().unwrap_or_default(), job["sha"].as_str().unwrap_or_default(), self.home.join(job["repo"].as_str().unwrap_or_default()));
         fs::create_dir_all(&dir).map_err(|_| failed("make a folder for it"))?;
-        let git = |args: Vec<String>| { let (dir, log) = (dir.clone(), log.clone()); async move { step("git", &args, &dir, &log).await } };
+        let load = self.now.lock().unwrap().load;
+        let limits = Limits::of(&self.settings.get("workLimit"), load.ram);
+        let told = limits.told(load.cores);
+        let step = |name: &str, args: &[String]| step(name.to_string(), args.to_vec(), dir.clone(), log.clone(), limits, told.clone());
+        let git = |args: Vec<String>| step("git", &args);
         let words = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
         if !dir.join(".git").is_dir() {
             if git(words(&["init", "-q"])).await? != 0 { return Err(failed("start a copy of the project")); }
@@ -215,21 +231,26 @@ impl Worker {
             let noted = dir.join(".git").join("packages");
             if fs::read_to_string(&noted).unwrap_or_default() != mark || !dir.join("node_modules").is_dir() {
                 let _ = fs::remove_file(&noted);
-                if step("npm", &words(&["ci", "--no-audit", "--no-fund"]), &dir, log).await? != 0 { return Err(failed("install the project's packages")); }
+                if step("npm", &words(&["ci", "--no-audit", "--no-fund"])).await? != 0 { return Err(failed("install the project's packages")); }
                 let _ = fs::write(&noted, mark);
             }
         }
-        step(&command[0], &command[1..], &dir, log).await
+        step(&command[0], &command[1..]).await
     }
 }
 
 /// One process, its words kept, and nothing left behind when it is dropped half way.
-async fn step(name: &str, args: &[String], dir: &Path, log: &Arc<Mutex<VecDeque<u8>>>) -> Result<i32> {
+async fn step(name: String, args: Vec<String>, dir: PathBuf, log: Arc<Mutex<VecDeque<u8>>>, limits: Limits, told: Vec<(&'static str, String)>) -> Result<i32> {
     struct Leash(Option<Child>);
     impl Drop for Leash { fn drop(&mut self) { if let Some(mut child) = self.0.take() { tokio::spawn(async move { end(&mut child).await }); } } }
-    let mut child = quiet(name, dir).args(args).spawn().map_err(|_| Error::refused(format!("This computer could not start {name}.")))?;
+    let mut child = quiet(&name, &dir, &told).args(args).spawn().map_err(|_| Error::refused(format!("This computer could not start {name}.")))?;
     let (out, err) = (child.stdout.take(), child.stderr.take());
+    #[cfg(windows)]
+    let held = child.raw_handle().is_some_and(|handle| machine::hold(handle, limits));
+    #[cfg(not(windows))]
+    let held = { let _ = limits; true };
     let mut leash = Leash(Some(child));
+    if !held { return Err(Error::refused("Windows would not limit what this may use, so it did not run.")); }
     let (a, b) = (log.clone(), log.clone());
     let read = async move { if let Some(mut out) = out { let mut some = [0u8; 8192]; while let Ok(n @ 1..) = out.read(&mut some).await { keep(&a, &some[..n]); } } };
     let hear = async move { if let Some(mut err) = err { let mut some = [0u8; 8192]; while let Ok(n @ 1..) = err.read(&mut some).await { keep(&b, &some[..n]); } } };
@@ -245,9 +266,10 @@ mod tests {
 
     #[test]
     fn it_works_only_when_nobody_needs_the_computer() {
-        let calm = Load { idle: Some(600), cpu: 0.05, gpu: Some(0.02), ram: 64 * GB, ram_free: 40 * GB, disk_free: 500 * GB, cores: 24 };
+        let calm = Load { idle: Some(600), full_screen: false, cpu: 0.05, gpu: Some(0.02), ram: 64 * GB, ram_free: 40 * GB, disk_free: 500 * GB, cores: 24 };
         assert_eq!(excuse(&calm, &["npm"]), None);
         assert_eq!(excuse(&Load { idle: Some(20), ..calm }, &["npm"]), Some("You are using it"));
+        assert_eq!(excuse(&Load { full_screen: true, ..calm }, &["npm"]), Some("A game or a film is on"));
         assert_eq!(excuse(&Load { gpu: Some(0.9), ..calm }, &["npm"]), Some("Busy with something else"));
         assert_eq!(excuse(&Load { ram_free: GB, ..calm }, &["npm"]), Some("Not enough free memory"));
         assert!(excuse(&calm, &[]).is_some());

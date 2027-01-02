@@ -11,8 +11,8 @@ import { StepList } from "./steps.js";
 import { TONE_LIST, applyTone } from "./tones.js";
 import { chime, soundsOn } from "./chimes.js";
 import { VOICES, chosenVoice, setReading } from "./voice.js";
-import { newLocal, askAndy, dismiss, isActive, isOwner, keep, loadAlerts, on, openThread, refresh, runBy, stop, store, STUDIO, thread } from "./store.js";
-import { ago, webLink } from "./text.js";
+import { quiet, newLocal, askAndy, dismiss, isActive, isOwner, keep, loadAlerts, on, openThread, refresh, runBy, stop, store, STUDIO, thread } from "./store.js";
+import { stamp, webLink } from "./text.js";
 
 const ALERTS = { sentry: "Sentry", deploy: "Deployment", console: "Deployment", turn: "Turn health", promote: "Release", quota: "Quota", ollama: "Quota", incident: "Production" };
 const STATES = { queued: "Queued", running: "Running", waiting: "Waiting for an answer", stopping: "Stopping", done: "Done", failed: "Failed", cancelled: "Stopped" };
@@ -25,7 +25,7 @@ export function alertsSheet() {
       for (const [id, node] of cards) if (!store.alerts.some((a) => a.id === id)) { cards.delete(id); leave(node, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.96)" }]); }
       for (const alert of store.alerts) if (!cards.has(alert.id)) {
         const url = webLink(alert.actionUrl), node = h("article.card.alert", null,
-          h("div.alert-head.foot.muted", null, h("i.dot", { "data-severity": alert.severity }), h("b", null, ALERTS[alert.kind] ?? "Alert"), h("span.grow.clip", null, alert.targetLabel), ticker(() => ago(alert.updatedAt ?? alert.createdAt), "tiny")),
+          h("div.alert-head.foot.muted", null, h("i.dot", { "data-severity": alert.severity }), h("b", null, ALERTS[alert.kind] ?? "Alert"), h("span.grow.clip", null, alert.targetLabel), ticker(() => stamp(alert.updatedAt ?? alert.createdAt), "tiny")),
           h("b.callout", null, alert.title), alert.summary && h("p.foot.muted", null, alert.summary),
           h("div.row", null, alert.prompt && pill("Ask Andy", () => { close(); askAndy(alert.prompt); }), url && alert.actionLabel && pill(alert.actionLabel, () => openLink(url), { quiet: true }), h("span.grow"), h("button.link.foot.muted", { onclick: () => dismiss([alert.id]) }, "Dismiss")));
         cards.set(alert.id, node);
@@ -66,7 +66,7 @@ export function activitySheet() {
     const draw = () => {
       const runs = store.runs.filter(filters[filter]).slice(0, 80);
       list.replaceChildren(...(runs.length ? runs.map((run) => {
-        const card = h("article.card.run", null, h("button.run-head", { "aria-expanded": String(open.has(run.id)), onclick: () => { if (open.has(run.id)) open.delete(run.id); else open.add(run.id); draw(); } }, stateRing(run.status, 16), h("span.grow", null, h("b", null, run.title || thread(run.threadId)?.title || "Work"), h("small.muted", null, `${STATES[run.status] ?? run.status}, ${ago(run.updatedAt)}`))));
+        const card = h("article.card.run", null, h("button.run-head", { "aria-expanded": String(open.has(run.id)), onclick: () => { if (open.has(run.id)) open.delete(run.id); else open.add(run.id); draw(); } }, stateRing(run.status, 16), h("span.grow", null, h("b", null, run.title || thread(run.threadId)?.title || "Work"), h("small.muted", null, `${STATES[run.status] ?? run.status}, ${stamp(run.updatedAt)}`))));
         if (run.status === "failed" && run.error?.message) card.append(h("p.foot.danger", null, run.error.message));
         if (open.has(run.id)) {
           const steps = new StepList({ shown: 8 });
@@ -93,6 +93,8 @@ export function applyLook(look = store.kept.look ?? "dark") {
   repaint();
 }
 watching.addEventListener("change", () => applyLook());
+/** While Ultra is on the edges of the window glow, so it is never on without being seen. */
+export function applyGlow() { document.documentElement.dataset.glow = quiet() ? store.kept.glow ?? "soft" : "off"; }
 export function setLook(look) { store.kept.look = look; keep("look", look); call("set_look", { look }).catch(() => {}); applyLook(look); }
 
 function tones() {
@@ -114,7 +116,7 @@ export function settingsSheet(at) {
     const zoom = segments([["0.9", "Small"], ["1", "Normal"], ["1.12", "Large"]], String(store.kept.zoom ?? 1), (next) => { keep("zoom", Number(next)); applyZoom(); });
     const local = h("div.providers"), plans = h("div.providers"), tools = h("div.tools-setting");
     body.append(
-      section("Look", h("div.fact.tall", null, segments([["system", "System"], ["light", "Light"], ["dark", "Dark"]], store.kept.look ?? "dark", setLook)), h("div.fact", null, h("span", null, "Colour"), tones()), h("div.fact", null, h("span", null, "Text size"), h("div.half", null, zoom))),
+      section("Look", h("div.fact.tall", null, segments([["system", "System"], ["light", "Light"], ["dark", "Dark"]], store.kept.look ?? "dark", setLook)), h("div.fact", null, h("span", null, "Colour"), tones()), h("div.fact", null, h("span", null, "Text size"), h("div.half", null, zoom)), h("div.fact", null, h("span", null, "Glow with Ultra"), h("div.half", null, segments([["off", "Off"], ["soft", "Soft"], ["strong", "Strong"]], store.kept.glow ?? "soft", (next) => { store.kept.glow = next; keep("glow", next); applyGlow(); })))),
       store.can.speech && section("Voice", h("div.fact", null, h("span", null, "Andy's voice"), h("div.half", null, h("select.pick", { "aria-label": "Andy's voice", onchange: (e) => keep("voice", e.target.value) }, VOICES.map(([id, name]) => h("option", { value: id, selected: id === chosenVoice() }, name))))), h("div.fact", null, h("span", null, "Speed"), h("div.half.row", null, speed, shown)), h("div.fact", null, h("span", null, "Read replies aloud"), toggle(Boolean(store.kept.speakReplies), setReading, "Read replies aloud"))),
       section("Sounds", h("div.fact", null, h("span.grow", null, h("b", null, "Sounds"), h("small.muted", null, "When he is done, needs you, or could not finish")), toggle(soundsOn(), (now) => { keep("sounds", now); if (now) chime("done"); }, "Sounds"))),
       h("section.setting", { id: "local" }, h("h4.group", null, "Your models"), plans, local),
@@ -128,12 +130,17 @@ export function settingsSheet(at) {
     if (at) requestAnimationFrame(() => body.querySelector("#" + at)?.scrollIntoView({ block: "start" }));
   }, { wide: true });
 }
+const LENT = { light: "A quarter of the processor, 10 GB of memory", half: "Half the processor, 16 GB of memory", most: "Three quarters of the processor, 32 GB of memory" };
 /** Lets the studio run builds here while nobody is at the keyboard. Only shown where the server takes this computer. */
 function lendingSection() {
-  const row = h("div.fact"), holder = h("section.setting", { hidden: true }, h("h4.group", null, "This computer"), h("div.card.facts", null, row), h("p.foot.muted.hint", null, "Runs the studio's builds and checks at low priority after five minutes without you. When you come back it hands them over."));
+  const row = h("div.fact"), much = h("div.fact"), start = h("div.fact"), holder = h("section.setting", { hidden: true }, h("h4.group", null, "This computer"), h("div.card.facts", null, row, much, start), h("p.foot.muted.hint", null, "Runs the studio's checks after five minutes without you. It stops for a game at once, and a minute after you come back."));
   const draw = (state) => {
     holder.hidden = !state?.offered;
-    if (state?.offered) row.replaceChildren(h("span.grow", null, h("b", null, "Help with builds when idle"), h("small.muted", null, state.state)), toggle(state.on, async (on) => draw(await call("work_set", { on }).catch(() => null)), "Help with builds when idle"));
+    if (!state?.offered) return;
+    const set = async (change) => draw(await call("work_set", change).catch(() => null));
+    row.replaceChildren(h("span.grow", null, h("b", null, "Help with builds when idle"), h("small.muted", null, state.state)), toggle(state.on, (on) => set({ on }), "Help with builds when idle"));
+    much.replaceChildren(h("span.grow", null, h("b", null, "May use up to"), h("small.muted", null, LENT[state.limit] ?? LENT.half)), h("div.half", null, segments([["light", "Light"], ["half", "Half"], ["most", "Most"]], state.limit ?? "half", (limit) => set({ limit }))));
+    start.replaceChildren(h("span.grow", null, h("b", null, "Open with Windows"), h("small.muted", null, "Andy waits by the clock")), toggle(state.start !== false, (next) => set({ start: next }), "Open with Windows"));
   };
   const heard = (event) => { if (!holder.isConnected) return removeEventListener("andy-work", heard); draw(event.detail); };
   addEventListener("andy-work", heard);

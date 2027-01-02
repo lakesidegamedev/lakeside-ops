@@ -33,6 +33,7 @@ async function follow(id) {
 const FILES = { "src/party.js": "// Works out what each party has in the bank.\nexport async function money(parties) {\n  const totals = new Map();\n  for (const party of parties) {\n    const members = await party.members({ limit: 50 });\n    totals.set(party.id, members.reduce((sum, m) => sum + m.paid, 0));\n  }\n  return totals;\n}\n", "src/turn.js": "export const LENGTH = 60;\n", "README.md": "# Example project\n\nA small sample.\n" };
 const SERVERS = [{ key: "engine", name: "Game engine", about: "Turns, health and the economy's pulse" }, { key: "support", name: "Support", about: "Player tickets and suggestions" }];
 let way = params.get("tools") ?? "none", port = null, frame = null, lent = true;
+const lending = { limit: "half", start: true };
 const local = [{ id: "ollama", name: "Ollama", online: true, base: "http://127.0.0.1:11434", keyed: false, models: [{ id: "llama-5-8b", away: false }, { id: "qwen3.5-coder:14b", away: false }] }];
 
 const plans = [{ id: "plan:claude", name: "Claude", state: "ready", plan: "Max", models: [{ id: "opus", name: "Opus 5.6" }, { id: "sonnet", name: "Sonnet 5.6" }] }, { id: "plan:chatgpt", name: "ChatGPT", state: "out", plan: null, models: [] }, { id: "plan:gemini", name: "Gemini", state: "missing", plan: null, models: [] }, { id: "plan:opencode", name: "OpenCode", state: "ready", plan: null, models: [{ id: "opencode/hy4-flash-free", name: "opencode/Hy4 Flash" }] }];
@@ -73,8 +74,8 @@ const DOES = {
   tools_connect: () => { way = "key"; return { lasting: true }; },
   tools_disconnect: () => { way = "none"; },
   relay_do: ({ what }) => { if (what === "start") port = 4100; if (what === "stop") port = null; },
-  work_state: () => ({ offered: params.get("lent") !== "0", on: lent, busy: false, state: lent ? "You are using it" : "Off" }),
-  work_set: ({ on }) => { lent = on; return DOES.work_state(); }
+  work_state: () => ({ offered: params.get("lent") !== "0", on: lent, busy: false, state: lent ? "You are using it" : "Off", ...lending }),
+  work_set: ({ on, ...rest }) => { lent = on ?? lent; Object.assign(lending, rest); return DOES.work_state(); }
 };
 export async function call(name, args) { return DOES[name]?.(args ?? {}) ?? null; }
 export async function listen(heard) { hear = heard; window.hear = heard; }

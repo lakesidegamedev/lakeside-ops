@@ -26,6 +26,11 @@ struct AndyBoard: Equatable {
         let decidedAt: Date?
         let shared: [String]
         let mine: Bool
+        /// Why Andy could go ahead by himself, and what to say to take it back.
+        let why: String
+        let undo: String
+        /// Where the work behind an answer goes on.
+        let job: String?
 
         var id: String { approval.id }
         var open: Bool { approval.status == .pending }
@@ -106,7 +111,10 @@ struct AndyBoard: Equatable {
             onDiscord: by["where"].string == "discord",
             decidedAt: AndyWire.date(value["decidedAt"]),
             shared: value["sharedWith"].array.map(\.string),
-            mine: value["canDecide"].bool
+            mine: value["canDecide"].bool,
+            why: value["why"].string,
+            undo: value["undo"].string,
+            job: value["jobThreadId"].string.isEmpty ? nil : value["jobThreadId"].string
         )
     }
 
@@ -320,7 +328,7 @@ struct AndyBoardPage: View, Equatable {
                 }
                 Spacer(minLength: 6)
                 if thread.unread { AndyNewDot() }
-                Text(AndyFormat.relative(thread.updatedAt)).font(.caption).foregroundStyle(AndyTheme.muted)
+                Text(AndyFormat.stamp(thread.updatedAt)).font(.caption).foregroundStyle(AndyTheme.muted)
             }
             .padding(.horizontal, 15)
             .frame(minHeight: 64)
@@ -340,10 +348,19 @@ struct AndyBoardPage: View, Equatable {
             }
             HStack(spacing: 8) {
                 if let by = item.by { AndyPersonFace(name: by.name, picture: by.picture, size: 20) }
-                Text(board.outcome(item) + (item.decidedAt.map { ", " + AndyFormat.relative($0) } ?? "")).font(.footnote).foregroundStyle(AndyTheme.muted)
+                Text(board.outcome(item) + (item.decidedAt.map { ", " + AndyFormat.stamp($0) } ?? "")).font(.footnote).foregroundStyle(AndyTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if !item.why.isEmpty {
+                Text(item.why + (item.undo.isEmpty ? "" : " To take it back, " + item.undo.prefix(1).lowercased() + item.undo.dropFirst()))
+                    .font(.footnote).foregroundStyle(AndyTheme.muted).fixedSize(horizontal: false, vertical: true)
+            }
             AndyShownIn(board: board, item: item)
+            if board.owner {
+                Button("Add a note") { store.addNote(to: item) }
+                    .font(.footnote.weight(.medium)).foregroundStyle(AndyTheme.text).buttonStyle(AndyPress()).frame(minHeight: 32)
+                    .accessibilityIdentifier("andy-decided-note-\(item.id)")
+            }
         }
         .padding(15)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -509,7 +526,7 @@ struct AndySharedView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 7) {
                     Text(board.name(post.author)).font(.footnote.weight(.semibold))
-                    Text(AndyFormat.relative(post.at)).font(.caption).foregroundStyle(AndyTheme.muted)
+                    Text(AndyFormat.stamp(post.at)).font(.caption).foregroundStyle(AndyTheme.muted)
                 }
                 if post.author == "andy" { AndyReplyText(text: post.text, streaming: false, names: [], onChoose: nil) } else { Text(post.text).font(.body).textSelection(.enabled) }
             }

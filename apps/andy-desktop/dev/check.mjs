@@ -39,14 +39,21 @@ const ask = async (p, words) => { await p.fill(".composer textarea", words); awa
 const open = (p, id) => p.click(`.side [data-id="${id}"]`);
 const gap = (p) => p.evaluate(() => { const s = [...document.querySelectorAll(".scroller")].at(-1); return s.scrollHeight - s.clientHeight - s.scrollTop; });
 
-await check("lending the computer has one switch, and is not offered to anybody else", {}, async (p) => {
+await check("lending the computer can be limited and switched off, and is not offered to anybody else", {}, async (p) => {
   await p.keyboard.press("Control+,");
   const row = p.locator(".setting", { hasText: "Help with builds when idle" });
   await row.waitFor();
   assert.match(await row.innerText(), /You are using it/);
   await row.scrollIntoViewIfNeeded();
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-lend.png") });
-  await row.getByRole("switch").click();
+  assert.match(await row.innerText(), /Half the processor/);
+  await row.getByText("Light", { exact: true }).click();
+  await row.getByText("A quarter of the processor").waitFor();
+  const start = row.getByRole("switch", { name: "Open with Windows" });
+  assert.equal(await start.getAttribute("aria-checked"), "true");
+  await start.click();
+  await p.waitForFunction(() => document.querySelector('[role="switch"][aria-label="Open with Windows"]').getAttribute("aria-checked") === "false");
+  await row.getByRole("switch", { name: "Help with builds when idle" }).click();
   await p.waitForFunction(() => [...document.querySelectorAll(".setting small")].some((n) => n.textContent === "Off"));
   await p.evaluate(() => window.hear({ type: "work", offered: true, on: true, busy: true, state: "Running Typecheck" }));
   assert.match(await row.innerText(), /Running Typecheck/);
@@ -136,7 +143,9 @@ await check("side threads are cards, and a finished one is a line that can be pu
   await p.waitForSelector(".watches .report-open");
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-side.png") });
   const lines = () => p.evaluate(() => [...document.querySelectorAll(".chat:not(.going) .report-line")].map((n) => n.innerText.replaceAll("\n", " | ")));
-  assert.deepEqual(await lines(), ["Runoff pages | Fixed in the pull request and checked", "Party money | Waiting for the release"]);
+  const said = await lines();
+  assert.deepEqual(said.map((line) => line.split(" | ").slice(0, 2).join(" | ")), ["Runoff pages | Fixed in the pull request and checked", "Party money | Waiting for the release"]);
+  assert.ok(said.every((line) => line.split(" | ").length === 3), "each says when");
   // Work with a line of its own is not listed a second time.
   assert.equal(await p.locator(".watches b").innerText(), "Party page speed");
   await p.hover(".report-line");
@@ -222,6 +231,8 @@ await check("the workboard shows every decision, where it was, and who made it",
   await p.waitForSelector(".board .approval");
   assert.equal(await p.locator(".board .discord-place").count(), 2);
   assert.match(await p.textContent(".decided"), /Approved by Morgan Testwell on Discord/);
+  assert.match(await p.textContent(".decided"), /It carries what you asked for: Bank lending\. To take it back, say: take back the last release\./);
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-why.png") });
   assert.equal(await p.locator(".board .approval .face").count(), 2);
   await p.click('.board-acts .pill:has-text("Who can see it")');
   await p.click('.person:has-text("Riley")');
@@ -230,6 +241,9 @@ await check("the workboard shows every decision, where it was, and who made it",
   if (process.env.SHOT) { await pause(900); await p.screenshot({ path: process.env.SHOT }); }
   await p.click('.board .approval .pill:has-text("Approve")');
   await p.waitForFunction(() => !document.querySelector(".board .approval"));
+  // More to say after deciding goes to the job that came of it.
+  await p.locator(".decided", { hasText: "It carries" }).locator(".link", { hasText: "Add a note" }).click();
+  await p.waitForFunction(() => document.querySelector(".composer textarea")?.value.startsWith('About my answer to "Release the latest game update": '));
 });
 await check("people talk in a shared thread", {}, async (p) => {
   await p.click('[data-go="Workboard"]');
@@ -408,7 +422,7 @@ await check("threads of the main chat sit under it until they are closed", { sid
   // Finished ones are one line until it is opened.
   assert.deepEqual((await order()).slice(0, 2), ["thr_main,false", "thr_going,true"]);
   assert.equal(await p.locator('.side [data-id="thr_done"]').count(), 0);
-  assert.equal(await p.textContent(".main-tile small"), "2 need you, 2 working, 1 waiting on results");
+  assert.equal(await p.textContent(".main-tile small"), "3 need you, 2 working, 1 waiting on results");
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-folded.png") });
   await p.click('.side [data-go="Finished"]');
   assert.deepEqual(await order(), ["thr_main,false", "thr_going,true", "thr_done,true"]);
@@ -431,36 +445,48 @@ await check("threads of the main chat sit under it until they are closed", { sid
 });
 
 await check("the main chat carries his desk, and a question is answered from there", { side: true }, async (p, fake) => {
-  assert.equal(await p.locator('.side-mine .main-tile').innerText().then((t) => t.replaceAll("\n", " | ")), "Main | 2 need you, 2 working, 1 waiting on results");
+  assert.equal(await p.locator('.side-mine .main-tile').innerText().then((t) => t.replaceAll("\n", " | ")), "Main | 3 need you, 2 working, 1 waiting on results");
   await open(p, "thr_main");
   await p.waitForSelector(".desk");
-  assert.ok((await p.locator(".desk-line").innerText()).startsWith("Two things need you, two are working, one waiting on results, one finished since"));
+  assert.ok((await p.locator(".desk-line").innerText()).startsWith("Three things need you, two are working, one waiting on results, two finished"));
   assert.equal(await p.locator(".desk-body").isVisible(), false);
   // Folded, it covers nothing of the newest words.
   const clear = await p.evaluate(() => document.querySelector(".desk").getBoundingClientRect().bottom < [...document.querySelectorAll(".chat:not(.going) .composer")].at(-1).getBoundingClientRect().top);
   assert.ok(clear);
   await p.click(".desk-line");
   await p.waitForSelector(".desk-need");
-  assert.equal(await p.locator(".desk-job").count(), 4);
+  assert.equal(await p.locator(".desk-job").count(), 5);
   assert.equal(await p.locator(".desk .pips").first().getAttribute("aria-label"), "3 of 5 steps done");
   assert.deepEqual(await p.locator('.desk-need[data-id="thr_ring"] .pill').allInnerTexts(), ["Yes", "No", "Ask a question"]);
   assert.ok((await p.locator('.desk-need[data-id="thr_ring"]').innerText()).includes("It goes into the next game update."));
   assert.equal(await p.locator('.desk-need[data-id="thr_brief"] .pill').last().innerText(), "Something else");
+  // One tap answers every plain question, and a finished job can be put away on the spot.
+  assert.ok((await p.locator('.desk-job[data-id="thr_worker"]').innerText()).includes("Waiting for the next release. He looks again at"));
+  assert.ok((await p.locator('.desk-over[data-id="thr_ring2"]').innerText()).includes("Yesterday"));
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT });
+  await p.click('.desk-over[data-id="thr_ring2"] .pill:has-text("Archive")');
+  await p.waitForFunction(() => document.querySelectorAll(".desk-over").length === 1);
   // The night shift is one switch at the foot of the list.
-  await p.click('.desk-night .toggle');
+  await p.click('.desk-night[data-mode="ultra"] .toggle');
+  await p.waitForFunction(() => document.querySelector(".desk-line").textContent.includes("ultra on"));
+  assert.ok((await p.locator(".desk-line").innerText()).startsWith("Two are working"), "nothing asks any more");
+  assert.equal(await p.evaluate(() => document.documentElement.dataset.glow), "soft");
+  if (process.env.SHOT) { await pause(1100); await p.screenshot({ path: process.env.SHOT.replace(".png", "-ultra.png") }); }
+  await p.click('.desk-night[data-mode="night"] .toggle');
   await p.waitForFunction(() => document.querySelector(".desk-line").textContent.includes("night shift on"));
-  assert.equal(await p.locator('.desk-night .toggle').getAttribute("aria-checked"), "true");
-  await p.click('.desk-need[data-id="thr_ring"] [aria-label="Take this off the list"]');
+  assert.equal(await p.locator('.desk-night[data-mode="night"] .toggle').getAttribute("aria-checked"), "true");
+  await p.click('.desk-group .pill:has-text("Yes to all 2")');
   await p.waitForFunction(() => document.querySelectorAll(".desk-need").length === 1);
+  assert.equal(await p.locator('.desk-need[data-id="thr_brief"]').count(), 1, "a choice is never guessed");
   await p.click(".desk-need .pill >> nth=1");
   await p.waitForFunction(() => !document.querySelector(".desk-need"));
   await pause(400);
   const sent = fake.seen.filter((s) => s.method === "POST" && s.path.endsWith("/threads/thr_brief/messages"));
   assert.equal(sent.length, 1);
   assert.equal(await p.locator(".nameplate b").innerText(), "Main chat");
-  // What finished was read, so it goes once the list is closed.
+  // What finished stays on the list until it is put away.
   await p.keyboard.press("Escape");
-  await p.waitForFunction(() => !document.querySelector(".desk-line").textContent.includes("finished"));
+  assert.ok((await p.locator(".desk-line").innerText()).includes("one finished"));
   assert.equal(await p.locator(".desk-body").isVisible(), false);
 });
 await check("an idea can wait, and then it stays turned down", { side: true }, async (p, fake) => {

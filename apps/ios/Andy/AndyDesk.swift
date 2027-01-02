@@ -16,6 +16,9 @@ struct AndyDesk: Equatable {
         var asked = ""
         /// What he has to know before answering, in plain words.
         var about = ""
+        var at: Date?
+        /// Yes and no are its only answers, and nothing breaks with a yes.
+        var plain = false
 
         var yesNo: Bool { options.map { $0.lowercased() } == ["yes", "no"] }
     }
@@ -30,57 +33,82 @@ struct AndyDesk: Equatable {
         var total = 0
         var startedAt: Date?
         let state: State
+        /// When it ended, or since when it stands still.
+        var at: Date?
+        var nextAt: Date?
+        var waits = ""
+
+        /// What a resting job waits for, and when he looks again.
+        var rests: String {
+            guard let nextAt else { return line }
+            return (waits.isEmpty ? "Nothing for you to do" : waits) + ", next look " + AndyFormat.stamp(nextAt)
+        }
 
         var id: String { threadID }
     }
 
     var needs: [Need] = []
     var working: [Job] = []
+    /// Done and not put away yet. An older server only names the new ones.
     var finished: [Job] = []
+    /// With Ultra on nothing asks. What could be decided lies here for when the reader wants it.
+    var ready: [Need] = []
     /// Suggestions that were turned down.
     var later: Set<String> = []
     /// Whether he works through the board while nobody is here. Nil when the server cannot.
     var night: Bool?
+    /// Whether he goes ahead with everything the owner asked for. Nil where the server does not know it.
+    var ultra: Bool?
 
-    var isEmpty: Bool { needs.isEmpty && working.isEmpty && finished.isEmpty && night == nil }
+    var isEmpty: Bool { needs.isEmpty && working.isEmpty && finished.isEmpty && ready.isEmpty && night == nil }
 
     /// The desk in one line. The part that matters most comes first and is the loud one.
     var words: (loud: String, quiet: String) {
         let parts = [
             needs.isEmpty ? nil : "\(needs.count) \(needs.count == 1 ? "needs" : "need") you",
             working.isEmpty ? nil : working.contains { $0.state == .working } ? "\(working.filter { $0.state == .working }.count) working" : "\(working.count) waiting on results",
-            finished.isEmpty ? nil : "\(finished.count) done"
+            finished.isEmpty ? nil : "\(finished.count) done",
+            ready.isEmpty ? nil : "\(ready.count) ready"
         ].compactMap { $0 }
-        guard !parts.isEmpty else { return night == nil ? ("", "") : ("Nothing needs you", night == true ? " · night shift on" : "") }
-        return (parts[0], (parts.dropFirst() + (night == true && parts.count < 3 ? ["night shift on"] : [])).map { " · " + $0 }.joined())
+        guard !parts.isEmpty else { return night == nil ? ("", "") : ("Nothing needs you", night == true ? " · night shift on" : ultra == true ? " · ultra on" : "") }
+        let mode = night == true ? "night shift on" : ultra == true ? "ultra on" : nil
+        return (parts[0], (parts.dropFirst() + (parts.count < 3 ? [mode].compactMap { $0 } : [])).map { " · " + $0 }.joined())
     }
 }
 
 extension AndyDesk {
     init(_ value: JSONValue) {
-        needs = value["needs"].array.compactMap { item in
+        func read(_ rows: JSONValue) -> [Need] { rows.array.compactMap { item in
             guard let id = nonempty(item["id"]), let threadID = nonempty(item["threadId"]), let title = nonempty(item["title"]) else { return nil }
             return Need(id: id, threadID: threadID, title: title, text: item["text"].string, approval: item["kind"].string == "approval", options: item["options"].array.map(\.string).filter { !$0.isEmpty },
-                        means: item["choices"].array.reduce(into: [:]) { if let words = nonempty($1["detail"]) { $0[$1["label"].string] = words } }, asked: item["asked"].string, about: item["about"].string)
-        }
+                        means: item["choices"].array.reduce(into: [:]) { if let words = nonempty($1["detail"]) { $0[$1["label"].string] = words } }, asked: item["asked"].string, about: item["about"].string,
+                        at: AndyWire.date(item["at"]), plain: item["plain"] == .bool(true))
+        } }
+        needs = read(value["needs"])
+        ready = read(value["ready"])
         working = value["working"].array.compactMap(Job.init)
-        finished = value["finished"].array.compactMap(Job.init)
+        finished = (value["over"].array.isEmpty ? value["finished"] : value["over"]).array.compactMap(Job.init)
         later = Set(value["later"].array.map(\.string))
         if case .bool(let on) = value["night"]["on"] { night = on }
+        if case .bool(let on) = value["ultra"]["on"] { ultra = on }
     }
 
     static func sample(now: Date = Date()) -> AndyDesk {
         AndyDesk(
-            needs: [Need(id: "thr_brief", threadID: "thr_brief", title: "Old household money", text: "Convert the old currency one for one, or at the rate from the day it changed?", options: ["One for one", "That day's rate", "Show me both"]),
+            needs: [Need(id: "thr_brief", threadID: "thr_brief", title: "Old household money", text: "Convert the old currency one for one, or at the rate from the day it changed?", options: ["One for one", "That day's rate", "Show me both"], at: now.addingTimeInterval(-4300)),
                     Need(id: "thr_pages", threadID: "thr_pages", title: "Party page speed", text: "Merge the faster party page?", options: ["Yes", "No"],
                          means: ["Yes": "It goes into the next game update.", "No": "The draft stays open."], asked: "msg_pages",
-                         about: "Party pages take about four seconds to open today. I would pick Yes: it is tested and easy to undo.")],
+                         about: "Party pages take about four seconds to open today. I would pick Yes: it is tested and easy to undo.", at: now.addingTimeInterval(-9000), plain: true),
+                    Need(id: "thr_night", threadID: "thr_night", title: "Overnight: slow vote page", text: "Ship the quicker vote page?", options: ["Yes", "No"],
+                         means: ["Yes": "It goes live with the next release.", "No": "It stays a draft."], asked: "msg_night", at: now.addingTimeInterval(-30_000), plain: true)],
             working: [
                 Job(threadID: "thr_turn", title: "Turn health check", line: "Checking the worker log", done: 3, total: 5, startedAt: now.addingTimeInterval(-720), state: .working),
-                Job(threadID: "thr_worker_sub", title: "Treasury step review", line: "Waiting for the checks", state: .resting)
+                Job(threadID: "thr_worker_sub", title: "Treasury step review", line: "Waiting for the next release", state: .resting, at: now.addingTimeInterval(-1560), nextAt: now.addingTimeInterval(2040), waits: "Waiting for the next release")
             ],
-            finished: [Job(threadID: "thr_deploy", title: "Runoff pages", line: "Fixed and checked", state: .done)],
-            night: false
+            finished: [Job(threadID: "thr_deploy", title: "Runoff pages", line: "Fixed and checked", state: .done, at: now.addingTimeInterval(-1800)),
+                       Job(threadID: "thr_ring", title: "Map colours", line: "Live since the last release", state: .done, at: now.addingTimeInterval(-90_000))],
+            night: false,
+            ultra: false
         )
     }
 }
@@ -95,6 +123,9 @@ extension AndyDesk.Job {
         total = Int(value["total"].number ?? 0)
         startedAt = AndyWire.date(value["startedAt"])
         state = State(rawValue: value["state"].string) ?? .working
+        at = AndyWire.date(value["at"]) ?? AndyWire.date(value["since"])
+        nextAt = AndyWire.date(value["nextAt"])
+        waits = value["waits"].string
     }
 }
 
@@ -154,8 +185,8 @@ struct AndyDeskLine: View {
     @EnvironmentObject private var store: AndyStore
     @State private var tall: CGFloat = 0
     @State private var settling: String?
-    /// The list may reach down to just above the message box.
-    private static let most = UIScreen.main.bounds.height * 0.52
+    /// The list and the switches under it reach down to just above the message box, never behind it.
+    private static func most(_ desk: AndyDesk) -> CGFloat { UIScreen.main.bounds.height * (desk.ultra == nil ? 0.52 : 0.4) }
 
     var body: some View {
         let desk = store.deskNow
@@ -172,10 +203,11 @@ struct AndyDeskLine: View {
                                 list(desk).onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { tall = $0 }
                             }
                             .scrollBounceBehavior(.basedOnSize)
-                            .frame(height: min(tall, AndyDeskLine.most))
+                            .frame(height: min(tall, AndyDeskLine.most(desk)))
                             if let on = desk.night {
                                 if tall > 1 { Rectangle().fill(AndyTheme.hairline).frame(height: 0.7) }
-                                night(on)
+                                if let ultra = desk.ultra { mode(ultra, .ultra) }
+                                mode(on, .night)
                             }
                         }
                         .background(AndyTheme.solid, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -218,34 +250,108 @@ struct AndyDeskLine: View {
 
     private func list(_ desk: AndyDesk) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(desk.needs) { need($0) }
+            let plain = (desk.needs + desk.ready).filter(\.plain)
+            if !desk.ready.isEmpty || plain.count > 1 {
+                group(desk.ready.isEmpty ? "\(plain.count) of these only need a yes or no." : "Ready when you want it. Nothing is urgent.") {
+                    if plain.count > 1 {
+                        Button("Yes to all \(plain.count)") {
+                            AndyHaptics.light()
+                            Task { [store] in await store.yesToAll(plain) }
+                        }
+                        .buttonStyle(AndyPill()).accessibilityIdentifier("andy-desk-yes-all")
+                    }
+                }
+            }
+            ForEach(desk.needs + desk.ready) { need($0) }
             ForEach(desk.working) { job($0) }
-            ForEach(desk.finished) { job($0) }
+            if !desk.finished.isEmpty {
+                group(desk.finished.count == 1 ? "Finished." : "\(desk.finished.count) finished.") {
+                    if desk.finished.count > 1 {
+                        Button("Archive all") {
+                            AndyHaptics.light()
+                            Task { [store] in await store.archiveJobs(desk.finished.map(\.threadID)) }
+                        }
+                        .buttonStyle(AndyPill(solid: false)).accessibilityIdentifier("andy-desk-archive-all")
+                    }
+                }
+                ForEach(desk.finished) { over($0) }
+            }
         }
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func night(_ on: Bool) -> some View {
+    /// One short line over a few rows, with one button for all of them.
+    private func group(_ words: String, @ViewBuilder button: () -> some View) -> some View {
+        HStack(spacing: 10) {
+            Text(words).font(.footnote).foregroundStyle(AndyTheme.muted)
+            Spacer(minLength: 0)
+            button()
+        }
+        .padding(.horizontal, 10)
+        .frame(minHeight: 42)
+    }
+
+    /// A job that is done says so, and asks only to be put away.
+    private func over(_ done: AndyDesk.Job) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            job(done)
+            HStack(spacing: 8) {
+                Button("Archive") {
+                    AndyHaptics.light()
+                    Task { [store] in await store.archiveJobs([done.threadID]) }
+                }
+                .accessibilityIdentifier("andy-desk-archive-\(done.threadID)")
+                Button("Tell Andy") {
+                    AndyHaptics.light()
+                    open = false
+                    store.openThread(done.threadID)
+                    store.focusComposerToken += 1
+                }
+                .accessibilityIdentifier("andy-desk-tell-\(done.threadID)")
+            }
+            .buttonStyle(AndyPill(solid: false))
+            .padding(.leading, 39)
+            .padding(.bottom, 8)
+        }
+    }
+
+    private enum Mode {
+        case ultra, night
+
+        var title: String { self == .ultra ? "Ultra" : "Night shift" }
+        var symbol: String { self == .ultra ? "bolt" : "moon" }
+
+        func words(_ on: Bool) -> String {
+            switch (self, on) {
+            case (.ultra, true): "Nothing asks you. The Workboard lists what went through and why."
+            case (.ultra, false): "For while you are awake. What you asked for ships without asking."
+            case (.night, true): "He fixes broken turns himself. Other fixes are ready in the morning."
+            case (.night, false): "For while you sleep. One tap ships his fixes in the morning."
+            }
+        }
+    }
+
+    private func mode(_ on: Bool, _ mode: Mode) -> some View {
         Toggle(isOn: Binding(get: { on }, set: { next in
             AndyHaptics.light()
-            Task { [store] in await store.setNight(next) }
+            Task { [store] in
+                if mode == .ultra { await store.setUltra(next) } else { await store.setNight(next) }
+            }
         })) {
             HStack(alignment: .firstTextBaseline, spacing: 11) {
-                Image(systemName: "moon").font(.system(size: 13)).foregroundStyle(AndyTheme.muted).frame(width: 18)
+                Image(systemName: mode.symbol).font(.system(size: 13)).foregroundStyle(AndyTheme.muted).frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Night shift").font(.callout.weight(.medium))
-                    Text(on ? "While you are away he works through the board and brings things to one yes. If live turns keep failing, he may release a tested fix himself."
-                         : "Let him work through the board while you are away.")
-                        .font(.footnote).foregroundStyle(AndyTheme.muted).fixedSize(horizontal: false, vertical: true)
+                    Text(mode.title).font(.callout.weight(.medium))
+                    Text(mode.words(on)).font(.footnote).foregroundStyle(AndyTheme.muted).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
         .tint(AndyTheme.toggle)
         .padding(.horizontal, 18)
         .padding(.vertical, 11)
-        .accessibilityIdentifier("andy-desk-night")
+        .accessibilityIdentifier(mode == .ultra ? "andy-desk-ultra" : "andy-desk-night")
     }
 
     private func need(_ need: AndyDesk.Need) -> some View {
@@ -257,6 +363,7 @@ struct AndyDeskLine: View {
                     Button { go(need) } label: { Text(need.title).font(.callout.weight(.semibold)).multilineTextAlignment(.leading) }
                         .buttonStyle(AndyPress())
                     Spacer(minLength: 0)
+                    if let at = need.at { Text(AndyFormat.stamp(at)).font(.caption).foregroundStyle(AndyTheme.muted).fixedSize() }
                     if !need.asked.isEmpty {
                         Button {
                             AndyHaptics.light()
@@ -311,7 +418,7 @@ struct AndyDeskLine: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AndyTheme.warning.opacity(0.13), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+        .background(store.desk.ultra == true ? AndyTheme.hairline.opacity(0.5) : AndyTheme.warning.opacity(0.13), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
         .padding(.bottom, 3)
     }
 
@@ -337,7 +444,10 @@ struct AndyDeskLine: View {
     private func go(_ need: AndyDesk.Need) {
         AndyHaptics.light()
         open = false
-        if need.approval, let approval = store.needs.first(where: { $0.id == need.id }) { store.review(approval) } else { store.openThread(need.threadID) }
+        if need.approval, let approval = store.needs.first(where: { $0.id == need.id }) { store.review(approval) } else {
+            // The question itself, which can stand further up than the newest words.
+            store.openMessage(need.asked.hasPrefix("msg_") ? need.asked : nil, in: need.threadID)
+        }
     }
 
     private func job(_ job: AndyDesk.Job) -> some View {
@@ -359,11 +469,11 @@ struct AndyDeskLine: View {
                 .frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(job.title).font(.callout.weight(.medium)).lineLimit(1)
-                    Text(job.state == .working ? run?.doing ?? job.line : job.line).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(1)
+                    Text(job.state == .working ? run?.doing ?? job.line : job.state == .resting ? job.rests : job.line).font(.footnote).foregroundStyle(AndyTheme.muted).lineLimit(job.state == .resting ? 2 : 1).multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 8)
                 if job.total > 0 { AndyPips(done: job.done, total: job.total) }
-                if let startedAt = job.startedAt { AndyElapsed(since: startedAt).font(.caption).foregroundStyle(AndyTheme.muted) }
+                if let startedAt = job.startedAt { AndyElapsed(since: startedAt).font(.caption).foregroundStyle(AndyTheme.muted) } else if let at = job.at { Text(AndyFormat.stamp(at)).font(.caption).foregroundStyle(AndyTheme.muted).fixedSize() }
             }
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, minHeight: 52)
