@@ -207,6 +207,35 @@ export function sample({ long = 0, quick = 1, quiet = false, as = "owner", side 
       case "POST threads/:id/messages": return ask(id, body.text);
       case "GET commands": return as === "owner" ? { items: COMMANDS } : problem(404, "not_found", "Not found.");
       case "GET models": return as === "owner" ? MODELS : problem(404, "not_found", "Not found.");
+      case "GET usage": return {
+        windows: {
+          "24h": { turns: 18, inputTokens: 142000, outputTokens: 19400, cachedTokens: 118000, cacheHitPct: 83.1, p50Seconds: 11.4, p90Seconds: 29.8, listPriceUsd: 0.94, unpricedTurns: 0, failedTurns: 0 },
+          "7d": { turns: 112, inputTokens: 890000, outputTokens: 134000, cachedTokens: 730000, cacheHitPct: 82.0, p50Seconds: 13.1, p90Seconds: 41.2, listPriceUsd: 6.12, unpricedTurns: 0, failedTurns: 2 }
+        },
+        models: [
+          { provider: "ollama-cloud", model: "deepseek-v4.1-flash", turns: 70, inputTokens: 540000, outputTokens: 80000, cachedTokens: 465000, cacheHitPct: 86.2, p50Seconds: 10.4, p90Seconds: 28.0, listPriceUsd: 2.1, unpricedTurns: 0, failedTurns: 1 },
+          { provider: "claude", model: "claude-sonnet-5.6", turns: 42, inputTokens: 350000, outputTokens: 54000, cachedTokens: 265000, cacheHitPct: 76.5, p50Seconds: 18.8, p90Seconds: 49.0, listPriceUsd: 4.02, unpricedTurns: 0, failedTurns: 1 }
+        ],
+        quotas: [
+          { provider: "claude", period: "weekly", usedPct: 44.5, remainingPct: 55.5, resetsAt: null, source: "reported", readAt: Date.now() / 1000, state: "open" }
+        ],
+        everywhere: {
+          windows: {
+            "24h": { calls: 24, inputTokens: 150000, outputTokens: 21000, cachedTokens: 120000, compressionTokens: 6400 },
+            "7d": { calls: 150, inputTokens: 960000, outputTokens: 145000, cachedTokens: 750000, compressionTokens: 42000 }
+          },
+          compressionTokens: 42000
+        },
+        note: "Prices are public list prices, used to compare models. The studio pays flat plans."
+      };
+      case "GET search": {
+        const q = (query.get("q") || "").trim().toLowerCase(), tid = (query.get("threadId") || "").trim();
+        if (!q) return { items: [], words: [], more: false };
+        const pool = tid ? [[tid, messages[tid] ?? []]] : Object.entries(messages);
+        const items = [];
+        for (const [threadId, list] of pool) for (const m of list) if ((m.text ?? "").toLowerCase().includes(q)) items.push({ kind: "message", threadId, messageId: m.id, snippet: m.text.slice(0, 120) });
+        return { items: items.slice(0, Number(query.get("limit") ?? 25)), words: q.split(" ").filter(Boolean), more: false };
+      }
       case "GET runs": return { items: query.get("status") === "active" ? runs.filter((r) => !r.endedAt) : runs };
       case "GET runs/:id": return run ?? problem(404, "not_found", "That run is gone.");
       case "POST runs/:id/stop": run.status = "cancelled"; run.endedAt = new Date().toISOString(); tellRun(id, "run.cancelled", {}); over(id); return run;

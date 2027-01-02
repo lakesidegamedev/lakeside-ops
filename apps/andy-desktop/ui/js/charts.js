@@ -148,9 +148,15 @@ function fitted(chart, height, options) {
   const holder = h("div.plot-holder", { style: { height: height + "px" } });
   let width = 0, focus = null, made = null;
   const draw = () => { if (width < 40) return; made = plot(chart, width, height, { ...options, focus }); holder.replaceChildren(made.root); };
-  new ResizeObserver(([entry]) => { const next = Math.round(entry.contentRect.width); if (next !== width) { width = next; draw(); } }).observe(holder);
+  const observer = new ResizeObserver(([entry]) => {
+    if (!holder.isConnected) { observer.disconnect(); return; }
+    const next = Math.round(entry.contentRect.width);
+    if (next !== width) { width = next; draw(); }
+  });
+  observer.observe(holder);
   holder.point = (next) => { if (next !== focus) { focus = next; draw(); } };
   holder.at = (px) => made?.at(px) ?? null;
+  holder.disconnect = () => observer.disconnect();
   return holder;
 }
 

@@ -8,12 +8,21 @@ import { copy, pill, plainIcon, sheet, toggle } from "./parts.js";
 import { Reply } from "./reply.js";
 import { StepList, Working } from "./steps.js";
 import { speak } from "./voice.js";
-import { answerCard, children, draft, fork, isActive, readOnly, messagesOf, on, openThread, isAway, runBy, runOf, send, store, thread } from "./store.js";
-import { askerOf, minutes, openQuestion, parse, replyTo, reportIn, stamp, stepRows, webLink } from "./text.js";
+import { answerCard, api, children, draft, fork, isActive, loadEarlier, readOnly, messagesOf, on, openThread, isAway, send, setDraft, store, thread } from "./store.js";
+import { askerOf, minutes, openQuestion, parse, plain, reportIn, stamp, stepRows, webLink } from "./text.js";
 import { Desk } from "./desk.js";
 import { watchLines } from "./threads.js";
 
 const NEAR = 1400;
+const reportCache = new WeakMap();
+function cachedReport(message) {
+  const key = message?.text ?? "";
+  const hit = reportCache.get(message);
+  if (hit?.text === key) return hit.value;
+  const value = reportIn(message);
+  if (message && typeof message === "object") reportCache.set(message, { text: key, value });
+  return value;
+}
 
 function timeMark(message, before) {
   const at = new Date(message.createdAt), now = new Date(), today = at.toDateString() === now.toDateString();
@@ -23,11 +32,14 @@ function timeMark(message, before) {
 
 const isPhoto = (line) => line.startsWith("![") && line.includes("](https://");
 
-function ownerRow(message) {
+function ownerRow(message, editable) {
   const lines = message.text.split("\n"), words = lines.filter((l) => !isPhoto(l)).join("\n").trim();
   const photos = lines.filter(isPhoto).flatMap((l) => parse(l)).filter((b) => b.type === "image" && webLink(b.url));
   const who = message.author && message.author !== store.me?.owner?.displayName && thread(store.selected)?.shared ? message.author : null;
-  return h("div.owner" + (who ? ".other" : ""), null, who && h("span.tiny.muted.author", null, who), photos.map((p) => h("img.sent-photo", { src: p.url, alt: p.alt, loading: "lazy", referrerpolicy: "no-referrer" })), words && h("div.bubble", null, words));
+  const copyBtn = words && plainIcon("copy", "Copy", () => copy(words, copyBtn), 13);
+  const editBtn = editable && words && plainIcon("pencil", "Edit in composer", () => { setDraft(store.selected, words); document.querySelector(".chat:not(.going) .composer textarea")?.focus(); }, 13);
+  const acts = !who && (copyBtn || editBtn) ? h("div.owner-actions", null, editBtn, copyBtn) : null;
+  return h("div.owner" + (who ? ".other" : ""), null, who && h("span.tiny.muted.author", null, who), photos.map((p) => h("img.sent-photo", { src: p.url, alt: p.alt, loading: "lazy", referrerpolicy: "no-referrer" })), words && h("div.bubble", null, words), acts);
 }
 
 class Row {
@@ -54,14 +66,14 @@ class Row {
     if (!this.built) this.node.classList.remove("away");
     this.built = true;
     const time = timeMark(message, before);
-    if (message.role === "owner") return void this.node.replaceChildren(...[time, ownerRow(message)].filter(Boolean));
+    if (message.role === "owner") return void this.node.replaceChildren(...[time, ownerRow(message, !readOnly(thread(store.selected)))].filter(Boolean));
     const options = { names: message.names ?? [], choose: askerOf(message) ? (words) => answerCard(message, askerOf(message), words) : open && !readOnly(thread(store.selected)) ? (words) => send(words) : null, answer };
     if (this.reply) this.reply.update(message, options); else this.reply = new Reply(message, options);
     const parts = [time];
     if (run && stepRows(run.progress ?? []).length) parts.push(this.summary(run));
     parts.push(this.reply.node);
     if (message.status === "failed" || message.status === "cancelled") parts.push(h("div.row.ended", null, h("span.foot" + (message.status === "failed" ? ".danger" : ".muted"), null, message.status === "failed" ? "This did not finish." : "Stopped."), latest && !thread(store.selected)?.local && !readOnly(thread(store.selected)) && pill("Carry on", () => send(store.can.commands ? "/continue" : "Carry on."), { quiet: true })));
-    if (message.status !== "streaming" && message.text && !reportIn(message)) parts.push(this.actions(message, latest));
+    if (message.status !== "streaming" && message.text && !cachedReport(message)) parts.push(this.actions(message, latest));
     if (run?.approval && run.approval.status !== "pending") parts.push(settledApproval(run.approval));
     arrange(this.node, parts.filter(Boolean));
   }
@@ -79,9 +91,11 @@ class Row {
     return holder;
   }
   actions(message, latest) {
-    const button = plainIcon("copy", "Copy", () => copy(message.text, button));
-    const local = thread(store.selected)?.local;
-    return h("div.actions", null, button, store.can.speech && !local && speak(message), latest && !local && store.can.fork && plainIcon("branch", "Branch from here", () => branch()), h("span.tiny.muted.said-at", null, stamp(message.createdAt)));
+    const copyPlain = plainIcon("copy", "Copy text", () => copy(plain(message.text), copyPlain));
+    const copyMd = plainIcon("code", "Copy Markdown", () => copy(message.text, copyMd), 14);
+    const local = thread(store.selected)?.local, canWrite = !local && !readOnly(thread(store.selected));
+    const retryBtn = latest && canWrite && store.can.commands && plainIcon("refresh", "Retry", () => send("/retry"), 14);
+    return h("div.actions", null, copyPlain, copyMd, store.can.speech && !local && speak(message), retryBtn, latest && canWrite && store.can.fork && plainIcon("branch", "Branch from here", () => branch()), h("span.tiny.muted.said-at", null, stamp(message.createdAt)));
   }
   /** Far off screen a row keeps its height and gives back everything inside it. */
   empty() {
@@ -128,8 +142,10 @@ export class Chat {
   constructor(id) {
     this.id = id;
     this.rows = new Map();
+    this.byNode = new WeakMap();
     this.pinned = true;
     this.began = performance.now();
+    this.earlierBtn = h("button.link.foot.muted.load-earlier", { hidden: true, onclick: () => this.fetchOlder() }, "Load earlier messages");
     this.column = h("div.column", { role: "log", "aria-label": "Conversation" });
     this.scroller = h("div.scroller", { tabindex: "-1" }, this.column);
     this.latest = h("button.round.glass.latest", { "aria-label": "Latest", title: "Latest", onclick: () => this.follow(true) }, icon("down", 17, 2));
@@ -137,7 +153,21 @@ export class Chat {
     this.next = new FollowUps(id);
     this.composer = new Composer(id);
     this.foot = h("div.foot-area", null, this.latest, this.next.node, this.composer.node);
-    this.node = h("div.chat", null, this.scroller, this.foot);
+    this.findHits = [];
+    this.findAt = -1;
+    this.findCount = h("span.tiny.muted.number");
+    this.findInput = h("input", { placeholder: "Find in conversation", "aria-label": "Find in conversation", spellcheck: "false", oninput: () => this.find(), onkeydown: (e) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); this.toggleFind(false); }
+      else if (e.key === "Enter") { e.preventDefault(); this.stepFind(e.shiftKey ? -1 : 1); }
+    } });
+    this.findBar = h("div.find-bar.glass", { hidden: true }, icon("search", 15), this.findInput, this.findCount, plainIcon("chevron-up", "Previous match", () => this.stepFind(-1), 14), plainIcon("chevron-down", "Next match", () => this.stepFind(1), 14), plainIcon("x", "Close find", () => this.toggleFind(false), 14));
+    this.node = h("div.chat", null, this.findBar, this.scroller, this.foot);
+    this.node.addEventListener("dragover", (event) => { if (event.dataTransfer?.types?.includes("Files")) event.preventDefault(); });
+    this.node.addEventListener("drop", (event) => {
+      if (event.target.closest(".field") || !event.dataTransfer?.files?.length) return;
+      event.preventDefault();
+      this.composer.take([...event.dataTransfer.files]);
+    });
     this.watch = new IntersectionObserver((entries) => this.seen(entries), { root: this.scroller, rootMargin: `${NEAR}px 0px` });
     this.sizes = new ResizeObserver(() => { this.node.style.setProperty("--foot", this.foot.offsetHeight + "px"); if (this.pinned) this.glide(); });
     this.sizes.observe(this.column);
@@ -152,7 +182,65 @@ export class Chat {
     this.composer.focus();
   }
   listen() {
-    return [on("thread:" + this.id, () => this.draw()), on("words:" + this.id, () => this.flow()), on("threads", () => { this.topDesk(); this.family(); }), on("desk", () => this.draw()), on("watches", () => this.draw()), on("typing", (id) => { if (id === this.id) this.next.hide(); })];
+    return [on("thread:" + this.id, () => this.draw()), on("words:" + this.id, () => this.flow()), on("threads", () => { this.topDesk(); this.family(); }), on("desk", () => this.draw()), on("watches", () => this.draw()), on("typing", (id) => { if (id === this.id) this.next.hide(); }), on("find-in-chat", () => this.toggleFind(true))];
+  }
+  toggleFind(open = this.findBar.hidden) {
+    this.findBar.hidden = !open;
+    if (!open) { this.clearFind(); this.composer.focus(); return; }
+    this.findInput.focus();
+    this.findInput.select();
+    if (this.findInput.value.trim()) this.find();
+  }
+  clearFind() {
+    for (const row of this.rows.values()) row.node.classList.remove("find-hit");
+    this.findHits = [];
+    this.findAt = -1;
+    this.findCount.textContent = "";
+  }
+  async find() {
+    const q = this.findInput.value.trim().toLowerCase();
+    clearTimeout(this.findTimer);
+    this.clearFind();
+    if (!q) return;
+    const localIds = this.messages.filter((m) => (m.text ?? "").toLowerCase().includes(q)).map((m) => m.id);
+    this.findHits = localIds;
+    this.findAt = localIds.length ? localIds.length - 1 : -1;
+    this.paintFind();
+    if (q.length >= 2 && !thread(this.id)?.local) {
+      const round = (this.findRound = (this.findRound ?? 0) + 1);
+      this.findTimer = setTimeout(async () => {
+        try {
+          const remote = await api("GET", "/search", { query: { q: this.findInput.value.trim(), threadId: this.id, limit: 25 } });
+          if (round !== this.findRound || this.findBar.hidden) return;
+          const seen = new Set(this.findHits);
+          const extra = (remote.items ?? []).map((it) => it.messageId || it.id).filter((mid) => mid && !seen.has(mid));
+          if (extra.length) { this.findHits = [...extra, ...this.findHits]; this.paintFind(); }
+        } catch { /* Older servers may not support threadId search. */ }
+      }, 180);
+    }
+  }
+  stepFind(by) {
+    if (!this.findHits.length) return;
+    this.findAt = (this.findAt + by + this.findHits.length) % this.findHits.length;
+    this.paintFind();
+  }
+  paintFind() {
+    for (const row of this.rows.values()) row.node.classList.remove("find-hit");
+    if (!this.findHits.length) { this.findCount.textContent = "0"; return; }
+    this.findCount.textContent = `${this.findAt + 1} / ${this.findHits.length}`;
+    const targetId = this.findHits[this.findAt];
+    const node = this.column.querySelector(`[data-message="${CSS.escape(targetId)}"]`);
+    if (node) { node.classList.add("find-hit"); this.let(); node.scrollIntoView({ block: "center", behavior: calm() ? "auto" : "smooth" }); }
+  }
+  async fetchOlder() {
+    if (this.loadingOlder) return;
+    this.loadingOlder = true;
+    this.earlierBtn.disabled = true;
+    const before = this.scroller.scrollHeight, top = this.scroller.scrollTop;
+    const got = await loadEarlier(this.id);
+    this.loadingOlder = false;
+    this.earlierBtn.disabled = false;
+    if (got) requestAnimationFrame(() => { this.scroller.scrollTop = top + (this.scroller.scrollHeight - before); this.was = this.scroller.scrollTop; });
   }
   rename(id) { this.offs.forEach((off) => off()); this.id = id; this.watched = null; this.next.id = id; this.composer.rename(id); this.offs = this.listen(); this.draw(); }
   get messages() { return messagesOf(this.id).filter((m) => m.role === "owner" || (m.text && !isAway(m))); }
@@ -170,15 +258,37 @@ export class Chat {
     const message = this.messages.findLast((m) => m.status === "streaming"), row = message && this.rows.get(message.row ?? message.id);
     if (!row?.reply) return this.draw();
     row.words(message);
-    if (this.working) this.working.update(runOf(this.id) ?? this.lastRun, true);
+    const active = store.runs.find((r) => r.threadId === this.id && isActive(r)) ?? null;
+    if (this.working) this.working.update(active ?? this.lastRun, true);
   }
 
   draw() {
-    const messages = this.messages, run = runOf(this.id), begins = messages.findIndex((m) => run && m.role !== "owner" && m.runId === run.id), wanted = [];
+    const messages = this.messages, runsById = new Map(), activeByThread = new Map();
+    for (const r of store.runs) {
+      runsById.set(r.id, r);
+      if (isActive(r) && !activeByThread.has(r.threadId)) activeByThread.set(r.threadId, r);
+    }
+    const run = activeByThread.get(this.id) ?? null, begins = messages.findIndex((m) => run && m.role !== "owner" && m.runId === run.id), wanted = [];
+    this.earlierBtn.hidden = !store.earlier.get(this.id);
+    if (!this.earlierBtn.hidden) wanted.push(this.earlierBtn);
     if (this.links) wanted.push(this.links);
     const keys = new Set();
     // Jobs report in the main chat, so a question there can have their lines under it and still be open.
     const asking = !run && thread(this.id)?.main ? openQuestion(messages) : null;
+    // O(N) backward pass for each message's owner reply instead of O(N^2) forward slicing.
+    const answers = new Array(messages.length).fill(null);
+    let nextOwnerOrAsk = null;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.role !== "owner") {
+        const next = messages[i + 1];
+        const asksHere = m.text?.includes("```ask\n") && !m.text.includes("```report\n");
+        answers[i] = (!next || next.role === "owner" || !asksHere) ? (next?.role === "owner" ? next.text : null) : (nextOwnerOrAsk?.role === "owner" ? nextOwnerOrAsk.text : null);
+        if (asksHere) nextOwnerOrAsk = m;
+      } else {
+        nextOwnerOrAsk = m;
+      }
+    }
     messages.forEach((message, i) => {
       // He can start by himself, so his steps go with his own reply and not under the last thing you wrote.
       if (i === begins) wanted.push(this.stepsFor(run));
@@ -186,15 +296,15 @@ export class Chat {
       keys.add(key);
       let row = this.rows.get(key);
       const fresh = !row;
-      if (!row) { row = new Row(message); this.rows.set(key, row); this.watch.observe(row.node); }
-      row.update(message, { before: messages[i - 1], run: message.role === "owner" ? null : runBy(message.runId), latest: i === messages.length - 1 && !run, open: !run && (i === messages.length - 1 || message.id === asking), answer: replyTo(messages, i) });
+      if (!row) { row = new Row(message); this.rows.set(key, row); this.byNode.set(row.node, row); this.watch.observe(row.node); }
+      row.update(message, { before: messages[i - 1], run: message.role === "owner" ? null : runsById.get(message.runId) ?? null, latest: i === messages.length - 1 && !run, open: !run && (i === messages.length - 1 || message.id === asking), answer: answers[i] });
       row.node.dataset.message = message.id;
       if (!row.built && (i >= messages.length - 8 || message.status === "streaming")) row.build();
       wanted.push(row.node);
       if (fresh && this.opened && message.pending) { this.pinned = true; launch(row.node.lastChild); } else if (fresh && this.opened && message.role !== "owner") fadeIn(row.node, 0, { duration: 220, easing: "ease-out" });
     });
     if (begins < 0) wanted.push(this.stepsFor(run));
-    for (const [key, row] of this.rows) if (!keys.has(key)) { this.watch.unobserve(row.node); row.reply?.end(); this.rows.delete(key); }
+    for (const [key, row] of this.rows) if (!keys.has(key)) { this.watch.unobserve(row.node); this.byNode.delete(row.node); row.reply?.end(); this.rows.delete(key); }
     if (run && run.status !== "waiting") {
       if (this.lastRun?.startedAt !== run.startedAt || !this.working) this.working = new Working(run);
       this.lastRun = run;
@@ -205,10 +315,19 @@ export class Chat {
       if (this.approval?.dataset.id !== run.approval.id) { this.approval = approvalCard(run.approval); if (this.opened) fadeIn(this.approval, 24, spring(0.5, 0.2)); }
       wanted.push(this.approval);
     } else this.approval = null;
-    this.watched ??= watchLines(this.id, () => new Set([...this.messages.map((m) => reportIn(m)?.thread), ...(this.desk ? [...store.desk.working, ...store.desk.needs].map((w) => w.threadId) : [])].filter(Boolean)));
+    this.watched ??= watchLines(this.id, () => new Set([...this.messages.map((m) => cachedReport(m)?.thread), ...(this.desk ? [...store.desk.working, ...store.desk.needs].map((w) => w.threadId) : [])].filter(Boolean)));
     if (this.watched.update()) wanted.push(this.watched.node);
     const wrong = this.failure(messages, run);
-    if (wrong) wanted.push(h("div.trouble", null, h("p.sub.danger", null, wrong), !thread(this.id)?.local && !readOnly(thread(this.id)) && pill("Try again", () => send(store.can.commands ? "/retry" : messages.at(-1).text), { quiet: true })));
+    if (wrong) {
+      if (!this.trouble || this.troubleText !== wrong) {
+        this.troubleText = wrong;
+        this.trouble = h("div.trouble", null, h("p.sub.danger", null, wrong), !thread(this.id)?.local && !readOnly(thread(this.id)) && pill("Try again", () => send(store.can.commands ? "/retry" : messages.at(-1).text), { quiet: true }));
+      }
+      wanted.push(this.trouble);
+    } else {
+      this.trouble = null;
+      this.troubleText = null;
+    }
     arrange(this.column, wanted.filter(Boolean));
     const last = messages.at(-1);
     this.next.offer(!run && !readOnly(thread(this.id)) && last && last.role !== "owner" && (last.status ?? "final") === "final" ? last : null);
@@ -284,16 +403,17 @@ export class Chat {
   /** Rows are filled in shortly before they come into view and emptied long after. */
   seen(entries) {
     const top = this.scroller.scrollTop;
-    let moved = 0;
+    const toEmpty = [], toBuild = [];
     for (const entry of entries) {
-      const row = [...this.rows.values()].find((r) => r.node === entry.target);
+      const row = this.byNode.get(entry.target);
       if (!row || row.built === entry.isIntersecting) continue;
-      if (!entry.isIntersecting) { row.empty(); continue; }
-      const before = row.node.offsetHeight, above = row.node.offsetTop + before <= top;
-      row.build();
-      // What was being read stays exactly where it was.
-      if (above) moved += row.node.offsetHeight - before;
+      if (!entry.isIntersecting) toEmpty.push(row);
+      else toBuild.push({ row, before: row.node.offsetHeight, above: row.node.offsetTop + row.node.offsetHeight <= top });
     }
+    for (const row of toEmpty) row.empty();
+    let moved = 0;
+    for (const item of toBuild) item.row.build();
+    for (const item of toBuild) if (item.above) moved += item.row.node.offsetHeight - item.before;
     if (moved) { this.scroller.scrollTop = top + moved; this.was = this.scroller.scrollTop; }
   }
 
@@ -303,6 +423,7 @@ export class Chat {
     this.watch.disconnect();
     this.sizes.disconnect();
     clearTimeout(this.next.timer);
+    clearTimeout(this.findTimer);
     this.desk?.end();
     for (const row of this.rows.values()) row.reply?.end();
     this.composer.end();

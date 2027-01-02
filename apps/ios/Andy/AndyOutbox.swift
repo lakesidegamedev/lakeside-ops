@@ -90,6 +90,7 @@ struct AndyOutbox: Codable, Equatable {
 /// The outbox on disk. It is kept apart from the copies of conversations, because the phone may clear those to
 /// make room and must never clear this.
 struct AndyOutboxFile {
+    private static let ioQueue = DispatchQueue(label: "net.lakesidegames.andy.outbox", qos: .utility)
     let url: URL
 
     static let standard: AndyOutboxFile? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -111,5 +112,24 @@ struct AndyOutboxFile {
         try? file.setResourceValues(values)
     }
 
+    func saveAsync(_ outbox: AndyOutbox) {
+        let copy = outbox
+        let target = self
+        Self.ioQueue.async {
+            target.save(copy)
+        }
+    }
+
     func clear() { try? FileManager.default.removeItem(at: url) }
+
+    func clearAsync() {
+        let target = self
+        Self.ioQueue.async {
+            target.clear()
+        }
+    }
+
+    static func settle() {
+        ioQueue.sync {}
+    }
 }

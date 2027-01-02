@@ -66,14 +66,15 @@ pub fn run() {
             // Only a Windows computer is lent. A Mac is somebody's laptop, and the queue already has Linux.
             if cfg!(windows) && sample.is_none() { tauri::async_runtime::spawn(worker.clone().run()); }
             let plans = Plans::new(tools.clone(), relay.clone(), emit.clone(), home.join("plans"));
+            let providers = Providers::new(tools.clone(), emit);
             app.manage(App {
                 plans,
-                folders: Folders::new(settings.clone()), providers: Providers::new(tools.clone(), emit), views: views::Views::default(),
-                client: client.clone(), settings, tools, relay, worker, news, started, sample,
+                folders: Folders::new(settings.clone()), providers: providers.clone(), views: views::Views::default(),
+                client: client.clone(), settings, tools: tools.clone(), relay, worker, news, started, sample,
             });
             shell::open_main(app.handle())?;
             shell::furnish(app.handle());
-            tauri::async_runtime::spawn(notice_sleep(client));
+            tauri::async_runtime::spawn(notice_sleep(client, tools, providers));
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -98,12 +99,16 @@ pub fn run() {
 }
 
 /// A clock that jumps means the computer was asleep, and every open line is dead.
-async fn notice_sleep(client: Arc<Client>) {
+async fn notice_sleep(client: Arc<Client>, tools: Arc<Tools>, providers: Arc<Providers>) {
     let mut last = SystemTime::now();
     loop {
         tokio::time::sleep(Duration::from_secs(10)).await;
         let now = SystemTime::now();
-        if now.duration_since(last).unwrap_or_default() > Duration::from_secs(25) { client.wake(); }
+        if now.duration_since(last).unwrap_or_default() > Duration::from_secs(25) {
+            client.wake();
+            tools.wake();
+            providers.wake();
+        }
         last = now;
     }
 }

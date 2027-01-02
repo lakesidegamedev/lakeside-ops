@@ -29,7 +29,7 @@ pub struct Server {
 
 pub struct Tools {
     pub client: Arc<Client>,
-    http: reqwest::Client,
+    http: Mutex<reqwest::Client>,
     /// The servers Andy offers this device, once he has said so.
     offered: Mutex<Option<Vec<Server>>>,
     sessions: Mutex<HashMap<String, Option<String>>>,
@@ -40,7 +40,13 @@ pub struct Tools {
 
 impl Tools {
     pub fn new(client: Arc<Client>) -> Arc<Self> {
-        Arc::new(Self { client, http: client::http(), offered: Mutex::default(), sessions: Mutex::default(), serial: AtomicU64::new(1), readers: Mutex::default() })
+        Arc::new(Self { client, http: Mutex::new(client::http()), offered: Mutex::default(), sessions: Mutex::default(), serial: AtomicU64::new(1), readers: Mutex::default() })
+    }
+    pub fn wake(&self) {
+        *self.http.lock().unwrap() = client::http();
+    }
+    fn http(&self) -> reqwest::Client {
+        self.http.lock().unwrap().clone()
     }
     fn key(&self) -> Option<String> { self.client.vault.get(KEY) }
     fn gateway(&self) -> String { self.client.settings.text("gateway").unwrap_or_else(|| GATEWAY.into()) }
@@ -49,7 +55,7 @@ impl Tools {
         let key = key.trim();
         if key.len() < 16 || !key.bytes().all(|b| b.is_ascii_graphic()) { return Err(Error::refused("That does not look like a tool key.")); }
         let base = match gateway.map(str::trim).filter(|g| !g.is_empty()) { Some(given) => client::origin(given)?, None => GATEWAY.into() };
-        let answer = self.http.post(format!("{base}/mcp")).bearer_auth(key).header("accept", "application/json, text/event-stream")
+        let answer = self.http().post(format!("{base}/mcp")).bearer_auth(key).header("accept", "application/json, text/event-stream")
             .json(&hello(1)).timeout(Duration::from_secs(20)).send().await.map_err(|_| Error::new(0, "network", "Could not reach the studio tools."))?;
         match answer.status().as_u16() {
             200..=299 => {}
@@ -76,7 +82,7 @@ impl Tools {
     async fn client_tools(&self) -> Result<Vec<Server>> {
         let missing = || Error::new(404, "not_found", "Not offered.");
         let (base, token) = (self.client.server().ok_or_else(missing)?, self.client.token().ok_or_else(missing)?);
-        let answer = self.http.get(format!("{base}/app/v1/tools")).bearer_auth(token).timeout(Duration::from_secs(10)).send().await.map_err(|_| Error::network())?;
+        let answer = self.http().get(format!("{base}/app/v1/tools")).bearer_auth(token).timeout(Duration::from_secs(10)).send().await.map_err(|_| Error::network())?;
         if !answer.status().is_success() { *self.offered.lock().unwrap() = None; return Err(missing()); }
         let value: Value = answer.json().await.map_err(|_| missing())?;
         let servers: Vec<Server> = serde_json::from_value(value["servers"].clone()).map_err(|_| missing())?;
@@ -97,7 +103,7 @@ impl Tools {
             (format!("{}{}", self.gateway(), found.path), self.key())
         };
         let secret = secret.ok_or_else(|| Error::new(401, "unauthorized", "Connect the studio tools first."))?;
-        Ok(self.http.request(method, url).bearer_auth(secret))
+        Ok(self.http().request(method, url).bearer_auth(secret))
     }
 
     async fn post(&self, server: &str, body: &Value) -> Result<(u16, Option<String>, Option<Value>)> {

@@ -14,7 +14,7 @@ import { modelSheet } from "./picker.js";
 import { palette } from "./palette.js";
 import { canShare, faces, peopleSheet, roleName } from "./people.js";
 import { renameSheet } from "./rename.js";
-import { applyGlow, applyLook, applyZoom, connectScreen, localToolsSheet, settingsSheet } from "./sheets.js";
+import { applyGlow, applyLook, applyZoom, connectScreen, localToolsSheet, settingsSheet, usageSheet } from "./sheets.js";
 import { rail } from "./rail.js";
 import { sidebar } from "./side.js";
 import { talk } from "./talk.js";
@@ -113,7 +113,7 @@ on("threads", plate);
 on("desk", plate);
 on("desk", applyGlow);
 on("page", show);
-on("toast", showToast);
+on("toast", (detail) => (detail && typeof detail === "object" && "words" in detail ? showToast(detail.words, detail.action) : showToast(detail)));
 const inView = (id) => document.hasFocus() && store.page === "chat" && store.selected === id;
 on("needs-you", ({ title, body }) => { if (quiet()) return; chime("needs"); call("notify", { title, body }).catch(() => {}); });
 on("finished", ({ title, body, threadId, outcome }) => {
@@ -131,7 +131,7 @@ on("local-tools", (id) => localToolsSheet(id, setLocal));
 on("signed-out", () => location.reload());
 // Windows takes the glass away from a window that fills the screen, which would leave a hole where the background was.
 on("window", ({ full, max }) => { root.classList.toggle("on-glass", Boolean(store.boot.glass) && !full && !max); root.classList.toggle("full", Boolean(full)); });
-on("quick", ({ text }) => { startChat(""); goHome(); import("./store.js").then(({ send }) => send(text, { to: null })); });
+on("quick", ({ text }) => { goHome(); import("./store.js").then(({ send }) => send(text, { to: null })); });
 onSheets(() => requestAnimationFrame(() => pane.place()));
 
 const ACTS = {
@@ -146,11 +146,31 @@ addEventListener("keydown", (event) => {
   // The web view has a fullscreen of its own that leaves the window behind.
   if (event.key === "F11") { event.preventDefault(); if (!event.repeat) call("window_do", { what: "fullscreen" }).catch(() => {}); return; }
   const held = mac ? event.metaKey : event.ctrlKey;
-  if (!held || event.altKey || event.shiftKey || !store.boot.paired || event.defaultPrevented) return;
-  const act = KEYS[event.key.toLowerCase()];
+  if (!held || event.altKey || !store.boot.paired || event.defaultPrevented) return;
+  const key = event.key.toLowerCase();
+  if (event.shiftKey) {
+    if (key === "m") { event.preventDefault(); modelSheet(); return; }
+    if (key === "b") { event.preventDefault(); goTo("board"); return; }
+    if (key === "u") { event.preventDefault(); usageSheet(); return; }
+    return;
+  }
+  if (key === "f" && store.page === "chat" && store.selected) { event.preventDefault(); shout("find-in-chat"); return; }
+  if (event.key === "[" || event.key === "]") {
+    const visible = [...document.querySelectorAll(".side .main-tile[data-id], .side .thread[data-id]")].map((n) => n.dataset.id).filter(Boolean);
+    if (visible.length) {
+      const idx = visible.indexOf(store.selected), step = event.key === "]" ? 1 : -1;
+      const next = visible[(idx < 0 ? 0 : idx + step + visible.length) % visible.length];
+      if (next) { event.preventDefault(); openThread(next); return; }
+    }
+  }
+  const act = KEYS[key];
   if (act) { event.preventDefault(); shout("menu", { id: act }); return; }
   const place = "123456789".indexOf(event.key);
-  if (place >= 0) { const item = store.threads.filter((t) => !t.archived)[place]; if (item) { event.preventDefault(); openThread(item.id); } }
+  if (place >= 0) {
+    const visible = [...document.querySelectorAll(".side .main-tile[data-id], .side .thread[data-id]")].map((n) => n.dataset.id).filter(Boolean);
+    const id = visible[place] ?? store.threads.filter((t) => !t.archived)[place]?.id;
+    if (id) { event.preventDefault(); openThread(id); }
+  }
 });
 // A page has a right click menu of its own; a program does not, except where words can be edited or copied.
 addEventListener("contextmenu", (event) => { if (!event.target.closest("textarea,input,.words,.bubble,.editor-holder") && !event.defaultPrevented) event.preventDefault(); });

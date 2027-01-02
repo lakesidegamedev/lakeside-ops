@@ -73,3 +73,60 @@ async fn the_localhost_view_cannot_leave_this_computer() {
     assert_eq!(web.get("http://example.com/").send().await.unwrap().status(), 403);
     assert!(web.get("https://example.com/").send().await.is_err());
 }
+
+#[tokio::test]
+async fn fast_sse_delta_burst_flushes_without_waiting_for_stream_end() {
+    use axum::{body::Body, response::Response, routing::get, Router};
+    use std::time::{Duration, Instant};
+    use tokio::net::TcpListener;
+
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<String, std::io::Error>>(16);
+    tokio::spawn(async move {
+        let _ = tx.send(Ok("id: 1\nevent: message.started\ndata: {\"messageId\":\"m1\"}\n\n".into())).await;
+        for i in 0..5 {
+            let _ = tx.send(Ok(format!("id: {}\nevent: message.delta\ndata: {{\"messageId\":\"m1\",\"delta\":\"w{i} \"}}\n\n", i + 2))).await;
+            tokio::time::sleep(Duration::from_millis(4)).await;
+        }
+        // Keep the stream open long enough to prove GATHER flushes even while chunks keep arriving or idle briefly.
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let _ = tx.send(Ok("event: done\ndata: {}\n\n".into())).await;
+    });
+    let rx_slot = std::sync::Arc::new(std::sync::Mutex::new(Some(rx)));
+    let app = Router::new().route("/app/v1/runs/{id}/events", get(move || {
+        let rx = rx_slot.lock().unwrap().take();
+        let stream = futures_util::stream::unfold(rx, |state| async move {
+            let mut rx = state?;
+            let item = rx.recv().await?;
+            Some((item, Some(rx)))
+        });
+        async move {
+            Response::builder()
+                .header("content-type", "text/event-stream")
+                .body(Body::from_stream(stream))
+                .unwrap()
+        }
+    }));
+    let door = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", door.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(door, app).await.unwrap() });
+    let (tell, mut news) = tokio::sync::mpsc::unbounded_channel();
+    let emit: andy_core::Emit = std::sync::Arc::new(move |v| { let _ = tell.send(v); });
+    let dir = tempfile::tempdir().unwrap();
+    let client = andy_core::client::Client::paced(
+        std::sync::Arc::new(andy_core::vault::Vault::memory()),
+        std::sync::Arc::new(andy_core::settings::Settings::load(dir.path().join("settings.json"))),
+        emit,
+        "test",
+        0.01,
+    );
+    client.vault.set(&format!("device:{url}"), TOKEN);
+    client.settings.set("server", json!(url));
+    let started = Instant::now();
+    client.follow("run_burst");
+    let first_delta = until(&mut news, |n| n["name"] == "message.delta").await;
+    assert!(started.elapsed() < Duration::from_millis(110), "coalesced delta arrived too late: {:?}", started.elapsed());
+    assert!(first_delta.iter().any(|n| n["data"]["delta"].as_str().is_some_and(|d| d.contains("w0 "))));
+    let rest = until(&mut news, |n| n["type"] == "run-done").await;
+    let combined: String = first_delta.into_iter().chain(rest).filter(|n| n["name"] == "message.delta").filter_map(|n| n["data"]["delta"].as_str().map(String::from)).collect();
+    assert_eq!(combined, "w0 w1 w2 w3 w4 ");
+}

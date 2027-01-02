@@ -289,9 +289,11 @@ enum AndyImageCache {
     static func load(_ url: URL) async -> UIImage? {
         if let hit = shared.object(forKey: url as NSURL) { return hit }
         guard let (data, _) = try? await URLSession.shared.data(from: url),
-              let image = UIImage(data: data) else { return nil }
-        shared.setObject(image, forKey: url as NSURL, cost: data.count)
-        return image
+              let raw = UIImage(data: data) else { return nil }
+        let decoded = await raw.byPreparingForDisplay() ?? raw
+        let cost = decoded.cgImage.map { $0.bytesPerRow * $0.height } ?? data.count
+        shared.setObject(decoded, forKey: url as NSURL, cost: cost)
+        return decoded
     }
 }
 
@@ -661,12 +663,36 @@ private struct AndyCodeBlock: View {
     let code: String
     let language: String
     @State private var copied = false
+    @State private var wrapped = false
+
+    private var lineCount: Int {
+        code.isEmpty ? 0 : code.split(separator: "\n", omittingEmptySubsequences: false).count
+    }
 
     var body: some View {
+        let headerTitle = [language.isEmpty ? "Code" : language, lineCount > 1 ? "\(lineCount) lines" : nil]
+            .compactMap { $0 }
+            .joined(separator: " · ")
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(language.isEmpty ? "Code" : language).font(.caption).foregroundStyle(AndyTheme.muted)
+            HStack(spacing: 4) {
+                Text(headerTitle)
+                    .font(.caption)
+                    .foregroundStyle(AndyTheme.muted)
+                    .lineLimit(1)
                 Spacer(minLength: 4)
+                Button {
+                    AndyHaptics.light()
+                    wrapped.toggle()
+                } label: {
+                    Text(wrapped ? "No wrap" : "Wrap")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(wrapped ? AndyTheme.accent : AndyTheme.muted)
+                        .padding(.horizontal, 8)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(AndyPress())
+                .accessibilityLabel(wrapped ? "Turn off line wrap" : "Wrap long lines")
                 Button {
                     UIPasteboard.general.string = code
                     AndyHaptics.light()
@@ -679,19 +705,31 @@ private struct AndyCodeBlock: View {
                     Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(AndyTheme.muted)
-                        .frame(minHeight: 32)
+                        .padding(.horizontal, 6)
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(AndyPress())
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 4)
-            ScrollView(.horizontal, showsIndicators: false) {
+            .padding(.leading, 14)
+            .padding(.trailing, 8)
+            Rectangle().fill(AndyTheme.hairline).frame(height: 0.7)
+            if wrapped {
                 Text(code)
                     .font(.system(.footnote, design: .monospaced))
                     .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14)
-                    .padding(.bottom, 13)
+                    .padding(.vertical, 12)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Text(code)
+                        .font(.system(.footnote, design: .monospaced))
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                }
+                .andyKeepsDrag()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -33,8 +33,9 @@ final class AndyPacer: ObservableObject {
             shown = text
             return
         }
+        let added = text.dropFirst(raw.count)
         raw = text
-        target = Array(text)
+        target.append(contentsOf: added)
         guard task == nil else { return }
         task = Task { [weak self] in
             var quiet = 0
@@ -51,9 +52,10 @@ final class AndyPacer: ObservableObject {
 
     private func advance() -> Bool {
         guard count < target.count else { return false }
+        let start = count
         // Three steps at once: a third of the redraws, the same speed.
         for _ in 0..<3 { count += AndyPace.step(waiting: target.count - count) }
-        shown = String(target[0..<count])
+        shown.append(contentsOf: target[start..<count])
         if !flowing { flowing = true }
         return true
     }

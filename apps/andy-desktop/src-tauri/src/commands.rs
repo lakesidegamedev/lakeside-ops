@@ -11,7 +11,7 @@ use tauri_plugin_opener::OpenerExt;
 type Handler = dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync;
 
 /// Choices the page may keep between visits. Never keys, never addresses.
-const KEPT: &[&str] = &["look", "tone", "voice", "speed", "modelUse", "cache", "sidebar", "pane", "zoom", "previewUrl", "sentNotes", "putAway", "speakReplies", "sounds", "glow"];
+const KEPT: &[&str] = &["look", "tone", "voice", "speed", "modelUse", "cache", "sidebar", "pane", "zoom", "previewUrl", "sentNotes", "putAway", "speakReplies", "sounds", "glow", "drafts"];
 
 #[tauri::command]
 fn boot(state: State<'_, App>) -> Value {
@@ -90,8 +90,12 @@ fn set_look(app: AppHandle, state: State<'_, App>, look: String) {
 }
 #[tauri::command]
 fn open_link(app: AppHandle, url: String) -> Result<()> {
-    let url = url::Url::parse(&url).ok().filter(|u| u.scheme() == "https" && u.host_str().is_some()).ok_or_else(|| Error::refused("Only secure web links open from here."))?;
-    app.opener().open_url(url.as_str(), None::<&str>).map_err(|_| Error::refused("The browser did not open."))
+    let parsed = url::Url::parse(&url).ok().filter(|u| {
+        let host = u.host_str().unwrap_or("");
+        (u.scheme() == "https" && !host.is_empty())
+            || (u.scheme() == "http" && matches!(host, "127.0.0.1" | "localhost"))
+    }).ok_or_else(|| Error::refused("Only secure web links or localhost previews open from here."))?;
+    app.opener().open_url(parsed.as_str(), None::<&str>).map_err(|_| Error::refused("The browser did not open."))
 }
 #[tauri::command]
 fn context_menu(app: AppHandle, window: Window, items: Vec<Value>) -> Result<()> { shell::context_menu(&app, &window, &items).map_err(|_| Error::refused("The menu did not open.")) }

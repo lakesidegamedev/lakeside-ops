@@ -43,15 +43,23 @@ impl Settings {
         self.get(name).as_str().map(String::from)
     }
     pub fn set(&self, name: &str, value: Value) {
-        let mut values = self.values.lock().unwrap();
-        if name == CACHE {
-            let file = self.file.with_extension("cache.json");
-            let _ = if value.is_null() { fs::remove_file(file) } else { write_private(&file, &value.to_string()) };
-        }
-        if value.is_null() { values.remove(name); } else { values.insert(name.into(), value); }
-        if name == CACHE { return; }
-        let rest: std::collections::BTreeMap<&str, &Value> = values.iter().filter(|(key, _)| *key != CACHE).map(|(key, value)| (key.as_str(), value)).collect();
-        let _ = write_private(&self.file, &serde_json::to_string(&rest).unwrap_or_default());
+        let (target, payload) = {
+            let mut values = self.values.lock().unwrap();
+            if name == CACHE {
+                let file = self.file.with_extension("cache.json");
+                let text = if value.is_null() { None } else { Some(value.to_string()) };
+                if value.is_null() { values.remove(name); } else { values.insert(name.into(), value); }
+                (file, text)
+            } else {
+                if value.is_null() { values.remove(name); } else { values.insert(name.into(), value); }
+                let rest: std::collections::BTreeMap<&str, &Value> = values.iter().filter(|(key, _)| *key != CACHE).map(|(key, value)| (key.as_str(), value)).collect();
+                (self.file.clone(), Some(serde_json::to_string(&rest).unwrap_or_default()))
+            }
+        };
+        let _ = match payload {
+            None => fs::remove_file(target),
+            Some(text) => write_private(&target, &text),
+        };
     }
 }
 

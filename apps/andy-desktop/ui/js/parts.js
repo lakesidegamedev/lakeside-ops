@@ -149,13 +149,15 @@ export async function copy(text, button) {
   button.replaceChildren(...before);
 }
 
-let toasting = null;
-export function showToast(words) {
+let toasting = null, toastTimer = 0;
+export function showToast(words, action = null) {
+  clearTimeout(toastTimer);
   toasting?.remove();
-  const node = (toasting = h("div.toast.glass", { role: "status" }, words));
+  const act = Array.isArray(action) ? h("button.toast-act", { onclick: () => { clearTimeout(toastTimer); leave(node); action[1](); } }, action[0]) : null;
+  const node = (toasting = h("div.toast.glass", { role: "status" }, words, act));
   document.body.append(node);
   fadeIn(node, -12, spring(0.4, 0.25));
-  setTimeout(() => leave(node), 2400);
+  toastTimer = setTimeout(() => leave(node), act ? 4500 : 2400);
 }
 
 export const line = (label, value) => h("div.fact", null, h("span.muted", null, label), h("span", null, value));

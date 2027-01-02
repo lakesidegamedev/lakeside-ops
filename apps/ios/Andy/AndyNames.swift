@@ -96,9 +96,44 @@ extension AndyWire {
 @MainActor
 final class AndyFaces: ObservableObject {
     static let shared = AndyFaces()
+    private static let maxPictures = 80
+    private static let maxDrawn = 160
     @Published private var pictures: [URL: UIImage] = [:]
+    private var pictureOrder: [URL] = []
     private var asked: Set<URL> = []
     private var drawn: [String: UIImage] = [:]
+    private var drawnOrder: [String] = []
+
+    func clear() {
+        pictures.removeAll()
+        pictureOrder.removeAll()
+        asked.removeAll()
+        drawn.removeAll()
+        drawnOrder.removeAll()
+    }
+
+    private func storePicture(_ image: UIImage, for url: URL) {
+        if pictures[url] == nil {
+            pictureOrder.append(url)
+            while pictureOrder.count > Self.maxPictures {
+                let oldest = pictureOrder.removeFirst()
+                pictures.removeValue(forKey: oldest)
+                asked.remove(oldest)
+            }
+        }
+        pictures[url] = image
+    }
+
+    private func storeDrawn(_ image: UIImage, for key: String) {
+        if drawn[key] == nil {
+            drawnOrder.append(key)
+            while drawnOrder.count > Self.maxDrawn {
+                let oldest = drawnOrder.removeFirst()
+                drawn.removeValue(forKey: oldest)
+            }
+        }
+        drawn[key] = image
+    }
 
     func picture(_ url: URL?) -> UIImage? {
         guard let url else { return nil }
@@ -107,7 +142,7 @@ final class AndyFaces: ObservableObject {
             Task { [weak self] in
                 guard let (data, response) = try? await URLSession.shared.data(from: url), (response as? HTTPURLResponse)?.statusCode == 200,
                       data.count < 6_000_000, let image = await Self.thumbnail(data) else { return }
-                self?.pictures[url] = image
+                self?.storePicture(image, for: url)
             }
         }
         return nil
@@ -148,7 +183,7 @@ final class AndyFaces: ObservableObject {
             let room = text.size(withAttributes: look)
             text.draw(at: CGPoint(x: (box.width - room.width) / 2, y: (box.height - room.height) / 2), withAttributes: look)
         }
-        drawn[key] = image
+        storeDrawn(image, for: key)
         return image
     }
 }
