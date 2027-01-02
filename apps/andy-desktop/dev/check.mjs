@@ -523,15 +523,15 @@ await check("4.5 features: usage sheet, in-thread find, draft preview, archive u
   assert.equal(await p.inputValue('.chat:not(.going) .composer textarea'), "/dep");
   await p.fill('.chat:not(.going) .composer textarea', "Remember this draft");
   await open(p, "thr_pages");
-  await p.waitForSelector('.chat:not(.going) .composer textarea');
+  await p.waitForSelector('.chat:not(.going) [data-message="m_p4"]');
   await p.waitForFunction(() => document.querySelector('.side [data-id="thr_brief"]').innerText.includes("Draft: Remember this draft"));
   // In-thread find highlights matching message and closes on Escape.
   await p.keyboard.press("Control+f");
-  await p.waitForSelector(".find-bar:not([hidden])");
-  await p.fill(".find-bar input", "party page");
-  await p.waitForSelector(".find-hit");
+  await p.waitForSelector('.chat:not(.going) .find-bar:not([hidden])');
+  await p.fill('.chat:not(.going) .find-bar input', "party page");
+  await p.waitForSelector('.chat:not(.going) .find-hit');
   await p.keyboard.press("Escape");
-  assert.equal(await p.locator(".find-bar").isVisible(), false);
+  assert.equal(await p.locator('.chat:not(.going) .find-bar').isVisible(), false);
   // Archiving a chat offers Undo in the toast and restores it.
   await p.click('.side [data-id="thr_pages"]', { button: "right" });
   await p.evaluate(() => window.hear({ type: "menu", id: window.lastMenu.find((m) => m.title === "Archive").id }));
