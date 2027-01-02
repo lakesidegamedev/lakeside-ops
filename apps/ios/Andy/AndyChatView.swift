@@ -408,7 +408,7 @@ struct AndyChatView: View {
         return AndyMaker(model: run?.route?.model ?? thread.model ?? latest?.route?.model, provider: thread.provider, place: latest?.route?.place)
     }
 
-    private var busy: Int { hasDesk ? store.desk.working.count : 0 }
+    private var busy: Int { hasDesk ? store.desk.working.filter { $0.state == .working }.count : 0 }
     private var modelName: String { speaker?.name ?? "Automatic" }
 
     private var status: String {
