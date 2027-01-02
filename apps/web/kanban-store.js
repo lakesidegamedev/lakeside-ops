@@ -1255,12 +1255,9 @@ function openKanban(dbPath = defaultDbPath(), { now = () => new Date() } = {}) {
       plans.push(p); touched.add(p.id); return true;
     };
     const day = (v) => shortDay(v, at);
-    // Drop an assignee only once quiet past RELEASE_DAYS (never unassigns
-    // overnight pauses); a Now card also moves to Next.
+    // Drop a quiet assignee (never assigns anyone); a Now card also moves to Next.
     const releaseQuiet = (row, set, notes) => {
-      const lastAt = row.last_progress_at || row.updated_at || row.created_at;
-      const idleMs = at - Date.parse(lastAt);
-      if (row.assigned_to && !live(row) && idleMs >= RELEASE_DAYS * DAY_MS) {
+      if (row.assigned_to && !live(row)) {
         set.assigned_to = null;
         notes.push(`${row.assigned_to} unassigned (nothing reported for ${quietFor(row)})`);
         if (row.lane === "now") { set.lane = "next"; notes.push("moved from Now to Next"); }
