@@ -30,6 +30,12 @@ final class AndyReportTests: XCTestCase {
         XCTAssertNil(AndyThreadReport.open(in: [note]))
     }
 
+    func testOnlyOpenWorkCountsAsWatched() {
+        XCTAssertEqual(AndyWatchGroup.title(open: 3, finished: 16), "Watching 3 jobs · 16 finished")
+        XCTAssertEqual(AndyWatchGroup.title(open: 1, finished: 0), "Watching 1 job")
+        XCTAssertEqual(AndyWatchGroup.title(open: 0, finished: 2), "2 finished jobs")
+    }
+
     func testAQuestionIsNotAnApproval() throws {
         func read(_ choices: String) throws -> AndyApproval {
             try XCTUnwrap(AndyWire.approval(JSONValue.parse(#"{"id":"a","runId":"r","threadId":"t","title":"Ticket #85: May a parent list it?","status":"pending","choices":\#(choices)}"#)))

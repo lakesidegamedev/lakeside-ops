@@ -116,6 +116,12 @@ export function reportLine(report, message) {
   });
 }
 
+/** Only what is still open counts as watched. */
+const watchTitle = (list) => {
+  const over = list.filter((w) => w.state === "done" || w.state === "replaced").length, left = list.length - over, jobs = (n) => (n === 1 ? "job" : "jobs");
+  return left ? `Watching ${left} ${jobs(left)}${over ? ` · ${over} finished` : ""}` : `${over} finished ${jobs(over)}`;
+};
+
 const step = (watch) => (watch.steps ?? []).find((s) => s.state === "failed" || s.state === "now")?.label ?? watch.line ?? "";
 
 /** What Andy keeps an eye on after his answer, folded into one line once there are several. */
@@ -130,7 +136,7 @@ export function watchLines(id, reported) {
       const list = watchesFor(id).filter((w) => !reported().has(w.threadId)), now = JSON.stringify([list, open]);
       if (now === is) return list.length > 0;
       is = now;
-      const fold = list.length > 1 && h("button.report-open", { "aria-expanded": String(open), onclick: () => { open = !open; this.update(); } }, h("span.side-mark", null, stateRing(list.some((w) => w.state === "trouble") ? "failed" : "running", 14)), h("span.grow", null, h("b.clip", null, `Watching ${list.length} jobs`), h("small.clip.muted", null, list.map((w) => w.title).join(", "))), icon(open ? "chevron-down" : "chevron-right", 13));
+      const fold = list.length > 1 && h("button.report-open", { "aria-expanded": String(open), onclick: () => { open = !open; this.update(); } }, h("span.side-mark", null, stateRing(list.some((w) => w.state === "trouble") ? "failed" : "running", 14)), h("span.grow", null, h("b.clip", null, watchTitle(list)), h("small.clip.muted", null, list.map((w) => w.title).join(", "))), icon(open ? "chevron-down" : "chevron-right", 13));
       node.replaceChildren(...[fold, ...(fold && !open ? [] : list.map(line))].filter(Boolean));
       return list.length > 0;
     }
