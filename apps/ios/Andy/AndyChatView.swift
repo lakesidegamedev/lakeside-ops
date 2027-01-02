@@ -112,31 +112,9 @@ struct AndyChatView: View {
                     HStack(spacing: 0) {
                         ZStack {
                             if !pinned {
-                                let liveStreaming = run != nil && messages.last?.status == .streaming
-                                Button {
+                                AndyLatestButton(liveStreaming: run != nil && messages.last?.status == .streaming) {
                                     toLatest(proxy)
-                                } label: {
-                                    Group {
-                                        if liveStreaming {
-                                            HStack(spacing: 6) {
-                                                Circle().fill(AndyTheme.healthy).frame(width: 7, height: 7)
-                                                Text("Live").font(.footnote.weight(.semibold))
-                                                Image(systemName: "arrow.down").font(.system(size: 13, weight: .semibold))
-                                            }
-                                            .padding(.horizontal, 14)
-                                            .frame(minHeight: 44)
-                                            .andyGlass(radius: 22, interactive: true)
-                                        } else {
-                                            Image(systemName: "arrow.down")
-                                                .font(.system(size: 15, weight: .medium))
-                                                .frame(width: 44, height: 44)
-                                                .andyGlass(radius: 22, interactive: true)
-                                        }
-                                    }
-                                    .contentShape(Rectangle())
                                 }
-                                .buttonStyle(AndyPress(depth: 0.93, glass: true))
-                                .accessibilityLabel(liveStreaming ? "Jump to live reply" : "Latest")
                                 .modifier(AndyAboveBox())
                                 .transition(.andyPop)
                             }
@@ -153,7 +131,6 @@ struct AndyChatView: View {
                 .frame(maxWidth: 760)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .animation(AndyMotion.quick, value: pinned)
-                .frame(maxWidth: .infinity)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY.rounded() } action: {
                     scroll.box = $0
                     settle(proxy: proxy)
@@ -500,6 +477,39 @@ struct AndyChatView: View {
         }
         .buttonStyle(AndyPress())
         .accessibilityIdentifier(identifier)
+    }
+}
+
+private struct AndyLatestButton: View {
+    let liveStreaming: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            label
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(AndyPress(depth: 0.93, glass: true))
+        .accessibilityLabel(liveStreaming ? "Jump to live reply" : "Latest")
+    }
+
+    @ViewBuilder
+    private var label: some View {
+        if liveStreaming {
+            HStack(spacing: 6) {
+                Circle().fill(AndyTheme.healthy).frame(width: 7, height: 7)
+                Text("Live").font(.footnote.weight(.semibold))
+                Image(systemName: "arrow.down").font(.system(size: 13, weight: .semibold))
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .andyGlass(radius: 22, interactive: true)
+        } else {
+            Image(systemName: "arrow.down")
+                .font(.system(size: 15, weight: .medium))
+                .frame(width: 44, height: 44)
+                .andyGlass(radius: 22, interactive: true)
+        }
     }
 }
 
