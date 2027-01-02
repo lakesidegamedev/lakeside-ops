@@ -464,7 +464,7 @@ await check("the main chat carries his desk, and a question is answered from the
   await p.waitForFunction(() => document.querySelector(".desk-line").textContent.includes("ultra on"));
   assert.ok((await p.locator(".desk-line").innerText()).startsWith("Two are working"), "nothing asks any more");
   assert.equal(await p.evaluate(() => document.documentElement.dataset.glow), "soft");
-  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(".png", "-ultra.png") });
+  if (process.env.SHOT) { await pause(1100); await p.screenshot({ path: process.env.SHOT.replace(".png", "-ultra.png") }); }
   await p.click('.desk-night[data-mode="night"] .toggle');
   await p.waitForFunction(() => document.querySelector(".desk-line").textContent.includes("night shift on"));
   assert.equal(await p.locator('.desk-night[data-mode="night"] .toggle').getAttribute("aria-checked"), "true");
